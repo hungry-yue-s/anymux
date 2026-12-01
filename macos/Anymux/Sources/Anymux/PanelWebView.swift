@@ -86,6 +86,7 @@ struct PanelWebView: NSViewRepresentable {
         private weak var model: AppModel?
         private weak var primaryWebView: WKWebView?
         private let endpoint: PanelEndpoint
+        private var currentPinnedDER: Data?
         private var childWindows: [ObjectIdentifier: NSWindowController] = [:]
         private var appearanceConfig = NativeAppearanceConfig.default
         private var downloadDestinations: [ObjectIdentifier: (temporary: URL, final: URL)] = [:]
@@ -93,6 +94,7 @@ struct PanelWebView: NSViewRepresentable {
         init(model: AppModel, endpoint: PanelEndpoint) {
             self.model = model
             self.endpoint = endpoint
+            self.currentPinnedDER = endpoint.pinnedCertificateDER
         }
 
         func load(_ url: URL, in webView: WKWebView) {
@@ -425,7 +427,7 @@ struct PanelWebView: NSViewRepresentable {
             guard challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust,
                   let trust = challenge.protectionSpace.serverTrust,
                   PanelEndpointResolver.isLoopback(challenge.protectionSpace.host),
-                  let pinned = endpoint.pinnedCertificateDER,
+                  var pinned = currentPinnedDER,
                   let certificates = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
                   let serverCertificate = certificates.first else {
                 completionHandler(.performDefaultHandling, nil)
@@ -433,6 +435,13 @@ struct PanelWebView: NSViewRepresentable {
             }
 
             let serverData = SecCertificateCopyData(serverCertificate) as Data
+            if serverData != pinned,
+               let certPath = endpoint.certificatePath,
+               let freshDER = PanelEndpointResolver.loadCertificateDER(at: certPath),
+               freshDER == serverData {
+                currentPinnedDER = freshDER
+                pinned = freshDER
+            }
             guard serverData == pinned else {
                 completionHandler(.cancelAuthenticationChallenge, nil)
                 return

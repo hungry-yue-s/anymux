@@ -39,6 +39,21 @@ private func testEndpointResolution() throws {
     let endpoint = PanelEndpointResolver.resolve(environment: [:], launchAgentURL: plistURL)
     try expect(endpoint.url.absoluteString == "https://127.0.0.1:9443/", "TLS endpoint resolution failed")
     try expect(endpoint.pinnedCertificateDER == certificateDER, "certificate pin loading failed")
+    try expect(endpoint.certificatePath == certificateURL.path, "certificate path loading failed")
+
+    let envFileURL = directory.appendingPathComponent("service.env")
+    try "PORT=18443\nTLS_CERT=\"\(certificateURL.path)\"\n".write(to: envFileURL, atomically: true, encoding: .utf8)
+    let envPlistURL = directory.appendingPathComponent("panel-env.plist")
+    let envPlist: [String: Any] = [
+        "EnvironmentVariables": [
+            "ANYMUX_ENV_FILE": envFileURL.path,
+        ],
+    ]
+    let envData = try PropertyListSerialization.data(fromPropertyList: envPlist, format: .xml, options: 0)
+    try envData.write(to: envPlistURL)
+    let envEndpoint = PanelEndpointResolver.resolve(environment: [:], launchAgentURL: envPlistURL)
+    try expect(envEndpoint.url.absoluteString == "https://127.0.0.1:18443/", "ANYMUX_ENV_FILE port resolution failed")
+    try expect(envEndpoint.pinnedCertificateDER == certificateDER, "ANYMUX_ENV_FILE cert pin resolution failed")
 
     let override = PanelEndpointResolver.resolve(
         environment: ["ANYMUX_URL": "http://localhost:8080"],

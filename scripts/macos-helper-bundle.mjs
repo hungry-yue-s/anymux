@@ -7,6 +7,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -161,6 +162,79 @@ export function buildHelperInfoPlist({
   return info;
 }
 
+/** Extract relative LC_RPATH entries from `sourceBinary` and resolve existing directories. */
+export function resolveMissingRelativeRpaths(
+  sourceBinary,
+  {
+    execFileSyncFn = execFileSync,
+    realpathFn = realpathSync,
+    existsFn = existsSync,
+  } = {},
+) {
+  if (!sourceBinary) return [];
+  let output = '';
+  try {
+    output = String(
+      execFileSyncFn('/usr/bin/otool', ['-l', sourceBinary], {
+        encoding: 'utf8',
+        maxBuffer: 4 * 1024 * 1024,
+      }) || '',
+    );
+  } catch {
+    return [];
+  }
+
+  const relativeRpaths = [];
+  let inRpath = false;
+  for (const rawLine of output.split(/\r?\n/)) {
+    const line = rawLine.trim();
+    if (/^Load command\s+\d+/.test(line)) {
+      inRpath = false;
+      continue;
+    }
+    if (line === 'cmd LC_RPATH') {
+      inRpath = true;
+      continue;
+    }
+    if (inRpath) {
+      const m = /^path\s+(.+?)\s+\(offset\s+\d+\)$/.exec(line);
+      if (m) {
+        relativeRpaths.push(m[1].trim());
+        inRpath = false;
+      }
+    }
+  }
+
+  const baseDirs = [dirname(resolve(sourceBinary))];
+  try {
+    const realDir = dirname(realpathFn(sourceBinary));
+    if (realDir && !baseDirs.includes(realDir)) baseDirs.push(realDir);
+  } catch {
+    // Source path may not exist on disk when running mocked unit tests.
+  }
+
+  const resolved = [];
+  const seen = new Set();
+  for (const entry of relativeRpaths) {
+    let prefix = null;
+    if (entry === '@loader_path' || entry.startsWith('@loader_path/')) {
+      prefix = '@loader_path';
+    } else if (entry === '@executable_path' || entry.startsWith('@executable_path/')) {
+      prefix = '@executable_path';
+    }
+    if (!prefix) continue;
+    const rel = entry.slice(prefix.length).replace(/^\/+/, '') || '.';
+    for (const baseDir of baseDirs) {
+      const absDir = resolve(baseDir, rel);
+      if (!seen.has(absDir) && existsFn(absDir)) {
+        seen.add(absDir);
+        resolved.push(absDir);
+      }
+    }
+  }
+  return resolved;
+}
+
 /**
  * Create, UUID-align, sign, verify and atomically publish a macOS Helper .app bundle.
  */
@@ -207,6 +281,15 @@ export function createHelperBundle({
     copyFileSync(sourceBinary, targetExec);
     chmodSync(targetExec, 0o755);
 
+    for (const rpathDir of resolveMissingRelativeRpaths(sourceBinary, { execFileSyncFn })) {
+      try {
+        execFileSyncFn('/usr/bin/install_name_tool', ['-add_rpath', rpathDir, targetExec], { stdio: 'pipe' });
+      } catch (err) {
+        const msg = String(err?.stderr || err?.message || '');
+        if (!/would duplicate path|already exists/i.test(msg)) throw err;
+      }
+    }
+
     let iconFile = null;
     if (iconPath && existsSync(iconPath)) {
       iconFile = 'AppIcon.icns';
@@ -230,7 +313,13 @@ export function createHelperBundle({
     applyStableMacExecutableUuid(targetExec, resolvedAppId, alignUuidTo, { execFileSyncFn });
 
     const signArgs = ['--force', '--sign', resolvedIdentity, '--identifier', resolvedAppId];
-    if (resolvedIdentity !== '-') signArgs.push('--timestamp');
+    if (resolvedIdentity !== '-') {
+      signArgs.push(
+        resolvedIdentity.startsWith('Developer ID Application:') || distribution
+          ? '--timestamp'
+          : '--timestamp=none',
+      );
+    }
     if (resolvedIdentity.startsWith('Developer ID Application:') || distribution) {
       signArgs.push('--options', 'runtime');
     }

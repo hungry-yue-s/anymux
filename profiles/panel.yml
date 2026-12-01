@@ -20,6 +20,8 @@ plugins:
     use: diagnostics
   - id: macos-permissions
     use: macos-permissions
+  - id: lan-ip-sync
+    use: lan-ip-sync
   # This machine: tmux, its identity as a Node, who may use it
   - id: tmux
     use: tmux

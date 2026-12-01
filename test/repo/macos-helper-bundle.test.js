@@ -16,6 +16,7 @@ import {
   FORBIDDEN_HELPER_INFO_KEYS,
   parseCodesignAuthority,
   readAppInfoMetadata,
+  resolveMissingRelativeRpaths,
   resolveSigningIdentity,
 } from '../../scripts/macos-helper-bundle.mjs';
 
@@ -95,6 +96,35 @@ describe('macos-executable-uuid & helper bundle', () => {
     expect(resolveSigningIdentity({ explicit: '', appCandidates: [], execFileSyncFn: execMock })).toBe('Anymux Dev');
     expect(parseCodesignAuthority('Authority=Developer ID Application: Test\n')).toBe('Developer ID Application: Test');
     expect(parseCodesignAuthority('Signature=adhoc\n')).toBeNull();
+  });
+
+  it('resolves and deduplicates relative LC_RPATH entries from otool output', () => {
+    const otoolOut = [
+      'Load command 35',
+      '          cmd LC_RPATH',
+      '      cmdsize 32',
+      '         path @loader_path (offset 12)',
+      'Load command 36',
+      '          cmd LC_RPATH',
+      '      cmdsize 32',
+      '         path @loader_path/../lib (offset 12)',
+      'Load command 37',
+      '          cmd LC_RPATH',
+      '      cmdsize 32',
+      '         path /usr/local/lib (offset 12)',
+    ].join('\n');
+
+    const resolved = resolveMissingRelativeRpaths('/opt/homebrew/opt/node@24/bin/node', {
+      execFileSyncFn: () => otoolOut,
+      realpathFn: () => '/opt/homebrew/Cellar/node@24/24.18.1/bin/node',
+      existsFn: (dir) => dir !== '/opt/homebrew/Cellar/node@24/24.18.1/bin',
+    });
+
+    expect(resolved).toEqual([
+      '/opt/homebrew/opt/node@24/bin',
+      '/opt/homebrew/opt/node@24/lib',
+      '/opt/homebrew/Cellar/node@24/24.18.1/lib',
+    ]);
   });
 
   it.skipIf(process.platform !== 'darwin')('builds a signed helper .app bundle sharing Info.plist usage descriptions and aligned LC_UUID', () => {

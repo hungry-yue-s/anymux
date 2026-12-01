@@ -134,6 +134,16 @@ export default class HttpService extends Service {
     });
   }
 
+  /** Reload TLS cert and key on the active HTTPS server without dropping HTTP(S) or tmux. */
+  reloadTls() {
+    if (!this.config.tls || typeof this.server?.setSecureContext !== 'function') return false;
+    const cert = readFileSync(this.config.tls.cert);
+    const key = readFileSync(this.config.tls.key);
+    this.server.setSecureContext({ cert, key });
+    this.ctx.logger.info('reloaded TLS certificate context from %s', this.config.tls.cert);
+    return true;
+  }
+
   /** Plain HTTP on `httpPort` answers every request with a redirect to HTTPS. */
   _startRedirect(httpPort) {
     const target = this.port;

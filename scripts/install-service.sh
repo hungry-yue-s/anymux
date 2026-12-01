@@ -504,6 +504,33 @@ install_launchd() {
     env_xml+="        <string>${env_vals[$i]}</string>"$'\n'
   done
 
+  local panel_exec="$NODE_BIN"
+  if command -v codesign >/dev/null 2>&1 && [[ -f "$PROJECT_DIR/scripts/macos-helper-bundle.mjs" && -f "$PROJECT_DIR/macos/Anymux/Resources/Info.plist" ]]; then
+    local service_helper_app="$TMUX_INSTALL_PREFIX/Helpers/AnymuxServiceHelper.app"
+    local helper_icon=""
+    if [[ -f "$PROJECT_DIR/dist/macos/Anymux.app/Contents/Resources/AppIcon.icns" ]]; then
+      helper_icon="$PROJECT_DIR/dist/macos/Anymux.app/Contents/Resources/AppIcon.icns"
+    elif [[ -f "/Applications/Anymux.app/Contents/Resources/AppIcon.icns" ]]; then
+      helper_icon="/Applications/Anymux.app/Contents/Resources/AppIcon.icns"
+    fi
+    local helper_args=(
+      build
+      --source "$NODE_BIN"
+      --output "$service_helper_app"
+      --name "Anymux Service Helper"
+      --display-name "Anymux"
+      --executable "AnymuxServiceHelper"
+      --app-info "$PROJECT_DIR/macos/Anymux/Resources/Info.plist"
+    )
+    if [[ -n "$helper_icon" ]]; then
+      helper_args+=(--icon "$helper_icon")
+    fi
+    if "$NODE_BIN" "$PROJECT_DIR/scripts/macos-helper-bundle.mjs" "${helper_args[@]}" >/dev/null 2>&1 \
+       && [[ -x "$service_helper_app/Contents/MacOS/AnymuxServiceHelper" ]]; then
+      panel_exec="$service_helper_app/Contents/MacOS/AnymuxServiceHelper"
+    fi
+  fi
+
   cat > "$launchd_plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -513,7 +540,7 @@ install_launchd() {
     <string>${launchd_label}</string>
     <key>ProgramArguments</key>
     <array>
-        <string>${NODE_BIN}</string>
+        <string>${panel_exec}</string>
         <string>bin/panel.js</string>
     </array>
     <key>WorkingDirectory</key>

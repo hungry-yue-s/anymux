@@ -3,6 +3,13 @@ import Foundation
 struct PanelEndpoint: Equatable, Sendable {
     let url: URL
     let pinnedCertificateDER: Data?
+    let certificatePath: String?
+
+    init(url: URL, pinnedCertificateDER: Data?, certificatePath: String? = nil) {
+        self.url = url
+        self.pinnedCertificateDER = pinnedCertificateDER
+        self.certificatePath = certificatePath
+    }
 }
 
 /// Where the source installation (scripts/install-service.sh) keeps things.
@@ -50,13 +57,21 @@ enum PanelEndpointResolver {
 
         if let override = SourceInstall.environmentValue("URL", in: environment),
            let url = normalizedURL(override) {
-            return PanelEndpoint(url: url, pinnedCertificateDER: certificate)
+            return PanelEndpoint(
+                url: url,
+                pinnedCertificateDER: certificate,
+                certificatePath: launchAgent.certificatePath
+            )
         }
 
         let scheme = launchAgent.certificatePath == nil ? "http" : "https"
         let port = launchAgent.port ?? 7681
         let url = URL(string: "\(scheme)://127.0.0.1:\(port)/") ?? defaultURL
-        return PanelEndpoint(url: url, pinnedCertificateDER: certificate)
+        return PanelEndpoint(
+            url: url,
+            pinnedCertificateDER: certificate,
+            certificatePath: launchAgent.certificatePath
+        )
     }
 
     static func normalizedURL(_ rawValue: String) -> URL? {
@@ -70,6 +85,28 @@ enum PanelEndpointResolver {
         return components.url
     }
 
+    static func readEnvFile(at url: URL) -> [String: String] {
+        guard let content = try? String(contentsOf: url, encoding: .utf8) else { return [:] }
+        var values: [String: String] = [:]
+        for rawLine in content.components(separatedBy: .newlines) {
+            var line = rawLine.trimmingCharacters(in: .whitespacesAndNewlines)
+            if line.isEmpty || line.hasPrefix("#") { continue }
+            if line.hasPrefix("export ") {
+                line = String(line.dropFirst(7)).trimmingCharacters(in: .whitespaces)
+            }
+            guard let eqIndex = line.firstIndex(of: "=") else { continue }
+            let key = String(line[..<eqIndex]).trimmingCharacters(in: .whitespaces)
+            guard !key.isEmpty else { continue }
+            var val = String(line[line.index(after: eqIndex)...]).trimmingCharacters(in: .whitespaces)
+            if val.count >= 2,
+               (val.hasPrefix("\"") && val.hasSuffix("\"")) || (val.hasPrefix("'") && val.hasSuffix("'")) {
+                val = String(val.dropFirst().dropLast())
+            }
+            values[key] = val
+        }
+        return values
+    }
+
     static func readLaunchAgent(at url: URL) -> (port: Int?, certificatePath: String?) {
         guard let data = try? Data(contentsOf: url),
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil),
@@ -78,17 +115,26 @@ enum PanelEndpointResolver {
             return (nil, nil)
         }
 
-        let port: Int?
+        var port: Int?
         if let number = environment["PORT"] as? NSNumber {
             port = number.intValue
         } else if let text = environment["PORT"] as? String {
             port = Int(text)
-        } else {
-            port = nil
         }
 
-        let certificatePath = (environment["TLS_CERT"] as? String)
+        var certificatePath = (environment["TLS_CERT"] as? String)
             .flatMap { $0.isEmpty ? nil : $0 }
+
+        if (port == nil || certificatePath == nil),
+           let envFilePath = (environment["ANYMUX_ENV_FILE"] as? String).flatMap({ $0.isEmpty ? nil : $0 }) {
+            let envValues = readEnvFile(at: URL(fileURLWithPath: envFilePath))
+            if port == nil, let envPort = envValues["PORT"] {
+                port = Int(envPort)
+            }
+            if certificatePath == nil, let envCert = envValues["TLS_CERT"], !envCert.isEmpty {
+                certificatePath = envCert
+            }
+        }
         return (port, certificatePath)
     }
 

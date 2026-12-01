@@ -52,7 +52,13 @@ if [[ "$BUNDLE_RUNTIME" == 1 ]]; then
 fi
 
 SIGN_FLAGS=(--force --sign "$IDENTITY")
-if [[ "$IDENTITY" != - ]]; then SIGN_FLAGS+=(--timestamp); fi
+if [[ "$IDENTITY" != - ]]; then
+  if [[ "$IDENTITY" == 'Developer ID Application:'* || -n "$NOTARY_PROFILE" || "$DISTRIBUTION" == 1 ]]; then
+    SIGN_FLAGS+=(--timestamp)
+  else
+    SIGN_FLAGS+=(--timestamp=none)
+  fi
+fi
 # Local development certificates may have no Apple Team ID, which Hardened
 # Runtime requires when Node loads its native addons. Distribution retains it.
 if [[ "$IDENTITY" == 'Developer ID Application:'* || -n "$NOTARY_PROFILE" || "$DISTRIBUTION" == 1 ]]; then

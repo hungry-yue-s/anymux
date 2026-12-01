@@ -68,7 +68,13 @@ async function main() {
     return 2;
   }
   // Only a starting service moves the old directories, never a --dump-config.
-  if (!values['dump-config']) migrateLegacyDirs();
+  if (!values['dump-config']) {
+    migrateLegacyDirs();
+    if (process.env.ANYMUX_ENV_FILE) {
+      const { loadServiceEnvFile } = await import('../lib/service-env.js');
+      loadServiceEnvFile(process.env.ANYMUX_ENV_FILE);
+    }
+  }
   const options = {
     profile: values.profile ?? positionals[0] ?? defaultProfile(),
     patches: values.patch,
