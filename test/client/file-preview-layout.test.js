@@ -579,6 +579,80 @@ describe('file preview dock tabs', () => {
     expect(standalone.window.document.querySelector('.fp-mermaid-dialog')).not.toBeNull();
   });
 
+  it('pins Mermaid 11.17.2 and isolates horizontal-only scroll CSS', () => {
+    expect(source).toContain("mermaid: 'https://unpkg.com/mermaid@11.17.2/dist/mermaid.min.js'");
+    expect(source).toContain('.fp-mermaid-scroll{overflow-x:auto;overflow-y:hidden;padding:16px;overscroll-behavior-x:contain;overscroll-behavior-y:auto;}');
+    expect(styles).toMatch(/\.fp-mermaid-scroll\s*\{[^}]*overflow-x:\s*auto;\s*overflow-y:\s*hidden;/);
+    expect(styles).toMatch(/\.fp-mermaid-scroll\s*\{[^}]*overscroll-behavior-x:\s*contain;\s*overscroll-behavior-y:\s*auto;/);
+  });
+
+  it('forwards vertical wheel deltas through horizontally scrolled Mermaid embeds', () => {
+    const { dom, preview } = createPreview();
+    const wrap = dom.window.document.createElement('div');
+    wrap.className = 'fp-md-wrap';
+    wrap.style.overflowY = 'auto';
+    Object.defineProperty(wrap, 'scrollHeight', { value: 2000, configurable: true });
+    Object.defineProperty(wrap, 'clientHeight', { value: 500, configurable: true });
+    wrap.scrollTop = 400;
+
+    wrap.innerHTML = '<div class="mermaid"><svg viewBox="0 0 1800 500"></svg></div>';
+    dom.window.document.body.appendChild(wrap);
+    const embed = wrap.querySelector('.mermaid');
+    preview._test.prepareMermaid(embed);
+    const scroll = embed.querySelector('.fp-mermaid-scroll');
+    Object.defineProperty(scroll, 'scrollWidth', { value: 1800, configurable: true });
+    Object.defineProperty(scroll, 'clientWidth', { value: 600, configurable: true });
+    scroll.scrollLeft = 240;
+
+    preview._test.installMermaidInteractions(wrap);
+
+    const dispatchWheel = (opts) => {
+      const ev = new dom.window.WheelEvent('wheel', { bubbles: true, cancelable: true, ...opts });
+      scroll.dispatchEvent(ev);
+      return ev;
+    };
+
+    const pureVertical = dispatchWheel({ deltaX: 0, deltaY: 100 });
+    expect(pureVertical.defaultPrevented).toBe(true);
+    expect(wrap.scrollTop).toBe(500);
+
+    const slightlyDiagonal = dispatchWheel({ deltaX: 3, deltaY: 100 });
+    expect(slightlyDiagonal.defaultPrevented).toBe(true);
+    expect(wrap.scrollTop).toBe(600);
+
+    const lineMode = dispatchWheel({ deltaX: 0, deltaY: 3, deltaMode: 1 });
+    expect(lineMode.defaultPrevented).toBe(true);
+    expect(wrap.scrollTop).toBe(648);
+
+    const horizontal = dispatchWheel({ deltaX: 80, deltaY: 5 });
+    expect(horizontal.defaultPrevented).toBe(false);
+    expect(wrap.scrollTop).toBe(648);
+
+    const shiftWheel = dispatchWheel({ deltaX: 0, deltaY: 100, shiftKey: true });
+    expect(shiftWheel.defaultPrevented).toBe(false);
+    expect(wrap.scrollTop).toBe(648);
+
+    const ctrlWheel = dispatchWheel({ deltaX: 0, deltaY: 100, ctrlKey: true });
+    expect(ctrlWheel.defaultPrevented).toBe(false);
+    expect(wrap.scrollTop).toBe(648);
+
+    wrap.scrollTop = 0;
+    const atTop = dispatchWheel({ deltaX: 0, deltaY: -50 });
+    expect(atTop.defaultPrevented).toBe(false);
+    expect(wrap.scrollTop).toBe(0);
+
+    wrap.scrollTop = 1500;
+    const atBottom = dispatchWheel({ deltaX: 0, deltaY: 50 });
+    expect(atBottom.defaultPrevented).toBe(false);
+    expect(wrap.scrollTop).toBe(1500);
+
+    wrap.scrollTop = 400;
+    preview._test.disposeMermaid(wrap);
+    const afterDispose = dispatchWheel({ deltaX: 0, deltaY: 100 });
+    expect(afterDispose.defaultPrevented).toBe(false);
+    expect(wrap.scrollTop).toBe(400);
+  });
+
   it('renders Obsidian heading wikilinks as safe in-document anchors', () => {
     const { preview } = createPreview();
     expect(preview._test.markdownHeadingSlug('1. 设计目标')).toBe('1-设计目标');

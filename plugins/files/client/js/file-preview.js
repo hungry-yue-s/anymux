@@ -2767,7 +2767,7 @@ var FilePreview = (function () {
     katexCss: 'https://unpkg.com/katex@0.16.21/dist/katex.min.css',
     katexJs: 'https://unpkg.com/katex@0.16.21/dist/katex.min.js',
     markdownItKatex: 'https://unpkg.com/@iktakahiro/markdown-it-katex@4.0.1/dist/markdown-it-katex.min.js',
-    mermaid: 'https://unpkg.com/mermaid@11.6.0/dist/mermaid.min.js',
+    mermaid: 'https://unpkg.com/mermaid@11.17.2/dist/mermaid.min.js',
     exceljs: 'https://unpkg.com/exceljs@4.4.0/dist/exceljs.min.js',
   };
 
@@ -3379,6 +3379,30 @@ var FilePreview = (function () {
     var MIN_READABLE = 0.75, MIN_ZOOM = 0.2, MAX_ZOOM = 4;
 
     function clamp(value, min, max) { return Math.max(min, Math.min(max, value)); }
+    function wheelDeltaPx(delta, mode, pageHeight) {
+      if (!delta) return 0;
+      if (mode === 1) return delta * 16;
+      if (mode === 2) return delta * (pageHeight || win.innerHeight || 600);
+      return delta;
+    }
+    function canScrollVertically(el, dy) {
+      if (!el || el.scrollHeight <= el.clientHeight + 1) return false;
+      if (dy < 0) return el.scrollTop > 0;
+      if (dy > 0) return el.scrollTop + el.clientHeight < el.scrollHeight - 1;
+      return false;
+    }
+    function findVerticalScroller(node, dy) {
+      var cur = node && node.parentElement;
+      while (cur && cur !== doc.documentElement && cur !== doc.body) {
+        var oy = win.getComputedStyle(cur).overflowY;
+        if ((oy === 'auto' || oy === 'scroll' || oy === 'overlay') && canScrollVertically(cur, dy)) {
+          return cur;
+        }
+        cur = cur.parentElement;
+      }
+      var rootScroller = doc.scrollingElement || doc.documentElement || doc.body;
+      return canScrollVertically(rootScroller, dy) ? rootScroller : null;
+    }
     function graphSize(embed) {
       return {
         width: parseFloat(embed.getAttribute('data-fp-width')) || 800,
@@ -3697,8 +3721,21 @@ var FilePreview = (function () {
         if (e && e.target && e.target.closest && e.target.closest('a')) return;
         openViewer();
       }
+      function onInlineWheel(e) {
+        if (e.ctrlKey || e.metaKey || e.shiftKey) return;
+        if (scroll.scrollWidth <= scroll.clientWidth + 1) return;
+        var dx = wheelDeltaPx(e.deltaX || 0, e.deltaMode, scroll.clientWidth);
+        var dy = wheelDeltaPx(e.deltaY || 0, e.deltaMode, win.innerHeight);
+        if (!dy || Math.abs(dy) <= Math.abs(dx)) return;
+        var target = findVerticalScroller(scroll, dy);
+        if (!target) return;
+        var step = wheelDeltaPx(e.deltaY || 0, e.deltaMode, target.clientHeight);
+        e.preventDefault();
+        target.scrollTop += step;
+      }
       openButton.addEventListener('click', openViewer);
       canvas.addEventListener('click', openFromGraph);
+      scroll.addEventListener('wheel', onInlineWheel, { passive: false });
       if (win.ResizeObserver) {
         observer = new win.ResizeObserver(layoutInline);
         observer.observe(scroll);
@@ -3710,6 +3747,7 @@ var FilePreview = (function () {
         if (embed.__fpMermaidClose) embed.__fpMermaidClose();
         openButton.removeEventListener('click', openViewer);
         canvas.removeEventListener('click', openFromGraph);
+        scroll.removeEventListener('wheel', onInlineWheel);
         embed.__fpMermaidBound = false;
       };
     });
@@ -3851,7 +3889,7 @@ var FilePreview = (function () {
       '.fp-md-wrap .fp-callout-question,.fp-md-wrap .fp-callout-help,.fp-md-wrap .fp-callout-example{border-left-color:#a371f7;background:color-mix(in srgb,#a371f7 12%,transparent);}',
       '.fp-md-wrap .katex-display{overflow-x:auto;padding:4px 0;}',
       '.fp-mermaid-embed{position:relative;margin:1.2em 0;border:1px solid var(--border-subtle);border-radius:10px;background:var(--bg-primary);overflow:hidden;}',
-      '.fp-mermaid-scroll{overflow:auto;padding:16px;scrollbar-gutter:stable;}',
+      '.fp-mermaid-scroll{overflow-x:auto;overflow-y:hidden;padding:16px;overscroll-behavior-x:contain;overscroll-behavior-y:auto;}',
       '.fp-mermaid-canvas{display:flex;width:max-content;min-width:100%;justify-content:center;align-items:flex-start;cursor:zoom-in;}',
       '.fp-mermaid-embed svg{display:block;max-width:none!important;height:auto;flex:none;}',
       '.fp-mermaid-open{position:absolute;top:8px;right:8px;width:32px;height:32px;display:flex;align-items:center;justify-content:center;border:1px solid var(--border-subtle);border-radius:7px;background:var(--bg-card);color:var(--text-secondary);cursor:pointer;opacity:.72;}',

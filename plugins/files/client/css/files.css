@@ -351,8 +351,8 @@ body.fp-side-resizing { cursor: col-resize; user-select: none; }
 }
 
 .fp-mermaid-scroll {
-  overflow: auto; padding: 16px; scrollbar-gutter: stable;
-  overscroll-behavior-inline: contain;
+  overflow-x: auto; overflow-y: hidden; padding: 16px;
+  overscroll-behavior-x: contain; overscroll-behavior-y: auto;
 }
 
 .fp-mermaid-canvas {
