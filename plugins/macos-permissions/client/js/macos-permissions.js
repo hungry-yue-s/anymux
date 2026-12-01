@@ -84,13 +84,50 @@
 
   function badgeForFda(status) {
     if (status === 'granted') return '<span class="ms-badge green">已授权</span>';
-    if (status === 'denied') return '<span class="ms-badge amber">未授权</span>';
-    if (status === 'not_running') return '<span class="ms-badge">tmux 未运行</span>';
-    return '<span class="ms-badge">未知</span>';
+    if (status === 'partial') return '<span class="ms-badge yellow">部分已授权</span>';
+    if (status === 'denied') return '<span class="ms-badge yellow">未授权</span>';
+    if (status === 'not_running') return '<span class="ms-badge muted">tmux 未运行</span>';
+    return '<span class="ms-badge muted">无法检测</span>';
+  }
+
+  function badgeForPermission(item, rowId) {
+    var status = item && item.status ? item.status : 'unknown';
+    if (status === 'granted') return '<span class="ms-badge green">已授权</span>';
+    if (status === 'covered') return '<span class="ms-badge green">已覆盖</span>';
+    if (status === 'partial') return '<span class="ms-badge yellow">部分已授权</span>';
+    if (status === 'denied' || status === 'not_determined') return '<span class="ms-badge yellow">未授权</span>';
+    if (status === 'rejected') return '<span class="ms-badge red">已拒绝</span>';
+    if (status === 'not_running') return '<span class="ms-badge muted">tmux 未运行</span>';
+    if (status === 'uncheckable') {
+      return '<span class="ms-badge muted">' + (rowId === 'files-and-folders' ? '按目录单独授权' : '需在系统设置查看') + '</span>';
+    }
+    return '<span class="ms-badge muted">无法检测</span>';
+  }
+
+  function statusToneClass(status) {
+    if (status === 'granted' || status === 'covered') return ' is-ok';
+    if (status === 'rejected') return ' is-danger';
+    if (status === 'denied' || status === 'not_determined' || status === 'partial') return ' is-warn';
+    return '';
+  }
+
+  function summarizePermissions(permissions) {
+    if (!permissions || typeof permissions !== 'object') return '';
+    var probedItems = PERMISSION_ROWS.map(function (row) {
+      return permissions[row.id];
+    }).filter(function (entry) {
+      return entry && entry.probed;
+    });
+    if (!probedItems.length) return '';
+    var grantedCount = probedItems.filter(function (entry) {
+      return entry.status === 'granted' || entry.status === 'covered';
+    }).length;
+    var tone = grantedCount === probedItems.length ? 'green' : (grantedCount > 0 ? 'yellow' : 'muted');
+    return '<span class="ms-badge ' + tone + '">可检测项 ' + grantedCount + ' / ' + probedItems.length + ' 已授权</span>';
   }
 
   function attributionSummary(attr) {
-    if (!attr || !attr.supported) return { tone: 'ms-badge', label: '不适用', detail: '' };
+    if (!attr || !attr.supported) return { tone: 'ms-badge muted', label: '不适用', detail: '' };
     if (attr.state === 'unified') {
       return {
         tone: 'ms-badge green',
@@ -100,14 +137,14 @@
     }
     if (attr.state === 'restart_required') {
       return {
-        tone: 'ms-badge amber',
+        tone: 'ms-badge yellow',
         label: '待重启 tmux 生效',
         detail: '新版签名助手已在磁盘就绪；当前运行中的 tmux PID ' + (attr.livePid || '') + ' 仍使用旧身份',
       };
     }
     if (attr.state === 'not_running') {
       return {
-        tone: attr.installedReady ? 'ms-badge green' : 'ms-badge amber',
+        tone: attr.installedReady ? 'ms-badge green' : 'ms-badge yellow',
         label: attr.installedReady ? '助手已签名就绪' : '待签名构建',
         detail: attr.installed?.realPath || attr.installed?.path || '',
       };
@@ -120,7 +157,7 @@
   }
 
   function guiSessionSummary(guiSession) {
-    if (!guiSession || !guiSession.supported) return { tone: 'ms-badge', label: '不适用', detail: '' };
+    if (!guiSession || !guiSession.supported) return { tone: 'ms-badge muted', label: '不适用', detail: '' };
     if (guiSession.state === 'ok') {
       return {
         tone: 'ms-badge green',
@@ -137,21 +174,21 @@
     }
     if (guiSession.state === 'not_running') {
       return {
-        tone: 'ms-badge',
+        tone: 'ms-badge muted',
         label: 'tmux 未运行',
         detail: '面板会话：' + (guiSession.panelManager || '未知'),
       };
     }
     if (guiSession.state === 'non_gui') {
       return {
-        tone: 'ms-badge',
+        tone: 'ms-badge muted',
         label: '非图形会话',
         detail: '当前运行在 ' + (guiSession.tmuxManager || guiSession.panelManager || 'Background') + ' 会话下',
       };
     }
     return {
-      tone: 'ms-badge',
-      label: '未知',
+      tone: 'ms-badge muted',
+      label: '无法检测',
       detail: guiSession.detail || '',
     };
   }
@@ -209,11 +246,13 @@
         + '</div>';
     }
     var attr = data.attribution || {};
-    var bothGranted = data.panelFda === 'granted' && (data.tmuxFda === 'granted' || data.tmuxFda === 'not_running');
-    if (attr.state === 'unified' && bothGranted) {
+    var fdaEntry = data.permissions && data.permissions['full-disk-access'];
+    var fdaStatus = fdaEntry ? fdaEntry.status : data.tmuxFda;
+    if (attr.state === 'unified' && fdaStatus === 'granted') {
+      var panelNote = data.panelFda !== 'granted' ? ' 面板 Node 进程独立运行，不影响终端内 Agent 使用。' : '';
       return '<div class="macos-perm-banner is-ok"><div class="macos-perm-banner-copy">'
         + '<strong>权限与签名身份已就绪</strong>'
-        + '<p>Anymux 与运行中的 tmux 共享同一个签名身份（' + esc(attr.live?.identifier || 'com.anymux.app') + '），并已获得完全磁盘访问权限。</p>'
+        + '<p>Anymux 与运行中的 tmux 共享同一个签名身份（' + esc(attr.live?.identifier || 'com.anymux.app') + '），并已获得完全磁盘访问权限。' + panelNote + '</p>'
         + '</div></div>';
     }
     if (attr.state === 'restart_required') {
@@ -222,6 +261,14 @@
         + '<p>为保护当前正在运行的会话，面板不会自动强行重启 tmux（PID ' + esc(attr.livePid || '') + '）。点击右侧按钮先保存快照并重启一次 tmux 服务，之后只需在系统设置中为 Anymux 勾选一次完全磁盘访问权限即可。</p>'
         + '</div>'
         + '<div class="macos-perm-banner-actions"><button type="button" class="ms-btn primary" data-mp-restart-tmux="1">保存快照并重启 tmux</button></div>'
+        + '</div>';
+    }
+    if (attr.state === 'unified' && (fdaStatus === 'denied' || data.tmuxFda === 'denied')) {
+      return '<div class="macos-perm-banner"><div class="macos-perm-banner-copy">'
+        + '<strong>当前尚未授予完全磁盘访问权限</strong>'
+        + '<p>签名身份已统一为 Anymux（<code>' + esc(attr.live?.identifier || 'com.anymux.app') + '</code>），点击右侧按钮打开系统设置勾选 Anymux，即可让终端内运行的 Agent 继承权限而不再反复弹窗。</p>'
+        + '</div>'
+        + '<div class="macos-perm-banner-actions"><button type="button" class="ms-btn primary" data-mp-open="full-disk-access">打开完全磁盘访问权限</button></div>'
         + '</div>';
     }
     return '<div class="macos-perm-banner"><div class="macos-perm-banner-copy">'
@@ -236,12 +283,12 @@
     }
     var attrInfo = attributionSummary(data.attribution);
     var guiInfo = guiSessionSummary(data.guiSession);
+    var permissions = data.permissions || {};
     var rows = PERMISSION_ROWS.map(function (row) {
-      var badge = '';
-      if (row.showFdaBadge) {
-        badge = badgeForFda(data.tmuxFda === 'granted' && data.panelFda === 'granted' ? 'granted' : (data.panelFda === 'granted' ? data.tmuxFda : data.panelFda));
-      } else if (row.recommended) {
-        badge = '<span class="ms-badge">推荐</span>';
+      var item = permissions[row.id] || (row.showFdaBadge ? { status: data.tmuxFda || 'unknown', detail: '' } : { status: 'unknown', detail: '' });
+      var badge = badgeForPermission(item, row.id);
+      if (row.recommended && item.status !== 'granted' && item.status !== 'covered') {
+        badge += '<span class="ms-badge muted">推荐</span>';
       }
       var extraBtns = '';
       if (row.showReveal && data.appPath) {
@@ -250,10 +297,14 @@
       if (row.showReveal && data.tmuxInstalledPath && data.attribution?.state !== 'unified') {
         extraBtns += '<button type="button" class="ms-btn" data-mp-reveal="tmux">显示 tmux 位置</button>';
       }
+      var statusLine = item.detail
+        ? '<p class="macos-perm-row-status' + statusToneClass(item.status) + '">' + esc(item.detail) + '</p>'
+        : '';
       return '<div class="macos-perm-row">'
         + '<div class="macos-perm-row-main">'
         + '<div class="macos-perm-row-title"><span>' + esc(row.title) + '</span>' + badge + '</div>'
         + '<p class="macos-perm-row-desc">' + esc(row.desc) + '</p>'
+        + statusLine
         + '</div>'
         + '<div class="macos-perm-row-actions">'
         + extraBtns
@@ -261,21 +312,25 @@
         + '</div></div>';
     }).join('');
 
+    var panelBadge = (data.tmuxFda === 'granted' && data.panelFda === 'denied')
+      ? '<span class="ms-badge muted">独立进程未授权</span>'
+      : badgeForFda(data.panelFda);
+
     return '<div class="intro"><h2>系统权限</h2>'
       + '<p>统一管理 Anymux 与内置 tmux 的 macOS 系统隐私授权，避免 Agent 在使用过程中反复弹出系统权限确认框。</p></div>'
       + '<div class="macos-perm-section">'
       + renderBanner(data)
       + '<div class="macos-perm-summary">'
-      + '<div class="macos-perm-stat"><div class="macos-perm-stat-head"><span>面板服务磁盘权限</span>' + badgeForFda(data.panelFda) + '</div>'
-      + '<div class="macos-perm-stat-detail">' + esc(data.appPath || '未检测到 Anymux.app') + '</div></div>'
-      + '<div class="macos-perm-stat"><div class="macos-perm-stat-head"><span>tmux 守护磁盘权限</span>' + badgeForFda(data.tmuxFda) + '</div>'
+      + '<div class="macos-perm-stat"><div class="macos-perm-stat-head"><span>终端 / tmux 磁盘权限</span>' + badgeForFda(data.tmuxFda) + '</div>'
       + '<div class="macos-perm-stat-detail">' + esc(data.attribution?.live?.realPath || data.tmuxInstalledPath || 'tmux') + '</div></div>'
+      + '<div class="macos-perm-stat"><div class="macos-perm-stat-head"><span>面板进程磁盘权限</span>' + panelBadge + '</div>'
+      + '<div class="macos-perm-stat-detail">' + esc(data.panelProcessPath || data.appPath || 'Node 面板进程') + '</div></div>'
       + '<div class="macos-perm-stat"><div class="macos-perm-stat-head"><span>TCC 签名归因</span><span class="' + attrInfo.tone + '">' + esc(attrInfo.label) + '</span></div>'
       + '<div class="macos-perm-stat-detail">' + esc(attrInfo.detail || '—') + '</div></div>'
       + '<div class="macos-perm-stat"><div class="macos-perm-stat-head"><span>GUI 会话命名空间</span><span class="' + guiInfo.tone + '">' + esc(guiInfo.label) + '</span></div>'
       + '<div class="macos-perm-stat-detail">' + esc(guiInfo.detail || '—') + '</div></div>'
       + '</div>'
-      + '<div class="section-head"><h3>macOS 隐私授权项</h3>'
+      + '<div class="section-head"><div class="macos-perm-head-title"><h3>macOS 隐私授权项</h3>' + summarizePermissions(permissions) + '</div>'
       + '<div class="macos-perm-head-actions">'
       + (data.attribution && data.attribution.livePid ? '<button type="button" class="ms-btn" data-mp-restart-tmux="1">保存并重启 tmux</button>' : '')
       + '<button type="button" class="ms-btn" data-mp-refresh="1">重新检测</button></div></div>'
@@ -426,8 +481,16 @@
           restartTmux(restartBtn, renderCurrent);
           return;
         }
-        if (event.target.closest('[data-mp-refresh]')) {
-          renderCurrent(true);
+        var refreshBtn = event.target.closest('[data-mp-refresh]');
+        if (refreshBtn) {
+          refreshBtn.disabled = true;
+          refreshBtn.textContent = '检测中…';
+          renderCurrent(true).finally(function () {
+            if (refreshBtn.isConnected) {
+              refreshBtn.disabled = false;
+              refreshBtn.textContent = '重新检测';
+            }
+          });
         }
       });
     }

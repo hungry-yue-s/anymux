@@ -75,11 +75,16 @@
 }
 
 .macos-perm-banner-actions,
-.macos-perm-head-actions {
+.macos-perm-head-actions,
+.macos-perm-head-title {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
   gap: 8px;
+}
+
+.macos-perm-banner-actions,
+.macos-perm-head-actions {
   flex-shrink: 0;
 }
 
@@ -126,6 +131,25 @@
   font-size: 12px;
   color: var(--text-muted);
   line-height: 1.45;
+}
+
+.macos-perm-row-status {
+  margin: 2px 0 0;
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
+.macos-perm-row-status.is-ok {
+  color: var(--accent-green, #22c55e);
+}
+
+.macos-perm-row-status.is-warn {
+  color: var(--accent-yellow, #f59e0b);
+}
+
+.macos-perm-row-status.is-danger {
+  color: var(--accent-red, #ef4444);
 }
 
 .macos-perm-row-actions {

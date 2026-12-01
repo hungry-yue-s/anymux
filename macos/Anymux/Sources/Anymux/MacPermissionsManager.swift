@@ -2,19 +2,26 @@ import AppKit
 import ApplicationServices
 import Combine
 import CoreGraphics
+import CoreServices
 import Darwin
 import Foundation
 
 enum MacPermissionStatus: String, Sendable {
     case granted
+    case covered
     case denied
+    case rejected
+    case uncheckable
     case unknown
 
     var label: String {
         switch self {
         case .granted: "已授权"
+        case .covered: "已覆盖"
         case .denied: "未授权"
-        case .unknown: "未知"
+        case .rejected: "已拒绝"
+        case .uncheckable: "需在系统设置查看"
+        case .unknown: "无法检测"
         }
     }
 }
@@ -107,26 +114,91 @@ final class MacPermissionsManager: ObservableObject {
         statuses[kind] ?? .unknown
     }
 
-    /// Reads 1 byte from TCC.db without prompting; `access()` would bypass MAC enforcement.
+    nonisolated static func defaultFullDiskAccessProbeURLs(
+        homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser,
+        includeSystemDatabase: Bool = true
+    ) -> [URL] {
+        var urls: [URL] = [
+            homeDirectory
+                .appendingPathComponent("Library", isDirectory: true)
+                .appendingPathComponent("Application Support", isDirectory: true)
+                .appendingPathComponent("com.apple.TCC", isDirectory: true)
+                .appendingPathComponent("TCC.db", isDirectory: false),
+        ]
+        if includeSystemDatabase {
+            urls.append(URL(fileURLWithPath: "/Library/Application Support/com.apple.TCC/TCC.db", isDirectory: false))
+        }
+        urls.append(
+            homeDirectory
+                .appendingPathComponent("Library", isDirectory: true)
+                .appendingPathComponent("Safari", isDirectory: true)
+                .appendingPathComponent("Bookmarks.plist", isDirectory: false)
+        )
+        urls.append(
+            homeDirectory
+                .appendingPathComponent("Library", isDirectory: true)
+                .appendingPathComponent("Messages", isDirectory: true)
+                .appendingPathComponent("chat.db", isDirectory: false)
+        )
+        return urls
+    }
+
+    /// Reads 1 byte from TCC-protected files without prompting; `access()` would bypass MAC enforcement.
+    nonisolated static func probeFullDiskAccess(probeURLs: [URL]) -> MacPermissionStatus {
+        for probeURL in probeURLs {
+            let fd = Darwin.open(probeURL.path, O_RDONLY)
+            if fd >= 0 {
+                var byte: UInt8 = 0
+                let readCount = Darwin.read(fd, &byte, 1)
+                let readErrno = errno
+                Darwin.close(fd)
+                if readCount >= 0 { return .granted }
+                if readErrno == EPERM || readErrno == EACCES { return .denied }
+                continue
+            }
+            let openErrno = errno
+            if openErrno == EPERM || openErrno == EACCES { return .denied }
+        }
+        return .unknown
+    }
+
     nonisolated static func probeFullDiskAccess(
         homeDirectory: URL = FileManager.default.homeDirectoryForCurrentUser
     ) -> MacPermissionStatus {
-        let tccURL = homeDirectory
-            .appendingPathComponent("Library", isDirectory: true)
-            .appendingPathComponent("Application Support", isDirectory: true)
-            .appendingPathComponent("com.apple.TCC", isDirectory: true)
-            .appendingPathComponent("TCC.db", isDirectory: false)
-        let fd = Darwin.open(tccURL.path, O_RDONLY)
-        if fd >= 0 {
-            var byte: UInt8 = 0
-            let readCount = Darwin.read(fd, &byte, 1)
-            let readErrno = errno
-            Darwin.close(fd)
-            if readCount >= 0 { return .granted }
-            return (readErrno == EPERM || readErrno == EACCES) ? .denied : .unknown
+        let isRealHome = homeDirectory.standardizedFileURL == FileManager.default.homeDirectoryForCurrentUser.standardizedFileURL
+        return probeFullDiskAccess(
+            probeURLs: defaultFullDiskAccessProbeURLs(
+                homeDirectory: homeDirectory,
+                includeSystemDatabase: isRealHome
+            )
+        )
+    }
+
+    /// Queries Apple Events automation status silently (`askUserIfNeeded = false`).
+    nonisolated static func probeAutomationStatus() -> MacPermissionStatus {
+        let targetBundleIDs = ["com.apple.finder", "com.apple.systemevents"]
+        var hasGranted = false
+        var hasRejected = false
+        var hasUndetermined = false
+
+        for bundleID in targetBundleIDs {
+            guard let targetDesc = NSAppleEventDescriptor(bundleIdentifier: bundleID).aeDesc else {
+                continue
+            }
+            let status = Int(AEDeterminePermissionToAutomateTarget(targetDesc, typeWildCard, typeWildCard, false))
+            if status == Int(noErr) {
+                hasGranted = true
+            } else if status == Int(errAEEventNotPermitted) {
+                hasRejected = true
+            } else if status == Int(errAEEventWouldRequireUserConsent) {
+                hasUndetermined = true
+            }
         }
-        let openErrno = errno
-        return (openErrno == EPERM || openErrno == EACCES) ? .denied : .unknown
+
+        if hasGranted { return .granted }
+        if hasRejected { return .rejected }
+        if hasUndetermined { return .denied }
+        return .uncheckable
     }
 
     nonisolated static func triggerLocalNetworkPrompt() {
@@ -160,20 +232,51 @@ final class MacPermissionsManager: ObservableObject {
         if process.isRunning { process.terminate() }
     }
 
+    func statusDetail(for kind: MacPermissionKind) -> String {
+        let current = status(for: kind)
+        switch kind {
+        case .fullDiskAccess:
+            switch current {
+            case .granted: return "当前 Anymux 应用已获得完全磁盘访问权限"
+            case .denied: return "当前 Anymux 应用尚未获得完全磁盘访问权限"
+            default: return "暂无法确认完全磁盘访问状态，请在系统设置中查看"
+            }
+        case .filesAndFolders:
+            return current == .covered
+                ? "已由「完全磁盘访问权限」自动覆盖桌面、文稿与下载目录"
+                : "未开启完全磁盘访问；macOS 不支持静默查询单个目录授权，可在系统设置查看"
+        case .localNetwork:
+            return "macOS 未提供静默查询本地网络授权状态的接口，可在系统设置确认"
+        case .automation:
+            switch current {
+            case .granted: return "已获准向系统应用发送 Apple Events（如访达 / System Events）"
+            case .rejected: return "自动化控制在系统设置中已被拒绝，可在列表内重新勾选"
+            case .denied: return "尚未获得自动化控制授权，可点击右侧请求或前往系统设置开启"
+            case .uncheckable: return "目标应用未运行，请在系统设置中按目标应用确认"
+            default: return "暂无法确认自动化状态，请在系统设置中查看"
+            }
+        case .accessibility:
+            return current == .granted ? "当前已获得辅助功能授权" : "当前尚未获得辅助功能授权"
+        case .screenRecording:
+            return current == .granted ? "当前已获得屏幕录制授权" : "当前尚未获得屏幕录制授权"
+        }
+    }
+
     func refresh() {
         guard !isRefreshing else { return }
         isRefreshing = true
         Task {
-            let fda = await Task.detached(priority: .utility) {
-                Self.probeFullDiskAccess()
+            let (fda, automation) = await Task.detached(priority: .utility) {
+                (Self.probeFullDiskAccess(), Self.probeAutomationStatus())
             }.value
-            let ax: MacPermissionStatus = AXIsProcessTrusted() ? .granted : .unknown
-            let screen: MacPermissionStatus = CGPreflightScreenCaptureAccess() ? .granted : .unknown
+            let ax: MacPermissionStatus = AXIsProcessTrusted() ? .granted : .denied
+            let screen: MacPermissionStatus = CGPreflightScreenCaptureAccess() ? .granted : .denied
+            let files: MacPermissionStatus = fda == .granted ? .covered : .uncheckable
             statuses = [
                 .fullDiskAccess: fda,
-                .filesAndFolders: .unknown,
-                .localNetwork: .unknown,
-                .automation: .unknown,
+                .filesAndFolders: files,
+                .localNetwork: .uncheckable,
+                .automation: automation,
                 .accessibility: ax,
                 .screenRecording: screen,
             ]

@@ -77,6 +77,11 @@ struct DesktopSetupSelfTests {
         try expect(MacPermissionsManager.probeFullDiskAccess(homeDirectory: temp) == .granted, "readable TCC.db fixture was not reported granted")
         try FileManager.default.removeItem(at: db)
         try expect(MacPermissionsManager.probeFullDiskAccess(homeDirectory: temp) == .unknown, "missing TCC.db fixture was not reported unknown")
+        let fallbackFile = temp.appendingPathComponent("fallback-tcc.db")
+        try Data([0x53]).write(to: fallbackFile)
+        try expect(MacPermissionsManager.probeFullDiskAccess(probeURLs: [db, fallbackFile]) == .granted, "FDA fallback probe did not advance past missing primary path")
+        try expect(MacPermissionsManager.probeFullDiskAccess(probeURLs: [db, temp.appendingPathComponent("missing-2.db")]) == .unknown, "FDA fallback probe with only missing files was not reported unknown")
+        try expect(MacPermissionStatus.covered.label == "已覆盖" && MacPermissionStatus.uncheckable.label == "需在系统设置查看", "permission status labels mismatch")
         try expect(DesktopControlSection.allCases.contains(.permissions), "permissions section missing from control center")
     }
 }

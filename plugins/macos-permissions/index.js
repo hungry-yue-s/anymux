@@ -4,11 +4,13 @@ import { Router } from 'express';
 import { requireSameOrigin } from '../../lib/api/same-origin.js';
 import { AppError, ErrorCode, handle } from '../../lib/servers/errors.js';
 import {
+  buildMacosPermissionsMatrix,
   inspectLiveTmuxAttribution,
   openPrivacySettings,
   probeFullDiskAccess,
   probeTmuxFullDiskAccess,
   probeTmuxGuiSession,
+  probeTmuxRuntimePermissions,
   resolveInstalledAppPathAsync,
   resolveInstalledTmuxPath,
   revealInFinder,
@@ -33,10 +35,12 @@ export function createMacosPermissionsRouter({
   onDismiss,
   probeFda = probeFullDiskAccess,
   probeTmuxFda = probeTmuxFullDiskAccess,
+  probeRuntimePermissions = probeTmuxRuntimePermissions,
   probeGuiSession = probeTmuxGuiSession,
   inspectAttribution = inspectLiveTmuxAttribution,
   openSettings = openPrivacySettings,
   reveal = revealInFinder,
+  panelProcessPath = process.execPath,
   now = () => Date.now(),
   nudgeMaxAgeMs = TCC_NUDGE_MAX_AGE_MS,
 } = {}) {
@@ -52,6 +56,8 @@ export function createMacosPermissionsRouter({
         platform,
         panelFda: 'unsupported',
         tmuxFda: 'unsupported',
+        panelProcessPath: null,
+        permissions: buildMacosPermissionsMatrix({ platform }),
         guiSession: { supported: false, state: 'unsupported', panelManager: null, tmuxManager: null, detail: null },
         attribution: { supported: false, state: 'unsupported', livePid: null },
         appPath: null,
@@ -68,13 +74,20 @@ export function createMacosPermissionsRouter({
       };
     }
 
-    const [panelFda, tmuxFda, guiSession, attribution] = await Promise.all([
+    const [panelFda, tmuxFda, runtimePermissions, guiSession, attribution] = await Promise.all([
       probeFda({ platform }),
       probeTmuxFda({ platform, tmuxRun }),
+      probeRuntimePermissions({ platform, tmuxRun }),
       probeGuiSession({ platform, tmuxRun }),
       inspectAttribution({ platform, tmuxBin: TMUX_BIN, runtimePath, tmuxRun, projectDir }),
     ]);
 
+    const permissions = buildMacosPermissionsMatrix({
+      platform,
+      panelFda,
+      tmuxFda,
+      runtimePermissions,
+    });
     const appPath = attribution.app?.path || await resolveInstalledAppPathAsync();
     const tmuxInstalledPath = attribution.installed?.path || resolveInstalledTmuxPath({ tmuxBin: TMUX_BIN, runtimePath });
     const promptState = store ? store.snapshot() : {
@@ -94,18 +107,21 @@ export function createMacosPermissionsRouter({
     const supersededLegacyPrompt = attribution?.state === 'unified'
       && typeof promptState.lastResponsible === 'string'
       && /^\.tmux\.new\.\d+/.test(promptState.lastResponsible);
+    const fdaSatisfied = tmuxFda === 'granted' || (tmuxFda === 'not_running' && panelFda === 'granted');
     const nudgePending = !promptState.dismissed
       && promptState.promptCount > 0
       && promptAgeOk
       && unacknowledged
       && !supersededLegacyPrompt
-      && (tmuxFda !== 'granted' || panelFda !== 'granted');
+      && !fdaSatisfied;
 
     return {
       supported: true,
       platform,
       panelFda,
       tmuxFda,
+      panelProcessPath,
+      permissions,
       guiSession,
       attribution,
       appPath,

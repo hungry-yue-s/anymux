@@ -687,7 +687,7 @@ private struct WelcomePermissionsCard: View {
                 Text("系统权限（推荐，避免 Agent 反复弹窗）")
                     .font(.system(size: 13, weight: .semibold))
                 Spacer()
-                Text(granted ? "已授权" : "建议配置")
+                Text(granted ? "已授权" : (permissions.fullDiskAccessStatus == .denied ? "未授权" : "待确认"))
                     .font(.caption.weight(.medium))
                     .foregroundStyle(granted ? .green : .orange)
             }
@@ -729,19 +729,27 @@ private struct DesktopPermissionsView: View {
             VStack(spacing: 0) {
                 ForEach(MacPermissionKind.allCases) { kind in
                     let status = permissions.status(for: kind)
+                    let badgeColor: Color = switch status {
+                    case .granted, .covered: .green
+                    case .denied: .orange
+                    case .rejected: .red
+                    case .uncheckable, .unknown: .secondary
+                    }
                     HStack(alignment: .top, spacing: 14) {
                         VStack(alignment: .leading, spacing: 4) {
                             HStack(spacing: 8) {
                                 Text(kind.title).font(.system(size: 14, weight: .medium))
-                                if kind == .fullDiskAccess || status != .unknown {
-                                    Text(status.label)
-                                        .font(.caption.weight(.medium))
-                                        .padding(.horizontal, 7).padding(.vertical, 2)
-                                        .background((status == .granted ? Color.green : status == .denied ? Color.orange : Color.secondary).opacity(0.14), in: Capsule())
-                                        .foregroundStyle(status == .granted ? .green : status == .denied ? .orange : .secondary)
-                                }
+                                Text(status.label)
+                                    .font(.caption.weight(.medium))
+                                    .padding(.horizontal, 7).padding(.vertical, 2)
+                                    .background(badgeColor.opacity(0.14), in: Capsule())
+                                    .foregroundStyle(badgeColor)
                             }
                             Text(kind.subtitle).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                            Text(permissions.statusDetail(for: kind))
+                                .font(.caption2)
+                                .foregroundStyle(badgeColor == .secondary ? Color.secondary : badgeColor)
+                                .fixedSize(horizontal: false, vertical: true)
                         }
                         Spacer(minLength: 12)
                         Button(kind.actionLabel) { permissions.request(kind) }

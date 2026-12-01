@@ -5,12 +5,16 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { listen, request } from './api-helpers.js';
 import {
+  buildMacosPermissionsMatrix,
+  defaultFullDiskAccessProbePaths,
   inspectLiveTmuxAttribution,
   openPrivacySettings,
   parseCodesignOutput,
   probeFullDiskAccess,
   probeTmuxFullDiskAccess,
   probeTmuxGuiSession,
+  probeTmuxRuntimePermissions,
+  resolveSafePython3,
 } from '../../lib/macos-permissions/probe.js';
 import {
   isAnymuxAttributedPrompt,
@@ -43,6 +47,124 @@ describe('macOS permissions probe and attribution', () => {
       homeDir: '/Users/test',
       openFile: async () => { throw Object.assign(new Error('missing'), { code: 'ENOENT' }); },
     })).toBe('unknown');
+
+    // Falls back past missing user TCC.db to /Library/Application Support/com.apple.TCC/TCC.db
+    const candidates = defaultFullDiskAccessProbePaths('/Users/test');
+    expect(candidates[1]).toBe('/Library/Application Support/com.apple.TCC/TCC.db');
+    expect(await probeFullDiskAccess({
+      platform: 'darwin',
+      homeDir: '/Users/test',
+      openFile: async (p) => {
+        if (p.startsWith('/Users/test')) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+        if (p === '/Library/Application Support/com.apple.TCC/TCC.db') {
+          throw Object.assign(new Error('denied'), { code: 'EPERM' });
+        }
+      },
+    })).toBe('denied');
+    expect(await probeFullDiskAccess({
+      platform: 'darwin',
+      homeDir: '/Users/test',
+      openFile: async (p) => {
+        if (p !== '/Library/Application Support/com.apple.TCC/TCC.db') {
+          throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+        }
+      },
+    })).toBe('granted');
+  });
+
+  it('probes runtime Accessibility, Screen Recording, and Automation silently inside tmux', async () => {
+    expect(await probeTmuxRuntimePermissions({ platform: 'linux' })).toEqual({
+      accessibility: { status: 'unsupported' },
+      screen: { status: 'unsupported' },
+      automation: { status: 'unsupported', targets: {} },
+    });
+
+    expect(await probeTmuxRuntimePermissions({
+      platform: 'darwin',
+      tmuxRun: async () => { throw new Error('no server running'); },
+    })).toEqual({
+      accessibility: { status: 'not_running' },
+      screen: { status: 'not_running' },
+      automation: { status: 'not_running', targets: {} },
+    });
+
+    const pythonProbe = await probeTmuxRuntimePermissions({
+      platform: 'darwin',
+      pythonBin: '/Library/Developer/CommandLineTools/usr/bin/python3',
+      tmuxRun: async (args) => {
+        if (args[0] === 'display-message') return '6165\n';
+        return JSON.stringify({
+          accessibility: 'denied',
+          screen: 'granted',
+          automation: 'not_determined',
+          targets: { 'com.apple.finder': 'not_determined', 'com.apple.systemevents': 'not_running' },
+        }) + '\n';
+      },
+    });
+    expect(pythonProbe).toEqual({
+      accessibility: { status: 'denied' },
+      screen: { status: 'granted' },
+      automation: {
+        status: 'not_determined',
+        targets: { 'com.apple.finder': 'not_determined', 'com.apple.systemevents': 'not_running' },
+      },
+    });
+
+    // When no non-shim python3 exists, never call /usr/bin/python3 stub; fall back to JXA for accessibility
+    expect(resolveSafePython3({ exists: () => false })).toBeNull();
+    const jxaFallback = await probeTmuxRuntimePermissions({
+      platform: 'darwin',
+      pythonBin: false,
+      tmuxRun: async (args) => {
+        if (args[0] === 'display-message') return '6165\n';
+        expect(args[1]).toContain('/usr/bin/osascript');
+        expect(args[1]).not.toContain('python3');
+        return 'true\n';
+      },
+    });
+    expect(jxaFallback).toEqual({
+      accessibility: { status: 'granted' },
+      screen: { status: 'unknown' },
+      automation: { status: 'unknown', targets: {} },
+    });
+  });
+
+  it('builds unified 6-row permissions matrix accurately for granted, partial, denied, and uncheckable states', () => {
+    const allDenied = buildMacosPermissionsMatrix({
+      platform: 'darwin',
+      panelFda: 'denied',
+      tmuxFda: 'denied',
+      runtimePermissions: {
+        accessibility: { status: 'denied' },
+        screen: { status: 'granted' },
+        automation: {
+          status: 'not_determined',
+          targets: { 'com.apple.finder': 'not_determined', 'com.apple.systemevents': 'not_running' },
+        },
+      },
+    });
+    expect(allDenied['full-disk-access'].status).toBe('denied');
+    expect(allDenied['files-and-folders'].status).toBe('uncheckable');
+    expect(allDenied['local-network'].status).toBe('uncheckable');
+    expect(allDenied.automation.status).toBe('not_determined');
+    expect(allDenied.automation.detail).toContain('访达（Finder）');
+    expect(allDenied.accessibility.status).toBe('denied');
+    expect(allDenied.screen.status).toBe('granted');
+
+    // When tmux helper has FDA, standalone Node panel lacking FDA still yields granted FDA + covered files-and-folders
+    const tmuxFdaGranted = buildMacosPermissionsMatrix({
+      platform: 'darwin',
+      panelFda: 'denied',
+      tmuxFda: 'granted',
+      runtimePermissions: {
+        accessibility: { status: 'granted' },
+        screen: { status: 'granted' },
+        automation: { status: 'denied', targets: { 'com.apple.finder': 'denied' } },
+      },
+    });
+    expect(tmuxFdaGranted['full-disk-access'].status).toBe('granted');
+    expect(tmuxFdaGranted['files-and-folders'].status).toBe('covered');
+    expect(tmuxFdaGranted.automation.status).toBe('rejected');
   });
 
   it('probes tmux Full Disk Access inside the running tmux server', async () => {
@@ -330,6 +452,8 @@ describe('TCC prompt watcher & store', () => {
     let currentNow = 10_000;
     let attrState = 'restart_required';
     let guiState = { supported: true, state: 'detached', panelManager: 'Aqua', tmuxManager: null, detail: 'Could not get manager name.' };
+    let panelFdaState = 'denied';
+    let tmuxFdaState = 'denied';
     const openSettings = vi.fn(async (id) => ({ opened: true, id }));
     const onDismiss = vi.fn();
     const app = express();
@@ -339,8 +463,14 @@ describe('TCC prompt watcher & store', () => {
       store,
       onDismiss,
       now: () => currentNow,
-      probeFda: async () => 'denied',
-      probeTmuxFda: async () => 'denied',
+      panelProcessPath: '/opt/homebrew/opt/node@24/bin/node',
+      probeFda: async () => panelFdaState,
+      probeTmuxFda: async () => tmuxFdaState,
+      probeRuntimePermissions: async () => ({
+        accessibility: { status: 'denied' },
+        screen: { status: 'granted' },
+        automation: { status: 'not_determined', targets: { 'com.apple.finder': 'not_determined' } },
+      }),
       probeGuiSession: async () => guiState,
       inspectAttribution: async () => ({ supported: true, state: attrState, livePid: 18130 }),
       openSettings,
@@ -352,9 +482,28 @@ describe('TCC prompt watcher & store', () => {
     const status = await request(port, 'GET', '/api/macos-permissions/status');
     expect(status.status).toBe(200);
     expect(status.body.data.supported).toBe(true);
+    expect(status.body.data.panelProcessPath).toBe('/opt/homebrew/opt/node@24/bin/node');
+    expect(Object.keys(status.body.data.permissions)).toEqual([
+      'full-disk-access',
+      'files-and-folders',
+      'local-network',
+      'automation',
+      'accessibility',
+      'screen',
+    ]);
+    expect(status.body.data.permissions.screen.status).toBe('granted');
+    expect(status.body.data.permissions.accessibility.status).toBe('denied');
     expect(status.body.data.attribution.state).toBe('restart_required');
     expect(status.body.data.guiSession.state).toBe('detached');
     expect(status.body.data.tccPrompt.nudgePending).toBe(true);
+
+    // When tmux FDA is granted (even if standalone Node panelFda is denied), nudgePending clears
+    tmuxFdaState = 'granted';
+    const satisfied = await request(port, 'GET', '/api/macos-permissions/status');
+    expect(satisfied.body.data.permissions['full-disk-access'].status).toBe('granted');
+    expect(satisfied.body.data.permissions['files-and-folders'].status).toBe('covered');
+    expect(satisfied.body.data.tccPrompt.nudgePending).toBe(false);
+    tmuxFdaState = 'denied';
 
     // Acknowledging clears nudgePending without setting dismissed=true
     currentNow = 11_000;
