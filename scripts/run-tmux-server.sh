@@ -41,7 +41,7 @@ done
 
 # -D keeps the server in the foreground for launchd and disables exit-empty.
 # tmux explicitly forbids combining -D with a command such as start-server.
-# Resolve symlinked helper binaries (e.g. Anymux Tmux.app/Contents/MacOS/Anymux Tmux)
+# Resolve symlinked helper binaries (e.g. AnymuxTerminalHelper.app/Contents/MacOS/AnymuxTerminalHelper)
 # so macOS TCC attributes child processes directly to the signed bundle.
 EXEC_TMUX_BIN="$TMUX_BIN"
 if [[ -L "$TMUX_BIN" ]] && command -v perl >/dev/null 2>&1; then

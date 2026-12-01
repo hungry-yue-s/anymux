@@ -146,15 +146,19 @@ cp "$PROJECT_DIR/vendor/tmux/COPYING" "$RUNTIME/licenses/tmux-COPYING.txt"
 if [[ -f "$SCRIPT_DIR/macos-helper-bundle.mjs" && -f "$PROJECT_DIR/macos/Anymux/Resources/Info.plist" ]]; then
   node "$SCRIPT_DIR/macos-helper-bundle.mjs" build \
     --source "$RUNTIME/bin/tmux" \
-    --output "$RUNTIME/Helpers/Anymux Tmux.app" \
-    --name "Anymux Tmux" \
+    --output "$RUNTIME/Helpers/AnymuxTerminalHelper.app" \
+    --name "Anymux Terminal Helper" \
+    --display-name "Anymux" \
+    --executable "AnymuxTerminalHelper" \
     --minimum-macos "$MINIMUM_MACOS" \
     --app-info "$PROJECT_DIR/macos/Anymux/Resources/Info.plist" \
     --identity "${ANYMUX_CODESIGN_IDENTITY:--}" >/dev/null
   node "$SCRIPT_DIR/macos-helper-bundle.mjs" build \
     --source "$RUNTIME/bin/node" \
-    --output "$RUNTIME/Helpers/Anymux Panel.app" \
-    --name "Anymux Panel" \
+    --output "$RUNTIME/Helpers/AnymuxServiceHelper.app" \
+    --name "Anymux Service Helper" \
+    --display-name "Anymux" \
+    --executable "AnymuxServiceHelper" \
     --minimum-macos "$MINIMUM_MACOS" \
     --app-info "$PROJECT_DIR/macos/Anymux/Resources/Info.plist" \
     --identity "${ANYMUX_CODESIGN_IDENTITY:--}" >/dev/null

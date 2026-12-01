@@ -406,12 +406,27 @@ describe('desktop settings and lifecycle', () => {
     expect(await readFile(join(manager.paths.relaySite, 'preview.html'), 'utf8')).not.toContain('src="relay.js"');
   });
 
-  it.skipIf(process.platform !== 'darwin')('prefers signed Helper .app executables in LaunchAgents when present in the runtime bundle', async () => {
+  it.skipIf(process.platform !== 'darwin')('prefers signed Helper .app executables in LaunchAgents when present in the runtime bundle (with legacy fallback)', async () => {
+    const { manager: legacyMgr, bundle: legacyBundle } = await fixture();
+    const legacyPanelHelper = join(legacyBundle, 'Helpers/Anymux Panel.app/Contents/MacOS/Anymux Panel');
+    const legacyTmuxHelper = join(legacyBundle, 'Helpers/Anymux Tmux.app/Contents/MacOS/Anymux Tmux');
+    await mkdir(join(legacyBundle, 'Helpers/Anymux Panel.app/Contents/MacOS'), { recursive: true });
+    await mkdir(join(legacyBundle, 'Helpers/Anymux Tmux.app/Contents/MacOS'), { recursive: true });
+    await writeFile(legacyPanelHelper, 'fixture', { mode: 0o755 });
+    await writeFile(legacyTmuxHelper, 'fixture', { mode: 0o755 });
+
+    await legacyMgr.execute('initialize');
+    const legacySaved = JSON.parse(await readFile(legacyMgr.paths.configuration, 'utf8'));
+    const legacyPanelPlist = await readFile(join(legacyMgr.root, 'launchd', legacyMgr.label + '.plist'), 'utf8');
+    const legacyTmuxPlist = await readFile(join(legacyMgr.root, 'launchd', legacyMgr.tmuxLabel + '.plist'), 'utf8');
+    expect(legacyPanelPlist).toContain(join(legacySaved.runtimePath, 'Helpers/Anymux Panel.app/Contents/MacOS/Anymux Panel').replace(/&/g, '&amp;'));
+    expect(legacyTmuxPlist).toContain(join(legacySaved.runtimePath, 'Helpers/Anymux Tmux.app/Contents/MacOS/Anymux Tmux').replace(/&/g, '&amp;'));
+
     const { manager, bundle } = await fixture();
-    const panelHelper = join(bundle, 'Helpers/Anymux Panel.app/Contents/MacOS/Anymux Panel');
-    const tmuxHelper = join(bundle, 'Helpers/Anymux Tmux.app/Contents/MacOS/Anymux Tmux');
-    await mkdir(join(bundle, 'Helpers/Anymux Panel.app/Contents/MacOS'), { recursive: true });
-    await mkdir(join(bundle, 'Helpers/Anymux Tmux.app/Contents/MacOS'), { recursive: true });
+    const panelHelper = join(bundle, 'Helpers/AnymuxServiceHelper.app/Contents/MacOS/AnymuxServiceHelper');
+    const tmuxHelper = join(bundle, 'Helpers/AnymuxTerminalHelper.app/Contents/MacOS/AnymuxTerminalHelper');
+    await mkdir(join(bundle, 'Helpers/AnymuxServiceHelper.app/Contents/MacOS'), { recursive: true });
+    await mkdir(join(bundle, 'Helpers/AnymuxTerminalHelper.app/Contents/MacOS'), { recursive: true });
     await writeFile(panelHelper, 'fixture', { mode: 0o755 });
     await writeFile(tmuxHelper, 'fixture', { mode: 0o755 });
 
@@ -419,7 +434,7 @@ describe('desktop settings and lifecycle', () => {
     const saved = JSON.parse(await readFile(manager.paths.configuration, 'utf8'));
     const panelPlist = await readFile(join(manager.root, 'launchd', manager.label + '.plist'), 'utf8');
     const tmuxPlist = await readFile(join(manager.root, 'launchd', manager.tmuxLabel + '.plist'), 'utf8');
-    expect(panelPlist).toContain(join(saved.runtimePath, 'Helpers/Anymux Panel.app/Contents/MacOS/Anymux Panel').replace(/&/g, '&amp;'));
-    expect(tmuxPlist).toContain(join(saved.runtimePath, 'Helpers/Anymux Tmux.app/Contents/MacOS/Anymux Tmux').replace(/&/g, '&amp;'));
+    expect(panelPlist).toContain(join(saved.runtimePath, 'Helpers/AnymuxServiceHelper.app/Contents/MacOS/AnymuxServiceHelper').replace(/&/g, '&amp;'));
+    expect(tmuxPlist).toContain(join(saved.runtimePath, 'Helpers/AnymuxTerminalHelper.app/Contents/MacOS/AnymuxTerminalHelper').replace(/&/g, '&amp;'));
   });
 });

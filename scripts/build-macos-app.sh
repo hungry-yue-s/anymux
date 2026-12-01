@@ -96,22 +96,26 @@ JS
   while IFS= read -r binary; do sign_runtime_binary "$binary"; done < "$WORK/macho-paths.txt"
   sign_runtime_binary "$RUNTIME/bin/node" --entitlements "$WORK/node-entitlements.plist"
   if [[ -d "$RUNTIME/Helpers" ]]; then
-    if [[ -d "$RUNTIME/Helpers/Anymux Tmux.app" ]]; then
+    if [[ -d "$RUNTIME/Helpers/AnymuxTerminalHelper.app" ]]; then
       node "$SCRIPT_DIR/macos-helper-bundle.mjs" build \
         --source "$RUNTIME/bin/tmux" \
-        --output "$RUNTIME/Helpers/Anymux Tmux.app" \
-        --name "Anymux Tmux" \
+        --output "$RUNTIME/Helpers/AnymuxTerminalHelper.app" \
+        --name "Anymux Terminal Helper" \
+        --display-name "Anymux" \
+        --executable "AnymuxTerminalHelper" \
         --minimum-macos "$MINIMUM_MACOS" \
         --app-info "$APP_PATH/Contents/Info.plist" \
         --icon "$APP_PATH/Contents/Resources/$ICON_FILE" \
         --identity "$IDENTITY" \
         --distribution "$DISTRIBUTION" >/dev/null
     fi
-    if [[ -d "$RUNTIME/Helpers/Anymux Panel.app" ]]; then
+    if [[ -d "$RUNTIME/Helpers/AnymuxServiceHelper.app" ]]; then
       node "$SCRIPT_DIR/macos-helper-bundle.mjs" build \
         --source "$RUNTIME/bin/node" \
-        --output "$RUNTIME/Helpers/Anymux Panel.app" \
-        --name "Anymux Panel" \
+        --output "$RUNTIME/Helpers/AnymuxServiceHelper.app" \
+        --name "Anymux Service Helper" \
+        --display-name "Anymux" \
+        --executable "AnymuxServiceHelper" \
         --minimum-macos "$MINIMUM_MACOS" \
         --app-info "$APP_PATH/Contents/Info.plist" \
         --icon "$APP_PATH/Contents/Resources/$ICON_FILE" \

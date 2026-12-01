@@ -267,10 +267,14 @@ export class DesktopRuntime {
     const env = { PATH: [join(runtime, 'bin'), join(this.home, '.local/bin'), '/opt/homebrew/bin', '/usr/local/bin', SYSTEM_PATH].join(':'),
       ANYMUX_CONFIG_DIR: this.root, ANYMUX_MANAGED_RUNTIME: '1', TMUX_TMPDIR: this.socketRoot,
       TERMINFO_DIRS: join(runtime, 'share/terminfo') + ':/usr/share/terminfo', LANG: 'en_US.UTF-8', LC_CTYPE: 'en_US.UTF-8' };
-    const panelHelper = join(runtime, 'Helpers/Anymux Panel.app/Contents/MacOS/Anymux Panel');
-    const tmuxHelper = join(runtime, 'Helpers/Anymux Tmux.app/Contents/MacOS/Anymux Tmux');
-    const panelBin = await exists(panelHelper) ? panelHelper : join(runtime, 'bin/node');
-    const tmuxBin = await exists(tmuxHelper) ? tmuxHelper : join(runtime, 'bin/tmux');
+    const panelHelper = join(runtime, 'Helpers/AnymuxServiceHelper.app/Contents/MacOS/AnymuxServiceHelper');
+    const legacyPanelHelper = join(runtime, 'Helpers/Anymux Panel.app/Contents/MacOS/Anymux Panel');
+    const tmuxHelper = join(runtime, 'Helpers/AnymuxTerminalHelper.app/Contents/MacOS/AnymuxTerminalHelper');
+    const legacyTmuxHelper = join(runtime, 'Helpers/Anymux Tmux.app/Contents/MacOS/Anymux Tmux');
+    const panelBin = await exists(panelHelper) ? panelHelper
+      : (await exists(legacyPanelHelper) ? legacyPanelHelper : join(runtime, 'bin/node'));
+    const tmuxBin = await exists(tmuxHelper) ? tmuxHelper
+      : (await exists(legacyTmuxHelper) ? legacyTmuxHelper : join(runtime, 'bin/tmux'));
     const files = {};
     for (const [name, label, args, processType] of [
       ['panel', this.label, [panelBin, join(runtime, 'app/bin/panel.js'), '--config', this.paths.configuration], 'Background'],

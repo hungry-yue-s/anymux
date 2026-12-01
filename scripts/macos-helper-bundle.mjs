@@ -11,13 +11,21 @@ import {
   rmSync,
   writeFileSync,
 } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { dirname, join, resolve, basename } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import {
   applyStableMacExecutableUuid,
   DEFAULT_MAC_APP_ID,
   DEFAULT_MAC_UUID_NAME,
 } from './macos-executable-uuid.mjs';
+
+export const TERMINAL_HELPER_BUNDLE = 'AnymuxTerminalHelper.app';
+export const TERMINAL_HELPER_EXEC = 'AnymuxTerminalHelper';
+export const TERMINAL_HELPER_NAME = 'Anymux Terminal Helper';
+export const SERVICE_HELPER_BUNDLE = 'AnymuxServiceHelper.app';
+export const SERVICE_HELPER_EXEC = 'AnymuxServiceHelper';
+export const SERVICE_HELPER_NAME = 'Anymux Service Helper';
+export const HELPER_DISPLAY_NAME = 'Anymux';
 
 export const FORBIDDEN_HELPER_INFO_KEYS = [
   'CFBundleURLTypes',
@@ -114,6 +122,8 @@ export function resolveSigningIdentity({
 
   const devId = available.find((name) => name.startsWith('Developer ID Application:'));
   if (devId) return devId;
+  const anymuxCert = available.find((name) => /^Anymux\b/i.test(name));
+  if (anymuxCert) return anymuxCert;
   if (available.length === 1) return available[0];
   return '-';
 }
@@ -121,6 +131,7 @@ export function resolveSigningIdentity({
 /** Build Info.plist dictionary for a background helper bundle sharing the main app's bundle id. */
 export function buildHelperInfoPlist({
   bundleName,
+  displayName = bundleName,
   executableName = bundleName,
   appId = DEFAULT_MAC_APP_ID,
   shortVersion = '0.1.0',
@@ -133,7 +144,7 @@ export function buildHelperInfoPlist({
     CFBundleDevelopmentRegion: 'zh_CN',
     CFBundleIdentifier: appId,
     CFBundleName: bundleName,
-    CFBundleDisplayName: bundleName,
+    CFBundleDisplayName: displayName,
     CFBundleExecutable: executableName,
     CFBundlePackageType: 'APPL',
     CFBundleInfoDictionaryVersion: '6.0',
@@ -157,6 +168,7 @@ export function createHelperBundle({
   sourceBinary,
   outputBundle,
   bundleName,
+  displayName = bundleName,
   executableName = bundleName,
   appId = null,
   minimumMacOS = '13.5',
@@ -182,7 +194,7 @@ export function createHelperBundle({
   const parentDir = dirname(resolve(outputBundle));
   mkdirSync(parentDir, { recursive: true });
   const stageRoot = join(parentDir, `.helper-stage.${process.pid}.${Date.now()}`);
-  const stagedBundle = join(stageRoot, `${bundleName}.app`);
+  const stagedBundle = join(stageRoot, basename(resolve(outputBundle)));
   const contentsDir = join(stagedBundle, 'Contents');
   const macOsDir = join(contentsDir, 'MacOS');
   const resourcesDir = join(contentsDir, 'Resources');
@@ -203,6 +215,7 @@ export function createHelperBundle({
 
     const plistObj = buildHelperInfoPlist({
       bundleName,
+      displayName,
       executableName,
       appId: resolvedAppId,
       shortVersion: meta.shortVersion,
@@ -283,6 +296,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
       sourceBinary: opts.source,
       outputBundle: opts.output,
       bundleName: opts.name,
+      displayName: opts['display-name'] || opts.name,
       executableName: opts.executable || opts.name,
       appId: opts['app-id'] || null,
       minimumMacOS: opts['minimum-macos'] || '13.5',

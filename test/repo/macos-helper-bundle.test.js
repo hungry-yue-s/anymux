@@ -79,10 +79,10 @@ describe('macos-executable-uuid & helper bundle', () => {
     expect(fatChanges[0].after).not.toBe(fatChanges[1].after);
   });
 
-  it('resolves signing identity from app Authority when present in keychain', () => {
+  it('resolves signing identity from app Authority when present in keychain and otherwise prefers Anymux Dev', () => {
     const execMock = (cmd, args) => {
       if (cmd === '/usr/bin/security') {
-        return '  1) AAAA1111BBBB2222CCCC3333DDDD4444EEEE5555 "HaoDouDou Dev"\n  2) FFFF1111BBBB2222CCCC3333DDDD4444EEEE5555 "Other Cert"\n';
+        return '  1) AAAA1111BBBB2222CCCC3333DDDD4444EEEE5555 "HaoDouDou Dev"\n  2) FFFF1111BBBB2222CCCC3333DDDD4444EEEE5555 "Anymux Dev"\n';
       }
       if (cmd === '/usr/bin/codesign') {
         return 'Identifier=com.anymux.app\nAuthority=HaoDouDou Dev\n';
@@ -92,6 +92,7 @@ describe('macos-executable-uuid & helper bundle', () => {
     const appFixture = mkdtempSync(join(tmpdir(), 'anymux-app-fixture-'));
     cleanups.push(() => rmSync(appFixture, { recursive: true, force: true }));
     expect(resolveSigningIdentity({ explicit: '', appCandidates: [appFixture], execFileSyncFn: execMock })).toBe('HaoDouDou Dev');
+    expect(resolveSigningIdentity({ explicit: '', appCandidates: [], execFileSyncFn: execMock })).toBe('Anymux Dev');
     expect(parseCodesignAuthority('Authority=Developer ID Application: Test\n')).toBe('Developer ID Application: Test');
     expect(parseCodesignAuthority('Signature=adhoc\n')).toBeNull();
   });
@@ -104,7 +105,9 @@ describe('macos-executable-uuid & helper bundle', () => {
     expect(meta.usageDescriptions.NSLocalNetworkUsageDescription).toBeTruthy();
 
     const plist = buildHelperInfoPlist({
-      bundleName: 'Anymux Tmux',
+      bundleName: 'Anymux Terminal Helper',
+      displayName: 'Anymux',
+      executableName: 'AnymuxTerminalHelper',
       appId: meta.appId,
       shortVersion: meta.shortVersion,
       usageDescriptions: meta.usageDescriptions,
@@ -113,28 +116,37 @@ describe('macos-executable-uuid & helper bundle', () => {
       expect(Object.hasOwn(plist, forbidden)).toBe(false);
     }
     expect(plist.CFBundleVersion).toBe('0');
+    expect(plist.CFBundleDisplayName).toBe('Anymux');
+    expect(plist.CFBundleName).toBe('Anymux Terminal Helper');
+    expect(plist.CFBundleExecutable).toBe('AnymuxTerminalHelper');
     expect(plist.LSUIElement).toBe(true);
 
     const temp = mkdtempSync(join(tmpdir(), 'anymux-helper-bundle-'));
     cleanups.push(() => rmSync(temp, { recursive: true, force: true }));
     const sourceBin = join(temp, 'true-bin');
     copyFileSync('/usr/bin/true', sourceBin);
-    const outBundle = join(temp, 'Helpers', 'Anymux Tmux.app');
+    const outBundle = join(temp, 'Helpers', 'AnymuxTerminalHelper.app');
 
     const result = createHelperBundle({
       sourceBinary: sourceBin,
       outputBundle: outBundle,
-      bundleName: 'Anymux Tmux',
+      bundleName: 'Anymux Terminal Helper',
+      displayName: 'Anymux',
+      executableName: 'AnymuxTerminalHelper',
       appInfoPlist: appInfo,
       identity: '-',
     });
 
+    expect(result.executablePath).toBe(join(outBundle, 'Contents', 'MacOS', 'AnymuxTerminalHelper'));
     expect(existsSync(result.executablePath)).toBe(true);
     execFileSync('/usr/bin/codesign', ['--verify', '--strict', outBundle]);
     const infoJson = JSON.parse(
       execFileSync('/usr/bin/plutil', ['-convert', 'json', '-o', '-', join(outBundle, 'Contents', 'Info.plist')], { encoding: 'utf8' }),
     );
     expect(infoJson.CFBundleIdentifier).toBe('com.anymux.app');
+    expect(infoJson.CFBundleDisplayName).toBe('Anymux');
+    expect(infoJson.CFBundleName).toBe('Anymux Terminal Helper');
+    expect(infoJson.CFBundleExecutable).toBe('AnymuxTerminalHelper');
     expect(infoJson.LSUIElement).toBe(true);
     expect(infoJson.NSDesktopFolderUsageDescription).toBe(meta.usageDescriptions.NSDesktopFolderUsageDescription);
   });

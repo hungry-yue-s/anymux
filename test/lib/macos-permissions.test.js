@@ -89,7 +89,7 @@ describe('macOS permissions probe and attribution', () => {
 
   it('detects unified, restart_required, legacy_adhoc, and not_running tmux attribution states', async () => {
     const appPath = '/Applications/Anymux.app';
-    const helperExec = '/Users/me/.local/share/anymux/Helpers/Anymux Tmux.app/Contents/MacOS/Anymux Tmux';
+    const helperExec = '/Users/me/.local/share/anymux/Helpers/AnymuxTerminalHelper.app/Contents/MacOS/AnymuxTerminalHelper';
     const legacyBin = '/Users/me/.local/share/anymux/bin/tmux';
     const req = 'designated => identifier "com.anymux.app" and certificate leaf = H"ae0dae"\n';
 
@@ -281,12 +281,16 @@ describe('macOS permissions probe and attribution', () => {
 describe('TCC prompt watcher & store', () => {
   it('parses real tccd AUTHREQ_PROMPTING lines and attributes Anymux/tmux prompts', () => {
     const tmuxLine = '2026-11-27 18:43:31.801 Df tccd[81835:13d3ec5f] [com.apple.TCC:access] AUTHREQ_PROMPTING: msgID=13511.448, service=kTCCServiceSystemPolicyDesktopFolder, subject=Sub:{/Users/massachusetts/.local/share/anymux/bin/tmux}Resp:{TCCDProcess: identifier=.tmux.new.4717, pid=18130, auid=501, euid=501, responsible_path=/Users/massachusetts/.local/share/anymux/bin/tmux, binary_path=/Users/massachusetts/.local/share/anymux/bin/tmux},';
+    const helperLine = '2026-12-01 12:00:00.000 Df tccd[81835:13d3ec5f] [com.apple.TCC:access] AUTHREQ_PROMPTING: msgID=13511.449, service=kTCCServiceSystemPolicyDesktopFolder, subject=Sub:{com.anymux.app}Resp:{TCCDProcess: identifier=com.anymux.app, pid=73348, auid=501, euid=501, responsible_path=/Users/massachusetts/.local/share/anymux/Helpers/AnymuxTerminalHelper.app/Contents/MacOS/AnymuxTerminalHelper},';
     const appLine = '2026-11-27 17:24:51.542 Df tccd[81835:13c55b54] [com.apple.TCC:access] AUTHREQ_PROMPTING: msgID=88520.23, service=kTCCServiceSystemPolicyDownloadsFolder, subject=Sub:{com.anymux.app}Resp:{TCCDProcess: identifier=com.anymux.app, pid=44377, auid=501, euid=501, binary_path=/Users/massachusetts/projects/tmux-web-panel/dist/macos/Anymux.app/Contents/MacOS/Anymux},';
     const unrelatedLine = '2026-11-27 18:43:31.801 Df tccd[81835:1] [com.apple.TCC:access] AUTHREQ_PROMPTING: msgID=1.1, service=kTCCServiceSystemPolicyDesktopFolder, subject=Sub:{com.apple.Terminal}Resp:{TCCDProcess: identifier=com.apple.Terminal, pid=999},';
 
     const tmuxEvt = parseTccPromptEvent(tmuxLine);
     expect(tmuxEvt?.service).toBe('kTCCServiceSystemPolicyDesktopFolder');
     expect(isAnymuxAttributedPrompt(tmuxEvt)).toBe(true);
+
+    const helperEvt = parseTccPromptEvent(helperLine);
+    expect(isAnymuxAttributedPrompt(helperEvt)).toBe(true);
 
     const appEvt = parseTccPromptEvent(appLine);
     expect(isAnymuxAttributedPrompt(appEvt)).toBe(true);

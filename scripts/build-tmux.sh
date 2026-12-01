@@ -113,13 +113,15 @@ if [[ -e "$TMUX_INSTALL_BIN" || -L "$TMUX_INSTALL_BIN" ]]; then
 fi
 
 if [[ "$platform" == "Darwin" ]] && command -v codesign >/dev/null 2>&1 && command -v node >/dev/null 2>&1 && [[ -f "$SCRIPT_DIR/macos-helper-bundle.mjs" && -f "$PROJECT_DIR/macos/Anymux/Resources/Info.plist" ]]; then
-  TMUX_HELPER_BUNDLE="$TMUX_INSTALL_PREFIX/Helpers/Anymux Tmux.app"
-  TMUX_HELPER_EXEC="$TMUX_HELPER_BUNDLE/Contents/MacOS/Anymux Tmux"
+  TMUX_HELPER_BUNDLE="$TMUX_INSTALL_PREFIX/Helpers/AnymuxTerminalHelper.app"
+  TMUX_HELPER_EXEC="$TMUX_HELPER_BUNDLE/Contents/MacOS/AnymuxTerminalHelper"
   helper_args=(
     build
     --source "$staged_bin"
     --output "$TMUX_HELPER_BUNDLE"
-    --name "Anymux Tmux"
+    --name "Anymux Terminal Helper"
+    --display-name "Anymux"
+    --executable "AnymuxTerminalHelper"
     --app-info "$PROJECT_DIR/macos/Anymux/Resources/Info.plist"
   )
   if [[ -n "${ANYMUX_CODESIGN_IDENTITY:-}" ]]; then
@@ -131,7 +133,7 @@ if [[ "$platform" == "Darwin" ]] && command -v codesign >/dev/null 2>&1 && comma
     "$TMUX_HELPER_EXEC" -V >/dev/null
   fi
   link_tmp="$TMUX_INSTALL_PREFIX/bin/.tmux.link.$$"
-  ln -sfn "../Helpers/Anymux Tmux.app/Contents/MacOS/Anymux Tmux" "$link_tmp"
+  ln -sfn "../Helpers/AnymuxTerminalHelper.app/Contents/MacOS/AnymuxTerminalHelper" "$link_tmp"
   mv -f "$link_tmp" "$TMUX_INSTALL_BIN"
   echo "Installed project-managed $("$TMUX_INSTALL_BIN" -V)"
   echo "Binary: $TMUX_INSTALL_BIN -> $TMUX_HELPER_EXEC"

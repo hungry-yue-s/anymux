@@ -715,7 +715,7 @@ private struct DesktopPermissionsView: View {
             VStack(alignment: .leading, spacing: 8) {
                 Text("Anymux 及其终端中的 Agent 共享系统隐私权限")
                     .font(.title3.weight(.semibold))
-                Text("只需把 Anymux 加入一次「完全磁盘访问权限」，即可覆盖 Anymux 与签名 Anymux Tmux 助手下的所有终端 Agent。如果运行中的 tmux 是旧版裸二进制构建，授权后请空闲时重启一次 tmux 服务。")
+                Text("只需把 Anymux 加入一次「完全磁盘访问权限」，即可覆盖 Anymux 与签名 Anymux Terminal Helper 助手下的所有终端 Agent。如果运行中的 tmux 是旧版裸二进制构建，授权后请空闲时重启一次 tmux 服务。")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 10) {
