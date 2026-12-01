@@ -782,12 +782,34 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     const bodyMenu = menus.at(-1);
     expect(bodyMenu.items.find((i) => i.id === 'history')?.label).toBe('更多历史');
     expect(bodyMenu.items.find((i) => i.id === 'respawn')).toMatchObject({ label: '重置窗格', danger: true });
+    expect(bodyMenu.items.find((i) => i.id === 'close')).toMatchObject({ label: '关闭窗格', danger: true });
     expect(bodyMenu.items.find((i) => i.id === 'open-git-preview')?.children?.map((c) => c.id)).toEqual([
       'git-preview-sidebar',
       'git-preview-replace',
       'git-preview-down',
       'git-preview-right',
     ]);
+
+    actions.length = 0;
+    bodyMenu.items.find((i) => i.id === 'close').action();
+    expect(actions).toEqual([{ action: 'close-pane', detail: { paneId: '%1' } }]);
+
+    const body2 = f.host.querySelector('.seam-pane[data-pane-id="%2"] .pane-body');
+    body2.dispatchEvent(new f.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 60, clientY: 60 }));
+    actions.length = 0;
+    menus.at(-1).items.find((i) => i.id === 'close').action();
+    expect(actions).toEqual([{ action: 'close-pane', detail: { paneId: '%2' } }]);
+
+    sendLayout(socket, {
+      activePaneId: '%1',
+      panes: [{ id: '%1', index: 0, active: true, width: 120, height: 36, cwd: '/srv/app-one', command: 'claude' }],
+      tree: { type: 'pane', paneId: '%1', width: 120, height: 36 },
+    });
+    const singleBody = f.host.querySelector('.seam-pane[data-pane-id="%1"] .pane-body');
+    singleBody.dispatchEvent(new f.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 50, clientY: 50 }));
+    actions.length = 0;
+    menus.at(-1).items.find((i) => i.id === 'close').action();
+    expect(actions).toEqual([{ action: 'close-window', detail: { paneId: '%1' } }]);
 
     socket.sent.length = 0;
     expect(session.requestResync('%1', true)).toBe(true);
