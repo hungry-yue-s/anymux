@@ -410,9 +410,6 @@
       if (activeDock && activeDock.serverId === serverId && (!snapshot.instanceId || activeDock.instanceId === snapshot.instanceId)) {
         var winState = (snapshot.windows && snapshot.windows[activeDock.windowId]) || null;
         var contextKey = [serverId, activeDock.instanceId, activeDock.windowId].join('\u0000');
-        if (global.FilePreview && typeof global.FilePreview.applyServerWindow === 'function') {
-          global.FilePreview.applyServerWindow(serverId, activeDock.instanceId, activeDock.windowId, winState);
-        }
         if (global.BlockHost && typeof global.BlockHost.applyServerScope === 'function') {
           var blockItems = winState && Array.isArray(winState.items)
             ? winState.items.filter(function (item) { return item && item.type === 'block'; })
@@ -421,6 +418,9 @@
             items: blockItems,
             activeKey: winState ? winState.activeKey : null,
           });
+        }
+        if (global.FilePreview && typeof global.FilePreview.applyServerWindow === 'function') {
+          global.FilePreview.applyServerWindow(serverId, activeDock.instanceId, activeDock.windowId, winState);
         }
       }
     });
@@ -544,9 +544,6 @@
         var activeDock = currentDockParts();
         if (activeDock && activeDock.serverId === sid && activeDock.instanceId === event.instanceId && activeDock.windowId === event.windowId) {
           var contextKey = [sid, event.instanceId, event.windowId].join('\u0000');
-          if (global.FilePreview && typeof global.FilePreview.applyServerWindow === 'function') {
-            global.FilePreview.applyServerWindow(sid, event.instanceId, event.windowId, event.window || null);
-          }
           if (global.BlockHost && typeof global.BlockHost.applyServerScope === 'function') {
             var blockItems = event.window && Array.isArray(event.window.items)
               ? event.window.items.filter(function (item) { return item && item.type === 'block'; })
@@ -555,6 +552,9 @@
               items: blockItems,
               activeKey: event.window ? event.window.activeKey : null,
             });
+          }
+          if (global.FilePreview && typeof global.FilePreview.applyServerWindow === 'function') {
+            global.FilePreview.applyServerWindow(sid, event.instanceId, event.windowId, event.window || null);
           }
         }
       } else if (event.scope === 'server-blocks') {

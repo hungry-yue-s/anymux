@@ -963,4 +963,194 @@ describe('tabs in the order the user puts them', () => {
     expect(git.id).toBeDefined();
     expect(browser.id).toBeDefined();
   });
+
+  it('mounts and shows a block-only window with width and resizer when switching from an open dock', async () => {
+    const { win, doc, host, preview, shown } = setup();
+    await dockFile(preview, '/tmp/a.md');
+    expect(doc.querySelector('.fp-dock')).not.toBeNull();
+
+    // Pre-populate @1 with a block-only window (both without and with localPrefs)
+    const blockKey1 = 'anymux_window_blocks_v1:' + encodeURIComponent('local\u0000' + INSTANCE + '\u0000@1');
+    win.localStorage.setItem(blockKey1, JSON.stringify({
+      version: 1,
+      blocks: [{ kind: 'repo', params: { name: 'one' }, mode: 'dock' }],
+      active: 0,
+    }));
+    await preview.switchDockContext('local', '@1', INSTANCE);
+    let dock = doc.querySelector('.fp-dock');
+    expect(dock).not.toBeNull();
+    expect(parseFloat(dock.style.width)).toBeGreaterThanOrEqual(320);
+    expect(dock.querySelector('.fp-side-resizer')).not.toBeNull();
+    let frame = dock.querySelector('.fp-dock-panels > .blk-frame');
+    expect(frame).not.toBeNull();
+    expect(frame.hidden).toBe(false);
+
+    // Switching to @2 with localPrefs width/activeBlock and a tool block fires onShow and keeps per-window width
+    const blockKey2 = 'anymux_window_blocks_v1:' + encodeURIComponent('local\u0000' + INSTANCE + '\u0000@2');
+    win.localStorage.setItem(blockKey2, JSON.stringify({
+      version: 1,
+      blocks: [{ kind: 'repo', params: { name: 'two' }, mode: 'dock' }],
+      active: 0,
+    }));
+    win.localStorage.setItem('anymux_dock_prefs_v1', JSON.stringify({
+      ['local\u0000' + INSTANCE + '\u0000@2']: { hidden: false, width: 610, activeBlock: 'repo:two', updatedAt: Date.now() },
+    }));
+    host.open('tool', { name: 'side' });
+    const shownBefore = shown.length;
+    await preview.switchDockContext('local', '@2', INSTANCE);
+    dock = doc.querySelector('.fp-dock');
+    expect(dock).not.toBeNull();
+    expect(dock.style.width).toBe('610px');
+    expect(dock.querySelector('.fp-side-resizer')).not.toBeNull();
+    const visibleFrames = [...dock.querySelectorAll('.fp-dock-panels > .blk-frame')].filter((n) => !n.hidden);
+    expect(visibleFrames).toHaveLength(1);
+    expect(visibleFrames[0].dataset.blockId).toBeTruthy();
+
+    // Clicking the tool tab activates it and fires onShow
+    item(doc, 'Tool').querySelector('.fp-dock-tab').click();
+    expect(shown.length).toBe(shownBefore + 1);
+  });
+
+  it('collapses into the restore button when switching from an open dock to a hidden block-only window', async () => {
+    const { win, doc, preview } = setup();
+    await dockFile(preview, '/tmp/a.md');
+    expect(doc.querySelector('.fp-dock')).not.toBeNull();
+
+    const blockKey = 'anymux_window_blocks_v1:' + encodeURIComponent('local\u0000' + INSTANCE + '\u0000@1');
+    win.localStorage.setItem(blockKey, JSON.stringify({
+      version: 1,
+      blocks: [{ kind: 'repo', params: { name: 'one' }, mode: 'dock' }],
+      active: 0,
+    }));
+    win.localStorage.setItem('anymux_dock_prefs_v1', JSON.stringify({
+      ['local\u0000' + INSTANCE + '\u0000@1']: { hidden: true, width: 560, activeBlock: 'repo:one', updatedAt: Date.now() },
+    }));
+
+    await preview.switchDockContext('local', '@1', INSTANCE);
+    expect(doc.querySelector('.fp-dock')).toBeNull();
+    expect(doc.body.classList.contains('fp-side-open')).toBe(false);
+    expect(doc.querySelector('.fp-dock-restore')).not.toBeNull();
+  });
+
+  it('cold-restores activeBlock with deferred file tabs without leaking overlays or eager-fetching the file', async () => {
+    const { win, doc, preview } = setup({ context: null });
+    const fileKey = preview._test.dockStateKey('local', '@0', INSTANCE);
+    const blockKey = 'anymux_window_blocks_v1:' + encodeURIComponent('local\u0000' + INSTANCE + '\u0000@0');
+    win.localStorage.setItem(fileKey, JSON.stringify({
+      version: 1,
+      tabs: [{ path: '/tmp/deferred.md', paneId: '%1' }],
+      activePath: null,
+      activeBlock: 'repo:one',
+      order: ['block:repo:one', 'file:/tmp/deferred.md'],
+      width: 520,
+      hidden: false,
+    }));
+    win.localStorage.setItem(blockKey, JSON.stringify({
+      version: 1,
+      blocks: [{ kind: 'repo', params: { name: 'one' }, mode: 'dock' }],
+      active: 0,
+    }));
+
+    await preview.switchDockContext('local', '@0', INSTANCE);
+    expect(win.fetch).not.toHaveBeenCalled();
+    expect(tabNames(doc)).toEqual(['Repo', 'deferred.md']);
+    expect(activeTab(doc)).toBe('Repo');
+    expect(doc.querySelectorAll('.fp-overlay:not(.fp-dock)')).toHaveLength(0);
+    const frame = doc.querySelector('.fp-dock-panels > .blk-frame');
+    expect(frame).not.toBeNull();
+    expect(frame.hidden).toBe(false);
+
+    // Clicking the deferred file tab hydrates it cleanly without leaking overlays
+    item(doc, 'deferred.md').querySelector('.fp-dock-tab').click();
+    await vi.waitFor(() => expect(win.fetch).toHaveBeenCalled());
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(activeTab(doc)).toBe('deferred.md');
+    expect(doc.querySelector('.fp-dock-panels > .fp-modal .fp-dir-wrap')).not.toBeNull();
+    expect(doc.querySelectorAll('.fp-overlay:not(.fp-dock)')).toHaveLength(0);
+  });
+
+  it('does not abort restoreDocked or wipe localStorage when BlockHost.open calls closeModal during restore', async () => {
+    const { win, doc, host, preview } = setup({ context: null });
+    const fileKey = preview._test.dockStateKey('local', '@0', INSTANCE);
+    const savedRaw = JSON.stringify({
+      version: 1,
+      tabs: [{ path: '/tmp/keep-me.md', paneId: '%1' }],
+      activePath: '/tmp/keep-me.md',
+      width: 480,
+      hidden: false,
+    });
+    win.localStorage.setItem(fileKey, savedRaw);
+
+    let open = false;
+    const held = [];
+    const origFetch = win.fetch;
+    win.fetch = vi.fn((url) => new Promise((resolve) => {
+      const go = () => origFetch(url).then(resolve);
+      if (open) go(); else held.push(go);
+    }));
+
+    const restoring = preview.switchDockContext('local', '@0', INSTANCE);
+    await vi.waitFor(() => expect(win.fetch).toHaveBeenCalledOnce());
+    // Opening a block triggers FilePreview.closeModal(), which must not abort the offstage restore
+    host.open('repo', { name: 'one' });
+    open = true;
+    while (held.length) held.shift()();
+    await restoring;
+
+    const saved = JSON.parse(win.localStorage.getItem(fileKey));
+    expect(saved?.tabs.map((tab) => tab.path)).toEqual(['/tmp/keep-me.md']);
+    expect(tabNames(doc)).toContain('keep-me.md');
+    expect(tabNames(doc)).toContain('Repo');
+  });
+
+  it('preserves persisted file tabs and prefs when visiting a window on a narrow viewport and switching away', async () => {
+    const { win, preview } = setup({ context: null, width: 800 });
+    const fileKey = preview._test.dockStateKey('local', '@0', INSTANCE);
+    const prefsKey = 'anymux_dock_prefs_v1';
+    const savedFile = JSON.stringify({
+      version: 1,
+      tabs: [{ path: '/tmp/narrow-safe.md', paneId: '%1' }],
+      activePath: '/tmp/narrow-safe.md',
+      width: 500,
+      hidden: false,
+    });
+    const savedPrefs = JSON.stringify({
+      ['local\u0000' + INSTANCE + '\u0000@0']: { hidden: false, width: 500, updatedAt: Date.now() },
+    });
+    win.localStorage.setItem(fileKey, savedFile);
+    win.localStorage.setItem(prefsKey, savedPrefs);
+
+    await preview.switchDockContext('local', '@0', INSTANCE);
+    await preview.switchDockContext('local', '@1', INSTANCE);
+    expect(win.localStorage.getItem(fileKey)).toBe(savedFile);
+    expect(JSON.parse(win.localStorage.getItem(prefsKey))['local\u0000' + INSTANCE + '\u0000@0']).toBeTruthy();
+
+    // Returning once wide restores the preserved file tab
+    Object.defineProperty(win, 'innerWidth', { value: 1440, configurable: true });
+    await preview.switchDockContext('local', '@0', INSTANCE);
+    expect(tabNames(win.document)).toEqual(['narrow-safe.md']);
+  });
+
+  it('keeps parked file preview hooks intact across switchDockContext(null, null) round-trips', async () => {
+    const { win, doc, preview } = setup();
+    await dockFile(preview, '/tmp/parked.md');
+    const modal = doc.querySelector('.fp-dock-panels > .fp-modal');
+    const mdWrap = doc.createElement('div');
+    mdWrap.className = 'fp-md-wrap';
+    mdWrap.__fpMarkdownLive = true;
+    const imgWrap = doc.createElement('div');
+    imgWrap.className = 'fp-image-wrap';
+    imgWrap.__fpImageDispose = vi.fn();
+    modal.querySelector('.fp-body').append(mdWrap, imgWrap);
+
+    await preview.switchDockContext(null, null);
+    expect(preview._test.dockCacheKeys()).toContain('local\u0000' + INSTANCE + '\u0000@0');
+    expect(imgWrap.__fpImageDispose).not.toHaveBeenCalled();
+    expect(mdWrap.__fpMarkdownLive).toBe(true);
+
+    await preview.switchDockContext('local', '@0', INSTANCE);
+    expect(doc.querySelector('.fp-dock-panels > .fp-modal')).toBe(modal);
+    expect(imgWrap.__fpImageDispose).not.toHaveBeenCalled();
+    expect(mdWrap.__fpMarkdownLive).toBe(true);
+  });
 });

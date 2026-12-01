@@ -292,4 +292,78 @@ describe('DockSync client integration', () => {
     const remaining = Array.from({ length: reloaded.win.localStorage.length }, (_, i) => reloaded.win.localStorage.key(i));
     expect(remaining.filter((k) => k.includes('local') || k === 'anymux_dock_prefs_v1' && reloaded.win.localStorage.getItem(k) !== '{}')).toEqual([]);
   });
+
+  it('mounts both Git block and deferred file tab when DockSync syncs a window with activeKey on block', async () => {
+    const serverState = {
+      version: 1,
+      instanceId: INSTANCE,
+      revision: 8,
+      windows: {
+        '@0': {
+          revision: 3,
+          activeKey: 'block:git:/repo',
+          order: ['block:git:/repo', 'file:/tmp/plan.md'],
+          items: [
+            { type: 'block', key: 'block:git:/repo', kind: 'git', persistKey: 'git:/repo', params: { path: '/repo' }, mode: 'dock' },
+            { type: 'file', key: 'file:/tmp/plan.md', path: '/tmp/plan.md', paneId: '%1' },
+          ],
+        },
+      },
+      serverBlocks: { revision: 0, activeKey: null, items: [] },
+      notices: [],
+    };
+
+    const client = createClient({ serverState });
+    await client.win.DockSync.syncServer('local');
+    await flush();
+
+    expect([...client.doc.querySelectorAll('.fp-dock-tab-label')].map((n) => n.textContent)).toEqual(['Git', 'plan.md']);
+    expect(client.doc.querySelector('.fp-dock-tab-item.active .fp-dock-tab-label').textContent).toBe('Git');
+    const frame = client.doc.querySelector('.fp-dock-panels > .blk-frame');
+    expect(frame).not.toBeNull();
+    expect(frame.hidden).toBe(false);
+    expect(client.doc.querySelectorAll('.fp-overlay:not(.fp-dock)')).toHaveLength(0);
+
+    // Clicking the deferred file tab hydrates its content cleanly
+    client.doc.querySelectorAll('.fp-dock-tab')[1].click();
+    await flush();
+    expect(client.fileFetches).toEqual(['/tmp/plan.md']);
+    expect(client.doc.querySelector('.fp-dock-panels > .fp-modal .fp-loading')).toBeNull();
+    expect(client.doc.querySelector('.fp-dock-panels > .fp-modal .fp-body').textContent).toContain('/tmp/plan.md');
+    expect(client.doc.querySelectorAll('.fp-overlay:not(.fp-dock)')).toHaveLength(0);
+  });
+
+  it('hydrates active file tab and mounts Git block when DockSync syncs a window with activeKey on file', async () => {
+    const serverState = {
+      version: 1,
+      instanceId: INSTANCE,
+      revision: 9,
+      windows: {
+        '@0': {
+          revision: 4,
+          activeKey: 'file:/tmp/offline.md',
+          order: ['block:git:/repo', 'file:/tmp/offline.md'],
+          items: [
+            { type: 'block', key: 'block:git:/repo', kind: 'git', persistKey: 'git:/repo', params: { path: '/repo' }, mode: 'dock' },
+            { type: 'file', key: 'file:/tmp/offline.md', path: '/tmp/offline.md', paneId: '%1' },
+          ],
+        },
+      },
+      serverBlocks: { revision: 0, activeKey: null, items: [] },
+      notices: [],
+    };
+
+    const client = createClient({ serverState });
+    await client.win.DockSync.syncServer('local');
+    await flush();
+
+    expect([...client.doc.querySelectorAll('.fp-dock-tab-label')].map((n) => n.textContent)).toEqual(['Git', 'offline.md']);
+    expect(client.doc.querySelector('.fp-dock-tab-item.active .fp-dock-tab-label').textContent).toBe('offline.md');
+    expect(client.fileFetches).toEqual(['/tmp/offline.md']);
+    expect(client.doc.querySelector('.fp-dock-panels > .fp-modal .fp-loading')).toBeNull();
+    expect(client.doc.querySelector('.fp-dock-panels > .fp-modal .fp-body').textContent).toContain('/tmp/offline.md');
+    expect(client.doc.querySelector('.fp-dock-panels > .blk-frame')).not.toBeNull();
+    expect(client.doc.querySelector('.fp-dock-panels > .blk-frame').hidden).toBe(true);
+    expect(client.doc.querySelectorAll('.fp-overlay:not(.fp-dock)')).toHaveLength(0);
+  });
 });

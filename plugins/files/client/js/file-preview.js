@@ -91,6 +91,7 @@ var FilePreview = (function () {
   var _workspaceRevisions = {};
   var _dockCache = new Map();
   var _skipParkNextSwitch = false;
+  var _dockRestoreDeferred = false;
   var _bgCacheTrimTimer = null;
   var DOCK_CACHE_DESKTOP = { maxWindows: 8, maxWeight: 24, maxIframes: 2, ttlMs: 5 * 60 * 1000 };
   var DOCK_CACHE_CONSTRAINED = { maxWindows: 3, maxWeight: 10, maxIframes: 1, ttlMs: 3 * 60 * 1000 };
@@ -297,6 +298,7 @@ var FilePreview = (function () {
     var key = _currentDockStateKey();
     if (_persistenceSuspended || !key) return;
     if (_dockTabs.length === 0 && !(_queuedDockDocuments[_dockContextKey] || []).length) {
+      if (_dockRestoreDeferred || !_canDockRight()) return;
       _clearPersistedDock();
       _clearPrefs(_dockContextKey);
       return;
@@ -1245,7 +1247,7 @@ var FilePreview = (function () {
     _dockHidden = false;
     _removeDockRestoreButton();
     var layout = _dockLayout();
-    if (layout && !_restoringHidden) layout.appendChild(_dockOverlay);
+    if (layout && !_restoringHidden && _dockOverlay.parentNode !== layout) layout.appendChild(_dockOverlay);
     var bounds = _sideWidthBounds();
     var savedWidth = 0;
     var savedRatio = 0;
@@ -1256,7 +1258,14 @@ var FilePreview = (function () {
       savedRatio = persisted.ratio || 0;
       savedRatioForWidth = persisted.ratioForWidth || 0;
     }
-    // A dock holding only blocks has no saved state yet: keep its current width.
+    // A dock holding only blocks has no saved file state yet: check per-window prefs, then keep its current width.
+    if (!savedRatio && !savedWidth) {
+      var dockPrefs = _loadPrefs(_dockContextKey);
+      if (dockPrefs) {
+        if (Number(dockPrefs.ratio) > 0 && Number(dockPrefs.ratio) <= 0.7) savedRatio = Number(dockPrefs.ratio);
+        if (Number(dockPrefs.width) > 0) savedWidth = Number(dockPrefs.width);
+      }
+    }
     if (!savedRatio && !savedWidth) {
       if (_dockWidthRatio > 0) savedRatio = _dockWidthRatio;
       else savedWidth = parseFloat(_dockOverlay.style.width) || 0;
@@ -1509,8 +1518,9 @@ var FilePreview = (function () {
     if (!removed.block) {
       _syncWindowOp({ type: 'remove-file', path: removed.path });
     }
+    if (_switchingDockContext) return;
+    _dockRestoreDeferred = false;
     if (_dockTabs.length === 0) {
-      if (_switchingDockContext) return;
       var opener = _dockReturnFocus;
       _destroyDock(false, modalOpen);
       if (hadFocus && opener && opener.isConnected) opener.focus();
@@ -1588,6 +1598,7 @@ var FilePreview = (function () {
 
   function _dockCurrentPreview() {
     if (!_overlay || _placement === 'side' || !_canDockRight()) return false;
+    _dockRestoreDeferred = false;
     var modalOverlay = _overlay;
     var modal = modalOverlay.querySelector('.fp-modal');
     if (!modal) return false;
@@ -1770,6 +1781,7 @@ var FilePreview = (function () {
    * showing would resize the terminal, and the person chose to collapse it.
    */
   function _stashInHiddenDock(modalOverlay, modal, path) {
+    _dockRestoreDeferred = false;
     var tab = _tabFromModal(modalOverlay, modal, path);
     tab.unread = true;
     _dockTabs.push(tab);
@@ -2039,7 +2051,8 @@ var FilePreview = (function () {
     if (tab.unread) _highlightDocumentTab(tab);
   }
 
-  function _mountBlockTabs() {
+  function _mountBlockTabs(opts) {
+    opts = opts || {};
     if (!_blockTabs.length || _restoringDock || _switchingDockContext) return;
     // A file modal owns the preview globals; close() mounts once it is gone.
     if (_overlay && _placement !== 'side') return;
@@ -2049,7 +2062,7 @@ var FilePreview = (function () {
       if (!_savedTabOrder && Array.isArray(blockPrefs.order)) _savedTabOrder = blockPrefs.order;
       if (!_pendingBlockKey && typeof blockPrefs.activeBlock === 'string') _pendingBlockKey = blockPrefs.activeBlock;
     }
-    var restoreHiddenBlocks = !!(blockPrefs && blockPrefs.hidden === true && (!_dockOverlay || !_dockOverlay.isConnected) && !_dockHidden);
+    var restoreHiddenBlocks = !!(blockPrefs && blockPrefs.hidden === true && (!_dockOverlay || !_dockOverlay.isConnected || _placement !== 'side' || _overlay !== _dockOverlay) && !_dockHidden);
     _blockTabs.forEach(function (block) {
       if (_findBlockTab(block.key)) return;
       _ensureDockOverlay();
@@ -2072,7 +2085,8 @@ var FilePreview = (function () {
       _dockTabs.push(tab);
     });
     _applySavedTabOrder();
-    if (!_dockOverlay) return;
+    if (_dockTabs.length > 0) _dockRestoreDeferred = false;
+    if (opts.deferShow || !_dockOverlay) return;
     if (!_activeDockTabId) {
       var preferred = _blockTabs.filter(function (block) { return block.active; })[0];
       if (preferred) _activeDockTabId = _findBlockTab(preferred.key).id;
@@ -2096,9 +2110,14 @@ var FilePreview = (function () {
       _syncRestoreButton();
       return;
     }
-    if (_dockOverlay.isConnected) _renderDockTabs();
-    else _showDock(true);
-    if (pendingTab) _activateDockTab(pendingTab.id);
+    if (pendingTab) _activeDockTabId = pendingTab.id;
+    var dockLive = _dockOverlay.isConnected && _placement === 'side' && _overlay === _dockOverlay && !!_activeDockTab();
+    if (dockLive) {
+      _renderDockTabs();
+      if (pendingTab) _activateDockTab(pendingTab.id);
+    } else {
+      _showDock(true);
+    }
   }
 
   /** Declares the blocks that belong in the dock; anything else leaves it. */
@@ -2300,6 +2319,10 @@ var FilePreview = (function () {
     var parked = oldContextKey ? _parkCurrentDock(oldContextKey) : false;
 
     if (!nextContextKey) {
+      if (parked) {
+        _dockTabs = _dockTabs.filter(function (tab) { return !!tab.block; });
+      }
+      _dockRestoreDeferred = false;
       _pendingBlockKey = null;
       _savedTabOrder = null;
       _persistenceSuspended = true;
@@ -2332,6 +2355,7 @@ var FilePreview = (function () {
     _cleanupSideResize();
     _removeDockRestoreButton();
 
+    _dockRestoreDeferred = false;
     _pendingBlockKey = null;
     _savedTabOrder = null;
     _restorePromise = null;
@@ -2385,6 +2409,11 @@ var FilePreview = (function () {
 
     var cached = _dockCache.get(nextContextKey);
     if (cached) {
+      if (!_canDockRight()) {
+        _dockRestoreDeferred = true;
+        if (_dockOverlay && _dockTabs.length === 0) _destroyDock(true);
+        return Promise.resolve(false);
+      }
       _dockCache.delete(nextContextKey);
       if (cached.evictTimer != null) {
         window.clearTimeout(cached.evictTimer);
@@ -2427,7 +2456,7 @@ var FilePreview = (function () {
         if (layout && _dockOverlay.parentNode !== layout) layout.appendChild(_dockOverlay);
         document.body.classList.add('fp-side-open');
         _syncDockOpenWidth(dockWidth);
-        _mountBlockTabs();
+        _mountBlockTabs({ deferShow: true });
         if (cached.activeBlockKey) {
           targetTab = _dockTabs.find(function (t) { return t.block && t.block.persistKey === cached.activeBlockKey; }) || targetTab;
         }
@@ -2517,30 +2546,50 @@ var FilePreview = (function () {
     var p = Promise.resolve(opened).then(function (ok) {
       var ours = !!quietOverlay && _overlay === quietOverlay;
       if (!_isDockContextCurrent(contextKey, generation) || _dockTabs.indexOf(tab) < 0) {
-        if (ours) {
+        if (quietOverlay && quietOverlay.isConnected) {
           _disposePreview(quietOverlay);
           quietOverlay.remove();
+        }
+        if (ours) {
           _overlay = _dockOverlay;
           _placement = _dockOverlay && _dockOverlay.isConnected ? 'side' : 'modal';
         }
         return false;
       }
       if (ok !== true) {
-        if (ours) {
+        if (quietOverlay && quietOverlay.isConnected) {
           _disposePreview(quietOverlay);
           quietOverlay.remove();
+        }
+        if (ours) {
           _overlay = _dockOverlay;
           _placement = _dockOverlay && _dockOverlay.isConnected ? 'side' : 'modal';
-        }
-        if (ok === false && ours) {
-          var idx = _dockTabs.indexOf(tab);
-          if (idx >= 0) _removeDockTab(idx);
+          if (ok === false) {
+            var idx = _dockTabs.indexOf(tab);
+            if (idx >= 0) _removeDockTab(idx);
+          }
+          _mountBlockTabs();
         }
         return false;
       }
-      if (!ours) return false;
+      if (!ours) {
+        if (quietOverlay && quietOverlay.isConnected) {
+          _disposePreview(quietOverlay);
+          quietOverlay.remove();
+        }
+        return false;
+      }
       var modal = quietOverlay.querySelector('.fp-modal');
-      if (!modal) return false;
+      if (!modal) {
+        if (quietOverlay.isConnected) {
+          _disposePreview(quietOverlay);
+          quietOverlay.remove();
+        }
+        _overlay = _dockOverlay;
+        _placement = _dockOverlay && _dockOverlay.isConnected ? 'side' : 'modal';
+        _mountBlockTabs();
+        return false;
+      }
       modal.remove();
       quietOverlay.remove();
       if (tab.modal && tab.modal.parentNode) tab.modal.remove();
@@ -2562,19 +2611,24 @@ var FilePreview = (function () {
       if (_activeDockTabId === tab.id && !_dockHidden) {
         _placement = 'modal';
         _activateDockTab(tab.id);
+        _mountBlockTabs();
       } else {
         _overlay = _dockOverlay;
         _placement = _dockOverlay && _dockOverlay.isConnected ? 'side' : 'modal';
         _renderDockTabs();
         _persistDockState();
+        _mountBlockTabs();
       }
       return true;
     }).catch(function () {
-      if (quietOverlay && _overlay === quietOverlay) {
+      if (quietOverlay && quietOverlay.isConnected) {
         _disposePreview(quietOverlay);
         quietOverlay.remove();
+      }
+      if (quietOverlay && _overlay === quietOverlay) {
         _overlay = _dockOverlay;
         _placement = _dockOverlay && _dockOverlay.isConnected ? 'side' : 'modal';
+        _mountBlockTabs();
       }
       return false;
     }).finally(function () {
@@ -2603,6 +2657,7 @@ var FilePreview = (function () {
       _mergeDocumentArrivals(saved, restoringArrivals);
     }
     if (!saved || !_canDockRight()) {
+      if (saved && !_canDockRight()) _dockRestoreDeferred = true;
       _mountBlockTabs();
       if (_dockTabs.length === 0 && _dockOverlay && !_dockHidden) _destroyDock(true);
       return Promise.resolve(false);
@@ -2676,12 +2731,17 @@ var FilePreview = (function () {
               });
               return;
             }
-            missingPaths[tab.path] = true;
-            if (_placement !== 'side' && _overlay) close();
+            if (opened === false) missingPaths[tab.path] = true;
+            if (_placement !== 'side' && _overlay === restoringOverlay) close();
+            else if (restoringOverlay && restoringOverlay.isConnected && restoringOverlay.classList.contains('fp-restoring')) {
+              _disposePreview(restoringOverlay);
+              restoringOverlay.remove();
+            }
           });
       });
     });
 
+    var restoreAborted = false;
     _restoreContextKey = contextKey;
     _restorePromise = chain.then(function () {
       if (!_isDockContextCurrent(contextKey, generation)) return false;
@@ -2693,7 +2753,9 @@ var FilePreview = (function () {
         });
       });
       if (_dockTabs.length === 0) {
-        _destroyDock();
+        var allConfirmedMissing = saved.tabs.length > 0 && saved.tabs.every(function (t) { return !!missingPaths[t.path]; });
+        if (!allConfirmedMissing) restoreAborted = true;
+        _destroyDock(!allConfirmedMissing);
         return false;
       }
       _applySavedTabOrder();
@@ -2701,14 +2763,18 @@ var FilePreview = (function () {
       for (var i = 0; i < _dockTabs.length; i++) {
         if (_dockTabs[i].path === saved.activePath) { active = _dockTabs[i]; break; }
       }
-      _restoringDock = false;
       if (_dockOverlay) _dockOverlay.classList.remove('fp-restoring');
-      _activateDockTab((active || _dockTabs[0]).id);
-      if (saved.hidden) _hideDock();
-      else _showDock();
+      _activeDockTabId = (active || _dockTabs[0]).id;
+      var hasPendingBlock = !!(saved.activeBlock && _blockTabs.some(function (b) { return b.persistKey === saved.activeBlock; }));
+      if (saved.hidden) {
+        _hideDock(false);
+      } else if (!hasPendingBlock) {
+        _showDock();
+      }
       return true;
     }).catch(function () {
-      if (_isDockContextCurrent(contextKey, generation)) _destroyDock();
+      restoreAborted = true;
+      if (_isDockContextCurrent(contextKey, generation)) _destroyDock(true);
       return false;
     }).finally(function () {
       if (!_isDockContextCurrent(contextKey, generation)) return;
@@ -2717,6 +2783,13 @@ var FilePreview = (function () {
       _persistenceSuspended = false;
       _restorePromise = null;
       _restoreContextKey = null;
+      if (_dockOverlay) _dockOverlay.classList.remove('fp-restoring');
+      if (restoreAborted) {
+        _dockRestoreDeferred = true;
+        _mountBlockTabs();
+        return;
+      }
+      _dockRestoreDeferred = false;
       _pendingBlockKey = _pendingBlockKey || saved.activeBlock || null;
       _mountBlockTabs();
       var currentActive = _activeDockTab();
@@ -4580,7 +4653,7 @@ var FilePreview = (function () {
 
   function closeModal() {
     if (_shareDialogClose) _shareDialogClose(false);
-    if (_overlay && _placement !== 'side') close();
+    if (_overlay && _placement !== 'side' && !_restoringDock && !_quietOpen && !_overlay.classList.contains('fp-restoring')) close();
   }
 
   function closeDocked() {
@@ -7746,6 +7819,7 @@ var FilePreview = (function () {
     _currentFile = null;
     var restoring = opts && opts.restoring;
     var infoStatus = 0;
+    var confirmedMissing = false;
 
     // A failed read is still a saved tab. Keep its error view and identity so
     // later saves cannot silently drop it; only a confirmed missing file is pruned.
@@ -7787,7 +7861,11 @@ var FilePreview = (function () {
           if (res.error === 'File not found' || res.error === 'Path not found') {
             _showError(body, '无法打开 ' + filePath + '：文件不存在或不在允许预览的目录', null);
             _notifyFailure('无法打开：' + filePath);
-            return infoStatus === 404 ? false : keepFailedPreview();
+            if (infoStatus === 404) {
+              confirmedMissing = true;
+              return false;
+            }
+            return keepFailedPreview();
           }
           var errorAbsPath = (res.data && res.data.absPath) ? res.data.absPath : null;
           _showError(body, res.error, errorAbsPath);
@@ -7807,16 +7885,16 @@ var FilePreview = (function () {
           _syncAutoRefresh();
           return true;
         }
-        return false;
+        return confirmedMissing ? false : null;
       })
       .catch(function (err) {
         if (_isPreviewRequestCurrent(requestId, body)) {
           _previewReady = false;
           _showError(body, err.message);
           _notifyFailure('预览打开失败：' + err.message);
-          return keepFailedPreview();
+          return keepFailedPreview() ? true : null;
         }
-        return false;
+        return null;
       });
   }
 
@@ -8285,6 +8363,7 @@ var FilePreview = (function () {
     var prevRemote = _applyingRemote;
     _applyingRemote = true;
     try {
+      _dockRestoreDeferred = false;
       var fileItems = winState && Array.isArray(winState.items)
         ? winState.items.filter(function (item) { return item && item.type === 'file'; })
         : [];
@@ -8334,24 +8413,48 @@ var FilePreview = (function () {
         return;
       }
 
+      var handledActivation = false;
       var activeKey = winState && typeof winState.activeKey === 'string' ? winState.activeKey : null;
       if (activeKey && activeKey.indexOf('file:') === 0) {
         var targetTab = _findFileTab(activeKey.slice(5));
         if (targetTab) {
+          handledActivation = true;
           if (_dockHidden) {
             _activeDockTabId = targetTab.id;
             _syncRestoreButton();
+          } else if (!_dockOverlay || !_dockOverlay.isConnected || _placement !== 'side' || _overlay !== _dockOverlay) {
+            _activeDockTabId = targetTab.id;
+            _showDock(true);
           } else {
-            if (!_dockOverlay.isConnected) _showDock(true);
             _activateDockTab(targetTab.id);
           }
         }
       } else if (activeKey && activeKey.indexOf('block:') === 0) {
-        _pendingBlockKey = activeKey.slice(6);
+        var blockPersistKey = activeKey.slice(6);
+        var blockTarget = _dockTabs.find(function (t) { return t.block && t.block.persistKey === blockPersistKey; }) || null;
+        if (blockTarget) {
+          handledActivation = true;
+          _pendingBlockKey = null;
+          if (_dockHidden) {
+            _activeDockTabId = blockTarget.id;
+            _syncRestoreButton();
+          } else if (!_dockOverlay || !_dockOverlay.isConnected || _placement !== 'side' || _overlay !== _dockOverlay) {
+            _activeDockTabId = blockTarget.id;
+            _showDock(true);
+          } else {
+            _activateDockTab(blockTarget.id);
+          }
+        } else {
+          _pendingBlockKey = blockPersistKey;
+        }
       }
 
-      if (_dockOverlay && _dockOverlay.isConnected) _renderDockTabs();
-      else if (!_dockHidden && _canDockRight()) _showDock(true);
+      if (!handledActivation) {
+        if (_dockOverlay && _dockOverlay.isConnected && _placement === 'side' && _overlay === _dockOverlay) _renderDockTabs();
+        else if (!_dockHidden && _canDockRight()) _showDock(true);
+      } else if (_dockOverlay && _dockOverlay.isConnected) {
+        _renderDockTabs();
+      }
       _syncRestoreButton();
       _persistDockState();
     } finally {
