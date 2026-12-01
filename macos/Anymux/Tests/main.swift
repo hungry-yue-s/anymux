@@ -131,6 +131,8 @@ private func testTitlebarDragHitTesting() throws {
     let container = NSView(frame: NSRect(x: 0, y: 0, width: 1200, height: 800))
     let drag = PanelTitlebarDragView(frame: NSRect(x: 80, y: 756, width: 1120, height: 44))
     container.addSubview(drag)
+    try expect(drag.acceptsFirstMouse(for: nil), "titlebar drag view must accept first mouse on inactive windows")
+    try expect(drag.mouseDownCanMoveWindow, "titlebar drag view must allow window background dragging")
     drag.exclusions = [NSRect(x: 4, y: 8, width: 28, height: 28)]
     try expect(drag.hitTest(NSPoint(x: 500, y: 778)) === drag, "blank titlebar must receive native dragging")
     try expect(drag.hitTest(NSPoint(x: 100, y: 778)) == nil, "sidebar button must remain clickable")
@@ -139,6 +141,55 @@ private func testTitlebarDragHitTesting() throws {
     try expect(drag.hitTest(NSPoint(x: 500, y: 778)) == nil, "new toolbar controls must be excluded")
     drag.frame.size.height = 0
     try expect(drag.hitTest(NSPoint(x: 500, y: 778)) == nil, "hidden titlebar must not intercept modal clicks")
+
+    let payload = TitlebarDragRegionsPayload(body: [
+        "height": 42.0,
+        "viewportWidth": 1280.0,
+        "exclusions": [
+            ["x": 120.0, "y": 6.0, "width": 30.0, "height": 30.0],
+        ],
+    ])
+    try expect(payload != nil, "valid titlebarDragRegions payload must parse")
+    try expect(payload!.resolved(forViewWidth: 0) == nil, "zero-width layout must defer resolving drag regions")
+    let resolved = payload!.resolved(forViewWidth: 1280.0)
+    try expect(resolved != nil, "non-zero layout must resolve drag regions")
+    try expect(resolved!.height == 42.0, "resolved titlebar height must match unscaled height")
+    try expect(resolved!.exclusions == [NSRect(x: 40, y: 6, width: 30, height: 30)], "resolved exclusion must subtract 80pt traffic-light inset")
+
+    let scaled = payload!.resolved(forViewWidth: 640.0)
+    try expect(scaled?.height == 21.0, "resolved height must re-scale with view width")
+    try expect(scaled?.exclusions == [NSRect(x: -20, y: 3, width: 15, height: 15)], "resolved exclusions must re-scale with view width")
+
+    let eightyExclusions = (0..<80).map { i in
+        ["x": Double(100 + i), "y": 6.0, "width": 10.0, "height": 20.0]
+    }
+    try expect(
+        TitlebarDragRegionsPayload(body: [
+            "height": 42.0,
+            "viewportWidth": 1280.0,
+            "exclusions": eightyExclusions,
+        ]) != nil,
+        "payload with >64 and <=256 exclusions must still be accepted"
+    )
+    let tooManyExclusions = (0..<257).map { _ in
+        ["x": 10.0, "y": 6.0, "width": 10.0, "height": 20.0]
+    }
+    try expect(
+        TitlebarDragRegionsPayload(body: [
+            "height": 42.0,
+            "viewportWidth": 1280.0,
+            "exclusions": tooManyExclusions,
+        ]) == nil,
+        "payload exceeding 256 exclusions must be rejected"
+    )
+    try expect(
+        TitlebarDragRegionsPayload(body: [
+            "height": Double.nan,
+            "viewportWidth": 1280.0,
+            "exclusions": [],
+        ]) == nil,
+        "NaN titlebar height must be rejected"
+    )
 }
 
 private func testNativeAppearanceConfig() throws {

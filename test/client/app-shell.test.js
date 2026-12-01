@@ -1408,6 +1408,67 @@ describe('native titlebar drag regions', () => {
     dom.window.close();
   });
 
+  it('ignores hidden .fp-restoring overlays, closed <details> menu items, off-titlebar/0x0 controls, and resyncs on native fullscreen', async () => {
+    const dom = new JSDOM('<header class="workspace-chrome">'
+      + '<button id="sidebar-btn">侧栏</button>'
+      + '<button id="hidden-pill" hidden>0</button>'
+      + '<details id="wb-more"><summary id="more-btn">更多</summary>'
+      + '<div class="wb-command-menu"><button id="menu-item">分割</button></div>'
+      + '</details>'
+      + '</header>', { url: 'http://localhost/', runScripts: 'outside-only' });
+    const win = dom.window;
+    const header = win.document.querySelector('header');
+    let sidebarLeft = 81;
+    header.getBoundingClientRect = () => ({ height: 42, top: 0 });
+    win.document.getElementById('sidebar-btn').getBoundingClientRect = () => ({ left: sidebarLeft, top: 6, width: 30, height: 30 });
+    win.document.getElementById('hidden-pill').getBoundingClientRect = () => ({ left: 0, top: 0, width: 0, height: 0 });
+    win.document.getElementById('more-btn').getBoundingClientRect = () => ({ left: 840, top: 6, width: 30, height: 30 });
+    win.document.getElementById('menu-item').getBoundingClientRect = () => ({ left: 700, top: 48, width: 168, height: 34 });
+
+    const messages = [];
+    win.webkit = { messageHandlers: { anymuxAction: { postMessage: (message) => messages.push(message) } } };
+    win.requestAnimationFrame = (callback) => { callback(); return 1; };
+    win.eval(SHELL);
+
+    expect(messages.at(-1)).toMatchObject({
+      action: 'titlebarDragRegions',
+      height: 42,
+      exclusions: [
+        { x: 81, y: 6, width: 30, height: 30 },
+        { x: 840, y: 6, width: 30, height: 30 },
+      ],
+    });
+
+    // Invisible .fp-restoring overlay must NOT disable titlebar dragging
+    const restoring = win.document.createElement('div');
+    restoring.className = 'fp-overlay fp-restoring';
+    win.document.body.append(restoring);
+    await Promise.resolve();
+    expect(messages.at(-1).height).toBe(42);
+
+    // Visible .fp-overlay DOES disable titlebar dragging
+    restoring.classList.remove('fp-restoring');
+    await Promise.resolve();
+    expect(messages.at(-1).height).toBe(0);
+    restoring.remove();
+    await Promise.resolve();
+    expect(messages.at(-1).height).toBe(42);
+
+    // Opening <details> still skips menu items located below the 42px titlebar
+    const details = win.document.getElementById('wb-more');
+    details.setAttribute('open', '');
+    await Promise.resolve();
+    expect(messages.at(-1).exclusions).toHaveLength(2);
+
+    // Native fullscreen event triggers titlebar resync when layout shifts
+    const countBefore = messages.length;
+    sidebarLeft = 12;
+    win.document.dispatchEvent(new win.CustomEvent('anymux-native-fullscreen', { detail: { active: true } }));
+    expect(messages.length).toBeGreaterThan(countBefore);
+    expect(messages.at(-1).exclusions[0].x).toBe(12);
+    dom.window.close();
+  });
+
   it('temporarily auto-collapses expanded sidebar in narrow desktop band (< 960px) and restores when widened', () => {
     const ctx = loadShell();
     const app = ctx.document.querySelector('.ms-app');

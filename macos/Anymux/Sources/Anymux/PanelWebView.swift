@@ -104,6 +104,7 @@ struct PanelWebView: NSViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
+            (webView as? PanelWKWebView)?.resetTitlebarDragRegions()
             guard webView === primaryWebView else { return }
             model?.markLoading()
         }
@@ -447,6 +448,7 @@ final class PanelWKWebView: WKWebView {
     private var integratedTitlebar = false
     private weak var titlebarDragArea: PanelTitlebarDragView?
     private var titlebarDragHeight: NSLayoutConstraint?
+    private var lastTitlebarDragRegions: TitlebarDragRegionsPayload?
 
     func applyAppearance(_ config: NativeAppearanceConfig) {
         (superview as? PanelBackgroundView)?.applyAppearance(config)
@@ -492,19 +494,35 @@ final class PanelWKWebView: WKWebView {
     }
 
     func updateTitlebarDragRegions(_ body: [String: Any]) {
-        guard integratedTitlebar, let dragArea = titlebarDragArea,
-              let height = body["height"] as? Double, height.isFinite, height >= 0, height <= 96,
-              let viewportWidth = body["viewportWidth"] as? Double, viewportWidth.isFinite, viewportWidth > 0,
-              let exclusions = body["exclusions"] as? [[String: Double]], exclusions.count <= 64 else { return }
-        let scale = bounds.width / viewportWidth
-        let rects = exclusions.compactMap { item -> NSRect? in
-            guard let x = item["x"], let y = item["y"], let w = item["width"], let h = item["height"],
-                  [x, y, w, h].allSatisfy({ $0.isFinite }), w >= 0, h >= 0 else { return nil }
-            return NSRect(x: x * scale - 80, y: y * scale, width: w * scale, height: h * scale)
+        guard integratedTitlebar,
+              let payload = TitlebarDragRegionsPayload(body: body) else { return }
+        lastTitlebarDragRegions = payload
+        applyTitlebarDragRegions()
+    }
+
+    func resetTitlebarDragRegions() {
+        lastTitlebarDragRegions = nil
+        titlebarDragArea?.exclusions = []
+        titlebarDragHeight?.constant = 8
+    }
+
+    private func applyTitlebarDragRegions() {
+        guard integratedTitlebar,
+              let dragArea = titlebarDragArea,
+              let heightConstraint = titlebarDragHeight,
+              let payload = lastTitlebarDragRegions,
+              let resolved = payload.resolved(forViewWidth: bounds.width) else { return }
+        if dragArea.exclusions != resolved.exclusions {
+            dragArea.exclusions = resolved.exclusions
         }
-        guard rects.count == exclusions.count else { return }
-        dragArea.exclusions = rects
-        titlebarDragHeight?.constant = min(96, height * scale)
+        if abs(heightConstraint.constant - resolved.height) > 0.01 {
+            heightConstraint.constant = resolved.height
+        }
+    }
+
+    override func layout() {
+        super.layout()
+        applyTitlebarDragRegions()
     }
 
     static var supportsBackgroundTransparency: Bool {

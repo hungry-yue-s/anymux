@@ -1234,6 +1234,7 @@
       }
     });
   }
+  var requestTitlebarSync = null;
   if (nativeActions && chrome) {
     var pendingTitlebar = false;
     var lastTitlebar = null;
@@ -1247,14 +1248,36 @@
         var controls = Array.from(chrome.querySelectorAll('button,a,input,select,textarea,summary,[role="button"],[contenteditable="true"]'));
         var dockControls = Array.from(global.document.querySelectorAll('.fp-dock:not(.fp-side-maximized) .fp-dock-tabs button, .fp-dock:not(.fp-side-maximized) .fp-dock-tabs [role="tab"], .fp-dock:not(.fp-side-maximized) .fp-side-resizer'));
         if (dockControls.length) controls = controls.concat(dockControls);
-        var covered = global.document.querySelector('.fp-overlay:not(.fp-side),.fp-side-maximized,.fp-mermaid-dialog,.fp-share-overlay,.cmd-palette-overlay,.modal-overlay,.ms-modal-backdrop:not([hidden]),.notification-panel,#ms-server-popover:not([hidden]),dialog[open]');
+        var covered = global.document.querySelector('.fp-overlay:not(.fp-side):not(.fp-restoring),.fp-side-maximized,.fp-mermaid-dialog,.fp-share-overlay,.cmd-palette-overlay,.modal-overlay,.ms-modal-backdrop:not([hidden]),.notification-panel,#ms-server-popover:not([hidden]),dialog[open]');
         var height = covered ? 0 : rect.height;
+        var exclusions = [];
+        if (height > 0) {
+          var rectTop = Number(rect.top) || 0;
+          var rectBottom = rectTop + height;
+          controls.forEach(function (control) {
+            var closedDetails = control.closest && control.closest('details:not([open])');
+            if (closedDetails) {
+              var parentSummary = control.closest('summary');
+              if (!parentSummary || parentSummary.parentElement !== closedDetails) return;
+            }
+            var r = control.getBoundingClientRect();
+            if (!(r.width > 0 && r.height > 0)) return;
+            var rTop = Number(r.top) || 0;
+            var rBottom = rTop + r.height;
+            if (rBottom <= rectTop || rTop >= rectBottom) return;
+            var clippedTop = Math.max(rectTop, rTop);
+            var clippedBottom = Math.min(rectBottom, rBottom);
+            exclusions.push({
+              x: r.left,
+              y: clippedTop - rectTop,
+              width: r.width,
+              height: clippedBottom - clippedTop,
+            });
+          });
+        }
         var payload = {
           action: 'titlebarDragRegions', height: height, viewportWidth: global.innerWidth,
-          exclusions: height ? controls.map(function (control) {
-            var r = control.getBoundingClientRect();
-            return { x: r.left, y: Math.max(0, r.top - rect.top), width: r.width, height: Math.min(height, r.height) };
-          }) : [],
+          exclusions: exclusions,
         };
         var serialized = JSON.stringify(payload);
         if (serialized !== lastTitlebar) {
@@ -1263,6 +1286,7 @@
         }
       });
     };
+    requestTitlebarSync = syncTitlebar;
     new global.MutationObserver(syncTitlebar).observe(chrome, { childList: true, subtree: true, attributes: true });
     new global.MutationObserver(syncTitlebar).observe(global.document.body, {
       childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'open'],
@@ -1276,6 +1300,7 @@
   global.document.addEventListener('anymux-native-fullscreen', function (event) {
     var active = Boolean(event && event.detail && event.detail.active);
     global.document.documentElement.classList.toggle('tmux-native-fullscreen', active);
+    if (requestTitlebarSync) requestTitlebarSync();
   });
 
   global.addEventListener('resize', function () {

@@ -1826,7 +1826,15 @@ var FilePreview = (function () {
       }
       var modal = quietOverlay.querySelector('.fp-modal');
       var path = (_currentFile && _currentFile.absPath) || filePath;
-      if (!modal) return false;
+      if (!modal) {
+        if (ours) close();
+        else if (quietOverlay.isConnected) {
+          _disposePreview(quietOverlay);
+          quietOverlay.remove();
+        }
+        _restoreFocus(focus);
+        return false;
+      }
       // Another request for the same path finished first.
       if (_findFileTab(path)) {
         close();
@@ -2246,11 +2254,22 @@ var FilePreview = (function () {
     candidates.forEach(function (tab) {
       chain = chain.then(function () {
         if (eagerLoaded || !_isDockContextCurrent(contextKey, generation)) return false;
-        return openFile(tab.path, tab.paneId, { restoring: true,
+        var pending = openFile(tab.path, tab.paneId, { restoring: true,
           markdownFragment: tab.fragment,
-          source: tab.source || { serverId: contextKey.split('\u0000')[0], paneId: tab.paneId } })
+          source: tab.source || { serverId: contextKey.split('\u0000')[0], paneId: tab.paneId } });
+        var restoringOverlay = _overlay;
+        return pending
           .then(function (opened) {
-            if (!_isDockContextCurrent(contextKey, generation)) return;
+            if (!_isDockContextCurrent(contextKey, generation)) {
+              if (restoringOverlay && restoringOverlay.isConnected && restoringOverlay.classList.contains('fp-restoring')) {
+                if (_overlay === restoringOverlay) close();
+                else {
+                  _disposePreview(restoringOverlay);
+                  restoringOverlay.remove();
+                }
+              }
+              return;
+            }
             if (opened === true) {
               eagerLoaded = true;
               _dockCurrentPreview();
