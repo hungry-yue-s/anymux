@@ -27,26 +27,30 @@
     {
       id: 'local-network',
       title: '本地网络',
-      desc: '允许终端与 Agent 连接本地开发服务器、调试端口及局域网设备。',
+      desc: '允许终端与 Agent 连接本地开发服务与局域网设备（首次可点击「请求授权」向系统登记 Anymux）。',
       primaryLabel: '打开系统设置',
+      requestable: true,
     },
     {
       id: 'automation',
       title: '自动化（Apple Events）',
-      desc: '允许开发脚本或 Agent 通过 osascript 控制其他本地应用。',
+      desc: 'macOS 自动化列表不支持手动 + 添加，首次需先点击「请求授权」触发系统确认框，Anymux 才会出现在系统设置中。',
       primaryLabel: '打开系统设置',
+      requestable: true,
     },
     {
       id: 'accessibility',
       title: '辅助功能',
       desc: '允许自动化工具或辅助脚本注入按键与读取窗口状态。',
       primaryLabel: '打开系统设置',
+      requestable: true,
     },
     {
       id: 'screen',
       title: '屏幕录制',
       desc: '允许本地截图与视觉自动化检查工具读取屏幕内容。',
       primaryLabel: '打开系统设置',
+      requestable: true,
     },
   ];
 
@@ -297,6 +301,10 @@
       if (row.showReveal && data.tmuxInstalledPath && data.attribution?.state !== 'unified') {
         extraBtns += '<button type="button" class="ms-btn" data-mp-reveal="tmux">显示 tmux 位置</button>';
       }
+      if (row.requestable && item.status !== 'granted' && item.status !== 'covered' && item.status !== 'rejected') {
+        extraBtns += '<button type="button" class="ms-btn primary" data-mp-request="' + esc(row.id) + '">请求授权</button>';
+      }
+      var openBtnClass = (row.id === 'automation' && item.status === 'rejected') ? 'ms-btn primary' : 'ms-btn';
       var statusLine = item.detail
         ? '<p class="macos-perm-row-status' + statusToneClass(item.status) + '">' + esc(item.detail) + '</p>'
         : '';
@@ -308,7 +316,7 @@
         + '</div>'
         + '<div class="macos-perm-row-actions">'
         + extraBtns
-        + '<button type="button" class="ms-btn" data-mp-open="' + esc(row.id) + '">' + esc(row.primaryLabel) + '</button>'
+        + '<button type="button" class="' + openBtnClass + '" data-mp-open="' + esc(row.id) + '">' + esc(row.primaryLabel) + '</button>'
         + '</div></div>';
     }).join('');
 
@@ -457,6 +465,42 @@
     if (!host.dataset.mpBound) {
       host.dataset.mpBound = '1';
       host.addEventListener('click', function (event) {
+        var requestBtn = event.target.closest('[data-mp-request]');
+        if (requestBtn) {
+          var reqId = requestBtn.dataset.mpRequest;
+          var origLabel = requestBtn.textContent;
+          requestBtn.disabled = true;
+          requestBtn.textContent = '请求中…';
+          global.Api.post('/api/macos-permissions/request', { id: reqId })
+            .then(function (res) {
+              if (reqId === 'automation') {
+                toast('已触发系统自动化确认弹窗（目标：访达），点击「允许」后 Anymux 将出现在系统设置 → 自动化列表中');
+              } else if (reqId === 'local-network') {
+                toast('已向系统触发本地网络登记，请在系统弹窗中允许或打开系统设置确认');
+              } else if (reqId === 'accessibility') {
+                toast('已请求辅助功能授权，请在系统弹窗或系统设置中勾选 Anymux');
+              } else if (reqId === 'screen') {
+                toast(res && res.fallbackOpenSettings
+                  ? '已打开屏幕录制系统设置，请在列表中勾选 Anymux'
+                  : '已触发屏幕录制授权请求，请在系统弹窗或系统设置中确认');
+              } else {
+                toast('已发起授权请求');
+              }
+              setTimeout(function () {
+                if (host.isConnected) renderCurrent(true);
+              }, 2500);
+            })
+            .catch(function (err) {
+              toast((err && err.message) || '请求授权失败');
+            })
+            .finally(function () {
+              if (requestBtn.isConnected) {
+                requestBtn.disabled = false;
+                requestBtn.textContent = origLabel;
+              }
+            });
+          return;
+        }
         var openBtn = event.target.closest('[data-mp-open]');
         if (openBtn) {
           global.Api.post('/api/macos-permissions/open-settings', { id: openBtn.dataset.mpOpen })

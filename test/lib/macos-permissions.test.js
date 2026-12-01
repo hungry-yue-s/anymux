@@ -14,6 +14,7 @@ import {
   probeTmuxFullDiskAccess,
   probeTmuxGuiSession,
   probeTmuxRuntimePermissions,
+  requestTmuxPermission,
   resolveSafePython3,
 } from '../../lib/macos-permissions/probe.js';
 import {
@@ -398,6 +399,74 @@ describe('macOS permissions probe and attribution', () => {
       { timeout: 5000 },
     );
   });
+
+  it('triggers non-blocking permission prompts inside running tmux and validates errors', async () => {
+    await expect(requestTmuxPermission('automation', { platform: 'linux' })).rejects.toMatchObject({
+      code: 'UNSUPPORTED',
+    });
+    await expect(requestTmuxPermission('unknown-perm', { platform: 'darwin', tmuxRun: async () => '6165\n' })).rejects.toMatchObject({
+      code: 'VALIDATION_ERROR',
+    });
+    await expect(requestTmuxPermission('automation', {
+      platform: 'darwin',
+      tmuxRun: async () => { throw new Error('no server running'); },
+    })).rejects.toMatchObject({
+      code: 'WORKSPACE_UNAVAILABLE',
+    });
+
+    const calls = [];
+    const mockTmuxRun = async (args) => {
+      calls.push(args);
+      if (args[0] === 'display-message') return '6165\n';
+      return '';
+    };
+
+    const autoRes = await requestTmuxPermission('automation', { platform: 'darwin', tmuxRun: mockTmuxRun });
+    expect(autoRes).toEqual({
+      requested: true,
+      id: 'automation',
+      target: 'finder',
+      targetLabel: '访达（Finder）',
+      promptTriggered: true,
+    });
+    expect(calls.at(-1)[0]).toBe('run-shell');
+    expect(calls.at(-1)[1]).toBe('-b');
+    expect(calls.at(-1)[2]).toContain('/usr/bin/osascript');
+    expect(calls.at(-1)[2]).toContain('tell application "Finder" to get name');
+
+    const netRes = await requestTmuxPermission('local-network', {
+      platform: 'darwin',
+      tmuxRun: mockTmuxRun,
+      nodeBin: '/usr/local/bin/node',
+    });
+    expect(netRes).toEqual({ requested: true, id: 'local-network', promptTriggered: true });
+    expect(calls.at(-1)[1]).toBe('-b');
+    expect(calls.at(-1)[2]).toContain('224.0.0.251');
+
+    const axRes = await requestTmuxPermission('accessibility', { platform: 'darwin', tmuxRun: mockTmuxRun });
+    expect(axRes).toEqual({ requested: true, id: 'accessibility', promptTriggered: true });
+    expect(calls.at(-1)[2]).toContain('AXTrustedCheckOptionPrompt');
+
+    const screenPy = await requestTmuxPermission('screen', {
+      platform: 'darwin',
+      tmuxRun: mockTmuxRun,
+      pythonBin: '/Library/Developer/CommandLineTools/usr/bin/python3',
+    });
+    expect(screenPy).toEqual({ requested: true, id: 'screen', promptTriggered: true });
+    expect(calls.at(-1)[2]).toContain('CGRequestScreenCaptureAccess');
+
+    const screenFallback = await requestTmuxPermission('screen', {
+      platform: 'darwin',
+      tmuxRun: mockTmuxRun,
+      pythonBin: false,
+    });
+    expect(screenFallback).toEqual({
+      requested: false,
+      id: 'screen',
+      promptTriggered: false,
+      fallbackOpenSettings: true,
+    });
+  });
 });
 
 describe('TCC prompt watcher & store', () => {
@@ -455,6 +524,8 @@ describe('TCC prompt watcher & store', () => {
     let panelFdaState = 'denied';
     let tmuxFdaState = 'denied';
     const openSettings = vi.fn(async (id) => ({ opened: true, id }));
+    let requestPermHandler = async (id) => ({ requested: true, id, promptTriggered: true });
+    const requestPermission = vi.fn(async (id, opts) => requestPermHandler(id, opts));
     const onDismiss = vi.fn();
     const app = express();
     app.use(express.json());
@@ -473,6 +544,7 @@ describe('TCC prompt watcher & store', () => {
       }),
       probeGuiSession: async () => guiState,
       inspectAttribution: async () => ({ supported: true, state: attrState, livePid: 18130 }),
+      requestPermission,
       openSettings,
     }));
 
@@ -537,6 +609,17 @@ describe('TCC prompt watcher & store', () => {
     const opened = await request(port, 'POST', '/api/macos-permissions/open-settings', { id: 'full-disk-access' });
     expect(opened.status).toBe(200);
     expect(openSettings).toHaveBeenCalledWith('full-disk-access', { platform: 'darwin' });
+
+    const requested = await request(port, 'POST', '/api/macos-permissions/request', { id: 'automation' });
+    expect(requested.status).toBe(200);
+    expect(requested.body.data).toEqual({ requested: true, id: 'automation', promptTriggered: true });
+    expect(requestPermission).toHaveBeenCalledWith('automation', expect.objectContaining({ platform: 'darwin', target: 'finder' }));
+
+    requestPermHandler = async (id) => ({ requested: false, id, promptTriggered: false, fallbackOpenSettings: true });
+    const reqFallback = await request(port, 'POST', '/api/macos-permissions/request', { id: 'screen' });
+    expect(reqFallback.status).toBe(200);
+    expect(reqFallback.body.data.fallbackOpenSettings).toBe(true);
+    expect(openSettings).toHaveBeenCalledWith('screen', { platform: 'darwin' });
 
     const dismissed = await request(port, 'POST', '/api/macos-permissions/dismiss-nudge', {});
     expect(dismissed.status).toBe(200);

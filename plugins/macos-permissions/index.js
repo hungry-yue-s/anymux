@@ -11,6 +11,7 @@ import {
   probeTmuxFullDiskAccess,
   probeTmuxGuiSession,
   probeTmuxRuntimePermissions,
+  requestTmuxPermission,
   resolveInstalledAppPathAsync,
   resolveInstalledTmuxPath,
   revealInFinder,
@@ -38,6 +39,7 @@ export function createMacosPermissionsRouter({
   probeRuntimePermissions = probeTmuxRuntimePermissions,
   probeGuiSession = probeTmuxGuiSession,
   inspectAttribution = inspectLiveTmuxAttribution,
+  requestPermission = requestTmuxPermission,
   openSettings = openPrivacySettings,
   reveal = revealInFinder,
   panelProcessPath = process.execPath,
@@ -131,6 +133,16 @@ export function createMacosPermissionsRouter({
         nudgePending,
       },
     };
+  }));
+
+  router.post('/request', handle(async (req) => {
+    const id = String(req.body?.id || '').trim();
+    const target = req.body?.target ? String(req.body.target).trim() : 'finder';
+    const result = await requestPermission(id, { platform, tmuxRun, target });
+    if (result?.fallbackOpenSettings) {
+      await openSettings(id, { platform });
+    }
+    return result;
   }));
 
   router.post('/open-settings', handle(async (req) => {

@@ -174,6 +174,20 @@ final class MacPermissionsManager: ObservableObject {
         )
     }
 
+    nonisolated static func queryAutomationPermission(
+        bundleID: String,
+        askUserIfNeeded: Bool
+    ) -> MacPermissionStatus {
+        guard let targetDesc = NSAppleEventDescriptor(bundleIdentifier: bundleID).aeDesc else {
+            return .uncheckable
+        }
+        let status = Int(AEDeterminePermissionToAutomateTarget(targetDesc, typeWildCard, typeWildCard, askUserIfNeeded))
+        if status == Int(noErr) { return .granted }
+        if status == Int(errAEEventNotPermitted) { return .rejected }
+        if status == Int(errAEEventWouldRequireUserConsent) { return .denied }
+        return .uncheckable
+    }
+
     /// Queries Apple Events automation status silently (`askUserIfNeeded = false`).
     nonisolated static func probeAutomationStatus() -> MacPermissionStatus {
         let targetBundleIDs = ["com.apple.finder", "com.apple.systemevents"]
@@ -182,16 +196,11 @@ final class MacPermissionsManager: ObservableObject {
         var hasUndetermined = false
 
         for bundleID in targetBundleIDs {
-            guard let targetDesc = NSAppleEventDescriptor(bundleIdentifier: bundleID).aeDesc else {
-                continue
-            }
-            let status = Int(AEDeterminePermissionToAutomateTarget(targetDesc, typeWildCard, typeWildCard, false))
-            if status == Int(noErr) {
-                hasGranted = true
-            } else if status == Int(errAEEventNotPermitted) {
-                hasRejected = true
-            } else if status == Int(errAEEventWouldRequireUserConsent) {
-                hasUndetermined = true
+            switch queryAutomationPermission(bundleID: bundleID, askUserIfNeeded: false) {
+            case .granted: hasGranted = true
+            case .rejected: hasRejected = true
+            case .denied: hasUndetermined = true
+            default: break
             }
         }
 
@@ -218,18 +227,9 @@ final class MacPermissionsManager: ObservableObject {
         }
     }
 
-    nonisolated static func triggerAutomationPrompt() {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", "tell application \"System Events\" to return 1"]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        try? process.run()
-        let deadline = Date().addingTimeInterval(3)
-        while process.isRunning && Date() < deadline {
-            Thread.sleep(forTimeInterval: 0.05)
-        }
-        if process.isRunning { process.terminate() }
+    @discardableResult
+    nonisolated static func triggerAutomationPrompt(bundleID: String = "com.apple.finder") -> MacPermissionStatus {
+        queryAutomationPermission(bundleID: bundleID, askUserIfNeeded: true)
     }
 
     func statusDetail(for kind: MacPermissionKind) -> String {
@@ -300,9 +300,11 @@ final class MacPermissionsManager: ObservableObject {
             }
         case .automation:
             Task {
-                await Task.detached(priority: .utility) { Self.triggerAutomationPrompt() }.value
-                openSystemSettings(for: kind)
+                let result = await Task.detached(priority: .utility) { Self.triggerAutomationPrompt() }.value
                 refresh()
+                if result != .granted {
+                    openSystemSettings(for: kind)
+                }
             }
         case .localNetwork:
             Task {
