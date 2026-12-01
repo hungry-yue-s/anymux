@@ -156,6 +156,11 @@ export function registerWorkbenchShell(global, api) {
       await api.render(serverId, viewId, { container: host });
       if (isCurrent()) sync(api.currentContext());
     },
+    park() {
+      mountKey = null; mountedHost = null; lastContext = null; lastNotedKey = null;
+      if (typeof api.park === 'function') api.park();
+      else api.unmount();
+    },
     unmount() { mountKey = null; mountedHost = null; lastContext = null; lastNotedKey = null; api.unmount(); },
     reconcileWorkspace: (serverId, workspace) => {
       api.reconcileWorkspace?.(serverId, workspace);

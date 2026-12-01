@@ -1624,4 +1624,23 @@ describe('native titlebar drag regions', () => {
     expect(app.classList.contains('sidebar-collapsed')).toBe(false);
     ctx.win.close();
   });
+
+  it('preserves sidebar session tree scrollTop across settings/status round-trips', () => {
+    const ctx = loadShell();
+    seedLocalTmux(ctx.Store);
+    ctx.Shell.render();
+
+    const subnav = ctx.document.querySelector('#ms-server-context .subnav');
+    expect(subnav).not.toBeNull();
+    subnav.scrollTop = 145;
+
+    ctx.Store.setRoute({ name: 'settings', params: {} });
+    ctx.Shell.render();
+    expect(ctx.document.querySelector('#ms-server-context .subnav')).toBeNull();
+
+    ctx.Store.setRoute({ name: 'terminal', params: { serverId: 'local', sessionId: '$0', windowId: '@0' } });
+    ctx.Shell.render();
+    expect(ctx.document.querySelector('#ms-server-context .subnav').scrollTop).toBe(145);
+    ctx.win.close();
+  });
 });

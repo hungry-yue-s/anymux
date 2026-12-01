@@ -2333,3 +2333,102 @@ describe('Markdown image HTML tags', () => {
     }
   });
 });
+
+describe('dock hot cache, scroll persistence, and weighted eviction', () => {
+  const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+  it('restores a parked window instantly with zero fetches, no fp-restoring blank, and preserved scrollTop', async () => {
+    const { dom, preview, fetch } = createPreview({ context: ['local', '@0'] });
+    await preview.openFile('/tmp/doc-a', '%1');
+    await flush();
+    expect(preview._test.dockCurrent()).toBe(true);
+    const originalBody = dom.window.document.querySelector('.fp-dock .fp-body');
+    originalBody.scrollTop = 320;
+    preview._test.persistDockState();
+
+    await preview.switchDockContext('local', '@1', INSTANCE);
+    expect(preview._test.dockCacheKeys()).toContain('local\u0000' + INSTANCE + '\u0000@0');
+
+    fetch.mockClear();
+    const restored = await preview.switchDockContext('local', '@0', INSTANCE);
+    expect(restored).toBe(true);
+    expect(fetch).not.toHaveBeenCalled();
+    const dock = dom.window.document.querySelector('.fp-dock');
+    expect(dock).not.toBeNull();
+    expect(dock.classList.contains('fp-restoring')).toBe(false);
+    expect(dom.window.document.querySelector('.fp-dock .fp-body')).toBe(originalBody);
+    expect(originalBody.scrollTop).toBe(320);
+
+    preview.closeDocked();
+    dom.window.close();
+  });
+
+  it('persists non-zero scroll positions for cold restore and omits scroll when at top', async () => {
+    const { dom, preview } = createPreview({ context: ['local', '@0'] });
+    await preview.openFile('/tmp/top-only', '%1');
+    await flush();
+    expect(preview._test.dockCurrent()).toBe(true);
+    const key = preview._test.dockStateKey('local', '@0', INSTANCE);
+    const atTop = JSON.parse(dom.window.localStorage.getItem(key));
+    expect(atTop.tabs[0].scroll).toBeUndefined();
+
+    const body = dom.window.document.querySelector('.fp-dock .fp-body');
+    body.scrollTop = 240;
+    await preview.switchDockContext('local', '@1', INSTANCE);
+    const withScroll = JSON.parse(dom.window.localStorage.getItem(key));
+    expect(withScroll.tabs[0].scroll).toEqual([{ s: null, t: 240, l: 0 }]);
+
+    // Cold restore in a fresh page restores the persisted scrollTop.
+    const cold = createPreview({
+      context: null,
+      storage: { [key]: dom.window.localStorage.getItem(key) },
+    });
+    expect(await cold.preview.switchDockContext('local', '@0', INSTANCE)).toBe(true);
+    expect(cold.dom.window.document.querySelector('.fp-dock .fp-body').scrollTop).toBe(240);
+
+    preview.closeDocked();
+    dom.window.close();
+    cold.preview.closeDocked();
+    cold.dom.window.close();
+  });
+
+  it('enforces LRU window/weight budget, TTL eviction, and clears cache on forgetWindow/reconcileWorkspace', async () => {
+    vi.useFakeTimers();
+    try {
+      const { dom, preview } = createPreview({ context: ['local', '@0'] });
+      for (let i = 0; i < 9; i++) {
+        await preview.switchDockContext('local', '@' + i, INSTANCE);
+        await preview.openFile('/tmp/file-' + i, '%1');
+        expect(preview._test.dockCurrent()).toBe(true);
+      }
+      // Switching to @9 parks @8; desktop maxWindows = 8 so @0 must be evicted.
+      await preview.switchDockContext('local', '@9', INSTANCE);
+      const keys = preview._test.dockCacheKeys();
+      expect(keys).toHaveLength(8);
+      expect(keys).not.toContain('local\u0000' + INSTANCE + '\u0000@0');
+      expect(keys).toContain('local\u0000' + INSTANCE + '\u0000@8');
+
+      // forgetWindow removes from cache immediately without reviving it.
+      preview.forgetWindow('local', '@8', INSTANCE);
+      expect(preview._test.dockCacheKeys()).not.toContain('local\u0000' + INSTANCE + '\u0000@8');
+
+      // reconcileWorkspace evicts dead windows from cache.
+      preview.reconcileWorkspace('local', {
+        provider: 'tmux',
+        instanceId: INSTANCE,
+        complete: true,
+        sessions: [{ id: '$0', windows: [{ id: '@7', panes: [{ id: '%1' }] }, { id: '@9', panes: [{ id: '%1' }] }] }],
+      });
+      expect(preview._test.dockCacheKeys()).toEqual(['local\u0000' + INSTANCE + '\u0000@7']);
+
+      // TTL expires remaining parked windows after 5 minutes.
+      await vi.advanceTimersByTimeAsync(5 * 60 * 1000 + 10);
+      expect(preview._test.dockCacheKeys()).toEqual([]);
+
+      preview.closeDocked();
+      dom.window.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+});

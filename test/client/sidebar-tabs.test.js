@@ -933,4 +933,34 @@ describe('tabs in the order the user puts them', () => {
     expect(preview._test.tabKind({ path: '/r/logo', currentFile: { isImage: true } })).toBe('image');
     expect(preview._test.tabKind({ path: '/r/src', modeDir: true })).toBe('folder');
   });
+
+  it('keeps server-wide browser frame connected in place and restores per-window git scroll across window switches', async () => {
+    const { doc, host, preview } = setup();
+    const browser = host.open('tool', { name: 'browser' });
+    const browserFrame = doc.querySelector('.fp-dock-panels > .blk-frame');
+    const iframe = doc.createElement('iframe');
+    iframe.src = 'https://example.test/';
+    browserFrame.appendChild(iframe);
+
+    const git = host.open('repo', { name: 'one' });
+    const gitFrame = [...doc.querySelectorAll('.fp-dock-panels > .blk-frame')].find((el) => el !== browserFrame);
+    const scroller = doc.createElement('div');
+    scroller.className = 'git-list';
+    gitFrame.appendChild(scroller);
+    scroller.scrollTop = 185;
+
+    await dockFile(preview, '/tmp/a.md');
+    await preview.switchDockContext('local', '@1', INSTANCE);
+    expect(browserFrame.isConnected).toBe(true);
+    expect(doc.querySelector('.fp-dock-panels').contains(browserFrame)).toBe(true);
+
+    await preview.switchDockContext('local', '@0', INSTANCE);
+    expect(browserFrame.isConnected).toBe(true);
+    expect(doc.querySelector('.fp-dock-panels').contains(browserFrame)).toBe(true);
+    const gitTabBtn = [...doc.querySelectorAll('.fp-dock-tab')].find((b) => b.textContent === 'Repo');
+    gitTabBtn.click();
+    expect(scroller.scrollTop).toBe(185);
+    expect(git.id).toBeDefined();
+    expect(browser.id).toBeDefined();
+  });
 });

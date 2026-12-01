@@ -89,6 +89,11 @@ var FilePreview = (function () {
   var MAX_PREFS_ENTRIES = 64;
   var _applyingRemote = false;
   var _workspaceRevisions = {};
+  var _dockCache = new Map();
+  var _skipParkNextSwitch = false;
+  var _bgCacheTrimTimer = null;
+  var DOCK_CACHE_DESKTOP = { maxWindows: 8, maxWeight: 24, maxIframes: 2, ttlMs: 5 * 60 * 1000 };
+  var DOCK_CACHE_CONSTRAINED = { maxWindows: 3, maxWeight: 10, maxIframes: 1, ttlMs: 3 * 60 * 1000 };
 
   function _syncDockOpenWidth(px) {
     var root = document.documentElement;
@@ -250,7 +255,7 @@ var FilePreview = (function () {
         seen[tab.path] = true;
         return true;
       }).slice(0, MAX_PERSISTED_DOCK_TABS).map(function (tab) {
-        return {
+        var entry = {
           path: tab.path,
           paneId: typeof tab.paneId === 'string' && /^%\d+$/.test(tab.paneId) ? tab.paneId : null,
           source: tab.source && typeof tab.source.serverId === 'string' ? tab.source : null,
@@ -258,6 +263,9 @@ var FilePreview = (function () {
           automatic: tab.automatic === true,
           fragment: typeof tab.fragment === 'string' ? tab.fragment : null,
         };
+        var scroll = _deserializeScrollState(tab.scroll);
+        if (scroll) entry.scroll = scroll;
+        return entry;
       });
       if (tabs.length === 0) {
         _clearPersistedDock(contextKey);
@@ -318,6 +326,11 @@ var FilePreview = (function () {
         if (tab.unread) saved.unread = true;
         if (tab.automatic) saved.automatic = true;
         if (tab.fragment) saved.fragment = tab.fragment;
+        var scrollSrc = (active === tab && _placement === 'side' && tab.modal)
+          ? (_capturePreviewScroll(tab.modal.querySelector('.fp-body')) || tab.scrollState)
+          : tab.scrollState;
+        var serializedScroll = _serializeScrollState(scrollSrc);
+        if (serializedScroll) saved.scroll = serializedScroll;
         if (tab.source && (_dockContextKey.split('\u0000')[1] === 'local-view'
           || tab.source.serverId !== _dockContextKey.split('\u0000')[0])) saved.source = tab.source;
         return saved;
@@ -383,13 +396,24 @@ var FilePreview = (function () {
     Object.keys(_queuedDockDocuments).forEach(function (context) {
       if (context.split('\u0000')[0] === serverId && !live.has(context)) delete _queuedDockDocuments[context];
     });
+    Array.from(_dockCache.keys()).forEach(function (context) {
+      if (context.split('\u0000')[0] === serverId && context.split('\u0000')[1] !== 'local-view' && !live.has(context)) {
+        _evictParkedDock(context);
+      }
+    });
     if (_dockContextKey) {
       var current = _dockContextKey.split('\u0000');
       if (current[0] === serverId && current[1] !== 'local-view' && !live.has(_dockContextKey)) {
         // Invalidate pending restores before deleting; switching must not save
         // the removed window back into localStorage later.
         var replacement = _makeDockContextKey(serverId, current[2], workspace.instanceId);
-        switchDockContext(serverId, live.has(replacement) ? current[2] : null, workspace.instanceId);
+        var prevSkip = _skipParkNextSwitch;
+        _skipParkNextSwitch = true;
+        try {
+          switchDockContext(serverId, live.has(replacement) ? current[2] : null, workspace.instanceId);
+        } finally {
+          _skipParkNextSwitch = prevSkip;
+        }
       }
     }
     try {
@@ -419,7 +443,16 @@ var FilePreview = (function () {
     var context = _makeDockContextKey(serverId, windowId, instanceId);
     if (!context) return;
     delete _queuedDockDocuments[context];
-    if (context === _dockContextKey) switchDockContext(null, null);
+    _evictParkedDock(context);
+    if (context === _dockContextKey) {
+      var prevSkip = _skipParkNextSwitch;
+      _skipParkNextSwitch = true;
+      try {
+        switchDockContext(null, null);
+      } finally {
+        _skipParkNextSwitch = prevSkip;
+      }
+    }
     var key = _dockStateStorageKey(context);
     try {
       if (key) window.localStorage.removeItem(key);
@@ -683,19 +716,62 @@ var FilePreview = (function () {
   }
 
   function _capturePreviewScroll(body) {
+    if (!body) return null;
     var selectors = [
       '.fp-md-wrap', '.fp-code-wrap', '.fp-code-wrap pre > code',
       '.fp-image-wrap', '.fp-xlsx-wrap', '.fp-dir-wrap', '.fp-dir-list',
+      '.fp-html-source', '.fp-svg-source', '.blk-db-stage',
     ];
     var state = [{ selector: null, top: body.scrollTop, left: body.scrollLeft }];
+    var seen = new Set();
+    seen.add(body);
     selectors.forEach(function (selector) {
       var el = body.querySelector(selector);
-      if (el) state.push({ selector: selector, top: el.scrollTop, left: el.scrollLeft, codeOffset: el.__fpCodeOffset });
+      if (el && !seen.has(el)) {
+        seen.add(el);
+        state.push({ selector: selector, top: el.scrollTop, left: el.scrollLeft, codeOffset: el.__fpCodeOffset });
+      }
     });
     return state;
   }
 
+  function _serializeScrollState(state) {
+    if (!Array.isArray(state) || !state.length) return null;
+    var out = [];
+    for (var i = 0; i < state.length && out.length < 4; i++) {
+      var item = state[i];
+      if (!item) continue;
+      var top = Math.max(0, Math.round(Number(item.top) || 0));
+      var left = Math.max(0, Math.round(Number(item.left) || 0));
+      var offset = item.codeOffset != null && isFinite(Number(item.codeOffset)) ? Number(item.codeOffset) : null;
+      if (top === 0 && left === 0 && offset === null) continue;
+      var rec = { s: item.selector || null, t: top, l: left };
+      if (offset !== null) rec.o = offset;
+      out.push(rec);
+    }
+    return out.length ? out : null;
+  }
+
+  function _deserializeScrollState(raw) {
+    if (!Array.isArray(raw) || !raw.length) return null;
+    var out = [];
+    for (var i = 0; i < raw.length && out.length < 4; i++) {
+      var item = raw[i];
+      if (!item || typeof item !== 'object') continue;
+      var sel = item.s == null ? null : (typeof item.s === 'string' && item.s.length <= 64 ? item.s : undefined);
+      if (sel === undefined) continue;
+      var top = Math.max(0, Math.round(Number(item.t != null ? item.t : item.top) || 0));
+      var left = Math.max(0, Math.round(Number(item.l != null ? item.l : item.left) || 0));
+      var rawOff = item.o != null ? item.o : item.codeOffset;
+      var offset = rawOff != null && isFinite(Number(rawOff)) ? Number(rawOff) : null;
+      if (top === 0 && left === 0 && offset === null) continue;
+      out.push({ selector: sel, top: top, left: left, codeOffset: offset });
+    }
+    return out.length ? out : null;
+  }
+
   function _restorePreviewScroll(body, state) {
+    if (!body || !Array.isArray(state) || !state.length) return;
     function apply() {
       if (!body || !body.isConnected) return;
       state.forEach(function (item) {
@@ -705,6 +781,37 @@ var FilePreview = (function () {
         el.scrollTop = item.top;
         el.scrollLeft = item.left;
       });
+    }
+    apply();
+    if (window.requestAnimationFrame) window.requestAnimationFrame(apply);
+  }
+
+  function _captureBlockScroll(frame) {
+    if (!frame || !frame.isConnected) return;
+    var list = [];
+    var scan = function (node) {
+      if (!node || node.nodeType !== 1) return;
+      if (node.scrollTop > 0 || node.scrollLeft > 0) {
+        list.push([node, node.scrollTop, node.scrollLeft]);
+      }
+      for (var c = node.firstElementChild; c; c = c.nextElementSibling) scan(c);
+    };
+    scan(frame);
+    if (list.length) frame.__fpBlockScroll = list;
+  }
+
+  function _restoreBlockScroll(frame) {
+    if (!frame || !Array.isArray(frame.__fpBlockScroll) || !frame.__fpBlockScroll.length) return;
+    var snap = frame.__fpBlockScroll;
+    function apply() {
+      if (!frame.isConnected) return;
+      for (var i = 0; i < snap.length; i++) {
+        var entry = snap[i];
+        if (entry[0] && entry[0].isConnected && frame.contains(entry[0])) {
+          entry[0].scrollTop = entry[1];
+          entry[0].scrollLeft = entry[2];
+        }
+      }
     }
     apply();
     if (window.requestAnimationFrame) window.requestAnimationFrame(apply);
@@ -1247,15 +1354,18 @@ var FilePreview = (function () {
     var panels = _dockOverlay.querySelector('.fp-dock-panels');
     if (panels) {
       _pauseVideos(panels);
-      // A file preview leaves the DOM; a block stays attached but hidden, so a
-      // browser tab keeps its page and a half-written commit message survives.
+      // A file preview leaves the DOM unless it hosts an iframe (e.g. PDF); blocks stay attached and hidden.
       Array.prototype.slice.call(panels.children).forEach(function (child) {
-        if (child.hasAttribute('data-dock-block')) child.hidden = true;
-        else child.remove();
+        if (child.hasAttribute('data-dock-block') || child.querySelector('.fp-pdf-wrap iframe')) {
+          child.hidden = true;
+        } else {
+          child.remove();
+        }
       });
       if (tab.modal.parentNode !== panels) panels.appendChild(tab.modal);
       tab.modal.hidden = false;
-      if (tab.scrollState) _restorePreviewScroll(tab.modal.querySelector('.fp-body'), tab.scrollState);
+      if (tab.block) _restoreBlockScroll(tab.modal);
+      else if (tab.scrollState) _restorePreviewScroll(tab.modal.querySelector('.fp-body'), tab.scrollState);
     }
     _overlay = _dockOverlay;
     _placement = 'side';
@@ -1389,6 +1499,7 @@ var FilePreview = (function () {
     var modalOpen = _overlay && _overlay !== _dockOverlay;
     _pauseVideos(removed.modal);
     if (removed.block) {
+      _captureBlockScroll(removed.modal);
       _releaseBlockFrame(removed.modal);
     } else {
       _disposePreview(removed.modal);
@@ -1399,6 +1510,7 @@ var FilePreview = (function () {
       _syncWindowOp({ type: 'remove-file', path: removed.path });
     }
     if (_dockTabs.length === 0) {
+      if (_switchingDockContext) return;
       var opener = _dockReturnFocus;
       _destroyDock(false, modalOpen);
       if (hadFocus && opener && opener.isConnected) opener.focus();
@@ -1436,12 +1548,20 @@ var FilePreview = (function () {
     _cleanupSideResize();
     _dockWidthRatio = 0;
     if (!keepModal) _pauseVideos(separateOverlay);
-    _dockTabs.forEach(function (tab) { _pauseVideos(tab.modal); });
     if (!keepModal) {
       _disposePreview(separateOverlay);
       if (separateOverlay) separateOverlay.remove();
     }
-    _dockTabs.forEach(function (tab) { _disposePreview(tab.modal); });
+    _dockTabs.forEach(function (tab) {
+      _pauseVideos(tab.modal);
+      if (tab.block) {
+        _captureBlockScroll(tab.modal);
+        tab.modal.remove();
+        _releaseBlockFrame(tab.modal);
+      } else {
+        _disposePreview(tab.modal);
+      }
+    });
     _disposePreview(_dockOverlay);
     if (_dockOverlay) _dockOverlay.remove();
     _removeDockRestoreButton();
@@ -2034,6 +2154,131 @@ var FilePreview = (function () {
       && generation === _dockContextGeneration;
   }
 
+  function _dockCacheLimits() {
+    var constrained = _isMobileReader();
+    if (!constrained && typeof navigator !== 'undefined' && Number(navigator.deviceMemory) > 0 && Number(navigator.deviceMemory) <= 4) {
+      constrained = true;
+    }
+    if (!constrained && typeof performance !== 'undefined' && performance.memory
+      && Number(performance.memory.jsHeapSizeLimit) > 0
+      && (Number(performance.memory.usedJSHeapSize) / Number(performance.memory.jsHeapSizeLimit)) > 0.72) {
+      constrained = true;
+    }
+    return constrained ? DOCK_CACHE_CONSTRAINED : DOCK_CACHE_DESKTOP;
+  }
+
+  function _tabMemoryWeight(tab) {
+    if (!tab || tab.block || tab.deferred) return { weight: 0, iframes: 0 };
+    if (tab.modal && tab.modal.querySelector && tab.modal.querySelector('iframe')) {
+      return { weight: 6, iframes: 1 };
+    }
+    var kind = _tabKind(tab);
+    if (kind === 'image' || kind === 'video' || kind === 'table' || kind === 'archive' || kind === 'notebook' || kind === 'database') {
+      return { weight: 2, iframes: 0 };
+    }
+    return { weight: 1, iframes: 0 };
+  }
+
+  function _evictParkedDock(contextKey) {
+    var entry = contextKey ? _dockCache.get(contextKey) : null;
+    if (!entry) return false;
+    _dockCache.delete(contextKey);
+    if (entry.evictTimer != null) {
+      window.clearTimeout(entry.evictTimer);
+      entry.evictTimer = null;
+    }
+    (entry.tabs || []).forEach(function (tab) {
+      _pauseVideos(tab.modal);
+      _disposePreview(tab.modal);
+      if (tab.modal && tab.modal.parentNode) tab.modal.remove();
+    });
+    return true;
+  }
+
+  function _clearDockCache() {
+    Array.from(_dockCache.keys()).forEach(_evictParkedDock);
+  }
+
+  function _enforceDockCacheBudget() {
+    var limits = _dockCacheLimits();
+    var totalWeight = 0;
+    var totalIframes = 0;
+    _dockCache.forEach(function (entry) {
+      totalWeight += entry.weight || 0;
+      totalIframes += entry.iframes || 0;
+    });
+    while (_dockCache.size > limits.maxWindows || totalWeight > limits.maxWeight || totalIframes > limits.maxIframes) {
+      var oldestKey = _dockCache.keys().next().value;
+      if (!oldestKey) break;
+      var oldest = _dockCache.get(oldestKey);
+      totalWeight -= (oldest && oldest.weight) || 0;
+      totalIframes -= (oldest && oldest.iframes) || 0;
+      _evictParkedDock(oldestKey);
+    }
+  }
+
+  function _parkCurrentDock(contextKey) {
+    if (!contextKey || _restoringDock || _skipParkNextSwitch) return false;
+    var fileTabs = _fileTabs();
+    if (fileTabs.length === 0) {
+      _evictParkedDock(contextKey);
+      return false;
+    }
+    var active = _activeDockTab();
+    if (_placement === 'side') _saveActiveDockTab();
+    var limits = _dockCacheLimits();
+    var weight = 0;
+    var iframes = 0;
+    fileTabs.forEach(function (tab) {
+      var cost = _tabMemoryWeight(tab);
+      weight += cost.weight;
+      iframes += cost.iframes;
+    });
+    if (weight > limits.maxWeight || iframes > limits.maxIframes) {
+      _evictParkedDock(contextKey);
+      return false;
+    }
+    _evictParkedDock(contextKey);
+    var bounds = _sideWidthBounds();
+    var width = 0;
+    if (_dockOverlay) {
+      width = parseFloat(_dockOverlay.style.flexBasis)
+        || (_dockOverlay.isConnected ? _dockOverlay.getBoundingClientRect().width : 0)
+        || parseFloat(_dockOverlay.style.width) || 0;
+    }
+    var ratio = (_dockWidthRatio > 0 && _dockWidthRatio <= 0.7)
+      ? _dockWidthRatio
+      : (width > 0 && bounds.available > 0 ? _ratioFromWidth(width, bounds.available) : 0);
+    fileTabs.forEach(function (tab) {
+      _pauseVideos(tab.modal);
+      if (tab.modal && tab.modal.parentNode) tab.modal.remove();
+    });
+    var entry = {
+      tabs: fileTabs,
+      activePath: active && !active.block ? active.path : null,
+      activeBlockKey: active && active.block ? active.block.persistKey : null,
+      hidden: _dockHidden,
+      width: width > 0 ? Math.round(width) : 0,
+      ratio: ratio > 0 && ratio <= 0.7 ? ratio : 0,
+      ratioForWidth: width > 0 ? Math.round(width) : 0,
+      order: _dockTabs.map(_tabOrderKey).slice(0, MAX_PERSISTED_TAB_ORDER),
+      parkedAt: Date.now(),
+      weight: weight,
+      iframes: iframes,
+      needsThemeSync: false,
+      evictTimer: null,
+    };
+    if (limits.ttlMs > 0) {
+      entry.evictTimer = window.setTimeout(function () {
+        entry.evictTimer = null;
+        _evictParkedDock(contextKey);
+      }, limits.ttlMs);
+    }
+    _dockCache.set(contextKey, entry);
+    _enforceDockCacheBudget();
+    return _dockCache.has(contextKey);
+  }
+
   function switchDockContext(serverId, windowId, instanceId) {
     var nextContextKey = _makeDockContextKey(serverId, windowId, instanceId);
     if (nextContextKey === _dockContextKey) {
@@ -2045,22 +2290,92 @@ var FilePreview = (function () {
       return restoreDocked().then(function (result) { _drainDocumentArrivals(); return result; });
     }
 
-    _pendingBlockKey = null;
+    var oldContextKey = _dockContextKey;
     _dockContextGeneration++;
-    if (_dockContextKey) _persistDockState();
+    if (oldContextKey) {
+      if (_placement === 'side') _saveActiveDockTab();
+      _dockTabs.forEach(function (tab) { if (tab.block) _captureBlockScroll(tab.modal); });
+      if (!_skipParkNextSwitch) _persistDockState();
+    }
+    var parked = oldContextKey ? _parkCurrentDock(oldContextKey) : false;
+
+    if (!nextContextKey) {
+      _pendingBlockKey = null;
+      _savedTabOrder = null;
+      _persistenceSuspended = true;
+      _destroyDock(true);
+      _restorePromise = null;
+      _restoreContextKey = null;
+      _restoringDock = false;
+      _restoringHidden = false;
+      _persistenceSuspended = false;
+      _dockContextKey = null;
+      if (window.NotificationPanel && window.NotificationPanel.syncAttention) window.NotificationPanel.syncAttention();
+      _switchingDockContext = true;
+      try {
+        if (_blockWindowListener) _blockWindowListener();
+      } finally {
+        _switchingDockContext = false;
+      }
+      return Promise.resolve(false);
+    }
+
+    var separateOverlay = _overlay && _overlay !== _dockOverlay ? _overlay : null;
+    if (separateOverlay) {
+      if (_shareDialogClose) _shareDialogClose(false);
+      _pauseVideos(separateOverlay);
+      _disposePreview(separateOverlay);
+      separateOverlay.remove();
+    }
+    _closeActionMenu();
+    _stopAutoRefresh();
+    _cleanupSideResize();
+    _removeDockRestoreButton();
+
+    _pendingBlockKey = null;
     _savedTabOrder = null;
-    _persistenceSuspended = true;
-    _destroyDock(true);
     _restorePromise = null;
     _restoreContextKey = null;
     _restoringDock = false;
     _restoringHidden = false;
-    _persistenceSuspended = false;
+    _previewGeneration++;
+    _previewReady = false;
+    _placement = 'modal';
+    _overlay = null;
+    _currentFile = null;
+    _currentPaneId = null;
+    _currentSource = null;
+    _dirContext = null;
+    _currentOpenPath = null;
+    _placementButton = null;
+    _maximizeButton = null;
+    _refreshButton = null;
+    _maximized = false;
+    _activeDockTabId = null;
+    _dockHidden = false;
+    _dockWidthRatio = 0;
+    if (_dockOverlay) {
+      _dockOverlay.style.width = '';
+      _dockOverlay.style.flexBasis = '';
+      _dockOverlay.classList.remove('fp-restoring', 'fp-side-maximized', 'fp-mode-dir', 'fp-has-back');
+    }
+
+    var keptBlocks = [];
+    _dockTabs.forEach(function (tab) {
+      if (tab.block) {
+        keptBlocks.push(tab);
+      } else if (!parked) {
+        _pauseVideos(tab.modal);
+        _disposePreview(tab.modal);
+        if (tab.modal && tab.modal.parentNode) tab.modal.remove();
+      }
+    });
+    _dockTabs = keptBlocks;
+
     _dockContextKey = nextContextKey;
     if (window.NotificationPanel && window.NotificationPanel.syncAttention) window.NotificationPanel.syncAttention();
 
-    // Per-window blocks change with it. They are declared now but mounted by the
-    // restore below, so they cannot land in the wrong window or ahead of its files.
+    // Per-window blocks change with it while server-wide blocks (e.g. Browser) stay in place.
     _switchingDockContext = true;
     try {
       if (_blockWindowListener) _blockWindowListener();
@@ -2068,7 +2383,72 @@ var FilePreview = (function () {
       _switchingDockContext = false;
     }
 
-    if (!nextContextKey) return Promise.resolve(false);
+    var cached = _dockCache.get(nextContextKey);
+    if (cached) {
+      _dockCache.delete(nextContextKey);
+      if (cached.evictTimer != null) {
+        window.clearTimeout(cached.evictTimer);
+        cached.evictTimer = null;
+      }
+      if (cached.needsThemeSync && window.PanelPresentation) {
+        cached.tabs.forEach(function (tab) { window.PanelPresentation.sync(tab.modal); });
+      }
+      cached.tabs.forEach(function (tab) {
+        if (!_findFileTab(tab.path)) _dockTabs.push(tab);
+      });
+      _savedTabOrder = cached.order || null;
+      _applySavedTabOrder();
+
+      var localPrefs = _loadPrefs(nextContextKey);
+      var targetHidden = (localPrefs && typeof localPrefs.hidden === 'boolean') ? localPrefs.hidden : !!cached.hidden;
+      var savedWidth = (localPrefs && Number(localPrefs.width) > 0) ? Number(localPrefs.width) : cached.width;
+      var savedRatio = (localPrefs && Number(localPrefs.ratio) > 0) ? Number(localPrefs.ratio) : cached.ratio;
+      var targetTab = null;
+      if (cached.activeBlockKey) {
+        targetTab = _dockTabs.find(function (t) { return t.block && t.block.persistKey === cached.activeBlockKey; }) || null;
+      }
+      if (!targetTab && cached.activePath) targetTab = _findFileTab(cached.activePath);
+      if (!targetTab) targetTab = _dockTabs[0] || null;
+
+      if (targetHidden || !_canDockRight()) {
+        _activeDockTabId = targetTab ? targetTab.id : null;
+        if (savedRatio > 0 && savedRatio <= 0.7) _dockWidthRatio = savedRatio;
+        _ensureDockOverlay();
+        _hideDock(false);
+        _mountBlockTabs();
+      } else {
+        _ensureDockOverlay();
+        _dockOverlay.classList.remove('fp-restoring');
+        var bounds = _sideWidthBounds();
+        var dockWidth = _resolveTargetDockWidth(savedWidth, savedRatio, cached.ratioForWidth, bounds);
+        _dockOverlay.style.flexBasis = dockWidth + 'px';
+        _dockOverlay.style.width = dockWidth + 'px';
+        var layout = _dockLayout();
+        if (layout && _dockOverlay.parentNode !== layout) layout.appendChild(_dockOverlay);
+        document.body.classList.add('fp-side-open');
+        _syncDockOpenWidth(dockWidth);
+        _mountBlockTabs();
+        if (cached.activeBlockKey) {
+          targetTab = _dockTabs.find(function (t) { return t.block && t.block.persistKey === cached.activeBlockKey; }) || targetTab;
+        }
+        if (targetTab) _activateDockTab(targetTab.id);
+        _installSideResize();
+        if (cached.needsThemeSync) _refreshMermaidTheme();
+      }
+      _drainDocumentArrivals();
+      _persistDockState();
+      if (!_dockHidden && (Date.now() - (cached.parkedAt || 0)) >= AUTO_REFRESH_MS) {
+        var refreshGen = _dockContextGeneration;
+        var refreshKey = nextContextKey;
+        window.setTimeout(function () {
+          if (_isDockContextCurrent(refreshKey, refreshGen) && !_dockHidden && _placement === 'side') {
+            _refreshCurrent(false).finally(_syncAutoRefresh);
+          }
+        }, 50);
+      }
+      return Promise.resolve(true);
+    }
+
     return restoreDocked(_dockContextGeneration);
   }
 
@@ -2107,6 +2487,7 @@ var FilePreview = (function () {
       unread: savedTab.unread === true,
       automatic: savedTab.automatic === true,
       fragment: savedTab.fragment || null,
+      scrollState: _deserializeScrollState(savedTab.scroll),
       deferred: true,
       hydrating: false,
       hydratePromise: null,
@@ -2223,6 +2604,7 @@ var FilePreview = (function () {
     }
     if (!saved || !_canDockRight()) {
       _mountBlockTabs();
+      if (_dockTabs.length === 0 && _dockOverlay && !_dockHidden) _destroyDock(true);
       return Promise.resolve(false);
     }
 
@@ -2238,7 +2620,15 @@ var FilePreview = (function () {
     _savedTabOrder = saved.order || saved.tabs.map(function (t) { return 'file:' + t.path; });
     // The terminal measures itself next, and its tabs take a while to load. Holding
     // the space now means it attaches at the final size, not once more when they arrive.
-    if (!saved.hidden) _reserveDockSpace(saved.width, saved.ratio, saved.ratioForWidth);
+    if (saved.hidden) {
+      if (_dockOverlay && _dockOverlay.isConnected) {
+        _dockOverlay.remove();
+        document.body.classList.remove('fp-side-open');
+        _syncDockOpenWidth(0);
+      }
+    } else {
+      _reserveDockSpace(saved.width, saved.ratio, saved.ratioForWidth);
+    }
 
     var eagerLoaded = false;
     var primaryIndex = 0;
@@ -2277,6 +2667,10 @@ var FilePreview = (function () {
               restored.unread = tab.unread;
               restored.automatic = tab.automatic;
               restored.fragment = tab.fragment;
+              if (tab.scroll) {
+                restored.scrollState = _deserializeScrollState(tab.scroll);
+                if (restored.scrollState) _restorePreviewScroll(restored.modal.querySelector('.fp-body'), restored.scrollState);
+              }
               _queuedDockDocuments[contextKey] = (_queuedDockDocuments[contextKey] || []).filter(function (item) {
                 return item.path !== tab.path || restoringArrivals.indexOf(item) < 0;
               });
@@ -3355,9 +3749,11 @@ var FilePreview = (function () {
     _dockTabs.forEach(function (tab) {
       if (!_overlay || !_overlay.contains(tab.modal)) window.PanelPresentation.sync(tab.modal);
     });
+    _dockCache.forEach(function (entry) { entry.needsThemeSync = true; });
   }
 
   function _refreshMermaidTheme() {
+    _dockCache.forEach(function (entry) { entry.needsThemeSync = true; });
     if (!window.mermaid || typeof window.mermaid.render !== 'function') {
       return Promise.resolve([]);
     }
@@ -4150,6 +4546,7 @@ var FilePreview = (function () {
   }
 
   function closeDocked() {
+    if (_dockContextKey) _evictParkedDock(_dockContextKey);
     _destroyDock();
   }
 
@@ -7807,6 +8204,22 @@ var FilePreview = (function () {
     });
     document.addEventListener('visibilitychange', _syncAutoRefresh);
     document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'hidden') {
+        if (_bgCacheTrimTimer == null && _dockCache.size > 0) {
+          var ttl = _dockCacheLimits().ttlMs;
+          if (ttl > 0) {
+            _bgCacheTrimTimer = window.setTimeout(function () {
+              _bgCacheTrimTimer = null;
+              if (document.visibilityState === 'hidden') _clearDockCache();
+            }, ttl);
+          }
+        }
+        return;
+      }
+      if (_bgCacheTrimTimer != null) {
+        window.clearTimeout(_bgCacheTrimTimer);
+        _bgCacheTrimTimer = null;
+      }
       _drainDocumentArrivals().catch(function () {});
       var active = _dockTabs.find(function (tab) { return tab.id === _activeDockTabId; });
       if (document.visibilityState === 'visible' && !_dockHidden && _placement === 'side' && active && active.unread) _activateDockTab(active.id);
@@ -7822,7 +8235,11 @@ var FilePreview = (function () {
 
   function applyServerWindow(serverId, instanceId, windowId, winState) {
     var targetContext = _makeDockContextKey(serverId, windowId, instanceId);
-    if (!targetContext || targetContext !== _dockContextKey) return;
+    if (!targetContext) return;
+    if (targetContext !== _dockContextKey) {
+      _evictParkedDock(targetContext);
+      return;
+    }
     if (_restorePromise && _restoreContextKey === targetContext) {
       _restorePromise.then(function () { applyServerWindow(serverId, instanceId, windowId, winState); });
       return;
@@ -7922,12 +8339,18 @@ var FilePreview = (function () {
     Object.keys(_queuedDockDocuments).forEach(function (ctx) {
       if (ctx.split('\u0000')[0] === serverId) delete _queuedDockDocuments[ctx];
     });
+    Array.from(_dockCache.keys()).forEach(function (ctx) {
+      if (ctx.split('\u0000')[0] === serverId) _evictParkedDock(ctx);
+    });
     if (_dockContextKey && _dockContextKey.split('\u0000')[0] === serverId) {
       var prevSuspended = _persistenceSuspended;
+      var prevSkip = _skipParkNextSwitch;
       _persistenceSuspended = true;
+      _skipParkNextSwitch = true;
       try {
         switchDockContext(null, null);
       } finally {
+        _skipParkNextSwitch = prevSkip;
         _persistenceSuspended = prevSuspended;
       }
     }
@@ -8045,6 +8468,8 @@ var FilePreview = (function () {
       },
       legacyDockStateKey: LEGACY_DOCK_STATE_KEY,
       dockContextKey: function () { return _dockContextKey; },
+      dockCacheKeys: function () { return Array.from(_dockCache.keys()); },
+      evictParkedDock: _evictParkedDock,
       dockCurrent: _dockCurrentPreview,
       buildLinkRange: function (logical, f) {
         var start = _logicalStrOffsetToTermPos(logical.rows, f.startCol);

@@ -471,4 +471,31 @@ describe('local workbench bridges', () => {
     await vi.waitFor(() => expect(workbenchApi.open).toHaveBeenCalledWith('wb-2', { replace: true }));
     expect(workbenchApi.selectPane).toHaveBeenCalledWith('%8');
   });
+
+  it('prefers park() over unmount() when leaving workbench for settings', async () => {
+    const w = setup();
+    w.eval(source('plugins/ui/client/js/router.js'));
+    w.eval(source('plugins/ui/client/js/store.js'));
+    w.eval(source('plugins/ui/client/js/terminal-target.js'));
+    w.eval(source('plugins/ui/client/js/app-shell.js'));
+    w.eval(source('plugins/ui/client/js/ms-app.js'));
+    const park = vi.fn();
+    const unmount = vi.fn();
+    w.Workbench = {
+      get: () => ({ id: 'v1', serverId: 'remote', title: '工作台' }),
+      render: async () => {},
+      park,
+      unmount,
+      currentContext: () => null,
+    };
+    w.ServersPage = { settingsSection: 'appearance', renderSettings: () => '<div id="settings-stub"></div>' };
+    w.FilePreview = { switchViewContext: () => {}, switchDockContext: () => {} };
+    w.cleanupTerminal = () => {};
+    w.state = {};
+
+    await w.MsApp._onRoute({ name: 'workbench', params: { serverId: 'remote', viewId: 'v1' } });
+    await w.MsApp._onRoute({ name: 'settings', params: {} });
+    expect(park).toHaveBeenCalledOnce();
+    expect(unmount).not.toHaveBeenCalled();
+  });
 });

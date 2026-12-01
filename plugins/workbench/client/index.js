@@ -72,8 +72,15 @@ export function createWorkbench(global, options = {}) {
   const store = createViewStore(storage, options.storageScope || 'local');
   const Session = options.Session || SeamWindowSession;
   const maxWarmViews = Number.isInteger(options.maxWarmViews) && options.maxWarmViews >= 0 ? options.maxWarmViews : 12;
+  const PARK_IDLE_MS = Number.isInteger(options.parkIdleMs) && options.parkIdleMs >= 0 ? options.parkIdleMs : 5 * 60 * 1000;
   const tab = tabIdentity(global), pending = new Map(), warmCache = new Map(), supportedCache = new Map();
-  let mounted = null, generation = 0, pendingFocusPane = null, pendingOpenViewId = null;
+  let mounted = null, generation = 0, pendingFocusPane = null, pendingOpenViewId = null, parkIdleTimer = null;
+  function clearParkIdleTimer() {
+    if (parkIdleTimer != null) {
+      global.clearTimeout(parkIdleTimer);
+      parkIdleTimer = null;
+    }
+  }
   const mobile = () => global.MobileUI?.isMobile() ?? global.innerWidth < 768;
   const emit = (name, detail) => global.dispatchEvent(new global.CustomEvent(name, { detail }));
   const changed = () => emit('workbench-views-changed', {});
@@ -631,6 +638,7 @@ export function createWorkbench(global, options = {}) {
     },
     async render(serverId, viewId, { container } = {}) {
       if (!container) throw new Error('缺少工作台容器');
+      clearParkIdleTimer();
       if (pendingOpenViewId === viewId) pendingOpenViewId = null;
       if (mounted?.viewId === viewId && mounted.host === container && mounted.root.isConnected) { mounted.session?.fit(); return; }
       const view = store.get(viewId);
@@ -780,7 +788,32 @@ export function createWorkbench(global, options = {}) {
           }));
       }
     },
+    park({ idleMs = PARK_IDLE_MS } = {}) {
+      clearParkIdleTimer();
+      generation++;
+      pendingOpenViewId = null;
+      pendingFocusPane = null;
+      const prev = mounted;
+      mounted = null;
+      if (prev) {
+        const canPark = maxWarmViews > 0
+          && prev.session
+          && !prev.session.disposed
+          && prev.session.status === 'live';
+        if (canPark) parkOwner(prev);
+        else disposeOwner(prev);
+      }
+      doc.body.classList.remove('terminal-active');
+      announceFocus();
+      if (warmCache.size > 0 && idleMs > 0) {
+        parkIdleTimer = global.setTimeout(() => {
+          parkIdleTimer = null;
+          if (!mounted) clearWarmCache();
+        }, idleMs);
+      }
+    },
     unmount() {
+      clearParkIdleTimer();
       generation++; const owner = mounted; mounted = null;
       pendingOpenViewId = null;
       pendingFocusPane = null;

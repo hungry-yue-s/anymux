@@ -616,11 +616,48 @@ var BlockHost = (function () {
     }
   }
 
+  function captureScroll(instance) {
+    if (!instance || !instance.frame || !instance.frame.isConnected) return;
+    var list = [];
+    var scan = function (node) {
+      if (!node || node.nodeType !== 1) return;
+      if (node.scrollTop > 0 || node.scrollLeft > 0) {
+        list.push([node, node.scrollTop, node.scrollLeft]);
+      }
+      for (var c = node.firstElementChild; c; c = c.nextElementSibling) scan(c);
+    };
+    scan(instance.frame);
+    if (list.length) instance._scrollSnapshot = list;
+  }
+
+  function restoreScroll(instance) {
+    if (!instance || !Array.isArray(instance._scrollSnapshot) || !instance._scrollSnapshot.length) return;
+    var snap = instance._scrollSnapshot;
+    instance._scrollSnapshot = null;
+    function apply() {
+      if (!instance.frame || !instance.frame.isConnected) return;
+      for (var i = 0; i < snap.length; i++) {
+        var entry = snap[i];
+        if (entry[0] && entry[0].isConnected && instance.frame.contains(entry[0])) {
+          entry[0].scrollTop = entry[1];
+          entry[0].scrollLeft = entry[2];
+        }
+      }
+    }
+    apply();
+    if (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function') {
+      window.requestAnimationFrame(apply);
+    }
+  }
+
   /** A tab in the sidebar came to the front (null: a file preview did). */
   function onSidebarChange(id) {
     var instance = instances.find(function (i) { return i.id === id; });
     var front = instance ? scopeOf(instance) : null;
     var clearedUnread = false;
+    instances.forEach(function (other) {
+      if (other !== instance && other.mode === 'dock' && isHere(other)) captureScroll(other);
+    });
     if (instance && instance.unread && document.visibilityState !== 'hidden') {
       instance.unread = false;
       clearedUnread = true;
@@ -637,6 +674,7 @@ var BlockHost = (function () {
     if (instance && (clearedUnread || front)) {
       syncServerOp(front, { type: 'activate', key: 'block:' + (instance.key || instance.kind) });
     }
+    if (instance) restoreScroll(instance);
     if (instance && instance.impl && typeof instance.impl.onShow === 'function') {
       try { instance.impl.onShow(); } catch (_) { /* a block's own refresh failing must not break the tabs */ }
     }
@@ -665,11 +703,13 @@ var BlockHost = (function () {
     instances.forEach(function (instance) {
       var frame = instance.frame;
       if (!isHere(instance)) {
+        captureScroll(instance);
         frame.hidden = true;
         instance.shown = false;
         return;
       }
       if (compact && instance !== activeSheet) {
+        captureScroll(instance);
         frame.hidden = true;
         if (frame.parentNode === document.body) frame.remove();
         instance.shown = false;
@@ -703,8 +743,11 @@ var BlockHost = (function () {
       instance.entering = false;
       if (mode !== 'dock') {
         // onShow fires when a block comes back into view, not on every layout pass.
-        if (!instance.shown && instance.impl && typeof instance.impl.onShow === 'function') {
-          try { instance.impl.onShow(); } catch (_) { /* a block's own refresh failing must not break the host */ }
+        if (!instance.shown) {
+          restoreScroll(instance);
+          if (instance.impl && typeof instance.impl.onShow === 'function') {
+            try { instance.impl.onShow(); } catch (_) { /* a block's own refresh failing must not break the host */ }
+          }
         }
         instance.shown = true;
       } else {

@@ -68,6 +68,8 @@
     _statusUnsub: null,
     _mobileWorkspaceKeydown: null,
     _lastTerminalServerId: null,
+    _sidebarScrollByServer: {},
+    _lastSidebarServerId: null,
 
     icon: icon,
     escape: esc,
@@ -221,6 +223,10 @@
       var context = el('ms-server-context');
       if (!context) return;
       var mode = this.mode(route);
+      var first = context.firstElementChild;
+      if (mode !== 'terminal' && context._sidebarMode === 'terminal' && first && first.classList.contains('subnav')) {
+        this._sidebarScrollByServer[this._lastSidebarServerId || 'local'] = first.scrollTop;
+      }
       var html;
       if (mode === 'status') {
         html = this._renderServerRail(route);
@@ -241,11 +247,17 @@
           + '<span>⌄</span></button>';
 
         var treeHtml = this._renderTree(serverId, route);
-        var first = context.firstElementChild;
         if (context._sidebarMode === 'terminal' && context.childElementCount >= 2 && first && first.classList.contains('subnav')) {
+          var switchedServer = this._lastSidebarServerId && this._lastSidebarServerId !== serverId;
+          if (switchedServer) {
+            this._sidebarScrollByServer[this._lastSidebarServerId] = first.scrollTop;
+          }
+          var nextScrollTop = switchedServer ? (this._sidebarScrollByServer[serverId] || 0) : first.scrollTop;
+          this._lastSidebarServerId = serverId;
           if (first._lastTreeHtml !== treeHtml) {
             first._lastTreeHtml = treeHtml;
             first.innerHTML = treeHtml;
+            first.scrollTop = nextScrollTop;
             if (global.AgentIcons && typeof global.AgentIcons.syncSpinnerPhases === 'function') {
               global.AgentIcons.syncSpinnerPhases(first);
             }
@@ -262,12 +274,14 @@
           return;
         }
 
+        this._lastSidebarServerId = serverId;
         context._sidebarMode = 'terminal';
         context._lastSidebarHtml = '';
         context._lastSwitcherHtml = switcher;
         context.innerHTML = '<div class="subnav">' + treeHtml + '</div>' + switcher;
         if (context.firstElementChild) {
           context.firstElementChild._lastTreeHtml = treeHtml;
+          context.firstElementChild.scrollTop = this._sidebarScrollByServer[serverId] || 0;
           if (global.AgentIcons && typeof global.AgentIcons.syncSpinnerPhases === 'function') {
             global.AgentIcons.syncSpinnerPhases(context.firstElementChild);
           }

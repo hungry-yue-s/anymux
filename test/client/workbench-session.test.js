@@ -2115,4 +2115,37 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     session.dispose();
     f.close();
   });
+
+  it('captures and restores terminal scrollback offset and rich tile scroll across setParked(true/false)', async () => {
+    const f = fixture();
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    await session.ready;
+    const socket = f.sockets[0];
+    hydrateWindow(socket);
+
+    const p1 = session.panes.get('%1');
+    const p2 = session.panes.get('%2');
+    p1.term.buffer.active.baseY = 100;
+    p1.term.buffer.active.viewportY = 65; // scrolled 35 lines above bottom
+    p1.term.scrollToLine = vi.fn();
+
+    // Turn %2 into a rich scrollable tile
+    const richScroller = f.win.document.createElement('div');
+    richScroller.style.overflow = 'auto';
+    p2.isRich = true;
+    p2.body.appendChild(richScroller);
+    richScroller.scrollTop = 210;
+
+    session.setParked(true);
+    // Simulate browser resetting hidden scroll / viewport while display:none
+    p1.term.buffer.active.viewportY = 100;
+    richScroller.scrollTop = 0;
+
+    session.setParked(false);
+    expect(p1.term.scrollToLine).toHaveBeenCalledWith(65);
+    expect(richScroller.scrollTop).toBe(210);
+
+    session.dispose();
+    f.close();
+  });
 });

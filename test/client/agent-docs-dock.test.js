@@ -490,6 +490,8 @@ describe('documents announced by a pane', () => {
     await preview.openDocked('/w/a.html', '%1');
     await preview.openDocked('/w/b.html', '%1');
     await preview.switchDockContext('local', '@5', INSTANCE);
+    // Simulate cold restore (e.g. cache evicted / reload) to exercise mid-restore arrival race.
+    preview._test.evictParkedDock('local\u0000' + INSTANCE + '\u0000@0');
     const original = fetch.getMockImplementation();
     let release;
     fetch.mockImplementation(url => !release && String(url).includes('/info') && String(url).includes('a.html')

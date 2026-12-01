@@ -253,7 +253,12 @@
         .forEach(node => node.remove());
       const terminalView = global.PanelSlots?.terminalViews?.get(route.name);
       if (this._mountedTerminalView && this._mountedTerminalView !== terminalView) {
-        this._mountedTerminalView.unmount(); this._mountedTerminalView = null;
+        if (!terminalView && typeof this._mountedTerminalView.park === 'function') {
+          this._mountedTerminalView.park();
+        } else {
+          this._mountedTerminalView.unmount();
+        }
+        this._mountedTerminalView = null;
       }
       if (route.name !== 'terminal') {
         if (!terminalView) this._setDockContext(null, null);

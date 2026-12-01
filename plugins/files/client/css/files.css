@@ -2,7 +2,8 @@
  * They load right after it (page.json order 50.2), each rule in its old
  * order and @media, so the cascade is what it was. */
 
-.fp-overlay.fp-restoring { visibility: hidden; pointer-events: none; }
+.fp-overlay:not(.fp-dock).fp-restoring { visibility: hidden; pointer-events: none; }
+.fp-dock.fp-restoring { pointer-events: none; background: var(--bg-secondary, var(--bg-primary)); }
 
 .fp-overlay.fp-side .fp-modal {
   width: 100%; height: 100%; border-radius: 0;

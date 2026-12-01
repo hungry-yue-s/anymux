@@ -4053,11 +4053,77 @@ export class SeamWindowSession {
     this._scheduleStableRevealFit();
   }
 
+  _captureParkedScroll() {
+    for (const pane of this.panes.values()) {
+      if (pane.isRich) {
+        const snap = [];
+        const scan = (node) => {
+          if (!node || node.nodeType !== 1) return;
+          if (node.scrollTop > 0 || node.scrollLeft > 0) snap.push([node, node.scrollTop, node.scrollLeft]);
+          for (let c = node.firstElementChild; c; c = c.nextElementSibling) scan(c);
+        };
+        if (pane.body?.isConnected) scan(pane.body);
+        pane._parkedTileScroll = snap.length ? snap : null;
+        continue;
+      }
+      const buf = pane.term?.buffer?.active;
+      if (buf && Number.isFinite(Number(buf.baseY)) && Number.isFinite(Number(buf.viewportY))) {
+        pane._parkedScrollFromBottom = Math.max(0, Number(buf.baseY) - Number(buf.viewportY));
+      } else {
+        pane._parkedScrollFromBottom = null;
+      }
+    }
+  }
+
+  _restoreParkedScroll() {
+    const apply = () => {
+      if (this.disposed || this.parked) return;
+      for (const pane of this.panes.values()) {
+        if (pane.isRich) {
+          const snap = pane._parkedTileScroll;
+          if (!Array.isArray(snap)) continue;
+          for (const [node, top, left] of snap) {
+            if (node?.isConnected && pane.body?.contains?.(node)) {
+              node.scrollTop = top;
+              node.scrollLeft = left;
+            }
+          }
+          continue;
+        }
+        const offset = pane._parkedScrollFromBottom;
+        const buf = pane.term?.buffer?.active;
+        if (offset == null || !buf) continue;
+        if (offset > 0) {
+          pane.term.scrollToLine?.(Math.max(0, Number(buf.baseY) - offset));
+        } else if (Number(buf.viewportY) !== Number(buf.baseY)) {
+          pane.term.scrollToBottom?.();
+        }
+      }
+    };
+    apply();
+    const raf = this.global.requestAnimationFrame;
+    if (typeof raf === 'function') {
+      raf(() => {
+        apply();
+        for (const pane of this.panes.values()) {
+          pane._parkedScrollFromBottom = null;
+          pane._parkedTileScroll = null;
+        }
+      });
+    } else {
+      for (const pane of this.panes.values()) {
+        pane._parkedScrollFromBottom = null;
+        pane._parkedTileScroll = null;
+      }
+    }
+  }
+
   setParked(parked) {
     const next = Boolean(parked);
     if (this.disposed || this.parked === next) return;
     this.parked = next;
     if (next) {
+      this._captureParkedScroll();
       this._cancelResizeTimer();
       this._cancelStableFit();
       const box = readContainerClientSize(this.treeHost);
@@ -4074,6 +4140,7 @@ export class SeamWindowSession {
     }
     this._restoreRetainedWebglAndRepaint();
     this._fitOnReveal();
+    this._restoreParkedScroll();
     this._emitPanesChanged();
     if (!this.ws && this.visible && this.rendererPrepared && !this.retryTimer && !['detached', 'exited', 'invalid'].includes(this.status)) {
       this._connect();

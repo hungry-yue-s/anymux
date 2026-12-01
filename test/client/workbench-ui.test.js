@@ -576,4 +576,60 @@ describe('native workbench UI', () => {
     f.close();
   });
 
+  it('parks the active live workbench on api.park() and clears warmCache after idle timeout', async () => {
+    vi.useFakeTimers();
+    try {
+      const dom = new JSDOM('<main id="host"></main><nav class="mobile-dock"></nav>', { url: 'https://panel.test' });
+      const win = dom.window;
+      const sessions = [];
+      win.Api = { nodeUrl: (server, path) => '/n/' + server + path, workspaceUrl: (server, path) => '/n/' + server + '/api/workspace' + path,
+        get: vi.fn(async () => ({ available: true, protocol: 1 })), post: vi.fn(async (_url, body) => ({ ...remote, requestId: body.requestId })), del: vi.fn() };
+      win.Router = { go: vi.fn() };
+      win.MobileUI = { isMobile: () => false };
+      class Session {
+        constructor(global, options) {
+          this.options = options; this.target = options.target; this.status = 'live';
+          this.context = { ...options.target, paneId: '%1' };
+          this.term = { options: { fontSize: 14 }, textarea: global.document.createElement('textarea'), getSelection: () => '' };
+          this.term.textarea.className = 'xterm-helper-textarea'; options.container.append(this.term.textarea);
+          this.ready = Promise.resolve();
+          this.parked = false;
+          this.setParked = vi.fn((v) => { this.parked = v; });
+          sessions.push(this);
+        }
+        requestContext() { return Promise.resolve(this.context); }
+        requestResync = vi.fn(() => true);
+        getPaneMeta = vi.fn(() => ({ cwd: '/srv/repo' }));
+        fit() {} setVisible() {} send = vi.fn(() => true); paste = vi.fn(() => true);
+        focus() { this.term.textarea.focus(); } dispose() { this.disposed = true; } refresh() {} setFontSize() {} copy() {}
+      }
+      const { createWorkbench } = await import('../../plugins/workbench/client/index.js');
+      const api = createWorkbench(win, { storageScope: 'park-test', Session, parkIdleMs: 5000 });
+      const host = win.document.getElementById('host');
+      const view = await api.create({ serverId: 'dev', ...remote });
+      await api.render('dev', view.id, { container: host });
+      expect(sessions).toHaveLength(1);
+      const first = sessions[0];
+
+      api.park({ idleMs: 5000 });
+      expect(first.disposed).not.toBe(true);
+      expect(first.setParked).toHaveBeenCalledWith(true);
+
+      // Returning before idle timeout reuses the exact same session without recreating it.
+      await api.render('dev', view.id, { container: host });
+      expect(sessions).toHaveLength(1);
+      expect(first.setParked).toHaveBeenLastCalledWith(false);
+
+      // Leaving past idle timeout disposes warmCache cleanly.
+      api.park({ idleMs: 5000 });
+      await vi.advanceTimersByTimeAsync(5010);
+      expect(first.disposed).toBe(true);
+
+      api.unmount();
+      win.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
 });
