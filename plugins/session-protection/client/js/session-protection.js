@@ -79,7 +79,7 @@
       ? '上次保存：' + esc(clock(saved)) + '（' + esc(ago(saved)) + '）' + (s.latest ? ' · ' + esc(counts(s.latest)) : '')
       : '还没有保存过';
     body += '<div class="sp-facts"><span>' + facts + '</span>'
-      + (s.tmux.running ? button('立即保存', 'save') : '') + '</div>';
+      + (s.tmux.running ? '<span class="sp-actions">' + button('立即保存', 'save') + button('保存并重启 tmux', 'restart-tmux') + '</span>' : '') + '</div>';
     return '<div class="ms-card sp-card"><div class="capability-head"><strong>会话保护</strong>' + head + '</div>' + body + '</div>';
   }
 
@@ -182,6 +182,11 @@
     if (global.AppShell && global.AppShell.toast) global.AppShell.toast(text);
   }
 
+  function confirmDialog(options) {
+    if (typeof global.showConfirm === 'function') return global.showConfirm(options);
+    return Promise.resolve(global.confirm([options.title, options.message].filter(Boolean).join('\n')));
+  }
+
   function failure(prefix, error) {
     toast(prefix + (error && error.message ? error.message : '未知错误'));
   }
@@ -231,6 +236,26 @@
         }).catch(function (error) {
           if (error && error.code === 'VALIDATION_ERROR') toast('现在没有会话，保留上一次的保存');
           else failure('保存失败：', error);
+        });
+      });
+    } else if (action === 'restart-tmux') {
+      confirmDialog({
+        title: '保存快照并重启 tmux 服务',
+        message: '将先保存当前全部会话与窗口布局快照，再重启 tmux 服务端。窗格内正在运行的交互进程会被中断，重启后由服务自动恢复窗口布局与目录。确认现在重启吗？',
+        confirmText: '保存并重启',
+        danger: true,
+      }).then(function (ok) {
+        if (!ok) return;
+        run(target, function () {
+          return global.Api.post(api('/restart-tmux'), { confirm: true, save: true }, { timeout: 60000 }).then(function (result) {
+            toast(result && result.running
+              ? 'tmux 已重启（PID ' + result.pid + '），正在恢复会话'
+              : 'tmux 已停止，等待守护服务拉起');
+            if (global.MsApp && typeof global.MsApp.refreshWorkspace === 'function') {
+              global.MsApp.refreshWorkspace(state.serverId);
+            }
+            return load();
+          }).catch(function (error) { failure('重启失败：', error); });
         });
       });
     } else if (action === 'restore') {

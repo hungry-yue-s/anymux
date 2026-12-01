@@ -156,6 +156,46 @@
     };
   }
 
+  function confirmDialog(options) {
+    if (typeof global.showConfirm === 'function') return global.showConfirm(options);
+    return Promise.resolve(global.confirm([options.title, options.message].filter(Boolean).join('\n')));
+  }
+
+  function toast(text) {
+    if (global.AppShell && global.AppShell.toast) global.AppShell.toast(text);
+  }
+
+  function restartTmux(btn, renderCurrent) {
+    return confirmDialog({
+      title: '保存快照并重启 tmux 服务',
+      message: '将先保存当前全部窗口和布局快照，再重启 tmux 服务端由最新助手接管。窗格内正在运行的交互进程会被中断，重启后自动恢复窗口布局与目录。确认现在重启吗？',
+      confirmText: '保存并重启',
+      danger: true,
+    }).then(function (ok) {
+      if (!ok) return;
+      var origText = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = '正在保存并重启…';
+      return global.Api.post('/api/session-protection/restart-tmux', { confirm: true, save: true }, { timeout: 60000 })
+        .then(function (res) {
+          toast(res && res.running
+            ? 'tmux 已重启（PID ' + res.pid + '），正在恢复会话'
+            : 'tmux 已停止，等待守护服务拉起');
+          if (global.MsApp && typeof global.MsApp.refreshWorkspace === 'function') {
+            global.MsApp.refreshWorkspace('local');
+          }
+          return renderCurrent(true);
+        })
+        .catch(function (err) {
+          toast('重启失败：' + (err && err.message ? err.message : '未知错误'));
+          if (btn.isConnected) {
+            btn.disabled = false;
+            btn.textContent = origText;
+          }
+        });
+    });
+  }
+
   function renderBanner(data) {
     if (!data || !data.supported) {
       return '<div class="macos-perm-banner"><div class="macos-perm-banner-copy"><strong>当前主机非 macOS</strong><p>macOS 系统隐私权限引导仅在 Apple 桌面端生效。</p></div></div>';
@@ -163,8 +203,10 @@
     if (data.guiSession && data.guiSession.state === 'detached') {
       return '<div class="macos-perm-banner is-danger"><div class="macos-perm-banner-copy">'
         + '<strong>当前 tmux 服务端已脱离活动 macOS GUI 会话（Aqua）</strong>'
-        + '<p>运行中的 tmux 滞留在已失效的登录会话中（<code>' + esc(data.guiSession.detail || 'non-Aqua') + '</code>），会导致终端内无法读取系统钥匙串且 Go TLS 证书校验失败（如 agy 反复要求登录、OSStatus -26276）。请先保存快照（<code>~/.tmux/plugins/tmux-resurrect/scripts/save.sh</code>），再执行 <code>tmux kill-server</code> 让当前 Aqua 会话的 LaunchAgent 重新接管。</p>'
-        + '</div></div>';
+        + '<p>运行中的 tmux 滞留在已失效的登录会话中（<code>' + esc(data.guiSession.detail || 'non-Aqua') + '</code>），会导致终端内无法读取系统钥匙串且 Go TLS 证书校验失败（如 agy 反复要求登录、OSStatus -26276）。点击右侧按钮保存快照并重启 tmux，即可由当前 Aqua 会话的 LaunchAgent 重新接管。</p>'
+        + '</div>'
+        + '<div class="macos-perm-banner-actions"><button type="button" class="ms-btn primary" data-mp-restart-tmux="1">保存快照并重启 tmux</button></div>'
+        + '</div>';
     }
     var attr = data.attribution || {};
     var bothGranted = data.panelFda === 'granted' && (data.tmuxFda === 'granted' || data.tmuxFda === 'not_running');
@@ -177,8 +219,10 @@
     if (attr.state === 'restart_required') {
       return '<div class="macos-perm-banner"><div class="macos-perm-banner-copy">'
         + '<strong>新版签名 tmux 助手已安装，待重启 tmux 后接管</strong>'
-        + '<p>为保护当前正在运行的会话，面板不会强行重启 tmux（PID ' + esc(attr.livePid || '') + '）。请在保存当前任务后重启一次 tmux 服务，之后只需在系统设置中为 Anymux 勾选一次完全磁盘访问权限即可。</p>'
-        + '</div></div>';
+        + '<p>为保护当前正在运行的会话，面板不会自动强行重启 tmux（PID ' + esc(attr.livePid || '') + '）。点击右侧按钮先保存快照并重启一次 tmux 服务，之后只需在系统设置中为 Anymux 勾选一次完全磁盘访问权限即可。</p>'
+        + '</div>'
+        + '<div class="macos-perm-banner-actions"><button type="button" class="ms-btn primary" data-mp-restart-tmux="1">保存快照并重启 tmux</button></div>'
+        + '</div>';
     }
     return '<div class="macos-perm-banner"><div class="macos-perm-banner-copy">'
       + '<strong>授予完全磁盘访问权限即可告别反复弹窗</strong>'
@@ -232,7 +276,9 @@
       + '<div class="macos-perm-stat-detail">' + esc(guiInfo.detail || '—') + '</div></div>'
       + '</div>'
       + '<div class="section-head"><h3>macOS 隐私授权项</h3>'
-      + '<button type="button" class="ms-btn" data-mp-refresh="1">重新检测</button></div>'
+      + '<div class="macos-perm-head-actions">'
+      + (data.attribution && data.attribution.livePid ? '<button type="button" class="ms-btn" data-mp-restart-tmux="1">保存并重启 tmux</button>' : '')
+      + '<button type="button" class="ms-btn" data-mp-refresh="1">重新检测</button></div></div>'
       + '<div class="macos-perm-list">' + rows + '</div>'
       + '</div>';
   }
@@ -373,6 +419,11 @@
             .catch(function (err) {
               if (global.AppShell && global.AppShell.toast) global.AppShell.toast(err.message || '定位文件失败');
             });
+          return;
+        }
+        var restartBtn = event.target.closest('[data-mp-restart-tmux]');
+        if (restartBtn) {
+          restartTmux(restartBtn, renderCurrent);
           return;
         }
         if (event.target.closest('[data-mp-refresh]')) {

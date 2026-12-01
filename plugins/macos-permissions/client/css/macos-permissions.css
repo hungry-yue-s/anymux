@@ -74,6 +74,15 @@
   line-height: 1.5;
 }
 
+.macos-perm-banner-actions,
+.macos-perm-head-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
 .macos-perm-list {
   display: flex;
   flex-direction: column;

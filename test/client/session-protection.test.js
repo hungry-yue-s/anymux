@@ -540,6 +540,133 @@ describe('SessionProtection', () => {
     expect(status.latest).toMatchObject({ sessions: 2 });
     await expect(protection.saveNow()).rejects.toMatchObject({ code: 'UNSUPPORTED' });
   });
+
+  it('saves a verified snapshot before restarting tmux, waits for new PID, and aborts if save fails', async () => {
+    let phase = 'before';
+    let currentSessions = ['main'];
+    const calls = [];
+    const home = temp();
+    const configDir = join(home, 'config');
+    const dir = join(home, '.local', 'share', 'tmux', 'resurrect');
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, 'tmux_resurrect_20261027T120000.txt'), SNAPSHOT);
+    writeFileSync(join(dir, 'last'), SNAPSHOT);
+
+    const exec = vi.fn(async (file, args) => {
+      calls.push([file, args]);
+      if (file === 'systemctl') return { stdout: '', stderr: '' };
+      if (phase === 'restarting') {
+        phase = 'after';
+        const err = new Error('no server running');
+        err.stderr = 'no server running';
+        throw err;
+      }
+      const cmd = args[0];
+      if (cmd === 'display-message') {
+        const pid = phase === 'before' ? '1111' : '2222';
+        return {
+          stdout: [pid, '1700000000', '/bin/bash', '', '', '', '', '', '', '', '', '', '', ''].join('=:=') + `\nHOME=${home}\n`,
+          stderr: '',
+        };
+      }
+      if (cmd === 'list-sessions') return { stdout: currentSessions.map((s) => `${s}\n`).join(''), stderr: '' };
+      if (cmd === 'run-shell') return { stdout: '', stderr: '' };
+      if (cmd === 'kill-server') {
+        phase = 'restarting';
+        currentSessions = [];
+        return { stdout: '', stderr: '' };
+      }
+      if (cmd === 'new-session') {
+        currentSessions.push(args[args.indexOf('-s') + 1]);
+        return { stdout: `$${currentSessions.length}\t@1\t%1\n`, stderr: '' };
+      }
+      if (cmd === 'new-window') return { stdout: '@2\t%2\n', stderr: '' };
+      if (cmd === 'split-window') return { stdout: '%3\n', stderr: '' };
+      return { stdout: '', stderr: '' };
+    });
+
+    const protection = new SessionProtection({
+      configDir,
+      projectDir: resolve('.'),
+      windows: false,
+      platform: 'darwin',
+      exec,
+      home,
+      restartPollMs: 1,
+      restartWaitMs: 50,
+      sleep: async () => {},
+    });
+
+    const result = await protection.restartTmux({ save: true });
+    expect(result).toMatchObject({
+      restarted: true,
+      saved: true,
+      previousPid: '1111',
+      pid: '2222',
+      running: true,
+      sessions: 2,
+    });
+    const runShellIdx = calls.findIndex(([, a]) => a[0] === 'run-shell' && a[1].includes('save.sh'));
+    const killIdx = calls.findIndex(([, a]) => a[0] === 'kill-server');
+    expect(runShellIdx).toBeGreaterThanOrEqual(0);
+    expect(killIdx).toBeGreaterThan(runShellIdx);
+
+    // Aborts before kill-server if pre-restart save fails
+    const failCalls = [];
+    const failExec = vi.fn(async (_file, args) => {
+      failCalls.push(args);
+      if (args[0] === 'display-message') {
+        return { stdout: ['3333', '1700000000', '/bin/bash', '', '', '', '', '', '', '', '', '', '', ''].join('=:=') + `\nHOME=${home}\n`, stderr: '' };
+      }
+      if (args[0] === 'list-sessions') return { stdout: 'main\n', stderr: '' };
+      if (args[0] === 'run-shell') throw new Error('tmux frozen');
+      return { stdout: '', stderr: '' };
+    });
+    const failProtection = new SessionProtection({
+      configDir: temp(),
+      projectDir: resolve('.'),
+      windows: false,
+      platform: 'darwin',
+      exec: failExec,
+      home,
+      restartWaitMs: 10,
+      sleep: async () => {},
+    });
+    await expect(failProtection.restartTmux({ save: true })).rejects.toThrow(/已取消重启/);
+    expect(failCalls.some((a) => a[0] === 'kill-server')).toBe(false);
+
+    // On Linux with tmux-server.service, restarts via systemctl --user
+    const linuxCalls = [];
+    let linuxPid = '4444';
+    const linuxExec = vi.fn(async (file, args) => {
+      linuxCalls.push([file, args]);
+      if (file === 'systemctl' && args.includes('cat')) return { stdout: '[Unit]', stderr: '' };
+      if (file === 'systemctl' && args.includes('restart')) {
+        linuxPid = '5555';
+        return { stdout: '', stderr: '' };
+      }
+      if (args[0] === 'display-message') {
+        return { stdout: [linuxPid, '1700000000', '/bin/bash', '1', '', '', '', '', '', '', '', '', '', ''].join('=:=') + `\nHOME=${home}\n`, stderr: '' };
+      }
+      if (args[0] === 'list-sessions') return { stdout: 'main\n', stderr: '' };
+      return { stdout: '', stderr: '' };
+    });
+    const linuxProtection = new SessionProtection({
+      configDir: temp(),
+      projectDir: resolve('.'),
+      windows: false,
+      platform: 'linux',
+      exec: linuxExec,
+      home,
+      restartPollMs: 1,
+      restartWaitMs: 50,
+      sleep: async () => {},
+    });
+    const linuxResult = await linuxProtection.restartTmux({ save: false });
+    expect(linuxResult).toMatchObject({ restarted: true, saved: false, previousPid: '4444', pid: '5555', running: true });
+    expect(linuxCalls).toContainEqual(['systemctl', ['--user', 'restart', 'tmux-server.service']]);
+    expect(linuxCalls.some(([, a]) => a[0] === 'kill-server')).toBe(false);
+  });
 });
 
 describe('session protection API', () => {
@@ -548,6 +675,7 @@ describe('session protection API', () => {
       status: vi.fn(async () => ({ mode: 'managed' })),
       update: vi.fn(async (patch) => ({ patch })),
       saveNow: vi.fn(async () => ({ saved: true })),
+      restartTmux: vi.fn(async (opts) => ({ restarted: true, ...opts, pid: '9999', running: true })),
       snapshots: vi.fn(async () => ({ snapshots: [] })),
       restore: vi.fn(async (id, session) => ({ id, session })),
       linkBase: vi.fn(async () => ({ linked: true })),
@@ -563,6 +691,11 @@ describe('session protection API', () => {
     expect(protection.restore).toHaveBeenCalledWith('s1', 'ops');
     expect((await request(app).post('/api/session-protection/snapshots/s1/restore').send({})).status).toBe(400);
     expect((await request(app).post('/api/session-protection/save').set('Origin', 'https://evil.example')).status).toBe(403);
+    expect((await request(app).post('/api/session-protection/restart-tmux').send({})).status).toBe(400);
+    expect((await request(app).post('/api/session-protection/restart-tmux').set('Origin', 'https://evil.example').send({ confirm: true })).status).toBe(403);
+    const restarted = await request(app).post('/api/session-protection/restart-tmux').send({ confirm: true });
+    expect(restarted.status).toBe(200);
+    expect(protection.restartTmux).toHaveBeenCalledWith({ save: true });
   });
 });
 
@@ -570,11 +703,16 @@ describe('session page', () => {
   function page(status, snapshots = []) {
     const dom = new JSDOM('<div id="root"></div>', { runScripts: 'outside-only', url: 'http://localhost' });
     const win = dom.window;
+    win.showConfirm = vi.fn(async () => true);
     win.AppShell = { escape: (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'), toast: vi.fn() };
     win.Api = {
       nodeUrl: (serverId, path) => (serverId === 'local' ? path : '/n/' + serverId + path),
       get: vi.fn(async (path) => (path.endsWith('/snapshots') ? { snapshots } : status)),
-      post: vi.fn(async (path, body) => (path.endsWith('/restore') ? { name: body.session + ' 恢复', programs: 1 } : status)),
+      post: vi.fn(async (path, body) => {
+        if (path.endsWith('/restore')) return { name: body.session + ' 恢复', programs: 1 };
+        if (path.endsWith('/restart-tmux')) return { restarted: true, saved: true, pid: '7777', running: true };
+        return status;
+      }),
       request: vi.fn(async () => status),
     };
     win.eval(readFileSync('plugins/session-protection/client/js/session-protection.js', 'utf8'));
@@ -605,6 +743,23 @@ describe('session page', () => {
     root.querySelector('[data-sp="restore"]').click();
     await vi.waitFor(() => expect(win.Api.post).toHaveBeenCalledWith('/n/box/api/session-protection/snapshots/snap1/restore', { session: 'ops' }));
     await vi.waitFor(() => expect(win.AppShell.toast).toHaveBeenCalledWith('已恢复为会话“ops 恢复”，并重新打开了 1 个程序'));
+
+    // Restart tmux requires confirmation and sends confirm:true, save:true
+    const restartBtn = root.querySelector('[data-sp="restart-tmux"]');
+    expect(restartBtn).not.toBeNull();
+    win.showConfirm.mockResolvedValueOnce(false);
+    restartBtn.click();
+    await vi.waitFor(() => expect(win.showConfirm).toHaveBeenCalledTimes(1));
+    expect(win.Api.post).not.toHaveBeenCalledWith('/n/box/api/session-protection/restart-tmux', expect.anything(), expect.anything());
+
+    win.showConfirm.mockResolvedValueOnce(true);
+    restartBtn.click();
+    await vi.waitFor(() => expect(win.Api.post).toHaveBeenCalledWith(
+      '/n/box/api/session-protection/restart-tmux',
+      { confirm: true, save: true },
+      { timeout: 60000 },
+    ));
+    await vi.waitFor(() => expect(win.AppShell.toast).toHaveBeenCalledWith('tmux 已重启（PID 7777），正在恢复会话'));
     dom.window.close();
   });
 
