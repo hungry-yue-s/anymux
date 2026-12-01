@@ -321,6 +321,19 @@ node-pty 报告退出比进程消失晚约 1 秒（中位 1.0 到 1.4 秒），�
 
 **处理。** `lib/api/upload.js` 把 `mkdirSync(dir, { recursive: true })` 挪进 multer 的 `destination` 回调，每次上传前按需重建（启动时的一次保留，挂载失败照旧暴露）。回归测试 `test/lib/upload.test.js`「re-creates a removed upload directory instead of failing the upload」：建路由、删目录、再上传，期望 200 且文件在盘。目录里的历史粘贴文件被清理属预期，路径只是粘贴时刻的临时附件。
 
+### ENV-16 macOS：WindowServer 崩溃后非托管 tmux 滞留失效 GUI 会话，且 resurrect 快照前缀碰撞导致窗口名被覆盖（2026-12-01）
+
+**现象与证据。**
+1. 11-29 02:26 `WindowServer` 因 `com.apple.tccd.system` 阻塞触发 40s watchdog 崩溃（`/Library/Logs/DiagnosticReports/WindowServer_2026-11-29-022643_*.spin`），结束了 10-28 起的 GUI 会话；12-01 10:09 重新登录建立新 `Aqua` 会话后，Anymux 内 `agy` 仍反复要求登录（日志报 `consumerOAuth: token exchange failed` / `x509: OSStatus -26276`），tmux 内 `launchctl managername` 报 `Could not get manager name.`、`security find-generic-password` 返回 44。
+2. 同期 `SessionProtection._inspect()` 未校验 `pid` 为数字且未在 `running: true` 时核对 `_userConfigLoadsPlugins()`（`~/.tmux.conf` 用 `run-shell -b` 异步加载 `tmux-resurrect`，`@resurrect-save-script-path` 尚未写入时被误判为 `managed`），配合 `restoreSession()` 未校验 `new-session` 空返回值，经 `new-window -t ":"` 在 11-28 将 `DataAnt` 的 `指纹浏览器` 窗口从 2 个指数倍增至 129 个。
+3. 12-01 重启 tmux 由新 `Aqua` LaunchAgent 接管后，外部 `tmux-resurrect/scripts/restore.sh`（`\grep '^window'`）匹配到了快照末尾 Anymux 追加的 `window_meta` 行（只有 4 列，第 8 列 `automatic_rename` 为空）；tmux `options_from_string_flag` 对空值执行开关取反（`vendor/tmux/options.c`），将所有窗口 `automatic-rename` 翻回 `on`，窗口名全部被前台进程名覆盖。
+4. `macos-permissions` 将 11-27 旧裸二进制 `.tmux.new.4717` 的历史 `kTCCServiceMediaLibrary` 计数持久化在 `macos-tcc-prompt-state.json`，且点「前往授权」不置位已读/会话消抖，切回窗口即重复弹出提示卡片。
+
+**处理。**
+- `lib/session-protection/service.js`、`snapshot.js`、`restore.js`：追加行前缀改为 `anymux_window_meta` / `anymux_pane_label`（读取兼容旧前缀、写入时清理旧前缀），不再撞上 `^window` / `^pane`；`_inspect()` 校验 `pid` 为数字且同步核对 `_userConfigLoadsPlugins()`；`restoreSession()` 校验 `new-session`/`new-window`/`split-window` 返回的 tmux ID 格式。
+- `lib/macos-permissions/probe.js`、`tcc-prompt-watch.js`、`plugins/macos-permissions/`：新增 `probeTmuxGuiSession` 对比面板与活 tmux 的 `launchctl managername`，脱离 `Aqua` 时在设置页与右下角卡片提示保存快照并重启 tmux；为 TCC 弹窗提示加入 30 分钟时效、旧 `.tmux.new.*` 签名淘汰和 `POST /acknowledge-nudge`。
+- `scripts/run-tmux-server.sh`：保留不强杀现有服务的等待循环，在进入等待前向 stderr 记录已有服务端 PID、路径及 `managername` 状态。
+
 ## 捕获环境备注
 
 两条和产物无关但值得记下来的事。CDP 的 `Page.startScreencast` 在这台共享 Chrome 上返回的帧偶发无样式，所以所有动画改成定时 `page.screenshot` 静帧合成，脚本在 `.playwright-mcp/readme-shot/shot.mjs`。截图里的主机名、内网和公网 IP、服务器名、进程名都在捕获期做了 DOM 文本替换脱敏，tmux 状态栏的主机名用 session 级 `status-right` 覆盖掉，规则见同目录 `shot.mjs` 的 `SANITIZE_RULES`。

@@ -51,6 +51,11 @@
   background: color-mix(in srgb, var(--accent-green, #22c55e) 9%, var(--bg-card));
 }
 
+.macos-perm-banner.is-danger {
+  border-color: color-mix(in srgb, var(--accent-red, #ef4444) 50%, transparent);
+  background: color-mix(in srgb, var(--accent-red, #ef4444) 10%, var(--bg-card));
+}
+
 .macos-perm-banner-copy {
   display: flex;
   flex-direction: column;

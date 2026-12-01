@@ -19,11 +19,20 @@ function makeTemp(prefix = 'anymux-dock-restore-') {
 }
 
 describe('SessionProtection + DockStore restart migration', () => {
-  it('records window_meta in snapshots, parses origWindowId, and returns window mappings from restoreSession', async () => {
-    const text = [
+  it('records anymux_window_meta (while keeping legacy window_meta readable), parses origWindowId, and returns window mappings from restoreSession', async () => {
+    const legacyText = [
       'pane\twork\t1\t1\t:*\t0\tzsh\t:/repo\t1\tzsh\t:zsh',
       'window\twork\t1\t:dev\t1\t:*\tlay\t:',
       'window_meta\twork\t1\t@7',
+      'state\twork\twork',
+    ].join('\n');
+
+    expect(parseSnapshot(legacyText).sessions[0].windows[0].origWindowId).toBe('@7');
+
+    const text = [
+      'pane\twork\t1\t1\t:*\t0\tzsh\t:/repo\t1\tzsh\t:zsh',
+      'window\twork\t1\t:dev\t1\t:*\tlay\t:',
+      'anymux_window_meta\twork\t1\t@7',
       'state\twork\twork',
     ].join('\n');
 
@@ -85,11 +94,12 @@ describe('SessionProtection + DockStore restart migration', () => {
       activate: true,
     });
 
-    // Save snapshot with window_meta via _appendWindowMeta
+    // Save snapshot with anymux_window_meta via _appendWindowMeta and verify legacy window_meta is stripped
     const snapFile = join(dir, 'tmux_resurrect_20261127T170000.txt');
     writeFileSync(snapFile, [
       'pane\twork\t1\t1\t:*\t0\tzsh\t:/repo\t1\tzsh\t:zsh',
       'window\twork\t1\t:dev\t1\t:*\tlay\t:',
+      'window_meta\twork\t1\t@99',
       'state\twork\twork',
     ].join('\n') + '\n');
     symlinkSync('tmux_resurrect_20261127T170000.txt', join(dir, 'last'));
@@ -128,7 +138,10 @@ describe('SessionProtection + DockStore restart migration', () => {
     });
 
     await svc._appendWindowMeta({ dir });
-    expect(readFileSync(snapFile, 'utf8')).toContain('window_meta\twork\t1\t@7');
+    const updatedSnap = readFileSync(snapFile, 'utf8');
+    expect(updatedSnap).toContain('anymux_window_meta\twork\t1\t@7');
+    expect(updatedSnap).not.toContain('window_meta\twork\t1\t@99');
+    expect(updatedSnap.split('\n').filter((l) => /^window(?!\t)/.test(l))).toEqual([]);
 
     // Simulate tmux restart + DockStore noticing new instance before SessionProtection finishes restore
     mode = 'after-restart';
@@ -156,5 +169,56 @@ describe('SessionProtection + DockStore restart migration', () => {
     });
     expect(migrated.notices).toHaveLength(2);
     expect(migrated.notices.every((n) => n.target.instanceId === '200:1700000500' && n.target.windowId === '@20' && n.paneId === null)).toBe(true);
+  });
+
+  it('guards _inspect against empty pid or early external resurrect and rejects empty restoreSession IDs', async () => {
+    const dir = makeTemp();
+    const userConf = join(dir, '.tmux.conf');
+    writeFileSync(userConf, 'run-shell -b "~/.tmux/plugins/tmux-resurrect/resurrect.tmux"\n');
+
+    let replyMode = 'empty-pid';
+    const svc = new SessionProtection({
+      configDir: dir,
+      projectDir: dir,
+      userConfigPath: userConf,
+      exec: async (_bin, args) => {
+        if (args[0] === 'display-message') {
+          if (replyMode === 'empty-pid') return { stdout: '=:=...'.replace('...', '=:='.repeat(12)) + '\n\n', stderr: '' };
+          return {
+            stdout: [
+              '1234', '1700000000', '/bin/fish', '',
+              '', '', '',
+              '', '', '',
+              '', '', '', '',
+            ].join('=:=') + `\nHOME=${dir}\n\n`,
+            stderr: '',
+          };
+        }
+        return { stdout: '', stderr: '' };
+      },
+    });
+
+    const emptyEnv = await svc._inspect();
+    expect(emptyEnv.running).toBe(false);
+    expect(emptyEnv.mode).toBe('external');
+
+    replyMode = 'early-external';
+    const earlyExternalEnv = await svc._inspect();
+    expect(earlyExternalEnv.running).toBe(true);
+    expect(earlyExternalEnv.pid).toBe('1234');
+    expect(earlyExternalEnv.mode).toBe('external');
+
+    const calls = [];
+    await expect(restoreSession(async (args) => {
+      calls.push(args);
+      return '';
+    }, {
+      name: 'DataAnt',
+      windows: [
+        { index: 1, name: 'Windows', active: true, layout: null, automaticRename: false, panes: [{ index: 1, path: '/a', active: true, command: 'fish', fullCommand: 'fish' }] },
+        { index: 2, name: '指纹浏览器', active: false, layout: null, automaticRename: false, panes: [{ index: 1, path: '/b', active: true, command: 'fish', fullCommand: 'fish' }] },
+      ],
+    }, { name: 'DataAnt', programs: [], defaultShell: 'fish' })).rejects.toThrow(/Unexpected new-session output/);
+    expect(calls.some((a) => a[0] === 'new-window')).toBe(false);
   });
 });

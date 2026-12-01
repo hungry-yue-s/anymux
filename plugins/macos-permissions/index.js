@@ -8,6 +8,7 @@ import {
   openPrivacySettings,
   probeFullDiskAccess,
   probeTmuxFullDiskAccess,
+  probeTmuxGuiSession,
   resolveInstalledAppPathAsync,
   resolveInstalledTmuxPath,
   revealInFinder,
@@ -21,6 +22,8 @@ export const name = 'macos-permissions';
 
 export const inject = ['http', 'launch', 'tmux'];
 
+export const TCC_NUDGE_MAX_AGE_MS = 30 * 60 * 1000;
+
 export function createMacosPermissionsRouter({
   platform = process.platform,
   tmux,
@@ -30,9 +33,12 @@ export function createMacosPermissionsRouter({
   onDismiss,
   probeFda = probeFullDiskAccess,
   probeTmuxFda = probeTmuxFullDiskAccess,
+  probeGuiSession = probeTmuxGuiSession,
   inspectAttribution = inspectLiveTmuxAttribution,
   openSettings = openPrivacySettings,
   reveal = revealInFinder,
+  now = () => Date.now(),
+  nudgeMaxAgeMs = TCC_NUDGE_MAX_AGE_MS,
 } = {}) {
   const router = Router();
   router.use(requireSameOrigin);
@@ -46,6 +52,7 @@ export function createMacosPermissionsRouter({
         platform,
         panelFda: 'unsupported',
         tmuxFda: 'unsupported',
+        guiSession: { supported: false, state: 'unsupported', panelManager: null, tmuxManager: null, detail: null },
         attribution: { supported: false, state: 'unsupported', livePid: null },
         appPath: null,
         tmuxInstalledPath: null,
@@ -55,22 +62,43 @@ export function createMacosPermissionsRouter({
           lastResponsible: null,
           lastAt: null,
           dismissed: false,
+          acknowledgedAt: null,
           nudgePending: false,
         },
       };
     }
 
-    const [panelFda, tmuxFda, attribution] = await Promise.all([
+    const [panelFda, tmuxFda, guiSession, attribution] = await Promise.all([
       probeFda({ platform }),
       probeTmuxFda({ platform, tmuxRun }),
+      probeGuiSession({ platform, tmuxRun }),
       inspectAttribution({ platform, tmuxBin: TMUX_BIN, runtimePath, tmuxRun, projectDir }),
     ]);
 
     const appPath = attribution.app?.path || await resolveInstalledAppPathAsync();
     const tmuxInstalledPath = attribution.installed?.path || resolveInstalledTmuxPath({ tmuxBin: TMUX_BIN, runtimePath });
-    const promptState = store ? store.snapshot() : { promptCount: 0, lastService: null, lastResponsible: null, lastAt: null, dismissed: false };
+    const promptState = store ? store.snapshot() : {
+      promptCount: 0,
+      lastService: null,
+      lastResponsible: null,
+      lastAt: null,
+      dismissed: false,
+      acknowledgedAt: null,
+    };
+    const currentNow = now();
+    const promptAgeOk = typeof promptState.lastAt === 'number'
+      && (currentNow - promptState.lastAt) >= 0
+      && (currentNow - promptState.lastAt) <= nudgeMaxAgeMs;
+    const unacknowledged = !promptState.acknowledgedAt
+      || (typeof promptState.lastAt === 'number' && promptState.lastAt > promptState.acknowledgedAt);
+    const supersededLegacyPrompt = attribution?.state === 'unified'
+      && typeof promptState.lastResponsible === 'string'
+      && /^\.tmux\.new\.\d+/.test(promptState.lastResponsible);
     const nudgePending = !promptState.dismissed
       && promptState.promptCount > 0
+      && promptAgeOk
+      && unacknowledged
+      && !supersededLegacyPrompt
       && (tmuxFda !== 'granted' || panelFda !== 'granted');
 
     return {
@@ -78,6 +106,7 @@ export function createMacosPermissionsRouter({
       platform,
       panelFda,
       tmuxFda,
+      guiSession,
       attribution,
       appPath,
       tmuxInstalledPath,
@@ -108,8 +137,13 @@ export function createMacosPermissionsRouter({
     throw new AppError(ErrorCode.VALIDATION_ERROR, `Unsupported reveal target: ${target}`);
   }));
 
+  router.post('/acknowledge-nudge', handle(async () => {
+    const currentNow = now();
+    return store ? await store.acknowledge(currentNow) : { acknowledgedAt: currentNow };
+  }));
+
   router.post('/dismiss-nudge', handle(async () => {
-    const next = store ? await store.dismiss() : { dismissed: true };
+    const next = store ? await store.dismiss(now()) : { dismissed: true };
     onDismiss?.();
     return next;
   }));

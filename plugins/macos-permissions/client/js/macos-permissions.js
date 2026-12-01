@@ -6,6 +6,7 @@
   var inflight = null;
   var focusBound = false;
   var nudgeDismissedInSession = false;
+  var sessionNudgeDismissedInSession = false;
 
   var PERMISSION_ROWS = [
     {
@@ -118,9 +119,52 @@
     };
   }
 
+  function guiSessionSummary(guiSession) {
+    if (!guiSession || !guiSession.supported) return { tone: 'ms-badge', label: '不适用', detail: '' };
+    if (guiSession.state === 'ok') {
+      return {
+        tone: 'ms-badge green',
+        label: '正常（Aqua）',
+        detail: 'tmux 与面板共享当前图形登录会话（Keychain 与 TLS 信任可用）',
+      };
+    }
+    if (guiSession.state === 'detached') {
+      return {
+        tone: 'ms-badge red',
+        label: '已脱离 GUI 会话',
+        detail: 'tmux=' + (guiSession.tmuxManager || '失效') + '，面板=' + (guiSession.panelManager || 'Aqua') + '（会导致 Keychain/TLS 异常）',
+      };
+    }
+    if (guiSession.state === 'not_running') {
+      return {
+        tone: 'ms-badge',
+        label: 'tmux 未运行',
+        detail: '面板会话：' + (guiSession.panelManager || '未知'),
+      };
+    }
+    if (guiSession.state === 'non_gui') {
+      return {
+        tone: 'ms-badge',
+        label: '非图形会话',
+        detail: '当前运行在 ' + (guiSession.tmuxManager || guiSession.panelManager || 'Background') + ' 会话下',
+      };
+    }
+    return {
+      tone: 'ms-badge',
+      label: '未知',
+      detail: guiSession.detail || '',
+    };
+  }
+
   function renderBanner(data) {
     if (!data || !data.supported) {
       return '<div class="macos-perm-banner"><div class="macos-perm-banner-copy"><strong>当前主机非 macOS</strong><p>macOS 系统隐私权限引导仅在 Apple 桌面端生效。</p></div></div>';
+    }
+    if (data.guiSession && data.guiSession.state === 'detached') {
+      return '<div class="macos-perm-banner is-danger"><div class="macos-perm-banner-copy">'
+        + '<strong>当前 tmux 服务端已脱离活动 macOS GUI 会话（Aqua）</strong>'
+        + '<p>运行中的 tmux 滞留在已失效的登录会话中（<code>' + esc(data.guiSession.detail || 'non-Aqua') + '</code>），会导致终端内无法读取系统钥匙串且 Go TLS 证书校验失败（如 agy 反复要求登录、OSStatus -26276）。请先保存快照（<code>~/.tmux/plugins/tmux-resurrect/scripts/save.sh</code>），再执行 <code>tmux kill-server</code> 让当前 Aqua 会话的 LaunchAgent 重新接管。</p>'
+        + '</div></div>';
     }
     var attr = data.attribution || {};
     var bothGranted = data.panelFda === 'granted' && (data.tmuxFda === 'granted' || data.tmuxFda === 'not_running');
@@ -147,6 +191,7 @@
       return '<div class="intro"><h2>系统权限</h2><p>正在检测本机 macOS 隐私权限状态…</p></div>';
     }
     var attrInfo = attributionSummary(data.attribution);
+    var guiInfo = guiSessionSummary(data.guiSession);
     var rows = PERMISSION_ROWS.map(function (row) {
       var badge = '';
       if (row.showFdaBadge) {
@@ -183,6 +228,8 @@
       + '<div class="macos-perm-stat-detail">' + esc(data.attribution?.live?.realPath || data.tmuxInstalledPath || 'tmux') + '</div></div>'
       + '<div class="macos-perm-stat"><div class="macos-perm-stat-head"><span>TCC 签名归因</span><span class="' + attrInfo.tone + '">' + esc(attrInfo.label) + '</span></div>'
       + '<div class="macos-perm-stat-detail">' + esc(attrInfo.detail || '—') + '</div></div>'
+      + '<div class="macos-perm-stat"><div class="macos-perm-stat-head"><span>GUI 会话命名空间</span><span class="' + guiInfo.tone + '">' + esc(guiInfo.label) + '</span></div>'
+      + '<div class="macos-perm-stat-detail">' + esc(guiInfo.detail || '—') + '</div></div>'
       + '</div>'
       + '<div class="section-head"><h3>macOS 隐私授权项</h3>'
       + '<button type="button" class="ms-btn" data-mp-refresh="1">重新检测</button></div>'
@@ -190,19 +237,70 @@
       + '</div>';
   }
 
-  function removeNudge() {
-    var existing = global.document && global.document.getElementById('macos-perm-nudge');
+  function removeNudge(id) {
+    var existing = global.document && global.document.getElementById(id || 'macos-perm-nudge');
     if (existing) existing.remove();
   }
 
+  function navigateToPermissionsSettings() {
+    if (global.ServersPage) global.ServersPage.settingsSection = 'macos-permissions';
+    if (global.Router && typeof global.Router.go === 'function') {
+      global.Router.go({ name: 'settings', params: {} });
+    } else {
+      global.location.hash = '#settings';
+    }
+  }
+
+  function syncSessionDetachedNudge(data) {
+    if (!global.document || !data || !data.supported || sessionNudgeDismissedInSession) {
+      removeNudge('macos-session-nudge');
+      return;
+    }
+    if (!data.guiSession || data.guiSession.state !== 'detached') {
+      removeNudge('macos-session-nudge');
+      return;
+    }
+    if (global.document.getElementById('macos-session-nudge')) return;
+
+    var card = global.document.createElement('aside');
+    card.id = 'macos-session-nudge';
+    card.className = 'macos-perm-nudge';
+    card.setAttribute('role', 'status');
+    card.innerHTML = '<div class="macos-perm-nudge-head">'
+      + '<strong>tmux 会话已脱离当前 macOS 图形会话</strong>'
+      + '<button type="button" class="macos-perm-nudge-close" data-mp-session-nudge="close" aria-label="关闭">×</button>'
+      + '</div>'
+      + '<p>终端内的 Keychain 读取与原生 TLS 校验会因此失败（如 CLI 反复要求登录）。保存快照并重启 tmux 服务即可恢复。</p>'
+      + '<div class="macos-perm-nudge-actions">'
+      + '<button type="button" class="ms-btn primary" data-mp-session-nudge="open">查看恢复指引</button>'
+      + '</div>';
+
+    card.addEventListener('click', function (event) {
+      var btn = event.target.closest('[data-mp-session-nudge]');
+      if (!btn) return;
+      var action = btn.dataset.mpSessionNudge;
+      if (action === 'close') {
+        sessionNudgeDismissedInSession = true;
+        removeNudge('macos-session-nudge');
+      } else if (action === 'open') {
+        sessionNudgeDismissedInSession = true;
+        removeNudge('macos-session-nudge');
+        navigateToPermissionsSettings();
+      }
+    });
+
+    global.document.body.appendChild(card);
+  }
+
   function syncNudgeBanner(data) {
+    syncSessionDetachedNudge(data);
     if (!global.document || !data || !data.supported || nudgeDismissedInSession) {
-      removeNudge();
+      removeNudge('macos-perm-nudge');
       return;
     }
     var prompt = data.tccPrompt;
     if (!prompt || !prompt.nudgePending) {
-      removeNudge();
+      removeNudge('macos-perm-nudge');
       return;
     }
     if (global.document.getElementById('macos-perm-nudge')) return;
@@ -227,19 +325,17 @@
       var action = btn.dataset.mpNudge;
       if (action === 'close') {
         nudgeDismissedInSession = true;
-        removeNudge();
+        removeNudge('macos-perm-nudge');
+        global.Api.post('/api/macos-permissions/acknowledge-nudge', {}).catch(function () {});
       } else if (action === 'dismiss') {
         nudgeDismissedInSession = true;
-        removeNudge();
+        removeNudge('macos-perm-nudge');
         global.Api.post('/api/macos-permissions/dismiss-nudge', {}).catch(function () {});
       } else if (action === 'open') {
-        removeNudge();
-        if (global.ServersPage) global.ServersPage.settingsSection = 'macos-permissions';
-        if (global.Router && typeof global.Router.go === 'function') {
-          global.Router.go({ name: 'settings', params: {} });
-        } else {
-          global.location.hash = '#settings';
-        }
+        nudgeDismissedInSession = true;
+        removeNudge('macos-perm-nudge');
+        global.Api.post('/api/macos-permissions/acknowledge-nudge', {}).catch(function () {});
+        navigateToPermissionsSettings();
       }
     });
 

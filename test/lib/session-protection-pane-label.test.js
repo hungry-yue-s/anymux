@@ -47,6 +47,14 @@ describe('session protection pane_label persistence and restore', () => {
       'state\twork\twork',
     ].join('\n'));
     expect(plain.sessions[0].windows[0].panes[0].label).toBeUndefined();
+
+    const canonical = parseSnapshot([
+      'pane\twork\t1\t1\t:*\t1\tagy\t:/repo/a\t1\tagy\t:/bin/fish',
+      'window\twork\t1\t:panel\t1\t:*\tlay\t:',
+      'anymux_pane_label\twork\t1\t1\t:主控台',
+      'state\twork\twork',
+    ].join('\n'));
+    expect(canonical.sessions[0].windows[0].panes[0].label).toBe('主控台');
   });
 
   it('restores @pane_label on both terminal/agent panes and rich panes during restoreSession', async () => {
@@ -85,6 +93,7 @@ describe('session protection pane_label persistence and restore', () => {
       'pane\twork\t1\t1\t:*\t1\tagy\t:/repo\t1\tagy\t:fish',
       'pane\twork\t1\t1\t:*\t2\tagy\t:/repo\t0\tagy\t:fish',
       'window\twork\t1\t:panel\t1\t:*\tlay\t:',
+      'pane_label\twork\t1\t1\t:stale-legacy',
       'state\twork\twork',
     ].join('\n') + '\n');
     const fixedTime = new Date(1_700_000_000_000);
@@ -118,11 +127,15 @@ describe('session protection pane_label persistence and restore', () => {
 
     expect(await svc.syncPaneLabels()).toBe(true);
     expect(statSync(snapFile).mtimeMs).toBe(fixedTime.getTime());
-    let parsed = parseSnapshot(readFileSync(snapFile, 'utf8'));
+    const afterFirstSync = readFileSync(snapFile, 'utf8');
+    expect(afterFirstSync).toContain('anymux_pane_label\twork\t1\t1\t:main');
+    expect(afterFirstSync).not.toContain('pane_label\twork\t1\t1\t:stale-legacy');
+    expect(afterFirstSync.split('\n').filter((l) => /^pane(?!\t)/.test(l))).toEqual([]);
+    let parsed = parseSnapshot(afterFirstSync);
     expect(parsed.sessions[0].windows[0].panes[0].label).toBe('main');
     expect(parsed.sessions[0].windows[0].panes[1].label).toBeUndefined();
 
-    // Updating a label later replaces old pane_label lines cleanly
+    // Updating a label later replaces old anymux_pane_label lines cleanly
     currentLabels = ['work\t1\t1\t/repo\t主控台', 'work\t1\t2\t/repo\t主题优化'];
     expect(await svc.syncPaneLabels()).toBe(true);
     parsed = parseSnapshot(readFileSync(snapFile, 'utf8'));

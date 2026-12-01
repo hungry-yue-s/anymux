@@ -10,6 +10,7 @@ import {
   parseCodesignOutput,
   probeFullDiskAccess,
   probeTmuxFullDiskAccess,
+  probeTmuxGuiSession,
 } from '../../lib/macos-permissions/probe.js';
 import {
   isAnymuxAttributedPrompt,
@@ -193,6 +194,76 @@ describe('macOS permissions probe and attribution', () => {
     expect(notRunning.installedReady).toBe(true);
   });
 
+  it('probes tmux GUI session namespace across ok, detached, non_gui, not_running, and unsupported', async () => {
+    expect(await probeTmuxGuiSession({ platform: 'linux' })).toEqual({
+      supported: false,
+      state: 'unsupported',
+      panelManager: null,
+      tmuxManager: null,
+      detail: null,
+    });
+
+    expect(await probeTmuxGuiSession({
+      platform: 'darwin',
+      execFile: async () => ({ stdout: 'Aqua\n', stderr: '' }),
+      tmuxRun: async () => { throw new Error('no server running'); },
+    })).toEqual({
+      supported: true,
+      state: 'not_running',
+      panelManager: 'Aqua',
+      tmuxManager: null,
+      detail: null,
+    });
+
+    expect(await probeTmuxGuiSession({
+      platform: 'darwin',
+      execFile: async () => ({ stdout: 'Aqua\n', stderr: '' }),
+      tmuxRun: async (args) => (args[0] === 'display-message' ? '73348\n' : 'Aqua\n'),
+    })).toEqual({
+      supported: true,
+      state: 'ok',
+      panelManager: 'Aqua',
+      tmuxManager: 'Aqua',
+      detail: 'Aqua',
+    });
+
+    expect(await probeTmuxGuiSession({
+      platform: 'darwin',
+      execFile: async () => ({ stdout: 'Aqua\n', stderr: '' }),
+      tmuxRun: async (args) => (args[0] === 'display-message' ? '55931\n' : 'Could not get manager name.\n'),
+    })).toEqual({
+      supported: true,
+      state: 'detached',
+      panelManager: 'Aqua',
+      tmuxManager: null,
+      detail: 'Could not get manager name.',
+    });
+
+    expect(await probeTmuxGuiSession({
+      platform: 'darwin',
+      execFile: async () => ({ stdout: 'Aqua\n', stderr: '' }),
+      tmuxRun: async (args) => (args[0] === 'display-message' ? '55931\n' : 'Background\n'),
+    })).toEqual({
+      supported: true,
+      state: 'detached',
+      panelManager: 'Aqua',
+      tmuxManager: 'Background',
+      detail: 'Background',
+    });
+
+    expect(await probeTmuxGuiSession({
+      platform: 'darwin',
+      execFile: async () => ({ stdout: 'Background\n', stderr: '' }),
+      tmuxRun: async (args) => (args[0] === 'display-message' ? '1234\n' : 'Background\n'),
+    })).toEqual({
+      supported: true,
+      state: 'non_gui',
+      panelManager: 'Background',
+      tmuxManager: 'Background',
+      detail: 'Background',
+    });
+  });
+
   it('rejects non-whitelisted privacy settings panes', async () => {
     const execFile = vi.fn(async () => ({ stdout: '', stderr: '' }));
     await expect(openPrivacySettings('arbitrary-pane', { platform: 'darwin', execFile })).rejects.toMatchObject({
@@ -246,12 +317,15 @@ describe('TCC prompt watcher & store', () => {
     });
   });
 
-  it('serves status, open-settings, and dismiss-nudge endpoints', async () => {
+  it('serves status, open-settings, acknowledge-nudge, and dismiss-nudge endpoints with freshness & legacy guards', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'anymux-perm-router-'));
     cleanups.push(() => rm(dir, { recursive: true, force: true }));
     const store = TccPromptStore.forConfigDir(dir);
     await store.recordPrompt({ service: 'kTCCServiceSystemPolicyDownloadsFolder', responsibleIdentifier: '.tmux.new.4717' }, 5000);
 
+    let currentNow = 10_000;
+    let attrState = 'restart_required';
+    let guiState = { supported: true, state: 'detached', panelManager: 'Aqua', tmuxManager: null, detail: 'Could not get manager name.' };
     const openSettings = vi.fn(async (id) => ({ opened: true, id }));
     const onDismiss = vi.fn();
     const app = express();
@@ -260,9 +334,11 @@ describe('TCC prompt watcher & store', () => {
       platform: 'darwin',
       store,
       onDismiss,
+      now: () => currentNow,
       probeFda: async () => 'denied',
       probeTmuxFda: async () => 'denied',
-      inspectAttribution: async () => ({ supported: true, state: 'restart_required', livePid: 18130 }),
+      probeGuiSession: async () => guiState,
+      inspectAttribution: async () => ({ supported: true, state: attrState, livePid: 18130 }),
       openSettings,
     }));
 
@@ -273,7 +349,37 @@ describe('TCC prompt watcher & store', () => {
     expect(status.status).toBe(200);
     expect(status.body.data.supported).toBe(true);
     expect(status.body.data.attribution.state).toBe('restart_required');
+    expect(status.body.data.guiSession.state).toBe('detached');
     expect(status.body.data.tccPrompt.nudgePending).toBe(true);
+
+    // Acknowledging clears nudgePending without setting dismissed=true
+    currentNow = 11_000;
+    const acked = await request(port, 'POST', '/api/macos-permissions/acknowledge-nudge', {});
+    expect(acked.status).toBe(200);
+    expect(acked.body.data.dismissed).toBe(false);
+    expect(acked.body.data.acknowledgedAt).toBe(11_000);
+    expect(onDismiss).toHaveBeenCalledTimes(0);
+
+    const afterAck = await request(port, 'GET', '/api/macos-permissions/status');
+    expect(afterAck.body.data.tccPrompt.nudgePending).toBe(false);
+
+    // A newer prompt after acknowledgedAt re-arms nudgePending while unified attribution ignores legacy .tmux.new.*
+    await store.recordPrompt({ service: 'kTCCServiceSystemPolicyDesktopFolder', responsibleIdentifier: 'com.anymux.app' }, 15_000);
+    currentNow = 20_000;
+    const rearmed = await request(port, 'GET', '/api/macos-permissions/status');
+    expect(rearmed.body.data.tccPrompt.nudgePending).toBe(true);
+
+    // Stale prompt (> 30 min old) does not trigger nudgePending
+    currentNow = 15_000 + 31 * 60 * 1000;
+    const stale = await request(port, 'GET', '/api/macos-permissions/status');
+    expect(stale.body.data.tccPrompt.nudgePending).toBe(false);
+
+    // Legacy .tmux.new.* prompt is suppressed once attribution is unified
+    currentNow = 25_000;
+    attrState = 'unified';
+    await store.recordPrompt({ service: 'kTCCServiceMediaLibrary', responsibleIdentifier: '.tmux.new.4717' }, 24_000);
+    const legacySuppressed = await request(port, 'GET', '/api/macos-permissions/status');
+    expect(legacySuppressed.body.data.tccPrompt.nudgePending).toBe(false);
 
     const opened = await request(port, 'POST', '/api/macos-permissions/open-settings', { id: 'full-disk-access' });
     expect(opened.status).toBe(200);

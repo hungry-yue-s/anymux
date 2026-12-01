@@ -18,6 +18,23 @@ export PATH="$TMUX_BIN_DIR:${PATH:-/usr/bin:/bin:/usr/sbin:/sbin}"
 # was installed. Do not kill it (and its sessions) just to put it under launchd.
 # Wait for that server to exit, then take ownership; after a reboot the loop is
 # skipped and launchd starts the server immediately.
+if "$TMUX_BIN" show-options -gqv exit-empty >/dev/null 2>&1; then
+  existing_pid="$("$TMUX_BIN" display-message -p '#{pid}' 2>/dev/null || true)"
+  existing_comm=""
+  if [[ -n "$existing_pid" ]]; then
+    existing_comm="$(ps -p "$existing_pid" -o comm= 2>/dev/null | tr '\n' ' ' || true)"
+  fi
+  if [[ "$(uname -s)" == "Darwin" ]]; then
+    own_mgr="$(/bin/launchctl managername 2>&1 || true)"
+    existing_mgr="$("$TMUX_BIN" run-shell '/bin/launchctl managername 2>&1 || true' 2>/dev/null || true)"
+    printf '%s run-tmux-server: waiting for existing tmux server pid=%s comm=%s own_mgr=%s existing_mgr=%s\n' \
+      "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${existing_pid:-unknown}" "${existing_comm:-unknown}" "${own_mgr:-unknown}" "${existing_mgr:-unknown}" >&2
+  else
+    printf '%s run-tmux-server: waiting for existing tmux server pid=%s comm=%s\n' \
+      "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "${existing_pid:-unknown}" "${existing_comm:-unknown}" >&2
+  fi
+fi
+
 while "$TMUX_BIN" show-options -gqv exit-empty >/dev/null 2>&1; do
   sleep 5
 done
