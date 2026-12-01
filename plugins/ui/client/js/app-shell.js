@@ -67,6 +67,7 @@
     _started: false,
     _statusUnsub: null,
     _mobileWorkspaceKeydown: null,
+    _lastTerminalServerId: null,
 
     icon: icon,
     escape: esc,
@@ -102,6 +103,25 @@
       var route = global.Store.getState().route || {};
       var params = route.params || {};
       return params.serverId || 'local';
+    },
+
+    /** Server the terminal home button should return to, preserving context across settings. */
+    terminalHomeServerId: function (route) {
+      var params = (route && route.params) || {};
+      if (params.serverId) return params.serverId;
+      var servers = this.servers();
+      var hasList = servers.length > 0;
+      if (this._lastTerminalServerId && (!hasList || this.server(this._lastTerminalServerId))) {
+        return this._lastTerminalServerId;
+      }
+      var recents = this._recentAll();
+      for (var i = 0; i < recents.length; i += 1) {
+        var entry = recents[i];
+        if (entry && entry.serverId && (!hasList || this.server(entry.serverId))) {
+          return entry.serverId;
+        }
+      }
+      return 'local';
     },
 
     /** The shell mode drives which sidebar is rendered and how wide it is. */
@@ -684,9 +704,6 @@
       trigger.title = subtitle.textContent + ' / ' + title.textContent;
       trigger.setAttribute('aria-label', trigger.title + ' · 会话与窗口菜单');
 
-      global.document.querySelectorAll('[data-terminal-home]').forEach(function (home) {
-        home.dataset.route = global.Router.serialize({ name: 'terminal', params: { serverId: serverId } });
-      });
       var filesDisabled = !isTerminal || !this.mobilePaneId(route);
       var filesTitle = filesDisabled ? '进入终端后浏览文件' : '浏览当前窗格目录';
       global.document.querySelectorAll('.mobile-dock [data-action="mobile-files"], .ms-mobile-sheet-nav [data-action="mobile-files"]').forEach(function (files) {
@@ -936,11 +953,22 @@
     /** Marks the active top-level entry, matching the demo's rules. */
     _syncNav: function (route) {
       var name = route && route.name ? route.name : 'terminal';
+      var isTerminal = name === 'terminal' || !!terminalView({ name: name });
+      if (isTerminal && route && route.params && route.params.serverId) {
+        this._lastTerminalServerId = route.params.serverId;
+      }
+      var homeRoute = global.Router.serialize({
+        name: 'terminal',
+        params: { serverId: this.terminalHomeServerId(route) },
+      });
+      global.document.querySelectorAll('[data-terminal-home]').forEach(function (home) {
+        home.dataset.route = homeRoute;
+      });
       var nodes = global.document.querySelectorAll('.sidebar-footer [data-route], .mobile-dock [data-route]');
       for (var i = 0; i < nodes.length; i += 1) {
         var target = nodes[i].dataset.route || '';
         var isActive = false;
-        if (name === 'terminal' || !!terminalView({ name: name })) isActive = target.indexOf('#/terminal/') === 0;
+        if (isTerminal) isActive = target.indexOf('#/terminal/') === 0;
         else if (name === 'servers' || name === 'server') isActive = target === '#/servers';
         else isActive = target === '#/' + name;
         nodes[i].classList.toggle('active', isActive);
@@ -1062,21 +1090,24 @@
 
     /**
      * Resolves a bare `#/terminal/:serverId` to a concrete window: the most
-     * recently visited one for that server, else the first available.
+     * recently visited one for that server that still exists, else the first available.
      */
     resolveDefaultTarget: function (serverId) {
       var workspace = this.workspace(serverId);
       if (!workspace) return null;
-      var recent = this._recentFor(serverId);
+      var recents = this._recentAll();
       var sessions = workspace.sessions || [];
       var i;
       var j;
-      if (recent) {
+      var k;
+      for (k = 0; k < recents.length; k += 1) {
+        var recent = recents[k];
+        if (!recent || recent.serverId !== serverId) continue;
         for (i = 0; i < sessions.length; i += 1) {
-          if (sessions[i].id !== recent.sessionId) continue;
+          if (recent.sessionId && sessions[i].id !== recent.sessionId) continue;
           for (j = 0; j < (sessions[i].windows || []).length; j += 1) {
             if (sessions[i].windows[j].id === recent.windowId) {
-              return this._targetFrom(serverId, sessions[i], sessions[i].windows[j]);
+              return this._targetFrom(serverId, sessions[i], sessions[i].windows[j], recent.paneId);
             }
           }
         }
@@ -1088,8 +1119,11 @@
       return null;
     },
 
-    _targetFrom: function (serverId, session, win) {
-      var pane = (win.panes || [])[0];
+    _targetFrom: function (serverId, session, win, preferredPaneId) {
+      var panes = win.panes || [];
+      var pane = (preferredPaneId && panes.find(function (p) { return p.id === preferredPaneId; }))
+        || panes.find(function (p) { return p.active; })
+        || panes[0];
       return {
         name: 'terminal',
         params: {
@@ -1122,18 +1156,25 @@
     /** Recent entries are keyed by server so two hosts cannot collide. */
     noteRecent: function (target) {
       if (!target || !target.serverId || !target.windowId) return;
+      var existing = null;
       var all = this._recentAll().filter(function (entry) {
-        return !(entry.serverId === target.serverId && entry.windowId === target.windowId);
+        if (entry && entry.serverId === target.serverId && entry.windowId === target.windowId) {
+          if (!existing) existing = entry;
+          return false;
+        }
+        return true;
       });
+      var keepPaneId = !target.paneId && existing && existing.paneId
+        && (!target.sessionId || !existing.sessionId || existing.sessionId === target.sessionId);
       all.unshift({
         serverId: target.serverId,
-        sessionId: target.sessionId || null,
+        sessionId: target.sessionId || (existing && existing.sessionId) || null,
         windowId: target.windowId,
-        paneId: target.paneId || null,
-        name: target.name || null,
+        paneId: target.paneId || (keepPaneId ? existing.paneId : null),
+        name: target.name || (existing && existing.name) || null,
         at: target.at || 0,
       });
-      if (all.length > 12) all = all.slice(0, 12);
+      if (all.length > 24) all = all.slice(0, 24);
       try {
         global.localStorage.setItem(this.RECENT_KEY, JSON.stringify(all));
       } catch (_e) { /* storage full or blocked */ }

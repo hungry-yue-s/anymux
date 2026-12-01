@@ -552,4 +552,28 @@ describe('native workbench UI', () => {
     f.close();
   });
 
+  it('forwards Router options on api.open and clears pendingFocusPane once onContext confirms it', async () => {
+    const f = fixture();
+    const view = await f.api.create({ serverId: 'dev', ...remote });
+    f.api.open(view.id, { replace: true });
+    expect(f.win.Router.go).toHaveBeenCalledWith(
+      { name: 'workbench', params: { serverId: 'dev', viewId: view.id } },
+      { replace: true },
+    );
+
+    await f.api.render('dev', view.id, { container: f.host });
+    const session = f.sessions[0];
+    session.selectPane = vi.fn(() => true);
+
+    f.api.selectPane('%2');
+    // Confirming %2 must clear pendingFocusPane so later switching to %3 is not snapped back.
+    session.options.onContext({ serverId: 'dev', instanceId: remote.instanceId, sessionId: '$1', windowId: '@1', paneId: '%2' });
+    session.selectPane.mockClear();
+    session.options.onContext({ serverId: 'dev', instanceId: remote.instanceId, sessionId: '$1', windowId: '@1', paneId: '%3' });
+    expect(session.selectPane).not.toHaveBeenCalled();
+
+    f.api.unmount();
+    f.close();
+  });
+
 });

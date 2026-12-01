@@ -269,7 +269,7 @@ describe('local workbench bridges', () => {
     w.Router.current = () => w.Store.getState().route;
     w.MsApp._bindEvents();
     w.Workbench = workbenchApi;
-    await vi.waitFor(() => expect(workbenchApi.open).toHaveBeenCalledWith('seam-view'));
+    await vi.waitFor(() => expect(workbenchApi.open).toHaveBeenCalledWith('seam-view', { replace: true }));
     expect(workbenchApi.create).toHaveBeenCalledWith(expect.objectContaining({
       serverId: 'remote', instanceId: '1:2', sessionId: '$2', windowId: '@3',
     }));
@@ -278,7 +278,7 @@ describe('local workbench bridges', () => {
     workbenchApi.open.mockClear();
     w.Store.setRoute({ name: 'terminal', params: { serverId: 'remote', sessionId: '$2', windowId: '@3', paneId: '%7' } });
     await w.MsApp._onRoute(w.Store.getState().route);
-    expect(workbenchApi.open).toHaveBeenCalledWith('seam-view');
+    expect(workbenchApi.open).toHaveBeenCalledWith('seam-view', { replace: true });
     expect(workbenchApi.selectPane).toHaveBeenCalledWith('%7');
   });
 
@@ -370,5 +370,105 @@ describe('local workbench bridges', () => {
     expect(w.Workbench.create).toHaveBeenCalledWith(expect.objectContaining({
       serverId: 'local', sessionId: '$1', windowId: '@2', instanceId: '70691:1',
     }));
+  });
+
+  it('returns to the same remote server, window, and pane after visiting settings and ignores redundant terminal-home clicks', async () => {
+    const dom = new JSDOM(`<!doctype html><body>
+      <div class="ms-app mode-terminal">
+        <aside class="ms-sidebar">
+          <div id="ms-server-context"></div>
+          <div class="sidebar-footer">
+            <button class="nav-item" data-route="#/terminal/local" data-terminal-home></button>
+            <button class="nav-item" data-route="#/settings"></button>
+          </div>
+        </aside>
+        <main class="ms-main"><div id="ms-view"></div></main>
+      </div>
+    </body>`, { url: 'https://panel.test/', runScripts: 'outside-only' });
+    const w = dom.window;
+    windows.push(w);
+    Object.defineProperty(w, 'innerWidth', { value: 1440 });
+    w.Auth = { headers: () => ({ Authorization: 'Bearer test' }) };
+    w.Api = { activeServerId: () => 'remote', nodeUrl: (id, path) => id === 'local' ? path : '/n/' + id + path };
+    w.eval(source('plugins/ui/client/js/slots.js'));
+    let api;
+    Object.defineProperty(w, 'Workbench', { configurable: true, get: () => api, set(value) { api = value; workbench.registerWorkbenchShell(w, value); } });
+    w.eval(source('plugins/ui/client/js/router.js'));
+    w.eval(source('plugins/ui/client/js/store.js'));
+    w.eval(source('plugins/ui/client/js/terminal-target.js'));
+    w.eval(source('plugins/ui/client/js/app-shell.js'));
+    w.eval(source('plugins/ui/client/js/ms-app.js'));
+
+    w.Store.setServers([
+      { id: 'local', name: '本机', kind: 'local' },
+      { id: 'remote', name: '远端', kind: 'remote', address: { host: '10.0.0.2' } },
+    ]);
+    w.Store.setHealth('remote', { state: 'online', capabilities: { windowStream: { available: true } } });
+    w.Store.setWorkspace('remote', {
+      provider: 'tmux',
+      instanceId: '1:2',
+      actions: {},
+      sessions: [{
+        id: '$2',
+        name: '开发',
+        windows: [
+          { id: '@1', name: '首窗', index: 1, active: false, panes: [{ id: '%1' }] },
+          { id: '@2', name: '目标窗', index: 2, active: true, panes: [{ id: '%7', active: false }, { id: '%8', active: true }] },
+        ],
+      }],
+    });
+    w.ServersPage = { settingsSection: 'appearance', renderSettings: () => '<div id="settings-stub"></div>' };
+    w.FilePreview = { switchViewContext: () => {}, switchDockContext: () => {} };
+    w.cleanupTerminal = () => {};
+    w.state = {};
+
+    const views = [{ id: 'wb-2', serverId: 'remote', instanceId: '1:2', sessionId: '$2', windowId: '@2', title: '目标窗' }];
+    let currentCtx = {
+      onTerminal: true, serverId: 'remote', viewId: 'wb-2', instanceId: '1:2',
+      sessionId: '$2', windowId: '@2', paneId: '%8', key: 'wb-2:%8',
+    };
+    const workbenchApi = {
+      list: () => views,
+      get: (id) => views.find((v) => v.id === id),
+      create: vi.fn(),
+      open: vi.fn((id) => {
+        w.location.hash = w.Router.serialize({ name: 'workbench', params: { serverId: 'remote', viewId: id } });
+      }),
+      selectPane: vi.fn(),
+      render: vi.fn(async (_serverId, _viewId, { container }) => { container.innerHTML = '<div class="wb-live"></div>'; }),
+      unmount: vi.fn(),
+      currentContext: () => currentCtx,
+    };
+    w.Workbench = workbenchApi;
+    w.Router.subscribe((route) => {
+      w.Store.setRoute(route);
+      w.AppShell.render();
+      w.MsApp._onRoute(route);
+    });
+    w.MsApp._bindEvents();
+    w.location.hash = '#/workbench/remote/wb-2';
+    w.Router.start();
+
+    await vi.waitFor(() => expect(workbenchApi.render).toHaveBeenCalledOnce());
+    w.dispatchEvent(new w.CustomEvent('terminal-context-changed', { detail: currentCtx }));
+
+    // Clicking [data-terminal-home] while already on the active workbench view must be a no-op.
+    const homeBtn = w.document.querySelector('[data-terminal-home]');
+    homeBtn.click();
+    expect(w.location.hash).toBe('#/workbench/remote/wb-2');
+    expect(workbenchApi.unmount).not.toHaveBeenCalled();
+
+    // Navigate to settings and ensure [data-terminal-home] remembers remote server.
+    w.document.querySelector('[data-route="#/settings"]').click();
+    await vi.waitFor(() => expect(w.Store.getState().route.name).toBe('settings'));
+    expect(homeBtn.dataset.route).toBe('#/terminal/remote');
+    expect(workbenchApi.unmount).toHaveBeenCalledOnce();
+
+    // Click terminal home button to return: must upgrade back to remote @2 / %8, not @1.
+    workbenchApi.open.mockClear();
+    workbenchApi.selectPane.mockClear();
+    homeBtn.click();
+    await vi.waitFor(() => expect(workbenchApi.open).toHaveBeenCalledWith('wb-2', { replace: true }));
+    expect(workbenchApi.selectPane).toHaveBeenCalledWith('%8');
   });
 });

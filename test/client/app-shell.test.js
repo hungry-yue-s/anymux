@@ -832,6 +832,85 @@ describe('AppShell recent targets', () => {
 
     expect(ctx.Shell.resolveDefaultTarget('local')).toBeNull();
   });
+
+  it('preserves recent paneId when an incomplete noteRecent update arrives and restores preferred/active pane', () => {
+    const ctx = loadShell();
+    seedLocalTmux(ctx.Store, {
+      sessions: [{
+        id: '$0',
+        name: 'DataAnt',
+        active: true,
+        windows: [
+          { id: '@0', index: 1, name: 'first', active: true, panes: [{ id: '%1', active: true }] },
+          {
+            id: '@2',
+            index: 2,
+            name: 'second',
+            active: false,
+            panes: [
+              { id: '%11', active: false, command: 'bash' },
+              { id: '%12', active: true, command: 'codex' },
+              { id: '%13', active: false, command: 'claude' },
+            ],
+          },
+        ],
+      }],
+    });
+    ctx.Shell.noteRecent({ serverId: 'local', sessionId: '$0', windowId: '@2', paneId: '%13' });
+    // Early mount before pane confirmation must not wipe out recorded paneId.
+    ctx.Shell.noteRecent({ serverId: 'local', sessionId: '$0', windowId: '@2', paneId: null });
+    expect(ctx.Shell.resolveDefaultTarget('local').params).toEqual({
+      serverId: 'local', sessionId: '$0', windowId: '@2', paneId: '%13',
+    });
+
+    // If that pane closed, fall back to the window's active pane before panes[0].
+    ctx.Shell.noteRecent({ serverId: 'local', sessionId: '$0', windowId: '@2', paneId: '%999' });
+    expect(ctx.Shell.resolveDefaultTarget('local').params).toEqual({
+      serverId: 'local', sessionId: '$0', windowId: '@2', paneId: '%12',
+    });
+  });
+
+  it('falls back to an earlier still-existing recent window when the latest recent window was closed', () => {
+    const ctx = loadShell();
+    seedLocalTmux(ctx.Store, {
+      sessions: [{
+        id: '$0',
+        name: 'DataAnt',
+        active: true,
+        windows: [
+          { id: '@0', index: 1, name: 'first', active: true, panes: [{ id: '%1' }] },
+          { id: '@2', index: 2, name: 'second', active: false, panes: [{ id: '%12' }] },
+        ],
+      }],
+    });
+    ctx.Shell.noteRecent({ serverId: 'local', sessionId: '$0', windowId: '@2', paneId: '%12' });
+    ctx.Shell.noteRecent({ serverId: 'local', sessionId: '$0', windowId: '@99', paneId: '%99' });
+
+    expect(ctx.Shell.resolveDefaultTarget('local').params).toEqual({
+      serverId: 'local', sessionId: '$0', windowId: '@2', paneId: '%12',
+    });
+  });
+
+  it('keeps [data-terminal-home] pointing to the remote server across settings and falls back if removed', () => {
+    const ctx = loadShell();
+    seedTwoServers(ctx.Store);
+    ctx.win.PanelSlots.terminalViews.register({ id: 'workbench', currentContext: () => ({}), title: () => '工作台' });
+    const homeBtn = ctx.document.querySelector('[data-terminal-home]');
+
+    ctx.Store.setRoute({ name: 'workbench', params: { serverId: 'api-linux', viewId: 'v1' } });
+    ctx.Shell.render();
+    expect(homeBtn.dataset.route).toBe('#/terminal/api-linux');
+
+    ctx.Store.setRoute({ name: 'settings', params: {} });
+    ctx.Shell.render();
+    expect(homeBtn.dataset.route).toBe('#/terminal/api-linux');
+
+    // Removing the remembered server safely falls back to local.
+    ctx.Store.removeServer('api-linux');
+    ctx.Shell.render();
+    expect(homeBtn.dataset.route).toBe('#/terminal/local');
+    ctx.win.close();
+  });
 });
 
 describe('AppShell server picker', () => {

@@ -418,8 +418,10 @@ export function createWorkbench(global, options = {}) {
         if (mounted !== owner || !store.get(view.id)) return;
         const saved = store.get(view.id);
         if (saved.sessionId !== confirmed.sessionId || saved.windowId !== confirmed.windowId) { store.follow(view.id, confirmed); changed(); }
-        if (pendingFocusPane && confirmed.paneId !== pendingFocusPane && owner.session?.selectPane?.(pendingFocusPane)) {
-          pendingFocusPane = null;
+        if (pendingFocusPane) {
+          if (confirmed.paneId === pendingFocusPane || owner.session?.selectPane?.(pendingFocusPane)) {
+            pendingFocusPane = null;
+          }
         }
         announceFocus();
         owner.refreshSmartKeys?.();
@@ -612,11 +614,14 @@ export function createWorkbench(global, options = {}) {
       return Object.freeze({ ...fresh, focusRequestKey: selected.key });
     },
     focusedSession: () => mounted?.session || null,
-    open(id) {
+    open(id, opts) {
       const view = store.get(id);
       if (!view) throw new Error('工作台不存在');
-      if (mounted?.viewId !== id) pendingOpenViewId = id;
-      global.Router.go({ name: 'workbench', params: { serverId: view.serverId, viewId: id } });
+      if (mounted?.viewId !== id) {
+        pendingOpenViewId = id;
+        pendingFocusPane = null;
+      }
+      global.Router.go({ name: 'workbench', params: { serverId: view.serverId, viewId: id } }, opts);
     },
     async create(input) {
       input = { ...input, ...(input.target || {}) }; await supported(input.serverId);
@@ -778,6 +783,7 @@ export function createWorkbench(global, options = {}) {
     unmount() {
       generation++; const owner = mounted; mounted = null;
       pendingOpenViewId = null;
+      pendingFocusPane = null;
       disposeOwner(owner);
       clearWarmCache();
       doc.body.classList.remove('terminal-active');
@@ -920,9 +926,13 @@ export function createWorkbench(global, options = {}) {
       owner.histories.set(id, reader); return reader;
     },
     closeView(id) {
-      if (pendingOpenViewId === id) pendingOpenViewId = null;
+      if (pendingOpenViewId === id) {
+        pendingOpenViewId = null;
+        pendingFocusPane = null;
+      }
       if (mounted?.viewId === id) {
         generation++; const owner = mounted; mounted = null;
+        pendingFocusPane = null;
         disposeOwner(owner);
         doc.body.classList.remove('terminal-active');
         announceFocus();

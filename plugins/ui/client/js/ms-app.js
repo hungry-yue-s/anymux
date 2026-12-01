@@ -229,6 +229,7 @@
           sessionId: resolved.sessionId,
           windowId: resolved.windowId,
           paneId: resolved.paneId,
+          replace: true,
           isCurrent: () => generation === this._routeGeneration,
         }));
       } catch (_err) {
@@ -1045,6 +1046,17 @@
             global.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
           }
           global.AppShell.hideServerPicker();
+          if (routeTarget.hasAttribute('data-terminal-home') && typeof global.Router?.parse === 'function') {
+            const currentRoute = global.Router.current();
+            const targetRoute = global.Router.parse(routeTarget.dataset.route);
+            const currentTerminalView = global.PanelSlots?.terminalViews?.get(currentRoute.name);
+            const onTerminal = currentRoute.name === 'terminal' || Boolean(currentTerminalView);
+            const currentServerId = (currentRoute.params && currentRoute.params.serverId) || 'local';
+            const targetServerId = (targetRoute.params && targetRoute.params.serverId) || 'local';
+            if (onTerminal && currentServerId === targetServerId && (currentRoute.name !== 'terminal' || currentRoute.params?.windowId)) {
+              return;
+            }
+          }
           global.location.hash = routeTarget.dataset.route;
           return;
         }

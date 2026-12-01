@@ -3,8 +3,21 @@
 export function registerWorkbenchShell(global, api) {
   const slots = global.PanelSlots;
   if (!slots) return () => {};
-  let mountKey = null, mountedHost = null, lastContext = null;
+  let mountKey = null, mountedHost = null, lastContext = null, lastNotedKey = null;
   const routeNow = () => global.Store?.getState().route || global.Router?.current();
+  function noteRecentWindow(serverId, sessionId, windowId, paneId) {
+    if (!serverId || !windowId || typeof global.AppShell?.noteRecent !== 'function') return;
+    const key = [serverId, sessionId || '', windowId, paneId || ''].join('\u0000');
+    if (key === lastNotedKey) return;
+    lastNotedKey = key;
+    global.AppShell.noteRecent({
+      serverId,
+      sessionId: sessionId || null,
+      windowId,
+      paneId: paneId || null,
+      at: Date.now(),
+    });
+  }
   const matches = (route, context) => route?.name === 'workbench'
     && context?.onTerminal && context.serverId === route.params?.serverId && context.viewId === route.params?.viewId;
   const escape = value => global.AppShell.escape(value == null ? '' : String(value));
@@ -45,21 +58,30 @@ export function registerWorkbenchShell(global, api) {
     if (context.paneId && (!known || switched)) global.MsApp?.refreshWorkspace(context.serverId, { shared: true });
     global.TerminalTarget?.set({ ...context, provider: 'tmux' });
     if (global.state) global.state.currentPane = context.paneId || null;
-    syncHeader(context.serverId, context, api.get?.(context.viewId));
+    const saved = api.get?.(context.viewId);
+    noteRecentWindow(
+      context.serverId,
+      context.sessionId || saved?.sessionId || null,
+      context.windowId || saved?.windowId || null,
+      context.paneId || null,
+    );
+    syncHeader(context.serverId, context, saved);
     global.AppShell?.render();
   }
-  async function openOrCreate({ serverId, instanceId, session, win = null, paneId = null, isCurrent = () => true }) {
+  async function openOrCreate({ serverId, instanceId, session, win = null, paneId = null, replace = false, isCurrent = () => true }) {
     const existing = api.list?.(serverId).find(item => item.instanceId === instanceId
       && item.sessionId === session.id && item.windowId === win?.id);
     const created = existing || await api.create({ serverId, sessionId: session.id, instanceId,
       ...(win ? { windowId: win.id } : {}), title: win?.name || session.name });
     if (isCurrent() && created?.id) {
-      api.open(created.id);
+      if (win?.id) noteRecentWindow(serverId, session.id, win.id, paneId || null);
+      if (replace) api.open(created.id, { replace: true });
+      else api.open(created.id);
       if (paneId) api.selectPane?.(paneId);
     }
     return created;
   }
-  async function openTarget({ serverId, sessionId, windowId = null, paneId = null, isCurrent = () => true }) {
+  async function openTarget({ serverId, sessionId, windowId = null, paneId = null, replace = false, isCurrent = () => true }) {
     if (!available(serverId)) return false;
     const workspace = global.AppShell.workspace(serverId)
       || await global.MsApp.refreshWorkspace(serverId, { shared: true });
@@ -69,7 +91,7 @@ export function registerWorkbenchShell(global, api) {
     const win = (session.windows || []).find(item => item.id === windowId)
       || (!windowId && ((session.windows || []).find(item => item.active) || session.windows?.[0]));
     if (!win) return false;
-    await openOrCreate({ serverId, instanceId: workspace.instanceId, session, win, paneId, isCurrent });
+    await openOrCreate({ serverId, instanceId: workspace.instanceId, session, win, paneId, replace, isCurrent });
     return true;
   }
   async function openWindow({ serverId, node, row, isCurrent }) {
@@ -115,6 +137,7 @@ export function registerWorkbenchShell(global, api) {
         return;
       }
       mountKey = null;
+      if (saved.windowId) noteRecentWindow(serverId, saved.sessionId, saved.windowId, null);
       global.TerminalTarget.set({ serverId, viewId, provider: 'tmux' });
       if (global.state) global.state.currentTab = 'terminal';
       view.classList.add('terminal-mode');
@@ -133,7 +156,7 @@ export function registerWorkbenchShell(global, api) {
       await api.render(serverId, viewId, { container: host });
       if (isCurrent()) sync(api.currentContext());
     },
-    unmount() { mountKey = null; mountedHost = null; lastContext = null; api.unmount(); },
+    unmount() { mountKey = null; mountedHost = null; lastContext = null; lastNotedKey = null; api.unmount(); },
     reconcileWorkspace: (serverId, workspace) => {
       api.reconcileWorkspace?.(serverId, workspace);
       const ctx = currentContext();
