@@ -207,6 +207,19 @@ private func testTitlebarDragHitTesting() throws {
         let centerY = window.frame.height - frameInWindow.midY
         try expect(centerY >= 18.0 && centerY <= 22.0, "unifiedCompact traffic lights must align vertically near 20pt center (got \(centerY))")
     }
+
+    PanelTitlebarDragView.syncIntegratedToolbar(for: window, isFullscreen: true)
+    try expect(window.toolbar == nil, "fullscreen integrated titlebar must detach NSToolbar to avoid fullscreen toolbar backdrop")
+
+    PanelTitlebarDragView.syncIntegratedToolbar(for: window, isFullscreen: false)
+    window.layoutIfNeeded()
+    try expect(window.toolbar != nil, "exiting fullscreen must restore integrated NSToolbar")
+    try expect(window.toolbarStyle == .unifiedCompact, "restored integrated titlebar must use unifiedCompact toolbarStyle")
+    if let closeButton = window.standardWindowButton(.closeButton) {
+        let frameInWindow = closeButton.convert(closeButton.bounds, to: nil)
+        let centerY = window.frame.height - frameInWindow.midY
+        try expect(centerY >= 18.0 && centerY <= 22.0, "restored unifiedCompact traffic lights must align near 20pt center (got \(centerY))")
+    }
 }
 
 private func testNativeAppearanceConfig() throws {

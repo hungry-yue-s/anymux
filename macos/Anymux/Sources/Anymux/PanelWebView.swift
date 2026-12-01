@@ -557,6 +557,7 @@ final class PanelWKWebView: WKWebView {
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {
+        NotificationCenter.default.removeObserver(self, name: NSWindow.willEnterFullScreenNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: NSWindow.didEnterFullScreenNotification, object: nil)
         NotificationCenter.default.removeObserver(self, name: NSWindow.didExitFullScreenNotification, object: nil)
         super.viewWillMove(toWindow: newWindow)
@@ -566,6 +567,12 @@ final class PanelWKWebView: WKWebView {
         if integratedTitlebar {
             PanelTitlebarDragView.configureIntegratedTitlebar(for: newWindow)
         }
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(willEnterFullscreen),
+            name: NSWindow.willEnterFullScreenNotification,
+            object: newWindow
+        )
         NotificationCenter.default.addObserver(
             self,
             selector: #selector(didEnterFullscreen),
@@ -584,11 +591,24 @@ final class PanelWKWebView: WKWebView {
         publishFullscreenState(window?.styleMask.contains(.fullScreen) == true)
     }
 
+    @objc private func willEnterFullscreen() {
+        if integratedTitlebar, let window {
+            PanelTitlebarDragView.syncIntegratedToolbar(for: window, isFullscreen: true)
+        }
+    }
+
     @objc private func didEnterFullscreen() {
+        if integratedTitlebar, let window {
+            PanelTitlebarDragView.syncIntegratedToolbar(for: window, isFullscreen: true)
+        }
         publishFullscreenState(true)
     }
 
     @objc private func didExitFullscreen() {
+        if integratedTitlebar, let window {
+            PanelTitlebarDragView.syncIntegratedToolbar(for: window, isFullscreen: false)
+            applyTitlebarDragRegions()
+        }
         publishFullscreenState(false)
     }
 

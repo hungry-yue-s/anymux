@@ -69,6 +69,17 @@ final class PanelTitlebarDragView: NSView {
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.isMovableByWindowBackground = true
+        window.titlebarSeparatorStyle = .none
+        syncIntegratedToolbar(for: window, isFullscreen: window.styleMask.contains(.fullScreen))
+    }
+
+    static func syncIntegratedToolbar(for window: NSWindow, isFullscreen: Bool) {
+        if isFullscreen {
+            if window.toolbar != nil {
+                window.toolbar = nil
+            }
+            return
+        }
         if window.toolbar == nil {
             let toolbar = NSToolbar(identifier: NSToolbar.Identifier("AnymuxIntegratedTitlebar"))
             toolbar.displayMode = .iconOnly
