@@ -380,7 +380,7 @@ struct PanelWebView: NSViewRepresentable {
             child.navigationDelegate = self
             child.uiDelegate = self
             child.allowsMagnification = true
-            let window = NSWindow(
+            let window = PanelChildWindow(
                 contentRect: NSRect(x: 0, y: 0, width: width, height: height),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable],
                 backing: .buffered,
@@ -529,6 +529,13 @@ final class PanelWKWebView: WKWebView {
         if responds(to: NSSelectorFromString("_setDrawsBackground:")) {
             setValue(false, forKey: "drawsBackground")
         }
+    }
+
+    override func cancelOperation(_ sender: Any?) {
+        if FullscreenEscapeGuard.shouldBlockCancelOperation(in: window) {
+            return
+        }
+        nextResponder?.tryToPerform(#selector(NSResponder.cancelOperation(_:)), with: sender)
     }
 
     override func viewWillMove(toWindow newWindow: NSWindow?) {

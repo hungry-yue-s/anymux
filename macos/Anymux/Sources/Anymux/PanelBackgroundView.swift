@@ -81,6 +81,13 @@ final class PanelBackgroundView: NSView {
         updateMaterial()
     }
 
+    override func cancelOperation(_ sender: Any?) {
+        if FullscreenEscapeGuard.shouldBlockCancelOperation(in: window) {
+            return
+        }
+        nextResponder?.tryToPerform(#selector(NSResponder.cancelOperation(_:)), with: sender)
+    }
+
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         wallpaperRequest += 1

@@ -178,6 +178,7 @@ struct PanelCommands: Commands {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         NativeNotificationCenter.shared.installDelegate()
+        FullscreenEscapeGuard.install()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

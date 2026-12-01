@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import WebKit
 
 private enum SelfTestError: Error, CustomStringConvertible {
     case failed(String)
@@ -256,13 +257,183 @@ private func testNativeBrowserLauncher() throws {
     try expect(NativeBrowserLauncher.validatedHTTPURL(from: "javascript:alert(1)", relativeTo: base) == nil, "javascript: URL must be rejected")
 }
 
+@MainActor
+private final class FullscreenProbeWindow: NSWindow {
+    var simulatedFullScreen = false
+    var simulatedSheet = false
+    var cancelOperationCount = 0
+
+    override var styleMask: NSWindow.StyleMask {
+        get { simulatedFullScreen ? super.styleMask.union(.fullScreen) : super.styleMask }
+        set { super.styleMask = newValue }
+    }
+
+    override var isSheet: Bool { simulatedSheet }
+
+    override func cancelOperation(_ sender: Any?) {
+        cancelOperationCount += 1
+    }
+}
+
+@MainActor
+private final class GuardedResponderView: NSView {
+    override var acceptsFirstResponder: Bool { true }
+
+    override func cancelOperation(_ sender: Any?) {
+        if FullscreenEscapeGuard.shouldBlockCancelOperation(in: window) {
+            return
+        }
+        nextResponder?.tryToPerform(#selector(NSResponder.cancelOperation(_:)), with: sender)
+    }
+}
+
+@MainActor
+private final class GuardedWebView: WKWebView {
+    override func cancelOperation(_ sender: Any?) {
+        if FullscreenEscapeGuard.shouldBlockCancelOperation(in: window) {
+            return
+        }
+        nextResponder?.tryToPerform(#selector(NSResponder.cancelOperation(_:)), with: sender)
+    }
+}
+
+@MainActor
+private func testFullscreenEscapeGuard() throws {
+    let _ = NSApplication.shared
+    let window = FullscreenProbeWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 640, height: 480),
+        styleMask: [.titled, .closable, .resizable],
+        backing: .buffered,
+        defer: false
+    )
+
+    func keyEvent(
+        keyCode: UInt16,
+        characters: String,
+        modifiers: NSEvent.ModifierFlags = []
+    ) -> NSEvent {
+        NSEvent.keyEvent(
+            with: .keyDown,
+            location: .zero,
+            modifierFlags: modifiers,
+            timestamp: 0,
+            windowNumber: window.windowNumber,
+            context: nil,
+            characters: characters,
+            charactersIgnoringModifiers: characters,
+            isARepeat: false,
+            keyCode: keyCode
+        )!
+    }
+
+    // 1. shouldBlockCancelOperation(in:)
+    try expect(!FullscreenEscapeGuard.shouldBlockCancelOperation(in: nil), "nil window must not block cancelOperation")
+    window.simulatedFullScreen = false
+    window.simulatedSheet = false
+    try expect(!FullscreenEscapeGuard.shouldBlockCancelOperation(in: window), "non-fullscreen window must not block cancelOperation")
+    window.simulatedFullScreen = true
+    try expect(FullscreenEscapeGuard.shouldBlockCancelOperation(in: window), "fullscreen non-sheet window must block cancelOperation")
+    window.simulatedSheet = true
+    try expect(!FullscreenEscapeGuard.shouldBlockCancelOperation(in: window), "sheet window must not block cancelOperation")
+    window.simulatedSheet = false
+
+    // 2. isCancelKey(_:)
+    let esc = keyEvent(keyCode: 53, characters: "\u{1b}")
+    let shiftEsc = keyEvent(keyCode: 53, characters: "\u{1b}", modifiers: [.shift])
+    let optionEsc = keyEvent(keyCode: 53, characters: "\u{1b}", modifiers: [.option])
+    let cmdDot = keyEvent(keyCode: 47, characters: ".", modifiers: [.command])
+    let letterA = keyEvent(keyCode: 0, characters: "a")
+    let ctrlCmdF = keyEvent(keyCode: 3, characters: "f", modifiers: [.control, .command])
+    try expect(FullscreenEscapeGuard.isCancelKey(esc), "unmodified Esc must be recognized as cancel key")
+    try expect(FullscreenEscapeGuard.isCancelKey(shiftEsc), "Shift+Esc must be recognized as cancel key")
+    try expect(FullscreenEscapeGuard.isCancelKey(optionEsc), "Option+Esc must be recognized as cancel key")
+    try expect(FullscreenEscapeGuard.isCancelKey(cmdDot), "Cmd+. must be recognized as cancel key")
+    try expect(!FullscreenEscapeGuard.isCancelKey(letterA), "normal key must not be recognized as cancel key")
+    try expect(!FullscreenEscapeGuard.isCancelKey(ctrlCmdF), "Ctrl+Cmd+F must not be recognized as cancel key")
+
+    // 3. filterKeyDownEvent(_:) swallows bare Esc / Cmd+. in fullscreen when window or passive view is firstResponder
+    let passiveContainer = NSView(frame: NSRect(x: 0, y: 0, width: 640, height: 480))
+    window.contentView = passiveContainer
+    window.simulatedFullScreen = true
+    window.makeFirstResponder(window)
+    try expect(FullscreenEscapeGuard.filterKeyDownEvent(esc) == nil, "Esc with window as firstResponder must be swallowed in fullscreen")
+    try expect(FullscreenEscapeGuard.filterKeyDownEvent(cmdDot) == nil, "Cmd+. with window as firstResponder must be swallowed in fullscreen")
+
+    let passiveHostingLikeView = NSView(frame: passiveContainer.bounds)
+    passiveContainer.addSubview(passiveHostingLikeView)
+    window.makeFirstResponder(passiveHostingLikeView)
+    try expect(FullscreenEscapeGuard.filterKeyDownEvent(esc) == nil, "Esc with passive view as firstResponder must be swallowed in fullscreen")
+
+    // 4. filterKeyDownEvent(_:) passes through in safe scenarios
+    window.simulatedFullScreen = false
+    window.makeFirstResponder(window)
+    try expect(FullscreenEscapeGuard.filterKeyDownEvent(esc) != nil, "Esc must pass through when not fullscreen")
+
+    window.simulatedFullScreen = true
+    window.simulatedSheet = true
+    try expect(FullscreenEscapeGuard.filterKeyDownEvent(esc) != nil, "Esc must pass through inside sheet")
+    window.simulatedSheet = false
+
+    try expect(FullscreenEscapeGuard.filterKeyDownEvent(ctrlCmdF) != nil, "Ctrl+Cmd+F must pass through in fullscreen")
+
+    let webView = GuardedWebView(frame: passiveContainer.bounds)
+    let webSubview = NSView(frame: webView.bounds)
+    webView.addSubview(webSubview)
+    passiveContainer.addSubview(webView)
+    window.makeFirstResponder(webView)
+    try expect(FullscreenEscapeGuard.filterKeyDownEvent(esc) != nil, "Esc must reach WKWebView for JS/xterm handling")
+    window.makeFirstResponder(webSubview)
+    try expect(FullscreenEscapeGuard.filterKeyDownEvent(esc) != nil, "Esc must reach WKWebView descendant view for JS/xterm handling")
+
+    let guardedView = GuardedResponderView(frame: passiveContainer.bounds)
+    passiveContainer.addSubview(guardedView)
+    window.makeFirstResponder(guardedView)
+    try expect(FullscreenEscapeGuard.filterKeyDownEvent(esc) != nil, "Esc must reach view implementing cancelOperation(_:)")
+
+    let textView = NSTextView(frame: NSRect(x: 0, y: 0, width: 200, height: 24))
+    passiveContainer.addSubview(textView)
+    window.makeFirstResponder(textView)
+    textView.setMarkedText(
+        "ni",
+        selectedRange: NSRange(location: 2, length: 0),
+        replacementRange: NSRange(location: NSNotFound, length: 0)
+    )
+    try expect(textView.hasMarkedText(), "NSTextView should report marked text during IME test")
+    try expect(FullscreenEscapeGuard.filterKeyDownEvent(esc) != nil, "Esc must pass through to NSTextInputClient during IME composition")
+
+    // 5. Responder-chain end-to-end check on GuardedResponderView
+    window.makeFirstResponder(guardedView)
+    window.cancelOperationCount = 0
+    window.simulatedFullScreen = true
+    window.sendEvent(esc)
+    try expect(window.cancelOperationCount == 0, "GuardedResponderView must block cancelOperation from reaching fullscreen window")
+
+    window.simulatedFullScreen = false
+    window.sendEvent(esc)
+    try expect(window.cancelOperationCount == 1, "GuardedResponderView must forward cancelOperation when not fullscreen")
+
+    // 6. GuardedWebView cancelOperation(_:) fallback behavior
+    window.makeFirstResponder(webView)
+    window.cancelOperationCount = 0
+    window.simulatedFullScreen = true
+    _ = webView.tryToPerform(#selector(NSResponder.cancelOperation(_:)), with: nil)
+    try expect(window.cancelOperationCount == 0, "GuardedWebView must block unhandled cancelOperation from exiting fullscreen")
+
+    window.simulatedFullScreen = false
+    _ = webView.tryToPerform(#selector(NSResponder.cancelOperation(_:)), with: nil)
+    try expect(window.cancelOperationCount == 1, "GuardedWebView must forward cancelOperation when not fullscreen")
+}
+
 do {
     try testEndpointResolution()
     try testServiceStateParsing()
-    try MainActor.assumeIsolated { try testTitlebarDragHitTesting() }
+    try MainActor.assumeIsolated {
+        try testTitlebarDragHitTesting()
+        try testFullscreenEscapeGuard()
+    }
     try testNativeAppearanceConfig()
     try testNativeBrowserLauncher()
-    print("macOS shell self-tests passed: endpoint, TLS pin, loopback policy, service state, native titlebar hit-testing, appearance config, native browser launcher")
+    print("macOS shell self-tests passed: endpoint, TLS pin, loopback policy, service state, native titlebar hit-testing, fullscreen escape guard, appearance config, native browser launcher")
 } catch {
     fputs("macOS shell self-test failed: \(error)\n", stderr)
     exit(1)
