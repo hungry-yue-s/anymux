@@ -65,6 +65,21 @@ struct TitlebarDragRegionsPayload: Equatable, Sendable {
 
 @MainActor
 final class PanelTitlebarDragView: NSView {
+    static func configureIntegratedTitlebar(for window: NSWindow) {
+        window.titlebarAppearsTransparent = true
+        window.titleVisibility = .hidden
+        window.isMovableByWindowBackground = true
+        if window.toolbar == nil {
+            let toolbar = NSToolbar(identifier: NSToolbar.Identifier("AnymuxIntegratedTitlebar"))
+            toolbar.displayMode = .iconOnly
+            toolbar.allowsUserCustomization = false
+            toolbar.autosavesConfiguration = false
+            window.toolbar = toolbar
+        }
+        window.toolbarStyle = .unifiedCompact
+        window.titlebarSeparatorStyle = .none
+    }
+
     var exclusions: [NSRect] = []
     override var isFlipped: Bool { true }
     override var mouseDownCanMoveWindow: Bool { true }

@@ -948,6 +948,29 @@
       }
     },
 
+    _renderCrumb: function (crumbEl, parts) {
+      if (!crumbEl) return;
+      var doc = crumbEl.ownerDocument || global.document;
+      var items = (parts || []).filter(function (item) {
+        return item && String(item.text || '');
+      });
+      crumbEl.textContent = '';
+      for (var i = 0; i < items.length; i += 1) {
+        if (i > 0) {
+          var sep = doc.createElement('span');
+          sep.className = 'crumb-sep';
+          sep.setAttribute('aria-hidden', 'true');
+          sep.textContent = ' / ';
+          crumbEl.appendChild(sep);
+        }
+        var seg = doc.createElement('span');
+        var kind = items[i].kind || 'segment';
+        seg.className = 'crumb-seg crumb-' + kind;
+        seg.textContent = String(items[i].text);
+        crumbEl.appendChild(seg);
+      }
+    },
+
     /** Window name is the primary context; machine and session stay above it. */
     setTerminalHeader: function (serverId, workspace, params) {
       var topbar = el('ms-topbar');
@@ -959,16 +982,30 @@
       var server = this.server(serverId);
       var session = this._findSession(workspace, params.sessionId);
       var win = this._findWindow(session, params.windowId);
-      crumb.textContent = (server ? server.name : serverId) + (session ? ' / ' + session.name : '');
+      var hostName = server ? server.name : serverId;
+      var parts = [{ text: hostName, kind: 'host' }];
+      if (session) parts.push({ text: session.name, kind: 'session' });
+      this._renderCrumb(crumb, parts);
       pageTitle.textContent = win ? win.name : (session ? session.name : '终端工作台');
-      this._setHeaderCopy(session && win ? [server ? server.name : serverId, session.name, win.name].join(' / ') : null);
+      this._setHeaderCopy(session && win ? [hostName, session.name, win.name].join(' / ') : null);
     },
 
     _setHeaderCopy: function (text) {
       var context = el('ms-window-context');
       if (!context) return;
+      var self = this;
+      global.clearTimeout(this._headerCopyTimer);
+      this._headerCopyTimer = null;
+      context.classList.remove('is-copied');
       context.classList.toggle('copyable', Boolean(text));
-      context.onclick = text ? function () { global._copyToClipboard(text); } : null;
+      context.onclick = text ? function () {
+        global._copyToClipboard(text);
+        context.classList.add('is-copied');
+        global.clearTimeout(self._headerCopyTimer);
+        self._headerCopyTimer = global.setTimeout(function () {
+          context.classList.remove('is-copied');
+        }, 1200);
+      } : null;
       context.onkeydown = text ? function (event) {
         if (event.key !== 'Enter' && event.key !== ' ') return;
         event.preventDefault();
@@ -992,7 +1029,10 @@
       if (!topbar || !crumb || !pageTitle) return;
       topbar.classList.remove('terminal-layout');
       this._setHeaderCopy(null);
-      crumb.textContent = crumbText;
+      var parts = String(crumbText || '').split(' / ').filter(Boolean).map(function (text) {
+        return { text: text, kind: 'segment' };
+      });
+      this._renderCrumb(crumb, parts);
       pageTitle.textContent = title;
       if (actions) actions.innerHTML = actionsHtml || '';
     },

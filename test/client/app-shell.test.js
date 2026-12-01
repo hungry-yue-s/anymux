@@ -749,6 +749,53 @@ describe('AppShell window bar', () => {
     expect(ctx.document.getElementById('ms-topbar').classList.contains('terminal-layout')).toBe(false);
     expect(ctx.document.getElementById('ms-page-title').textContent).toBe('状态');
   });
+
+  it('renders structured host/session breadcrumb segments while preserving textContent and literal slashes', () => {
+    const ctx = loadShell();
+    seedLocalTmux(ctx.Store);
+    const workspace = ctx.Store.getState().entities.workspaceByServerId.local;
+    workspace.sessions[0].name = 'work / main';
+    ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$0', windowId: '@0' });
+
+    const crumb = ctx.document.getElementById('ms-crumb');
+    expect(crumb.textContent).toBe('本机 / work / main');
+    expect(crumb.querySelector('.crumb-host')?.textContent).toBe('本机');
+    expect(crumb.querySelector('.crumb-session')?.textContent).toBe('work / main');
+    expect(crumb.querySelectorAll('.crumb-sep')).toHaveLength(1);
+    expect(crumb.querySelector('.crumb-sep')?.getAttribute('aria-hidden')).toBe('true');
+    ctx.win.close();
+  });
+
+  it('renders structured non-terminal breadcrumb segments and clears empty crumbs', () => {
+    const ctx = loadShell();
+    ctx.Shell.setHeader('服务器 / api-linux', '连接', '');
+
+    const crumb = ctx.document.getElementById('ms-crumb');
+    expect(crumb.textContent).toBe('服务器 / api-linux');
+    expect([...crumb.querySelectorAll('.crumb-seg')].map((n) => n.textContent)).toEqual(['服务器', 'api-linux']);
+    expect(crumb.querySelectorAll('.crumb-sep')).toHaveLength(1);
+
+    ctx.Shell.setHeader('', '空', '');
+    expect(crumb.textContent).toBe('');
+    expect(crumb.children).toHaveLength(0);
+    ctx.win.close();
+  });
+
+  it('shows temporary is-copied feedback on click and clears it when leaving terminal context', () => {
+    const ctx = loadShell();
+    seedLocalTmux(ctx.Store);
+    const workspace = ctx.Store.getState().entities.workspaceByServerId.local;
+    ctx.win._copyToClipboard = vi.fn();
+    const context = ctx.document.getElementById('ms-window-context');
+
+    ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$0', windowId: '@0' });
+    context.click();
+    expect(context.classList.contains('is-copied')).toBe(true);
+
+    ctx.Shell.setHeader('全局', '设置', '');
+    expect(context.classList.contains('is-copied')).toBe(false);
+    ctx.win.close();
+  });
 });
 
 describe('AppShell recent targets', () => {

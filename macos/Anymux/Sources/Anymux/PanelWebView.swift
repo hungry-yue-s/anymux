@@ -564,9 +564,7 @@ final class PanelWKWebView: WKWebView {
         newWindow.isOpaque = false
         newWindow.backgroundColor = .clear
         if integratedTitlebar {
-            newWindow.titlebarAppearsTransparent = true
-            newWindow.titleVisibility = .hidden
-            newWindow.isMovableByWindowBackground = true
+            PanelTitlebarDragView.configureIntegratedTitlebar(for: newWindow)
         }
         NotificationCenter.default.addObserver(
             self,

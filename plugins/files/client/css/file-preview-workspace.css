@@ -57,8 +57,8 @@
 body.fp-side-resizing .fp-side-resizer::after { width: 3px; background: var(--fp-accent); }
 .fp-side-resizer:focus-visible { outline: 2px solid var(--fp-accent); }
 .fp-dock-tabs {
-  min-height: var(--workspace-chrome-height, 42px);
-  height: var(--workspace-chrome-height, 42px);
+  min-height: var(--workspace-chrome-height, 40px);
+  height: var(--workspace-chrome-height, 40px);
   gap: 1px;
   padding: 0 6px;
   background: color-mix(in srgb, var(--workspace-sidebar, var(--fp-panel)) 55%, var(--fp-bg));

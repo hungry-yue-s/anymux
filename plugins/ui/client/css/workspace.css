@@ -2,9 +2,9 @@
 body {
   color:var(--workspace-text,var(--text-primary));
   --text-muted:var(--workspace-muted,var(--text-secondary));
-  --workspace-chrome-height:42px;
+  --workspace-chrome-height:40px;
 }
-html.tmux-native-titlebar body { --workspace-chrome-height:42px; }
+html.tmux-native-titlebar body { --workspace-chrome-height:40px; }
 .ms-app,.ms-modal-backdrop,.ms-popover,.cmd-palette-overlay,.notification-panel {
   --bg-primary:var(--workspace-bg); --bg-deep:var(--workspace-sidebar);
   --bg-card:var(--workspace-panel); --bg-hover:var(--workspace-hover);
@@ -27,44 +27,125 @@ html.tmux-native-titlebar body { --workspace-chrome-height:42px; }
 }
 .workspace-chrome:has(.wb-workbench-menu[open],.workspace-terminal-more[open],.workspace-pane-picker[open]) { z-index:95; }
 .workspace-chrome .brand {
-  height:100%; min-height:0; padding:0 10px 0 14px; gap:8px; border:0; border-right:1px solid var(--workspace-line);
+  height:100%; min-height:0; padding:0 8px 0 14px; gap:7px; border:0; border-right:1px solid var(--workspace-line);
   background:color-mix(in srgb,var(--workspace-sidebar) 70%,var(--workspace-bg)); overflow:hidden;
 }
-.workspace-chrome .brand-mark { display:none; }
+.ms-app .workspace-chrome .brand-mark {
+  display:inline-flex; align-items:center; justify-content:center; flex:0 0 16px;
+  width:16px; height:16px; padding:0; border:0; border-radius:0; background:none;
+  color:color-mix(in srgb,var(--workspace-text) 78%,transparent);
+}
+html[data-color-scheme="light"] .ms-app .workspace-chrome .brand-mark {
+  color:color-mix(in srgb,var(--workspace-text) 84%,transparent);
+}
+.workspace-chrome .brand-mark svg { width:15px; height:15px; display:block; }
+.workspace-chrome .brand-mark-dot { fill:var(--workspace-accent); }
 .workspace-chrome .brand-meta { display:none; }
 .workspace-chrome .brand-copy { flex:1; min-width:0; }
-.workspace-chrome .brand-name { font-size:13.5px; font-weight:600; letter-spacing:-.02em; }
+.ms-app .workspace-chrome .brand-name {
+  font-size:12.5px; font-weight:560; letter-spacing:-.015em; line-height:1;
+  color:color-mix(in srgb,var(--workspace-text) 78%,transparent);
+}
+html[data-color-scheme="light"] .ms-app .workspace-chrome .brand-name {
+  color:color-mix(in srgb,var(--workspace-text) 84%,transparent);
+}
 .workspace-chrome .sidebar-toggle {
-  width:30px; height:30px; min-width:30px; flex:0 0 30px; border:0;
-  background:none; border-radius:7px; color:var(--workspace-muted); font-size:16px;
+  width:28px; height:28px; min-width:28px; flex:0 0 28px; border:0;
+  background:none; border-radius:6px;
+  color:color-mix(in srgb,var(--workspace-text) 58%,transparent); font-size:16px;
+  transition:background 140ms ease,color 140ms ease,transform 100ms ease;
+}
+html[data-color-scheme="light"] .workspace-chrome .sidebar-toggle {
+  color:color-mix(in srgb,var(--workspace-text) 72%,transparent);
 }
 .workspace-chrome .sidebar-toggle:hover { color:var(--workspace-text); background:var(--workspace-hover); }
-.workspace-chrome .sidebar-toggle svg { width:16px; height:16px; }
+.workspace-chrome .sidebar-toggle:active { transform:scale(.96); }
+.workspace-chrome .sidebar-toggle svg { width:15px; height:15px; }
 .workspace-chrome .sidebar-toggle .sidebar-panel { stroke:none; fill:currentColor; opacity:0; }
-.workspace-chrome .sidebar-toggle[aria-expanded="true"] .sidebar-panel { opacity:.2; }
-.workspace-chrome .ms-topbar,.workspace-chrome .ms-topbar.terminal-layout {
+.workspace-chrome .sidebar-toggle[aria-expanded="true"] .sidebar-panel { opacity:.24; }
+.ms-app .workspace-chrome .ms-topbar,.ms-app .workspace-chrome .ms-topbar.terminal-layout {
   display:flex; align-items:center; gap:4px; position:relative; top:auto;
   grid-row:auto; grid-column:auto; width:100%; height:100%; min-height:0;
   margin:0; padding:0 14px; border:0; border-radius:0; background:none;
   box-shadow:none; backdrop-filter:none; -webkit-backdrop-filter:none;
 }
 .workspace-chrome .crumbs,.workspace-chrome .terminal-layout .crumbs {
-  display:flex; align-items:center; gap:7px; min-width:0; flex:1; margin-right:6px; text-align:left;
+  display:flex; align-items:center; gap:6px; min-width:0; flex:1; margin-right:6px; text-align:left;
 }
-.workspace-chrome .window-context { display:flex; align-items:center; gap:7px; min-width:0; flex:0 1 auto; }
-.workspace-chrome .window-context.copyable { cursor:copy; border-radius:4px; }
-.workspace-chrome .window-context.copyable:hover { background:var(--workspace-hover); }
-.workspace-chrome .window-context.copyable:focus-visible { outline:2px solid var(--accent-blue); outline-offset:3px; }
+.workspace-chrome .window-context {
+  display:inline-flex; align-items:center; gap:0; min-width:0; max-width:100%;
+  height:28px; padding:0 7px 0 6px; margin-left:-6px; border-radius:7px;
+  transition:background 140ms ease;
+}
+.workspace-chrome .window-context.copyable { cursor:copy; }
+.workspace-chrome .window-context.copyable:hover { background:color-mix(in srgb,var(--workspace-text) 7%,transparent); }
+.workspace-chrome .window-context.copyable:focus-visible { outline:2px solid var(--workspace-accent); outline-offset:1px; }
 .workspace-chrome .ms-topbar .crumb {
-  display:block; overflow:hidden; text-overflow:ellipsis;
-  white-space:nowrap; color:var(--workspace-muted); font-size:12.5px; line-height:1.4;
+  display:inline-flex; align-items:center; min-width:0; flex:0 1 auto;
+  white-space:nowrap; color:color-mix(in srgb,var(--workspace-text) 62%,transparent);
+  font-size:12.5px; font-weight:450; line-height:1.3;
 }
-.workspace-chrome .crumb:not(:empty)::after { content:"/"; margin-left:7px; color:var(--workspace-line-strong); }
+html[data-color-scheme="light"] .workspace-chrome .ms-topbar .crumb {
+  color:color-mix(in srgb,var(--workspace-muted) 92%,transparent);
+}
+.workspace-chrome .crumb-seg {
+  display:block; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  transition:color 140ms ease;
+}
+.workspace-chrome .ms-topbar.terminal-layout .crumb-host {
+  display:inline-block; flex:0 1 auto; max-width:112px; height:20px; padding:0 6px;
+  border-radius:5px; font-size:11.5px; font-weight:500; letter-spacing:.005em;
+  line-height:18px; vertical-align:middle;
+  background:color-mix(in srgb,var(--workspace-text) 7%,transparent);
+  border:1px solid color-mix(in srgb,var(--workspace-text) 9%,transparent);
+  color:color-mix(in srgb,var(--workspace-text) 76%,transparent);
+}
+html[data-color-scheme="light"] .workspace-chrome .ms-topbar.terminal-layout .crumb-host {
+  background:color-mix(in srgb,var(--workspace-text) 5.5%,transparent);
+  border-color:color-mix(in srgb,var(--workspace-text) 10%,transparent);
+  color:color-mix(in srgb,var(--workspace-text) 82%,transparent);
+}
+.workspace-chrome .crumb-session { flex:0 2 auto; max-width:180px; }
+.workspace-chrome .crumb-sep {
+  display:inline-flex; align-items:center; justify-content:center;
+  flex:0 0 16px; width:16px; height:14px; font-size:0; line-height:0;
+  color:transparent; user-select:none;
+}
+.workspace-chrome .crumb-sep::before,
+.workspace-chrome .crumb:not(:empty)::after {
+  content:""; width:5px; height:5px;
+  border-right:1.35px solid color-mix(in srgb,var(--workspace-text) 32%,transparent);
+  border-top:1.35px solid color-mix(in srgb,var(--workspace-text) 32%,transparent);
+  transform:translateX(-1px) rotate(45deg);
+}
+.workspace-chrome .crumb:not(:empty)::after { display:inline-block; flex:0 0 auto; margin:0 7px 0 6px; }
+html[data-color-scheme="light"] .workspace-chrome .crumb-sep::before,
+html[data-color-scheme="light"] .workspace-chrome .crumb:not(:empty)::after {
+  border-color:color-mix(in srgb,var(--workspace-text) 38%,transparent);
+}
 .workspace-chrome .page-title,.workspace-chrome .terminal-layout .page-title {
-  margin:0; min-width:0; font-size:13.5px; font-weight:600; line-height:1.4;
-  letter-spacing:-.01em; text-shadow:none; white-space:nowrap;
+  margin:0; min-width:0; flex:0 1 auto; font-size:13px; font-weight:600; line-height:1.35;
+  letter-spacing:-.012em; text-shadow:none; white-space:nowrap;
   overflow:hidden; text-overflow:ellipsis; color:var(--workspace-text);
 }
+.workspace-chrome .window-context.copyable:hover .crumb-seg:not(.crumb-host) {
+  color:color-mix(in srgb,var(--workspace-text) 82%,transparent);
+}
+.workspace-chrome .window-context-copy { display:none; }
+.workspace-chrome .window-context.copyable .window-context-copy {
+  display:inline-flex; align-items:center; justify-content:center;
+  flex:0 0 14px; width:14px; height:14px; margin-left:5px;
+  color:color-mix(in srgb,var(--workspace-text) 56%,transparent);
+  opacity:0; transition:opacity 140ms ease,color 140ms ease;
+}
+.workspace-chrome .window-context.copyable:hover .window-context-copy,
+.workspace-chrome .window-context.copyable:focus-visible .window-context-copy,
+.workspace-chrome .window-context.copyable.is-copied .window-context-copy { opacity:1; }
+.workspace-chrome .window-context-copy svg { width:12px; height:12px; display:block; }
+.workspace-chrome .window-context-copy .copied-ico { display:none; }
+.workspace-chrome .window-context.is-copied .window-context-copy { color:var(--accent-green,var(--workspace-accent)); }
+.workspace-chrome .window-context.is-copied .window-context-copy .copy-ico { display:none; }
+.workspace-chrome .window-context.is-copied .window-context-copy .copied-ico { display:block; }
 .workspace-chrome .top-actions,.workspace-chrome .terminal-layout .top-actions,
 .workspace-chrome .terminal-header-actions {
   display:flex; align-items:center; gap:4px; flex-shrink:0; flex-wrap:nowrap;
@@ -75,9 +156,9 @@ html.tmux-native-titlebar body { --workspace-chrome-height:42px; }
 }
 .workspace-chrome .terminal-tool-btn,.workspace-chrome .terminal-tool-button,
 .workspace-chrome .workspace-notification,.workspace-chrome .wb-icon-button {
-  display:inline-flex; align-items:center; justify-content:center; flex:0 0 30px;
-  width:30px; min-width:30px; height:30px; min-height:30px; padding:0;
-  border:0; border-radius:7px; background:none; box-shadow:none; color:var(--workspace-muted);
+  display:inline-flex; align-items:center; justify-content:center; flex:0 0 28px;
+  width:28px; min-width:28px; height:28px; min-height:28px; padding:0;
+  border:0; border-radius:6px; background:none; box-shadow:none; color:var(--workspace-muted);
 }
 .workspace-chrome .wb-icon-button[hidden] { display:none; }
 .workspace-chrome .wb-icon-button svg,.workspace-chrome .workspace-notification svg { width:16px; height:16px; }
@@ -85,7 +166,7 @@ html.tmux-native-titlebar body { --workspace-chrome-height:42px; }
   color:var(--workspace-text); background:var(--workspace-hover);
 }
 .needs-you-pill {
-  display:inline-flex; align-items:center; gap:6px; height:28px; padding:0 10px;
+  display:inline-flex; align-items:center; gap:6px; height:26px; padding:0 10px;
   border:1px solid color-mix(in srgb,var(--accent-yellow,#e0af68) 45%,transparent);
   border-radius:999px;
   background:color-mix(in srgb,var(--accent-yellow,#e0af68) 14%,transparent);
@@ -102,9 +183,9 @@ html.tmux-native-titlebar body { --workspace-chrome-height:42px; }
   color:var(--workspace-accent); background:var(--workspace-hover); box-shadow:none;
 }
 .workspace-jump {
-  display:inline-flex; align-items:center; justify-content:center; width:30px; min-width:30px; height:30px;
-  flex:0 0 30px; border:0; background:none;
-  color:var(--workspace-muted); padding:0; border-radius:7px; white-space:nowrap;
+  display:inline-flex; align-items:center; justify-content:center; width:28px; min-width:28px; height:28px;
+  flex:0 0 28px; border:0; background:none;
+  color:var(--workspace-muted); padding:0; border-radius:6px; white-space:nowrap;
 }
 .workspace-jump span,.workspace-jump kbd { display:none; }
 .workspace-jump svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.75; }
@@ -206,6 +287,7 @@ html.tmux-native-titlebar body { --workspace-chrome-height:42px; }
 .ms-app.mode-settings.sidebar-collapsed { --ms-sidebar-effective-width:var(--ms-sidebar-width); }
 .ms-app.mode-terminal.sidebar-collapsed { --ms-sidebar-effective-width:54px; }
 .ms-app.mode-terminal.sidebar-collapsed .workspace-chrome .brand { padding:0; justify-content:center; }
+.ms-app.mode-terminal.sidebar-collapsed .workspace-chrome .brand-mark,
 .ms-app.mode-terminal.sidebar-collapsed .workspace-chrome .brand-copy { display:none; }
 .ms-app.mode-terminal.sidebar-collapsed .ms-sidebar { grid-template-columns:54px; grid-template-rows:minmax(0,1fr); }
 .ms-app.mode-terminal.sidebar-collapsed .ms-sidebar .server-context,
@@ -226,7 +308,10 @@ html.tmux-native-titlebar body { --workspace-chrome-height:42px; }
   border-radius:50%; background:var(--accent-green,#9ece6a);
   box-shadow:0 0 0 1.5px var(--workspace-sidebar);
 }
-.ms-app.sidebar-collapsed .brand-copy { display:none; }
+.ms-app.sidebar-collapsed:not(.mode-status,.mode-settings) .brand-mark,
+.ms-app.sidebar-collapsed:not(.mode-status,.mode-settings) .brand-copy { display:none; }
+.ms-app:is(.mode-status,.mode-settings).sidebar-collapsed .brand-long { display:inline; }
+.ms-app:is(.mode-status,.mode-settings).sidebar-collapsed .brand-short { display:none; }
 /* All remaining height is terminal. */
 .ms-app:is(.mode-terminal,.mode-status,.mode-settings) .ms-main {
   grid-row:2; grid-column:2; position:relative; display:grid;
@@ -246,16 +331,16 @@ html.tmux-native-titlebar body { --workspace-chrome-height:42px; }
   .ms-app.mode-terminal .ms-main { overflow:visible; }
   .ms-app.mode-terminal .fp-dock:not(.fp-side-maximized) {
     position:relative; z-index:36;
-    margin-top:calc(var(--workspace-chrome-height,42px) * -1);
-    height:calc(100% + var(--workspace-chrome-height,42px));
+    margin-top:calc(var(--workspace-chrome-height,40px) * -1);
+    height:calc(100% + var(--workspace-chrome-height,40px));
   }
 }
 .ms-app .fp-dock-restore { position:absolute; grid-column:auto; grid-row:auto; top:50%; right:0; transform:translateY(-50%); width:auto; height:auto; margin:0; box-shadow:none; }
 /* Native disclosure controls preserve the live terminal listeners. */
 .workspace-terminal-more,.workspace-pane-picker { position:relative; flex-shrink:0; }
 .workspace-pane-picker[hidden] { display:none; }
-.workspace-terminal-more>summary,.workspace-pane-picker>summary { display:flex; align-items:center; justify-content:center; gap:7px; height:30px; padding:0 7px; border-radius:7px; color:var(--workspace-muted); font-size:12px; cursor:pointer; list-style:none; }
-.workspace-terminal-more>summary { width:30px; padding:0; }
+.workspace-terminal-more>summary,.workspace-pane-picker>summary { display:flex; align-items:center; justify-content:center; gap:7px; height:28px; padding:0 7px; border-radius:6px; color:var(--workspace-muted); font-size:12px; cursor:pointer; list-style:none; }
+.workspace-terminal-more>summary { width:28px; padding:0; }
 .workspace-terminal-more>summary::-webkit-details-marker,.workspace-pane-picker>summary::-webkit-details-marker { display:none; }
 .workspace-pane-picker>summary>.ms-icon { width:12px; height:12px; }
 .workspace-pane-current { max-width:120px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
@@ -325,26 +410,40 @@ html.tmux-native-titlebar body { --workspace-chrome-height:42px; }
    Keep left track aligned with expanded sidebar and at least 120px when collapsed. */
 html.tmux-native-titlebar .workspace-chrome { grid-template-columns:max(120px,var(--ms-sidebar-effective-width)) minmax(0,1fr); }
 html.tmux-native-titlebar .ms-app .workspace-chrome .brand {
-  height:100%; min-height:0; padding:0 8px 0 80px; gap:6px; justify-content:space-between; background:transparent;
+  position:relative; height:100%; min-height:0; padding:0 8px 0 84px; gap:7px; justify-content:flex-start; background:transparent;
 }
-html.tmux-native-titlebar .ms-app:not(.sidebar-collapsed) .workspace-chrome .brand-copy { display:block; }
-html.tmux-native-titlebar .ms-app.sidebar-collapsed .workspace-chrome .brand,
+html.tmux-native-titlebar .ms-app:not(.sidebar-collapsed) .workspace-chrome .brand-mark,
+html.tmux-native-titlebar .ms-app:is(.mode-status,.mode-settings) .workspace-chrome .brand-mark { display:inline-flex; }
+html.tmux-native-titlebar .ms-app:not(.sidebar-collapsed) .workspace-chrome .brand-copy,
+html.tmux-native-titlebar .ms-app:is(.mode-status,.mode-settings) .workspace-chrome .brand-copy { display:block; }
+html.tmux-native-titlebar .ms-app.sidebar-collapsed:not(.mode-status,.mode-settings) .workspace-chrome .brand,
 html.tmux-native-titlebar .ms-app.mode-terminal.sidebar-collapsed .workspace-chrome .brand {
-  height:100%; min-height:0; padding:0 8px 0 80px; gap:0; justify-content:flex-end; background:transparent;
+  position:relative; height:100%; min-height:0; padding:0 8px 0 84px; gap:0; justify-content:flex-start;
+  background:transparent; border-right-color:transparent;
 }
-html.tmux-native-titlebar .ms-app.sidebar-collapsed .workspace-chrome .brand-copy { display:none; }
+html.tmux-native-titlebar .ms-app.sidebar-collapsed:not(.mode-status,.mode-settings) .workspace-chrome .brand::after,
+html.tmux-native-titlebar .ms-app.mode-terminal.sidebar-collapsed .workspace-chrome .brand::after {
+  content:""; position:absolute; right:0; top:50%; width:1px; height:14px;
+  transform:translateY(-50%); background:var(--workspace-line); pointer-events:none;
+}
+html.tmux-native-titlebar .ms-app.sidebar-collapsed:not(.mode-status,.mode-settings) .workspace-chrome .brand-mark,
+html.tmux-native-titlebar .ms-app.sidebar-collapsed:not(.mode-status,.mode-settings) .workspace-chrome .brand-copy { display:none; }
 html.tmux-native-titlebar .ms-app .workspace-chrome .ms-topbar,
 html.tmux-native-titlebar .ms-app .workspace-chrome .ms-topbar.terminal-layout {
   height:100%; min-height:0; padding:0 12px; border:0;
 }
 html.tmux-native-titlebar.tmux-native-fullscreen .workspace-chrome { grid-template-columns:var(--ms-sidebar-effective-width) minmax(0,1fr); }
 html.tmux-native-titlebar.tmux-native-fullscreen .ms-app .workspace-chrome .brand {
-  padding:0 8px 0 12px; gap:6px; justify-content:space-between;
+  padding:0 8px 0 14px; gap:7px; justify-content:flex-start; border-right:1px solid var(--workspace-line);
 }
-html.tmux-native-titlebar.tmux-native-fullscreen .ms-app:not(.sidebar-collapsed) .workspace-chrome .brand-copy { display:block; }
+html.tmux-native-titlebar.tmux-native-fullscreen .ms-app:not(.sidebar-collapsed) .workspace-chrome .brand-mark,
+html.tmux-native-titlebar.tmux-native-fullscreen .ms-app:is(.mode-status,.mode-settings) .workspace-chrome .brand-mark { display:inline-flex; }
+html.tmux-native-titlebar.tmux-native-fullscreen .ms-app:not(.sidebar-collapsed) .workspace-chrome .brand-copy,
+html.tmux-native-titlebar.tmux-native-fullscreen .ms-app:is(.mode-status,.mode-settings) .workspace-chrome .brand-copy { display:block; }
 html.tmux-native-titlebar.tmux-native-fullscreen .ms-app.mode-terminal.sidebar-collapsed .workspace-chrome .brand {
-  padding:0; justify-content:center;
+  padding:0; justify-content:center; border-right:1px solid var(--workspace-line);
 }
+html.tmux-native-titlebar.tmux-native-fullscreen .ms-app.mode-terminal.sidebar-collapsed .workspace-chrome .brand::after { display:none; }
 :is(.ms-app .subnav,.ms-app .ms-content,.ms-app .ms-sidebar .server-context,.ms-mobile-workspace-tree) {
   scrollbar-width:thin;
   scrollbar-color:color-mix(in srgb,var(--workspace-line-strong) 45%,transparent) transparent;
@@ -375,7 +474,7 @@ html[data-backdrop-active] :is(.ms-modal,.ms-popover,.ms-sidebar-context-menu,.c
 button { touch-action:manipulation; }
 @media (prefers-reduced-motion:reduce) { .ms-app *,.cmd-palette-overlay * { animation:none!important; transition:none!important; } }
 @media (max-width:1200px) {
-  .workspace-chrome .ms-topbar,.workspace-chrome .ms-topbar.terminal-layout { gap:4px; padding-inline:12px; }
+  .ms-app .workspace-chrome .ms-topbar,.ms-app .workspace-chrome .ms-topbar.terminal-layout { gap:4px; padding-inline:12px; }
   .ms-app .ms-content { padding:28px; }
   .ms-app.mode-terminal .ms-content.terminal-mode { padding:0; }
 }

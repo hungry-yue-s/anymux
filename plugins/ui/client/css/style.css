@@ -4246,25 +4246,25 @@ textarea:focus-visible {
 /* The Swift window shares one header with the web workspace. Reserve the
    system traffic lights; keep browser and older native layouts unchanged. */
 html.tmux-native-titlebar .brand {
-  height: 42px;
+  height: 40px;
   min-height: 0;
-  padding: 0 12px 0 80px;
+  padding: 0 12px 0 84px;
 }
 
-html.tmux-native-titlebar .brand-mark,
 html.tmux-native-titlebar .brand-meta,
+html.tmux-native-titlebar .sidebar-collapsed .brand-mark,
 html.tmux-native-titlebar .sidebar-collapsed .brand-copy {
   display: none;
 }
 
 html.tmux-native-titlebar .brand-name {
-  font-size: 12px;
-  font-weight: 600;
+  font-size: 12.5px;
+  font-weight: 560;
 }
 
 html.tmux-native-titlebar .ms-app.sidebar-collapsed .brand {
-  justify-content: flex-end;
-  padding: 0 12px 0 80px;
+  justify-content: flex-start;
+  padding: 0 12px 0 84px;
 }
 
 html.tmux-native-titlebar .ms-topbar {

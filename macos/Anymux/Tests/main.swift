@@ -190,6 +190,23 @@ private func testTitlebarDragHitTesting() throws {
         ]) == nil,
         "NaN titlebar height must be rejected"
     )
+
+    let window = NSWindow(
+        contentRect: NSRect(x: 0, y: 0, width: 900, height: 600),
+        styleMask: [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView],
+        backing: .buffered,
+        defer: false
+    )
+    PanelTitlebarDragView.configureIntegratedTitlebar(for: window)
+    window.layoutIfNeeded()
+    try expect(window.toolbar != nil, "integrated titlebar must attach an NSToolbar")
+    try expect(window.toolbarStyle == .unifiedCompact, "integrated titlebar must use unifiedCompact toolbarStyle")
+    try expect(window.titlebarSeparatorStyle == .none, "integrated titlebar must hide toolbar separator")
+    if let closeButton = window.standardWindowButton(.closeButton) {
+        let frameInWindow = closeButton.convert(closeButton.bounds, to: nil)
+        let centerY = window.frame.height - frameInWindow.midY
+        try expect(centerY >= 18.0 && centerY <= 22.0, "unifiedCompact traffic lights must align vertically near 20pt center (got \(centerY))")
+    }
 }
 
 private func testNativeAppearanceConfig() throws {
