@@ -489,6 +489,9 @@
               setTimeout(function () {
                 if (host.isConnected) renderCurrent(true);
               }, 2500);
+              setTimeout(function () {
+                if (host.isConnected) renderCurrent(true);
+              }, 6000);
             })
             .catch(function (err) {
               toast((err && err.message) || '请求授权失败');

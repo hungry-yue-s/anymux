@@ -421,8 +421,12 @@ describe('macOS permissions probe and attribution', () => {
       return '';
     };
 
-    const autoRes = await requestTmuxPermission('automation', { platform: 'darwin', tmuxRun: mockTmuxRun });
-    expect(autoRes).toEqual({
+    const autoPyRes = await requestTmuxPermission('automation', {
+      platform: 'darwin',
+      tmuxRun: mockTmuxRun,
+      pythonBin: '/Library/Developer/CommandLineTools/usr/bin/python3',
+    });
+    expect(autoPyRes).toEqual({
       requested: true,
       id: 'automation',
       target: 'finder',
@@ -431,8 +435,21 @@ describe('macOS permissions probe and attribution', () => {
     });
     expect(calls.at(-1)[0]).toBe('run-shell');
     expect(calls.at(-1)[1]).toBe('-b');
+    expect(calls.at(-1)[2]).toContain('AEDeterminePermissionToAutomateTarget');
+    expect(calls.at(-1)[2]).toContain('True');
+    expect(calls.at(-1)[2]).toContain('com.apple.finder');
+
+    const autoOsascriptRes = await requestTmuxPermission('automation', {
+      platform: 'darwin',
+      tmuxRun: mockTmuxRun,
+      pythonBin: false,
+    });
+    expect(autoOsascriptRes.requested).toBe(true);
+    expect(calls.at(-1)[0]).toBe('run-shell');
+    expect(calls.at(-1)[1]).toBe('-b');
     expect(calls.at(-1)[2]).toContain('/usr/bin/osascript');
-    expect(calls.at(-1)[2]).toContain('tell application "Finder" to get name');
+    expect(calls.at(-1)[2]).toContain('tell application "Finder" to count of windows');
+    expect(calls.at(-1)[2]).not.toContain('to get name');
 
     const netRes = await requestTmuxPermission('local-network', {
       platform: 'darwin',
