@@ -14,24 +14,99 @@
 .ad-row, .ad-actions { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .ad-spacer { flex: 1; }
 .ad-chip {
-  padding: 1px 7px;
+  padding: 2px 7px;
   border-radius: 999px;
   background: color-mix(in srgb, var(--fp-accent, var(--accent-blue)) 14%, transparent);
   color: var(--fp-accent, var(--accent-blue));
+  font-size: 11px;
+  line-height: 1.3;
   font-weight: 600;
+  white-space: nowrap;
 }
 .ad-source { min-width: 0; overflow-wrap: anywhere; font-family: var(--b-font-mono, 'Anymux Mono', ui-monospace, monospace); }
 .ad-btn {
-  padding: 2px 10px;
-  border: 1px solid var(--fp-line, var(--border-subtle));
+  padding: 2px 8px;
+  border: 1px solid color-mix(in srgb, var(--fp-line, var(--border-subtle)) 82%, transparent);
   border-radius: 5px;
   background: transparent;
   color: var(--fp-text, var(--text-primary));
   font: inherit;
+  white-space: nowrap;
   cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 .ad-btn:hover { background: var(--fp-hover, var(--bg-hover)); }
 .ad-btn:focus-visible { outline: 2px solid var(--fp-accent, var(--accent-blue)); outline-offset: 1px; }
+@media (min-width: 768px) {
+  .fp-modal.fp-has-ad-bar:not(.fp-has-ad-proposal) {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .fp-modal.fp-has-ad-bar:not(.fp-has-ad-proposal) > .ad-bar {
+    grid-column: 1;
+    grid-row: 1;
+    position: relative;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    min-height: 36px;
+    padding: 0 10px 0 12px;
+    background: var(--fp-panel);
+    border-bottom: 1px solid color-mix(in srgb, var(--fp-line, var(--border-subtle)) 72%, transparent);
+  }
+  .fp-modal.fp-has-ad-bar:not(.fp-has-ad-proposal) > .ad-bar::after {
+    content: '';
+    position: absolute;
+    right: 0;
+    top: 50%;
+    width: 1px;
+    height: 14px;
+    transform: translateY(-50%);
+    background: color-mix(in srgb, var(--fp-line, var(--border-subtle)) 80%, transparent);
+  }
+  .fp-overlay.fp-side .fp-modal.fp-has-ad-bar:not(.fp-has-ad-proposal) > .ad-bar,
+  html:is([data-native-transparency], [data-wallpaper-active]) .fp-modal.fp-has-ad-bar:not(.fp-has-ad-proposal) > .ad-bar {
+    background: transparent;
+  }
+  .fp-modal.fp-has-ad-bar:not(.fp-has-ad-proposal) > .fp-header {
+    grid-column: 2;
+    grid-row: 1;
+    min-height: 36px;
+    padding-left: 6px;
+  }
+  .fp-modal.fp-has-ad-bar:not(.fp-has-ad-proposal) > .fp-body {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    min-height: 0;
+  }
+  .fp-modal.fp-has-ad-bar:not(.fp-has-ad-proposal) > .ad-bar .ad-row {
+    flex-wrap: nowrap;
+    gap: 6px;
+  }
+  .fp-modal.fp-has-ad-bar:not(.fp-has-ad-proposal) > .ad-bar .ad-spacer {
+    display: none;
+  }
+  /* Keep full pane identity in tooltips and the outline popover instead of taking a full bar. */
+  .fp-modal.fp-has-ad-bar:not(.fp-has-ad-proposal) > .ad-bar.ad-has-doc .ad-source {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    padding: 0;
+    margin: -1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+    border: 0;
+  }
+  .fp-modal.fp-has-ad-bar:not(.fp-has-ad-proposal) > .ad-bar:not(.ad-has-doc) .ad-source {
+    max-width: 180px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 11px;
+  }
+}
 .ad-proposal {
   display: flex;
   flex-direction: column;

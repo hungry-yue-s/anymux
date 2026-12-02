@@ -93,9 +93,12 @@
   function render(bar, info, context) {
     var doc = info && info.doc;
     var paneId = context.paneId;
+    var modal = bar.parentElement;
     bar.replaceChildren();
     if (!doc && !paneId) {
       bar.hidden = true;
+      bar.classList.remove('ad-has-doc', 'ad-has-proposal');
+      if (modal && modal.classList) modal.classList.remove('fp-has-ad-bar', 'fp-has-ad-proposal');
       return;
     }
     bar.hidden = false;
@@ -103,14 +106,27 @@
     else bar.removeAttribute('data-kind');
     var serverId = context.source && context.source.serverId;
     var file = name(context.file.absPath);
+    var fullSource = paneId ? sourceLabel(context) : '';
+    var hasProposal = !!(doc && doc.proposal && doc.proposal.status === 'proposed' && doc.proposal.target);
+
+    bar.classList.toggle('ad-has-doc', !!doc);
+    bar.classList.toggle('ad-has-proposal', hasProposal);
+    if (modal && modal.classList) {
+      modal.classList.add('fp-has-ad-bar');
+      modal.classList.toggle('fp-has-ad-proposal', hasProposal);
+    }
 
     var row = el('div', 'ad-row');
     if (doc) {
       var chip = el('span', 'ad-chip', doc.label);
-      chip.title = KIND_HINTS[doc.kind] || doc.owner;
+      chip.title = (KIND_HINTS[doc.kind] || doc.owner) + (fullSource ? ' · ' + fullSource : '');
       row.appendChild(chip);
     }
-    if (paneId) row.appendChild(el('span', 'ad-source', sourceLabel(context)));
+    if (paneId) {
+      var sourceEl = el('span', 'ad-source', fullSource);
+      sourceEl.title = fullSource;
+      row.appendChild(sourceEl);
+    }
     row.appendChild(el('span', 'ad-spacer'));
     if (doc && paneId) {
       row.appendChild(button('回复…', '在 Agent 的输入框里填入"关于 ' + file + '："，不发送', function () {
@@ -118,10 +134,9 @@
       }));
     }
     bar.appendChild(row);
-    if (!doc) return;
+    if (!hasProposal) return;
 
     var proposal = doc.proposal;
-    if (!proposal || proposal.status !== 'proposed' || !proposal.target) return;
     var box = el('div', 'ad-proposal');
     var text = el('div', 'ad-proposal-text');
     text.appendChild(document.createTextNode('建议放进项目：'));
@@ -157,6 +172,7 @@
     var bar = modal.querySelector(':scope > .ad-bar');
     if (!file || !file.absPath) {
       if (bar) bar.remove();
+      if (modal && modal.classList) modal.classList.remove('fp-has-ad-bar', 'fp-has-ad-proposal');
       return;
     }
     var serverId = context.source && context.source.serverId;

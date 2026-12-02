@@ -6764,6 +6764,8 @@ var FilePreview = (function () {
     toggleBtn.setAttribute('aria-expanded', 'false');
     toggleBtn.setAttribute('aria-haspopup', 'true');
     toggleBtn.setAttribute('aria-controls', popoverId);
+    toggleBtn.setAttribute('aria-label', '文档目录');
+    toggleBtn.title = '打开文档目录';
 
     var icon = document.createElement('span');
     icon.className = 'fp-md-outline-icon';
@@ -6774,18 +6776,9 @@ var FilePreview = (function () {
       + '<line x1="5" y1="12" x2="11.5" y2="12"/>'
       + '</svg>';
 
-    var labelEl = document.createElement('span');
-    labelEl.className = 'fp-md-outline-label';
-    labelEl.textContent = '目录';
-
-    var sepEl = document.createElement('span');
-    sepEl.className = 'fp-md-outline-sep';
-    sepEl.setAttribute('aria-hidden', 'true');
-    sepEl.textContent = '·';
-
     var currentEl = document.createElement('span');
     currentEl.className = 'fp-md-outline-current';
-    currentEl.textContent = items[0] ? items[0].title : '';
+    currentEl.textContent = items[0] ? items[0].title : '目录';
 
     var countEl = document.createElement('span');
     countEl.className = 'fp-md-outline-count';
@@ -6798,7 +6791,7 @@ var FilePreview = (function () {
       + '<path d="M4 6l4 4 4-4"/>'
       + '</svg>';
 
-    toggleBtn.append(icon, labelEl, sepEl, currentEl, countEl, caret);
+    toggleBtn.append(icon, currentEl, countEl, caret);
 
     var actions = document.createElement('div');
     actions.className = 'fp-md-outline-actions';
@@ -6807,9 +6800,10 @@ var FilePreview = (function () {
     topBtn.type = 'button';
     topBtn.className = 'fp-md-outline-top';
     topBtn.setAttribute('aria-label', '回到顶部');
+    topBtn.title = '回到顶部';
     topBtn.innerHTML = '<svg width="12" height="12" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">'
       + '<path d="M8 12.5V3.5"/><path d="M4.5 7L8 3.5L11.5 7"/>'
-      + '</svg><span>顶部</span>';
+      + '</svg><span class="fp-md-outline-top-label">顶部</span>';
     topBtn.hidden = true;
     actions.appendChild(topBtn);
 
@@ -6845,6 +6839,8 @@ var FilePreview = (function () {
 
     var popoverHead = document.createElement('div');
     popoverHead.className = 'fp-md-outline-popover-head';
+    var popoverRow = document.createElement('div');
+    popoverRow.className = 'fp-md-outline-popover-row';
     var popoverTitle = document.createElement('span');
     popoverTitle.className = 'fp-md-outline-popover-title';
     popoverTitle.textContent = '文档目录';
@@ -6854,7 +6850,11 @@ var FilePreview = (function () {
     popoverMeta.textContent = options.sectionCount != null
       ? (options.sectionCount + ' 节' + lineSuffix)
       : (items.length + ' 个标题' + lineSuffix);
-    popoverHead.append(popoverTitle, popoverMeta);
+    popoverRow.append(popoverTitle, popoverMeta);
+    var popoverCtx = document.createElement('div');
+    popoverCtx.className = 'fp-md-outline-popover-ctx';
+    popoverCtx.hidden = true;
+    popoverHead.append(popoverRow, popoverCtx);
 
     var nav = document.createElement('nav');
     nav.className = 'fp-md-outline-list';
@@ -6863,6 +6863,28 @@ var FilePreview = (function () {
     var linkNodes = [];
     var activeIdx = 0;
     var isOpen = false;
+    var hostedModal = null;
+
+    function updatePopoverMetaContext() {
+      var parts = [];
+      var modal = wrap.closest ? wrap.closest('.fp-modal') : null;
+      var adSource = modal ? modal.querySelector(':scope > .ad-bar:not([hidden]) .ad-source') : null;
+      if (adSource && adSource.textContent) parts.push(adSource.textContent.trim());
+      if (options.filePath) {
+        var dir = String(options.filePath).replace(/\/[^/]+\/?$/, '') || '/';
+        parts.push(dir);
+      }
+      if (parts.length) {
+        var ctxText = parts.join(' · ');
+        popoverCtx.textContent = ctxText;
+        popoverCtx.title = options.filePath ? (parts.length > 1 ? (parts[0] + ' · ' + options.filePath) : options.filePath) : ctxText;
+        popoverCtx.hidden = false;
+      } else {
+        popoverCtx.textContent = '';
+        popoverCtx.removeAttribute('title');
+        popoverCtx.hidden = true;
+      }
+    }
 
     function updateBarLabels(idx) {
       var resolvedIdx = idx >= 0 && items[idx] ? idx : 0;
@@ -6893,8 +6915,27 @@ var FilePreview = (function () {
       if (openState === isOpen) return;
       isOpen = openState;
       if (isOpen) {
-        if (bar.offsetHeight > 0) {
-          shell.style.setProperty('--fp-outline-bar-h', bar.offsetHeight + 'px');
+        updatePopoverMetaContext();
+        if (shell.classList.contains('fp-outline-hosted')) {
+          shell.style.removeProperty('--fp-outline-bar-h');
+          if (toggleBtn.getBoundingClientRect && shell.getBoundingClientRect) {
+            var toggleRect = toggleBtn.getBoundingClientRect();
+            var shellRect = shell.getBoundingClientRect();
+            if (toggleRect.width > 0 && shellRect.width > 0) {
+              var desiredLeft = Math.round(toggleRect.left - shellRect.left);
+              var maxPopW = Math.min(460, Math.max(0, shellRect.width - 24));
+              var maxLeft = Math.max(12, Math.round(shellRect.width - maxPopW - 12));
+              var clampedLeft = Math.max(12, Math.min(desiredLeft, maxLeft));
+              popover.style.left = clampedLeft + 'px';
+            } else {
+              popover.style.left = '';
+            }
+          }
+        } else {
+          if (bar.offsetHeight > 0) {
+            shell.style.setProperty('--fp-outline-bar-h', bar.offsetHeight + 'px');
+          }
+          popover.style.left = '';
         }
         popover.hidden = false;
         bar.classList.add('is-open');
@@ -7050,8 +7091,48 @@ var FilePreview = (function () {
     document.addEventListener('mousedown', onDocMousedown);
     document.addEventListener('keydown', onDocKeydown, true);
 
+    function mountBarHost() {
+      var modal = wrap.closest ? wrap.closest('.fp-modal') : null;
+      var header = modal && !_isMobileReader() ? modal.querySelector(':scope > .fp-header') : null;
+      if (header) {
+        header.querySelectorAll(':scope > .fp-md-outline').forEach(function (stale) {
+          if (stale !== bar) stale.remove();
+        });
+        var actionsEl = header.querySelector(':scope > .fp-actions');
+        if (bar.parentNode !== header) {
+          if (actionsEl) header.insertBefore(bar, actionsEl);
+          else header.appendChild(bar);
+        }
+        if (progressBar.parentNode !== shell) {
+          shell.insertBefore(progressBar, shell.firstChild);
+        }
+        bar.classList.add('fp-md-outline-in-header');
+        shell.classList.add('fp-outline-hosted');
+        modal.classList.add('fp-has-header-outline');
+        hostedModal = modal;
+      } else {
+        if (bar.parentNode !== shell) {
+          shell.insertBefore(bar, shell.firstChild);
+        }
+        if (progressBar.parentNode !== bar) {
+          bar.appendChild(progressBar);
+        }
+        bar.classList.remove('fp-md-outline-in-header');
+        shell.classList.remove('fp-outline-hosted');
+        if (hostedModal) {
+          hostedModal.classList.remove('fp-has-header-outline');
+          hostedModal = null;
+        }
+      }
+    }
+
     function activate() {
-      if (scrollBound || !wrap.__fpMarkdownLive) return;
+      if (!wrap.__fpMarkdownLive) return;
+      mountBarHost();
+      if (scrollBound) {
+        syncActive();
+        return;
+      }
       scrollTarget = _markdownScrollRoot(wrap) || wrap;
       scrollTarget.addEventListener('scroll', onScroll, { passive: true });
       scrollBound = true;
@@ -7069,6 +7150,11 @@ var FilePreview = (function () {
         if (window.cancelAnimationFrame) window.cancelAnimationFrame(scrollFrame);
         clearTimeout(scrollFrame);
         scrollFrame = null;
+      }
+      if (bar.parentNode && bar.parentNode !== shell) bar.remove();
+      if (hostedModal) {
+        hostedModal.classList.remove('fp-has-header-outline');
+        hostedModal = null;
       }
     }
 
@@ -7168,7 +7254,7 @@ var FilePreview = (function () {
               id: h.id,
               getElement: function () { return h; },
             };
-          }), { lineCount: bodyLines.length }) : null;
+          }), { lineCount: bodyLines.length, filePath: filePath }) : null;
           if (singleOutlineCtrl) wrap.__fpSyncOutlineActive = singleOutlineCtrl.syncActive;
           wrap.__fpActivateMarkdown = function () {
             if (!wrap.__fpMarkdownLive || !wrap.isConnected) return;
@@ -7322,6 +7408,7 @@ var FilePreview = (function () {
         outlineCtrl = _attachMarkdownOutline(wrap, outlineItems, {
           sectionCount: sections.length,
           lineCount: bodyLines.length,
+          filePath: filePath,
           hasPending: renderedFlags.some(function (flag) { return !flag; }),
           onExpandAll: expandAllSections,
           onJumpSection: function (idx) {

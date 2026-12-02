@@ -64,6 +64,7 @@
   .fp-md-wrap img { max-width:100%; height:auto; }
   .fp-md-wrap .fp-fm-row { flex-wrap:wrap; gap:4px 12px; }
   .fp-md-wrap .fp-fm-key { flex-basis:auto; }
+  .fp-modal.fp-has-ad-bar { display:flex; flex-direction:column; }
   .fp-md-shell { width:100%; max-width:100%; min-width:0; height:100%; }
   .fp-md-outline {
     min-height:44px;
@@ -71,9 +72,10 @@
   }
   .fp-md-outline-toggle { min-height:36px; }
   .fp-md-outline-top, .fp-md-outline-expand { min-height:36px; padding:4px 10px; }
+  .fp-md-outline.fp-md-outline-in-header .fp-md-outline-top-label { display:inline; }
   .fp-md-outline-popover {
-    left:max(8px,env(safe-area-inset-left));
-    right:max(8px,env(safe-area-inset-right));
+    left:max(8px,env(safe-area-inset-left)) !important;
+    right:max(8px,env(safe-area-inset-right)) !important;
     max-width:none; border-radius:14px;
   }
   .fp-md-outline-link { min-height:40px; padding-top:10px; padding-bottom:10px; font-size:13.5px; line-height:1.45; }

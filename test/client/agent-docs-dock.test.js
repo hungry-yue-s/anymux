@@ -663,7 +663,10 @@ describe('the bar above an agent document', () => {
     await preview.openDocked('/w/p/.anymux/docs/design.html', '%1');
     await settle();
     const bar = window.document.querySelector('.fp-dock .ad-bar');
+    const modal = bar.closest('.fp-modal');
     expect(bar.hidden).toBe(false);
+    expect(modal.classList.contains('fp-has-ad-bar')).toBe(true);
+    expect(modal.classList.contains('fp-has-ad-proposal')).toBe(true);
     expect(bar.nextElementSibling.classList.contains('fp-body')).toBe(true);
     expect(bar.querySelector('.ad-chip').textContent).toBe('草稿');
     expect(bar.querySelector('.ad-source').textContent).toBe('来自窗格');
@@ -689,7 +692,10 @@ describe('the bar above an agent document', () => {
     await preview.openFile('/w/p/README.html', '%1');
     await settle();
     const bar = window.document.querySelector('.ad-bar');
+    const modal = bar.closest('.fp-modal');
     expect(bar.hidden).toBe(false);
+    expect(modal.classList.contains('fp-has-ad-bar')).toBe(true);
+    expect(modal.classList.contains('fp-has-ad-proposal')).toBe(false);
     expect(bar.querySelector('.ad-source').textContent).toBe('来自 本机 / 开发 / 面板 / 窗格');
     expect(bar.querySelector('.ad-chip')).toBeNull();
     expect(bar.querySelector('button')).toBeNull();
@@ -730,7 +736,10 @@ describe('the bar above an agent document', () => {
     const { window, preview } = setup();
     await preview.openFile('/w/p/README.html', null, { source: { serverId: 'local', paneId: null } });
     await settle();
-    expect(window.document.querySelector('.ad-bar').hidden).toBe(true);
+    const hiddenBar = window.document.querySelector('.ad-bar');
+    expect(hiddenBar.hidden).toBe(true);
+    expect(hiddenBar.closest('.fp-modal').classList.contains('fp-has-ad-bar')).toBe(false);
+    expect(hiddenBar.closest('.fp-modal').classList.contains('fp-has-ad-proposal')).toBe(false);
   });
 
   it('retains the ordinary source bar when opened directly in the dock', async () => {

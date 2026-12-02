@@ -784,26 +784,34 @@ describe('progressive Markdown budgets and lazy rendering', () => {
     custom.window.IntersectionObserver = rich.window.IntersectionObserver;
     await custom.finish(custom.preview.openFile('/repo/sticky-outline.md', '%1'));
 
+    const modal = custom.window.document.querySelector('.fp-modal');
+    const header = modal.querySelector('.fp-header');
     const shell = custom.window.document.querySelector('.fp-md-shell');
     const wrap = custom.window.document.querySelector('.fp-md-wrap');
-    const outline = shell.querySelector('.fp-md-outline');
+    const outline = header.querySelector('.fp-md-outline');
     const popover = shell.querySelector('.fp-md-outline-popover');
     const toggleBtn = outline.querySelector('.fp-md-outline-toggle');
     const topBtn = outline.querySelector('.fp-md-outline-top');
-    const progressFill = outline.querySelector('.fp-md-outline-progress-fill');
+    const progressFill = shell.querySelector('.fp-md-outline-progress-fill');
 
+    expect(modal.classList.contains('fp-has-header-outline')).toBe(true);
     expect(shell.classList.contains('fp-has-outline')).toBe(true);
+    expect(shell.classList.contains('fp-outline-hosted')).toBe(true);
     expect(wrap.classList.contains('fp-has-outline')).toBe(true);
+    expect(header.contains(outline)).toBe(true);
     expect(wrap.contains(outline)).toBe(false);
     expect(wrap.contains(popover)).toBe(false);
     expect(popover.hidden).toBe(true);
     expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
     expect(topBtn.hidden).toBe(true);
 
-    // Clicking the toggle opens the popover; clicking a link closes it, hydrates section 8, and updates bar state.
+    // Clicking the toggle opens the popover with parent directory context; clicking a link closes it, hydrates section 8, and updates bar state.
     toggleBtn.click();
     expect(popover.hidden).toBe(false);
     expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
+    const ctxEl = popover.querySelector('.fp-md-outline-popover-ctx');
+    expect(ctxEl.hidden).toBe(false);
+    expect(ctxEl.textContent).toContain('/repo');
     const targetLink = [...popover.querySelectorAll('.fp-md-outline-link')].find((a) => a.textContent === 'Section 8');
     targetLink.click();
     expect(popover.hidden).toBe(true);
@@ -840,6 +848,11 @@ describe('progressive Markdown budgets and lazy rendering', () => {
     expect(wrap.scrollTop).toBe(0);
     expect(popover.hidden).toBe(true);
     expect(topBtn.hidden).toBe(true);
+
+    // Disposing removes hosted outline from .fp-header and clears fp-has-header-outline.
+    custom.preview.disposeRendered(modal);
+    expect(header.querySelector('.fp-md-outline')).toBeNull();
+    expect(modal.classList.contains('fp-has-header-outline')).toBe(false);
 
     custom.preview.close();
     expect(custom.window.document.querySelector('.fp-overlay')).toBeNull();
