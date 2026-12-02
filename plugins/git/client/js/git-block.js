@@ -183,8 +183,15 @@
   function gitBlock(api) {
     var c = ui.client(api.serverId);
     var target = { path: api.params.path || '.', paneId: api.params.paneId || undefined };
-    var pendingCommit = api.params.commit || null;
-    var historyAnchor = pendingCommit;
+    var savedCommit = api.params.commit || null;
+    var pendingCommit = savedCommit;
+    var historyAnchor = null;
+    function setSavedCommit(hash) {
+      var next = hash || null;
+      if (next === savedCommit) return;
+      savedCommit = next;
+      api.setParams({ commit: next });
+    }
     var root = el('div', 'git-block');
 
     // --- top bar (repo / worktree context + branch + view & sync controls) ---
@@ -229,7 +236,7 @@
     var pushBtn = button('推送', function () { sync('push', pushBtn); }, { icon: 'up', className: 'blk-btn-ghost git-sync-btn', title: '推送（push）' });
     pullBtn.setAttribute('aria-label', '拉取（pull --ff-only）');
     pushBtn.setAttribute('aria-label', '推送（push）');
-    var refreshBtn = iconButton('refresh', '刷新', function () { load(true); });
+    var refreshBtn = iconButton('refresh', '刷新', function () { historyAnchor = null; load(true); });
     var right = el('div', 'blk-row git-bar-right');
     right.append(segmented, fetchBtn, pullBtn, pushBtn, refreshBtn);
     bar.append(left, right);
@@ -1001,6 +1008,7 @@
           done();
           syncCounter();
           toast('已提交 ' + data.hash + ' · ' + data.subject, { action: { label: '撤销', run: function () { undoCommit(true); } } });
+          historyAnchor = null;
           return load(true);
         })
         .catch(function (err) { done(); syncCommitButton(); toast(errorText(err), { error: true }); });
@@ -1016,6 +1024,7 @@
           message.value = data.message || '';
           syncCounter();
           toast('已撤销上次提交，改动保留在暂存区');
+          historyAnchor = null;
           return load(true);
         }).catch(function (err) { toast(errorText(err), { error: true }); });
       });
@@ -1039,6 +1048,7 @@
         var summary = { fetch: '已获取远程更新', pull: '已拉取到最新', push: '已推送' }[action];
         var lastLine = (data.output || '').split('\n').filter(Boolean).pop();
         toast(summary + (lastLine && action !== 'fetch' ? ' · ' + lastLine : ''));
+        historyAnchor = null;
         return load(true);
       }).catch(function (err) { toast(errorText(err), { error: true }); }).finally(done);
     }
@@ -1141,6 +1151,7 @@
         c.send('POST', '/api/git/checkout', Object.assign(body, target)).then(function () {
           toast(item.create ? '已新建并切换到 ' + item.create : '已切换到 ' + relativeBranchName(item.branch.name));
           selection = null;
+          historyAnchor = null;
           historyLoaded = false;
           done();
           return load(true);
@@ -1193,6 +1204,10 @@
       return node;
     }
 
+    function findCommitRow(rows, hash) {
+      return (rows || []).find(function (row) { return row.commit && row.commit.hash === hash; }) || null;
+    }
+
     /**
      * One history read at a time; asked again for the same, it joins it. The same
      * history again draws nothing, so a commit open in it stays open, and a failed
@@ -1202,20 +1217,46 @@
       if (disposed) return Promise.resolve();
       historyLoaded = true;
       limit = limit || 300;
-      if (historyLoading && historyLoading.limit === limit && historyLoading.writes === writes && historyLoading.commit === historyAnchor) return historyLoading.promise;
+      var wanted = pendingCommit;
+      var anchor = wanted ? null : historyAnchor;
+      if (historyLoading && historyLoading.limit === limit && historyLoading.writes === writes
+        && historyLoading.anchor === anchor && historyLoading.pending === wanted) return historyLoading.promise;
       if (!historyView.firstChild) historyView.appendChild(ui.spinnerLine('读取提交历史'));
-      var entry = { limit: limit, writes: writes, commit: historyAnchor, promise: null };
+      var entry = { limit: limit, writes: writes, anchor: anchor, pending: wanted, promise: null };
       historyLoading = entry;
-      entry.promise = c.get('/api/git/log', Object.assign({ limit: limit }, historyAnchor ? { commit: historyAnchor } : {}, target)).then(function (data) {
+      entry.promise = c.get('/api/git/log', Object.assign({ limit: limit }, anchor ? { commit: anchor } : {}, target)).then(function (data) {
+        if (!wanted || findCommitRow(data.rows, wanted)) {
+          return { data: data, activeAnchor: anchor };
+        }
+        return c.get('/api/git/log', Object.assign({ limit: limit, commit: wanted }, target)).then(function (anchored) {
+          if (findCommitRow(anchored.rows, wanted)) return { data: anchored, activeAnchor: wanted };
+          return { data: data, activeAnchor: null };
+        }, function () {
+          return { data: data, activeAnchor: null };
+        });
+      }).then(function (resolved) {
         if (historyLoading !== entry) return;
         refreshFailedFor('history', null);
-        var json = limit + '\u0000' + JSON.stringify(data.rows);
+        historyAnchor = resolved.activeAnchor;
+        var data = resolved.data;
+        var json = limit + '\u0000' + (historyAnchor || '') + '\u0000' + JSON.stringify(data.rows);
         if (!pendingCommit && json === historyJson && historyView.querySelector('.git-log')) return;
         historyJson = json;
         var log = el('div', 'git-log');
         log.setAttribute('role', 'listbox');
         log.setAttribute('aria-label', '提交历史');
         log.tabIndex = 0;
+        if (historyAnchor) {
+          var anchorBar = el('div', 'git-log-anchor');
+          anchorBar.appendChild(el('span', 'git-log-anchor-label', '仅显示 ' + historyAnchor.slice(0, 7) + ' 及更早提交'));
+          anchorBar.appendChild(button('查看最新', function () {
+            historyAnchor = null;
+            pendingCommit = null;
+            setSavedCommit(null);
+            loadHistory();
+          }, { className: 'blk-btn-ghost blk-btn-small' }));
+          log.appendChild(anchorBar);
+        }
         var detail = el('div', 'git-log-detail');
         detail.appendChild(ui.emptyState('commit', '选择一个提交', '查看它的说明和改动。'));
         // A commit open before stays open, as it was, while it is still in the history:
@@ -1337,16 +1378,19 @@
         fitGraphGutter();
 
         if (pendingCommit) {
-          var requested = data.rows.find(function (row) { return row.commit && row.commit.hash === pendingCommit; });
+          var requested = findCommitRow(data.rows, pendingCommit);
           if (requested) {
             var requestedLine = commitRows.find(function (line) { return line.id === api.id + '-commit-' + pendingCommit; });
             pendingCommit = null;
             if (requestedLine) { openCommit(requested.commit, requestedLine); requestedLine.scrollIntoView({ block: 'nearest' }); }
+          } else if (pendingCommit === wanted) {
+            pendingCommit = null;
+            if (savedCommit === wanted) setSavedCommit(null);
           }
         }
 
         function openCommit(commit, line) {
-          api.setParams({ commit: commit.hash });
+          setSavedCommit(commit.hash);
           commitRows.forEach(function (r) {
             r.classList.toggle('is-active', r === line);
             r.setAttribute('aria-selected', String(r === line));
@@ -1664,12 +1708,23 @@
       historyTab.classList.toggle('is-active', which === 'history');
       changesTab.setAttribute('aria-pressed', String(which === 'changes'));
       historyTab.setAttribute('aria-pressed', String(which === 'history'));
+      if (which === 'changes') {
+        pendingCommit = null;
+        historyAnchor = null;
+        setSavedCommit(null);
+      }
       if (!status) return;
       changesView.hidden = which !== 'changes';
       historyView.hidden = which !== 'history';
       if (which === 'changes') acknowledgeWorktree();
-      if (which === 'history' && !historyLoaded) loadHistory();
-      if (which === 'history') acknowledgeCommit();
+      if (which === 'history') {
+        if (!pendingCommit) {
+          var openDetail = historyView.querySelector('.git-log-detail');
+          if (openDetail && openDetail.__openCommit) setSavedCommit(openDetail.__openCommit);
+        }
+        if (!historyLoaded) loadHistory();
+        acknowledgeCommit();
+      }
     }
 
     // Background refresh while the block is on screen.
@@ -1699,14 +1754,19 @@
       update: function (params) {
         if (params && params.commit) {
           pendingCommit = params.commit;
-          historyAnchor = params.commit;
+          historyAnchor = null;
           historyLoaded = false;
-          api.setParams({ commit: params.commit });
+          setSavedCommit(params.commit);
           show('history');
         }
         if (params && params.path && params.path !== target.path && params.path !== '.') {
           target = { path: params.path, paneId: params.paneId || undefined };
           selection = null;
+          if (!params.commit) {
+            pendingCommit = null;
+            historyAnchor = null;
+            setSavedCommit(null);
+          }
           historyLoaded = false;
           load(true);
         }

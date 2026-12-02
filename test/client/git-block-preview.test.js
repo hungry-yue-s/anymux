@@ -225,7 +225,8 @@ describe('agent commit previews', () => {
     await settled();
     expect(frame().querySelector('textarea').value).toBe('unfinished message');
     expect(frame().querySelector('.git-history').hidden).toBe(false);
-    expect(get).toHaveBeenCalledWith('/api/git/log', expect.objectContaining({ commit: COMMIT }));
+    const logCall = get.mock.calls.filter(([path]) => path === '/api/git/log').at(-1);
+    expect(logCall[1]).not.toHaveProperty('commit');
     expect(get).toHaveBeenCalledWith('/api/git/show', expect.objectContaining({ commit: COMMIT }));
     expect(doc.activeElement).toBe(input);
     expect(win.BlockHost._test.instances()).toHaveLength(1);
@@ -1134,5 +1135,112 @@ describe('Git reads asked for more than once', () => {
     await settled();
     const shown = context.frame().querySelector('.git-diff-title strong').textContent;
     expect(shown).toBe('new.txt');
+  });
+});
+
+describe('Git history anchoring and persisted commits', () => {
+  const row = (hash, subject, refs = []) => ({
+    graph: '* ',
+    commit: { hash, short: hash.slice(0, 7), refs, subject, author: 'T', date: 'now' },
+  });
+
+  it('does not truncate newer commits when opening or restoring a saved commit present in full history', async () => {
+    const HEAD = 'aaaaaaaaaaaaaaaa';
+    const OLD = '9d6f52cc9b91d79b';
+    let rows = [row(HEAD, 'latest commit', ['HEAD -> develop_farmer']), row(OLD, 'older commit')];
+    const context = setup({
+      '/api/git/log': (query) => ({ rows: query.commit ? rows.filter((r) => r.commit.hash === query.commit) : rows }),
+    });
+    await settled();
+    context.win.BlockHost.openInWindow('git', { path: '/repo', commit: OLD }, { serverId: 'local', instanceId: INSTANCE, windowId: '@0' });
+    await settled();
+
+    const logCalls = () => context.get.mock.calls.filter(([path]) => path === '/api/git/log');
+    expect(logCalls().every(([, query]) => !query.commit)).toBe(true);
+    const subjects = () => [...context.frame().querySelectorAll('.git-log-row .git-subject')].map((n) => n.textContent);
+    expect(subjects()).toEqual(['latest commit', 'older commit']);
+    expect(context.frame().querySelector('.git-log-row.is-active .git-subject').textContent).toBe('older commit');
+    expect(context.frame().querySelector('.git-log-anchor')).toBeNull();
+    expect(context.get).toHaveBeenCalledWith('/api/git/show', expect.objectContaining({ commit: OLD }));
+
+    const NEWEST = 'bbbbbbbbbbbbbbbb';
+    rows = [row(NEWEST, 'newest commit', ['HEAD -> develop_farmer']), row(HEAD, 'latest commit'), row(OLD, 'older commit')];
+    context.frame().querySelector('[aria-label="刷新"]').click();
+    await settled();
+    expect(subjects()).toEqual(['newest commit', 'latest commit', 'older commit']);
+    expect(context.frame().querySelector('.git-log-row.is-active .git-subject').textContent).toBe('older commit');
+  });
+
+  it('falls back to an anchored log when the requested commit is outside the normal list, and returns to latest', async () => {
+    const HEAD = 'aaaaaaaaaaaaaaaa';
+    const VERY_OLD = '1234567890abcdef';
+    const context = setup({
+      '/api/git/log': (query) => ({
+        rows: query.commit === VERY_OLD
+          ? [row(VERY_OLD, 'ancient commit')]
+          : [row(HEAD, 'latest commit', ['HEAD -> main'])],
+      }),
+    });
+    await settled();
+    context.win.BlockHost.openInWindow('git', { path: '/repo', commit: VERY_OLD }, { serverId: 'local', instanceId: INSTANCE, windowId: '@0' });
+    await settled();
+
+    const logCalls = () => context.get.mock.calls.filter(([path]) => path === '/api/git/log');
+    expect(logCalls()).toHaveLength(2);
+    expect(logCalls()[0][1]).not.toHaveProperty('commit');
+    expect(logCalls()[1][1]).toMatchObject({ commit: VERY_OLD });
+    expect(context.frame().querySelector('.git-log-anchor').textContent).toContain('1234567');
+    expect(context.frame().querySelector('.git-log-row.is-active .git-subject').textContent).toBe('ancient commit');
+
+    context.press('查看最新', context.frame().querySelector('.git-log-anchor'));
+    await settled();
+    expect(logCalls().at(-1)[1]).not.toHaveProperty('commit');
+    expect(context.frame().querySelector('.git-log-anchor')).toBeNull();
+    expect(context.frame().querySelector('.git-log-row .git-subject').textContent).toBe('latest commit');
+    expect(context.win.BlockHost._test.instances()[0].params.commit).toBeNull();
+
+    // Also verify topbar refresh clears an active anchor.
+    context.win.BlockHost.openInWindow('git', { path: '/repo', commit: VERY_OLD }, { serverId: 'local', instanceId: INSTANCE, windowId: '@0' });
+    await settled();
+    expect(context.frame().querySelector('.git-log-anchor')).not.toBeNull();
+    context.frame().querySelector('[aria-label="刷新"]').click();
+    await settled();
+    expect(logCalls().at(-1)[1]).not.toHaveProperty('commit');
+    expect(context.frame().querySelector('.git-log-anchor')).toBeNull();
+  });
+
+  it('falls back gracefully to full history and clears params.commit when the saved commit no longer exists', async () => {
+    const HEAD = 'aaaaaaaaaaaaaaaa';
+    const GONE = 'deadbeefcafebabe';
+    const context = setup({
+      '/api/git/log': (query) => {
+        if (query.commit === GONE) return Promise.reject(new Error('invalid_commit'));
+        return { rows: [row(HEAD, 'latest commit', ['HEAD -> main'])] };
+      },
+    });
+    await settled();
+    context.win.BlockHost.openInWindow('git', { path: '/repo', commit: GONE }, { serverId: 'local', instanceId: INSTANCE, windowId: '@0' });
+    await settled();
+
+    expect(context.frame().querySelector('.git-log-anchor')).toBeNull();
+    expect(context.frame().querySelector('.git-log-row .git-subject').textContent).toBe('latest commit');
+    expect(context.win.BlockHost._test.instances()[0].params.commit).toBeNull();
+  });
+
+  it('clears persisted params.commit when switching back to changes', async () => {
+    const HEAD = 'aaaaaaaaaaaaaaaa';
+    const context = setup({
+      '/api/git/log': () => ({ rows: [row(HEAD, 'latest commit', ['HEAD -> main'])] }),
+    });
+    await settled();
+    context.press('历史');
+    await settled();
+    context.frame().querySelector('.git-log-row.has-commit').click();
+    await settled();
+    expect(context.win.BlockHost._test.instances()[0].params.commit).toBe(HEAD);
+
+    context.frame().querySelector('[aria-label="更改"]').click();
+    await settled();
+    expect(context.win.BlockHost._test.instances()[0].params.commit).toBeNull();
   });
 });
