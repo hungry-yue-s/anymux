@@ -5973,6 +5973,29 @@ var FilePreview = (function () {
     return true;
   }
 
+  function _scrollMarkdownLine(wrap, rawLine) {
+    var lineNo = Number(rawLine);
+    if (!wrap || !Number.isFinite(lineNo) || lineNo < 1) return false;
+    if (typeof wrap.__fpEnsureLineRendered === 'function') {
+      wrap.__fpEnsureLineRendered(lineNo);
+    }
+    var blocks = Array.prototype.slice.call(wrap.querySelectorAll('[data-fp-source-line]'));
+    if (!blocks.length) return false;
+    var best = null;
+    var bestLine = -1;
+    for (var i = 0; i < blocks.length; i++) {
+      var n = Number(blocks[i].getAttribute('data-fp-source-line') || 0);
+      if (!Number.isFinite(n) || n < 1) continue;
+      if (n <= lineNo && n >= bestLine) {
+        best = blocks[i];
+        bestLine = n;
+      }
+    }
+    if (!best) best = blocks[0];
+    _scrollMarkdownTarget(wrap, best);
+    return true;
+  }
+
   function _prepareMarkdownNavigation(wrap, sourceAbsPath, paneId, options) {
     if (!wrap) return;
     if (!options || !options.skipHeadingIds) {
@@ -7448,6 +7471,22 @@ var FilePreview = (function () {
           }
         };
 
+        wrap.__fpEnsureLineRendered = function (rawLine) {
+          var lineNo = Number(rawLine);
+          if (!Number.isFinite(lineNo) || lineNo < 1) return;
+          var chosen = -1;
+          for (var k = 0; k < sections.length; k++) {
+            var startLine = (sections[k].lineOffset || 0) + 1;
+            var endLine = startLine + Math.max(1, sections[k].lineCount || 0) - 1;
+            if (lineNo >= startLine && lineNo <= endLine) {
+              chosen = k;
+              break;
+            }
+            if (startLine <= lineNo) chosen = k;
+          }
+          if (chosen >= 0 && !renderedFlags[chosen]) mountSection(chosen);
+        };
+
         wrap.__fpHydrateAroundScroll = function (targetTop) {
           var topPos = Math.max(0, Number(targetTop) || 0);
           var viewH = wrap.clientHeight || 800;
@@ -7547,7 +7586,7 @@ var FilePreview = (function () {
     if (typeof LinkDetect === 'undefined') return [];
     return LinkDetect.findLinks(line).map(function (m) {
       return { text: m.text, kind: m.kind, href: m.href, lineRef: m.lineRef,
-        startCol: m.start, endCol: m.end };
+        fragment: m.fragment || null, startCol: m.start, endCol: m.end };
     });
   }
 
@@ -8294,7 +8333,7 @@ var FilePreview = (function () {
     if (f.unverified) { _activateUnverified(f, paneId, source); return; }
     if (f.kind === 'web') { _openWeb(f.href); return; }
     if (f.kind === 'ambiguous') { _showLinkChooser(f, paneId, source); return; }
-    openFile(f.text, paneId, { lineRef: f.lineRef, source: source });
+    openFile(f.text, paneId, { lineRef: f.lineRef, markdownFragment: f.fragment || null, source: source });
   }
 
   // --- Does a path exist? ---
@@ -8377,7 +8416,7 @@ var FilePreview = (function () {
     _withinWait(_checkExists(machine, origin.paneId, [f.text])).then(function () {
       var known = _knownToExist(machine, origin.paneId, f.text);
       if (known === true || !f.fallback || (known === undefined && f.strong)) {
-        openFile(f.text, paneId, { lineRef: f.lineRef, source: source });
+        openFile(f.text, paneId, { lineRef: f.lineRef, markdownFragment: f.fragment || null, source: source });
       } else {
         _activateLink(f.fallback, paneId, source);
       }
@@ -8411,7 +8450,7 @@ var FilePreview = (function () {
         }
         var start = range && range.start ? range.start : { x: 0, y: 0 };
         actOnPane(start.x - 1, start.y - 1, function (pane, source) {
-          _activateLink({ kind: 'file', text: target.text, lineRef: target.lineRef }, pane, source);
+          _activateLink({ kind: 'file', text: target.text, lineRef: target.lineRef, fragment: target.fragment || null }, pane, source);
         });
       },
       // The text on screen is the program's choice; show where the link goes.
@@ -9072,6 +9111,13 @@ var FilePreview = (function () {
         };
         if (window.requestAnimationFrame) window.requestAnimationFrame(scrollToLinkedHeading);
         else setTimeout(scrollToLinkedHeading, 0);
+      } else if (current.isMarkdown && targetLine != null && targetLine > 0) {
+        var scrollToLinkedLine = function () {
+          if (!isCurrent()) return;
+          _scrollMarkdownLine(body.querySelector('.fp-md-wrap'), targetLine);
+        };
+        if (window.requestAnimationFrame) window.requestAnimationFrame(scrollToLinkedLine);
+        else setTimeout(scrollToLinkedLine, 0);
       }
       return true;
     });

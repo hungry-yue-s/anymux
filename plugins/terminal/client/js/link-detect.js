@@ -169,10 +169,36 @@ var LinkDetect = (function () {
 
   // --- file:// processing (D7-D12) ---
 
+  function _parseFragmentRef(rawFrag) {
+    if (!rawFrag) return { lineRef: null, fragment: null };
+    var m = /^(?:L|line=)(\d{1,6})(?:(?:C|:)\d{1,6})?(?:-L?\d{1,6}(?:(?:C|:)\d{1,6})?)?$/i.exec(rawFrag);
+    if (m) {
+      var n = Number(m[1]);
+      return { lineRef: n > 0 ? n : null, fragment: null };
+    }
+    var frag = rawFrag;
+    try { frag = decodeURIComponent(rawFrag); } catch (_e) { /* keep raw */ }
+    return { lineRef: null, fragment: frag || null };
+  }
+
   function _processFileUrl(line, start, raw) {
     // Drop the scheme and its //. `file:/path` (no authority at all) is as
     // valid as `file:///path` and is what some programs put in a hyperlink.
     var rest = raw.replace(/^file:(?:\/\/)?/i, '');
+    // Strip #fragment and ?query before authority splitting and percent-decoding
+    // (RFC 3986) so encoded `%23` / `%3F` in real filenames stay intact while
+    // `#L81` / `#heading` / `?q=1` never leak into the filesystem path.
+    var lineRef = null;
+    var fragment = null;
+    var hashAt = rest.indexOf('#');
+    if (hashAt !== -1) {
+      var parsedFrag = _parseFragmentRef(rest.slice(hashAt + 1));
+      lineRef = parsedFrag.lineRef;
+      fragment = parsedFrag.fragment;
+      rest = rest.slice(0, hashAt);
+    }
+    var queryAt = rest.indexOf('?');
+    if (queryAt !== -1) rest = rest.slice(0, queryAt);
     // Optional authority: file://host/path -> keep from first '/'. file:////a
     // (empty authority, leading //) -> collapse to '/'.
     var local;
@@ -186,13 +212,16 @@ var LinkDetect = (function () {
     // file:///C:/Users/me -> C:/Users/me: the slash before a drive is the URL's.
     local = local.replace(/^\/([A-Za-z]:[\\/])/, '$1');
     if (!local || local === '/') return null;            // empty / root-only (D9)
-    // Preserve a trailing :line[:col] before decoding (D7).
-    var lineRef = null;
-    var suf = /:(\d+)(?::\d+)?$/.exec(local);
-    if (suf) { lineRef = Number(suf[1]); local = local.slice(0, suf.index); }
+    // Preserve a trailing :line[:col] / :start-end before decoding (D7).
+    var suf = /:(\d{1,6})(?::\d+(?:-\d+(?::\d+)?)?|-\d+)?$/.exec(local);
+    if (suf) {
+      var sufNum = Number(suf[1]);
+      if (lineRef == null && sufNum > 0) lineRef = sufNum;
+      local = local.slice(0, suf.index);
+    }
     try { local = decodeURIComponent(local); } catch (_e) { /* keep raw (D8) */ }
-    if (!local) return null;
-    return { kind: 'file', text: local, href: null, lineRef: lineRef,
+    if (!local || local === '/') return null;
+    return { kind: 'file', text: local, href: null, lineRef: lineRef, fragment: fragment,
       start: start, end: start + raw.length };          // span covers raw file://… (D12)
   }
 
@@ -200,8 +229,8 @@ var LinkDetect = (function () {
 
   function _attachLineRef(line, m) {
     var after = line.slice(m.end);
-    // Inline path:line[:col]
-    var inl = /^:(\d{1,6})(?::\d+)?(?![\w\-])/.exec(after);
+    // Inline path:line[:col] or path:start-end
+    var inl = /^:(\d{1,6})(?::\d+(?:-\d+(?::\d+)?)?|-\d+)?(?![\w\-])/.exec(after);
     if (inl) {
       var hasExt = /\.[a-zA-Z][a-zA-Z0-9]{0,5}$/.test(m.text);
       var yearLike = /^(?:19|20)\d{2}$/.test(inl[1]);
@@ -209,9 +238,17 @@ var LinkDetect = (function () {
       // (D1): /var/log/syslog:2024 stays a path, no fake line jump.
       if (hasExt || !yearLike) {
         m.lineRef = Number(inl[1]);
-        m.end += inl[0].length;                          // highlight covers :42:10
+        m.end += inl[0].length;                          // highlight covers :42:10 / :215-216
         return;
       }
+    }
+    // Fragment-style line ref: path#L81, path#L215-L216, path#line=81
+    var hashLine = /^#(?:L|line=)(\d{1,6})(?:(?:C|:)\d{1,6})?(?:-L?\d{1,6}(?:(?:C|:)\d{1,6})?)?(?![\w\-])/i.exec(after);
+    if (hashLine) {
+      var hn = Number(hashLine[1]);
+      if (hn > 0) m.lineRef = hn;
+      m.end += hashLine[0].length;
+      return;
     }
     // Python/Ruby traceback: <path>", line 42  /  <path>, line 42 (D2)
     var tb = /^["',\s]+line\s+(\d+)/.exec(after);
@@ -299,7 +336,12 @@ var LinkDetect = (function () {
   // --- Public: split a path token into { path, lineRef } (openFile fallback) ---
 
   function parseLineRef(p) {
-    var m = /^(.+?):(\d{1,6})(?::\d+)?$/.exec(p);
+    var hm = /^(.+?)#(?:L|line=)(\d{1,6})(?:(?:C|:)\d{1,6})?(?:-L?\d{1,6}(?:(?:C|:)\d{1,6})?)?$/i.exec(p);
+    if (hm) {
+      var hn = Number(hm[2]);
+      return { path: hm[1], lineRef: hn > 0 ? hn : null };
+    }
+    var m = /^(.+?):(\d{1,6})(?::\d+(?:-\d+(?::\d+)?)?|-\d+)?$/.exec(p);
     if (!m) return { path: p, lineRef: null };
     var hasExt = /\.[a-zA-Z][a-zA-Z0-9]{0,5}$/.test(m[1]);
     var yearLike = /^(?:19|20)\d{2}$/.test(m[2]);
@@ -310,10 +352,10 @@ var LinkDetect = (function () {
   // --- Public: where an OSC 8 hyperlink leads ---
 
   // The program names the target itself, so nothing is guessed from the text
-  // on screen. Returns { kind, text, href, lineRef }:
+  // on screen. Returns { kind, text, href, lineRef, [fragment] }:
   //   'web'   -> href is the http(s) URL
   //   'file'  -> text is the path; file: URLs, and the bare paths some programs
-  //              emit (optionally with :line[:col]), both land here
+  //              emit (optionally with :line[:col] or #Lline), both land here
   //   'other' -> a scheme the panel does not open (mailto:, vscode:, ...); text is the scheme
   // or null when there is nothing to open.
   function parseHyperlink(uri) {
@@ -322,15 +364,15 @@ var LinkDetect = (function () {
     if (/^https?:\/\//i.test(uri)) return { kind: 'web', text: uri, href: uri, lineRef: null };
     if (/^file:/i.test(uri)) {
       var f = _processFileUrl(uri, 0, uri);
-      return f ? { kind: 'file', text: f.text, href: null, lineRef: f.lineRef } : null;
+      return f ? { kind: 'file', text: f.text, href: null, lineRef: f.lineRef, fragment: f.fragment || null } : null;
     }
     // `name:` is a scheme unless it is a drive letter or a file's `:line` suffix.
     var scheme = /^([A-Za-z][A-Za-z0-9+.\-]*):/.exec(uri);
-    if (scheme && !/^[A-Za-z]:[\\/]/.test(uri) && !/^[^:]*:\d+(?::\d+)?$/.test(uri)) {
+    if (scheme && !/^[A-Za-z]:[\\/]/.test(uri) && !/^[^:]*:\d+(?::\d+(?:-\d+(?::\d+)?)?|-\d+)?$/.test(uri)) {
       return { kind: 'other', text: scheme[1].toLowerCase(), href: null, lineRef: null };
     }
     var p = parseLineRef(uri);
-    return { kind: 'file', text: p.path, href: null, lineRef: p.lineRef };
+    return { kind: 'file', text: p.path, href: null, lineRef: p.lineRef, fragment: null };
   }
 
   // --- Public: hard-newline merge decision (Fix 10, guarded) ---
@@ -424,9 +466,18 @@ var LinkDetect = (function () {
       } else if (!/^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(cleanDest) && cleanDest.charAt(0) !== '#') {
         var hashIdx = cleanDest.indexOf('#');
         var cleanPath = hashIdx >= 0 ? cleanDest.slice(0, hashIdx) : cleanDest;
+        var fragInfo = hashIdx >= 0 ? _parseFragmentRef(cleanDest.slice(hashIdx + 1)) : { lineRef: null, fragment: null };
         var parsed = parseLineRef(cleanPath);
         if (parsed.path && !/^https?:/i.test(parsed.path)) {
-          matches.push({ kind: 'file', text: parsed.path, href: null, lineRef: parsed.lineRef, start: destStart, end: destEnd });
+          matches.push({
+            kind: 'file',
+            text: parsed.path,
+            href: null,
+            lineRef: fragInfo.lineRef != null ? fragInfo.lineRef : parsed.lineRef,
+            fragment: fragInfo.fragment,
+            start: destStart,
+            end: destEnd,
+          });
         }
       }
       parts.push(line.slice(unclaimed, open));
@@ -454,7 +505,8 @@ var LinkDetect = (function () {
     FILE_URL_RE.lastIndex = 0;
     var fm;
     while ((fm = FILE_URL_RE.exec(line)) !== null) {
-      var f = _processFileUrl(line, fm.index, fm[0]);
+      var rawFileUrl = fm[0].replace(/[.,;:!?]+$/, '');
+      var f = _processFileUrl(line, fm.index, rawFileUrl);
       if (f) out.push(f);
     }
     // 2) Paths (specific first; dedup keeps the widest).

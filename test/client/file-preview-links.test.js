@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeAll, afterEach, vi } from 'vitest';
 import fs from 'node:fs';
+import { JSDOM } from 'jsdom';
 
 // Load the DOM-free cores into a sandbox. file-preview.js references LinkDetect
 // as a bare global and exposes a _test seam for the buffer-level logic.
@@ -900,6 +901,89 @@ describe('the link provider', () => {
       const { term } = provide(mkCells([{ text: 'x' }], 20), { serverId: 'osc', paneId: '%1', isCurrent: () => false });
       term.options.linkHandler.activate({}, 'file:///home/u/notes.md');
       expect(W._showToast).toHaveBeenCalledWith('终端来源尚未确认，请连接后重试');
+    });
+
+    it('strips #Lline and forwards clean path to /api/files/info on OSC 8 activation', async () => {
+      const dom = new JSDOM('', { url: 'https://panel.test/' });
+      const win = dom.window;
+      const targetPath = '/Users/massachusetts/projects/tako/backend/packages/automation/contracts/README.md';
+      const fetch = vi.fn(async (url) => {
+        const parsed = new URL(url, 'https://panel.test/');
+        if (parsed.pathname.endsWith('/api/files/info')) {
+          return {
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: { absPath: targetPath, isText: true, isMarkdown: true, size: 120, mtimeMs: 1 },
+            }),
+          };
+        }
+        if (parsed.pathname.endsWith('/api/files/content')) {
+          return {
+            status: 200,
+            json: async () => ({ success: true, data: { content: '# Contracts\n\nLine 81\n', language: 'markdown' } }),
+          };
+        }
+        throw new Error('Unexpected fetch: ' + url);
+      });
+      new Function('window', fs.readFileSync('plugins/terminal/client/js/link-detect.js', 'utf8'))(win);
+      new Function('window', 'document', 'fetch', 'Auth', 'LinkDetect', fs.readFileSync('plugins/files/client/js/file-preview.js', 'utf8'))(
+        win, win.document, fetch, { headers: () => ({}), wsTokenParam: () => '' }, win.LinkDetect,
+      );
+      const term = { buffer: { active: mkCells([{ text: 'README.md:81' }], 40) }, options: {}, element: null, cols: 80, rows: 24,
+        registerLinkProvider: () => ({ dispose() {} }) };
+      win.FilePreview.registerLinkProvider(term, '%1', null, { serverId: 'local', paneId: '%1' });
+      term.options.linkHandler.activate({}, `file://${targetPath}#L81`, { start: { x: 1, y: 1 }, end: { x: 12, y: 1 } });
+      for (let i = 0; i < 8; i++) await Promise.resolve();
+      const infoCall = fetch.mock.calls.find(([u]) => String(u).includes('/api/files/info'));
+      expect(infoCall).toBeTruthy();
+      expect(new URL(infoCall[0], 'https://panel.test/').searchParams.get('path')).toBe(targetPath);
+      expect(win.document.querySelector('.fp-error')).toBeNull();
+      win.FilePreview.close();
+      win.close();
+    });
+
+    it('forwards #heading fragment from file:// OSC 8 links to markdown heading navigation', async () => {
+      const dom = new JSDOM('', { url: 'https://panel.test/' });
+      const win = dom.window;
+      const targetPath = '/home/u/README.md';
+      const scrollSpy = vi.fn();
+      win.HTMLElement.prototype.scrollIntoView = scrollSpy;
+      win.markdownit = vi.fn(() => ({
+        options: {},
+        inline: { ruler: { before() {}, push() {} } },
+        core: { ruler: { after() {} } },
+        use(plugin) { plugin(this); return this; },
+        parse() { return [{ type: 'heading_open', level: 0, map: [0, 1], attrSet() {} }]; },
+        renderer: { render() { return '<h2>Section 2</h2><p>Body</p>'; } },
+      }));
+      const fetch = vi.fn(async (url) => {
+        const parsed = new URL(url, 'https://panel.test/');
+        if (parsed.pathname.endsWith('/api/files/info')) {
+          return { status: 200, json: async () => ({ success: true, data: { absPath: targetPath, isText: true, isMarkdown: true, size: 40, mtimeMs: 1 } }) };
+        }
+        if (parsed.pathname.endsWith('/api/files/content')) {
+          return { status: 200, json: async () => ({ success: true, data: { content: '## Section 2\n\nBody\n', language: 'markdown' } }) };
+        }
+        throw new Error('Unexpected fetch: ' + url);
+      });
+      new Function('window', fs.readFileSync('plugins/terminal/client/js/link-detect.js', 'utf8'))(win);
+      new Function('window', 'document', 'fetch', 'Auth', 'LinkDetect', fs.readFileSync('plugins/files/client/js/file-preview.js', 'utf8'))(
+        win, win.document, fetch, { headers: () => ({}), wsTokenParam: () => '' }, win.LinkDetect,
+      );
+      const term = { buffer: { active: mkCells([{ text: 'README.md#section-2' }], 40) }, options: {}, element: null, cols: 80, rows: 24,
+        registerLinkProvider: () => ({ dispose() {} }) };
+      win.FilePreview.registerLinkProvider(term, '%1', null, { serverId: 'local', paneId: '%1' });
+      term.options.linkHandler.activate({}, `file://${targetPath}#section-2`, { start: { x: 1, y: 1 }, end: { x: 19, y: 1 } });
+      for (let i = 0; i < 12; i++) await Promise.resolve();
+      win.document.querySelectorAll('script[src],link[href]').forEach((node) => node.dispatchEvent(new win.Event('load')));
+      for (let i = 0; i < 12; i++) await Promise.resolve();
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      const heading = win.document.querySelector('#section-2');
+      expect(heading).not.toBeNull();
+      expect(heading.classList.contains('fp-md-jump-highlight')).toBe(true);
+      win.FilePreview.close();
+      win.close();
     });
 
     describe('that run over several rows', () => {

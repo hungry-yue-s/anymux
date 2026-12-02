@@ -103,6 +103,27 @@ describe('Fix 3 — file://', () => {
     expect(l.text).toBe('/home/a.md');
     expect(l.lineRef).toBe(42);
   });
+  it('file:// strips #Lline, #Lrange, #line=N, ?query and keeps %23 in filename', () => {
+    expect(one('file:///Users/massachusetts/projects/tako/backend/packages/automation/contracts/README.md#L81')).toMatchObject({
+      kind: 'file',
+      text: '/Users/massachusetts/projects/tako/backend/packages/automation/contracts/README.md',
+      lineRef: 81,
+      fragment: null,
+    });
+    expect(one('file:///tmp/bridge.py#L215-L216')).toMatchObject({ text: '/tmp/bridge.py', lineRef: 215, fragment: null });
+    expect(one('file:///tmp/bridge.py#L81C5-L90C12')).toMatchObject({ text: '/tmp/bridge.py', lineRef: 81, fragment: null });
+    expect(one('file:///tmp/bridge.py#L81:5')).toMatchObject({ text: '/tmp/bridge.py', lineRef: 81, fragment: null });
+    expect(one('file:///tmp/bridge.py#line=81')).toMatchObject({ text: '/tmp/bridge.py', lineRef: 81, fragment: null });
+    expect(one('file:///tmp/README.md#L0')).toMatchObject({ text: '/tmp/README.md', lineRef: null, fragment: null });
+    expect(one('file:///tmp/README.md#overview')).toMatchObject({ text: '/tmp/README.md', lineRef: null, fragment: 'overview' });
+    expect(one('file:///tmp/README.md#%E6%9E%B6%E6%9E%84')).toMatchObject({ text: '/tmp/README.md', lineRef: null, fragment: '架构' });
+    expect(one('file:///tmp/README.md?foo=1#L12')).toMatchObject({ text: '/tmp/README.md', lineRef: 12, fragment: null });
+    expect(one('file:///tmp/C%23.md#L10')).toMatchObject({ text: '/tmp/C#.md', lineRef: 10, fragment: null });
+    expect(one('file:///home/a.md:215-216')).toMatchObject({ text: '/home/a.md', lineRef: 215, fragment: null });
+    expect(one('See file:///tmp/README.md#L81.')).toMatchObject({ text: '/tmp/README.md', lineRef: 81, fragment: null });
+    expect(find('file://host#section')).toHaveLength(0);
+    expect(find('file:///#L1')).toHaveLength(0);
+  });
 });
 
 describe('Fix 4 — CJK trailing leak', () => {
@@ -273,16 +294,33 @@ describe('parseHyperlink — where an OSC 8 link leads', () => {
     expect(LD.parseHyperlink('HTTP://example.com').kind).toBe('web');
   });
   it('file: URLs give the path, decoded, whatever the authority', () => {
-    expect(LD.parseHyperlink('file:///home/u/a%20b.md')).toMatchObject({ kind: 'file', text: '/home/u/a b.md', lineRef: null });
-    expect(LD.parseHyperlink('file://myhost/home/u/a.md:7')).toMatchObject({ kind: 'file', text: '/home/u/a.md', lineRef: 7 });
-    expect(LD.parseHyperlink('file:/home/u/a.md')).toMatchObject({ kind: 'file', text: '/home/u/a.md' });
-    expect(LD.parseHyperlink('file:///C:/Users/me/a.ts')).toMatchObject({ kind: 'file', text: 'C:/Users/me/a.ts' });
+    expect(LD.parseHyperlink('file:///home/u/a%20b.md')).toMatchObject({ kind: 'file', text: '/home/u/a b.md', lineRef: null, fragment: null });
+    expect(LD.parseHyperlink('file://myhost/home/u/a.md:7')).toMatchObject({ kind: 'file', text: '/home/u/a.md', lineRef: 7, fragment: null });
+    expect(LD.parseHyperlink('file:/home/u/a.md')).toMatchObject({ kind: 'file', text: '/home/u/a.md', fragment: null });
+    expect(LD.parseHyperlink('file:///C:/Users/me/a.ts')).toMatchObject({ kind: 'file', text: 'C:/Users/me/a.ts', fragment: null });
+    expect(LD.parseHyperlink('file:///Users/massachusetts/projects/tako/backend/packages/automation/contracts/README.md#L81')).toMatchObject({
+      kind: 'file',
+      text: '/Users/massachusetts/projects/tako/backend/packages/automation/contracts/README.md',
+      lineRef: 81,
+      fragment: null,
+    });
+    expect(LD.parseHyperlink('file:///tmp/README.md#overview')).toMatchObject({
+      kind: 'file',
+      text: '/tmp/README.md',
+      lineRef: null,
+      fragment: 'overview',
+    });
+    expect(LD.parseHyperlink('file://host#a/b')).toBeNull();
+    expect(LD.parseHyperlink('file:///#L1')).toBeNull();
   });
   it('a bare path is a file, with or without a line', () => {
     // Some programs put the path itself in the link, not a URL.
     expect(LD.parseHyperlink('/home/u/src/app.ts:12:3')).toMatchObject({ kind: 'file', text: '/home/u/src/app.ts', lineRef: 12 });
     expect(LD.parseHyperlink('src/app.ts')).toMatchObject({ kind: 'file', text: 'src/app.ts', lineRef: null });
     expect(LD.parseHyperlink('app.ts:12')).toMatchObject({ kind: 'file', text: 'app.ts', lineRef: 12 });
+    expect(LD.parseHyperlink('bridge.py:215-216')).toMatchObject({ kind: 'file', text: 'bridge.py', lineRef: 215 });
+    expect(LD.parseHyperlink('/tmp/README.md#L81')).toMatchObject({ kind: 'file', text: '/tmp/README.md', lineRef: 81 });
+    expect(LD.parseHyperlink('bridge.py#L215-L216')).toMatchObject({ kind: 'file', text: 'bridge.py', lineRef: 215 });
     expect(LD.parseHyperlink('C:\\Users\\me\\a.ts:5')).toMatchObject({ kind: 'file', text: 'C:\\Users\\me\\a.ts', lineRef: 5 });
   });
   it('other schemes are named, not opened', () => {
@@ -323,5 +361,33 @@ describe('URL regression (old-addon parity)', () => {
   });
   it('full http url with query/fragment', () => {
     expect(one('http://a.com:8080/p/q?x=1&y=2#frag').text).toBe('http://a.com:8080/p/q?x=1&y=2#frag');
+  });
+});
+
+describe('line ranges, #L fragments, parseLineRef, and markdown links', () => {
+  it('supports plain-text :start-end and #Lline ranges without breaking dates', () => {
+    const py = one('~/projects/tako/backend/packages/automation/bridge.py:215-216');
+    expect(py).toMatchObject({ kind: 'file', text: '~/projects/tako/backend/packages/automation/bridge.py', lineRef: 215 });
+
+    const md = one('README.md#L81');
+    expect(md).toMatchObject({ kind: 'file', text: 'README.md', lineRef: 81 });
+
+    const dated = one('README.md:2024-01-02');
+    expect(dated).toMatchObject({ kind: 'file', text: 'README.md', lineRef: null });
+    expect(dated.end).toBe('README.md'.length);
+  });
+
+  it('parseLineRef parses #L81 and :start-end while keeping # in literal filenames', () => {
+    expect(LD.parseLineRef('/tmp/README.md#L81')).toEqual({ path: '/tmp/README.md', lineRef: 81 });
+    expect(LD.parseLineRef('/tmp/bridge.py#L215-L216')).toEqual({ path: '/tmp/bridge.py', lineRef: 215 });
+    expect(LD.parseLineRef('/tmp/bridge.py:215-216')).toEqual({ path: '/tmp/bridge.py', lineRef: 215 });
+    expect(LD.parseLineRef('/tmp/C#.md')).toEqual({ path: '/tmp/C#.md', lineRef: null });
+    expect(LD.parseLineRef('/tmp/notes#draft')).toEqual({ path: '/tmp/notes#draft', lineRef: null });
+  });
+
+  it('preserves lineRef and fragment on markdown file links', () => {
+    expect(one('[doc](README.md#L81)')).toMatchObject({ kind: 'file', text: 'README.md', lineRef: 81, fragment: null });
+    expect(one('[doc](README.md#overview)')).toMatchObject({ kind: 'file', text: 'README.md', lineRef: null, fragment: 'overview' });
+    expect(one('[doc](file:///tmp/README.md#L81)')).toMatchObject({ kind: 'file', text: '/tmp/README.md', lineRef: 81, fragment: null });
   });
 });

@@ -908,4 +908,77 @@ describe('progressive Markdown budgets and lazy rendering', () => {
     expect(beta.getBoundingClientRect().top).toBe(100);
     expect(beta.classList.contains('fp-md-jump-highlight')).toBe(true);
   });
+
+  it('jumps to and highlights target source line in both normal and progressive Markdown previews', async () => {
+    const shortMd = ['# Title', '', 'First line', '', 'Target line 5', '', 'Tail'].join('\n');
+    const rich = setupRichMarkdown({ withObserver: true });
+    const shortClient = setup({
+      fetchImpl: async (url) => {
+        const parsed = new URL(url, 'https://panel.test/');
+        if (parsed.pathname.endsWith('/info')) {
+          return { status: 200, json: async () => ({ success: true, data: {
+            absPath: '/repo/short.md', isText: true, isMarkdown: true, size: shortMd.length, mtimeMs: 1,
+          } }) };
+        }
+        if (parsed.pathname.endsWith('/content')) {
+          return { status: 200, json: async () => ({ success: true, data: { content: shortMd, language: 'markdown' } }) };
+        }
+        throw new Error('Unexpected fetch: ' + url);
+      },
+    });
+    shortClient.window.markdownit = rich.window.markdownit;
+    shortClient.window.HTMLElement.prototype.scrollIntoView = vi.fn();
+    await shortClient.finish(shortClient.preview.openFile('/repo/short.md', '%1', { lineRef: 5 }));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const shortTarget = shortClient.window.document.querySelector('.fp-md-wrap [data-fp-source-line="5"]');
+    expect(shortTarget).not.toBeNull();
+    expect(shortTarget.classList.contains('fp-md-jump-highlight')).toBe(true);
+
+    const longMd = buildLongMarkdown({ sections: 8, bodyRepeat: 40 });
+    const longLines = longMd.split(/\r?\n/);
+    const targetSecIdx = 7;
+    const lineInSec7 = longLines.findIndex((line) => line.startsWith('## Section 7')) + 1;
+    expect(lineInSec7).toBeGreaterThan(200);
+    const longDom = new JSDOM('<div id="box"></div>', { url: 'https://panel.test/' });
+    const longWin = longDom.window;
+    opened.push(longWin);
+    const longFetch = vi.fn(async (url) => {
+      const parsed = new URL(url, 'https://panel.test/');
+      if (parsed.pathname.endsWith('/info')) {
+        expect(parsed.searchParams.get('path')).toBe('/repo/long.md');
+        return { status: 200, json: async () => ({ success: true, data: {
+          absPath: '/repo/long.md', isText: true, isMarkdown: true, size: longMd.length, mtimeMs: 1,
+        } }) };
+      }
+      if (parsed.pathname.endsWith('/content')) {
+        return { status: 200, json: async () => ({ success: true, data: { content: longMd, language: 'markdown' } }) };
+      }
+      throw new Error('Unexpected fetch: ' + url);
+    });
+    longWin.markdownit = rich.window.markdownit;
+    longWin.IntersectionObserver = rich.window.IntersectionObserver;
+    longWin.HTMLElement.prototype.scrollIntoView = vi.fn();
+    longWin.Api = { activeServerId: () => 'local', nodeUrl: (_id, path) => path };
+    const longAuth = { headers: () => ({}), wsTokenParam: () => '' };
+    new Function('window', readFileSync('plugins/terminal/client/js/link-detect.js', 'utf8'))(longWin);
+    new Function('window', 'document', 'fetch', 'Auth', 'Api', 'LinkDetect', source)(
+      longWin, longWin.document, longFetch, longAuth, longWin.Api, longWin.LinkDetect,
+    );
+    const longOpen = longWin.FilePreview.openFile(`/repo/long.md#L${lineInSec7}`, '%1');
+    const longLoaded = new Set();
+    for (let round = 0; round < 8; round++) {
+      await tick();
+      longWin.document.querySelectorAll('script[src],link[href]').forEach((node) => {
+        if (!longLoaded.has(node)) { longLoaded.add(node); node.dispatchEvent(new longWin.Event('load')); }
+      });
+    }
+    await longOpen;
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    const longWrap = longWin.document.querySelector('.fp-md-wrap');
+    const sec7 = longWrap.querySelectorAll('.fp-md-section')[targetSecIdx];
+    expect(sec7.classList.contains('is-pending')).toBe(false);
+    const highlighted = sec7.querySelector('.fp-md-jump-highlight');
+    expect(highlighted).not.toBeNull();
+    expect(Number(highlighted.getAttribute('data-fp-source-line'))).toBeLessThanOrEqual(lineInSec7);
+  });
 });
