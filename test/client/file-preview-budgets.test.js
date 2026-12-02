@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
-import { readFileSync } from 'node:fs';
+import { readFileSync, existsSync } from 'node:fs';
 import { BLOCKS } from '../helpers/blocks.js';
 
 const source = readFileSync('plugins/files/client/js/file-preview.js', 'utf8');
@@ -379,5 +379,387 @@ describe('cancelled asynchronous file previews', () => {
     await context.finish(renderer(context.box, notebook(), { absPath: '/repo/current.ipynb' }, { readOnly: false }));
     expect(context.box.querySelector('.blk-cell code').textContent).toBe('print(1)');
     expect([...context.box.querySelectorAll('button')].some((node) => /运行/.test(node.textContent))).toBe(true);
+  });
+});
+
+function setupRichMarkdown({ withObserver = false, withReviewNotes = false } = {}) {
+  const context = setup();
+  const { window, highlight } = context;
+  const observers = [];
+  if (withObserver) {
+    window.IntersectionObserver = class {
+      constructor(cb, options) {
+        this.cb = cb;
+        this.options = options;
+        this.targets = new Set();
+        this.disconnected = false;
+        observers.push(this);
+      }
+      observe(el) { this.targets.add(el); }
+      unobserve(el) { this.targets.delete(el); }
+      disconnect() { this.disconnected = true; this.targets.clear(); }
+      trigger(targets) {
+        this.cb(targets.map((target) => ({ target, isIntersecting: true })), this);
+      }
+    };
+  }
+  if (withReviewNotes) {
+    window.ReviewNotes = {
+      addNote: vi.fn((note) => ({ id: 'n1', ...note })),
+      injectToTerminal: vi.fn(async () => true),
+    };
+  }
+  const makeToken = (type, level, map, extra = {}) => ({
+    type,
+    level,
+    map,
+    attrs: [],
+    attrSet(k, v) {
+      const pair = this.attrs.find((a) => a[0] === k);
+      if (pair) pair[1] = v;
+      else this.attrs.push([k, v]);
+    },
+    attrGet(k) {
+      const pair = this.attrs.find((a) => a[0] === k);
+      return pair ? pair[1] : null;
+    },
+    ...extra,
+  });
+  window.markdownit = vi.fn((options = {}) => ({
+    options,
+    inline: { ruler: { before() {}, push() {} } },
+    core: { ruler: { after() {} } },
+    use(plugin) { plugin(this); return this; },
+    parse(text, env) {
+      const lines = String(text || '').split(/\r?\n/);
+      const tokens = [];
+      let i = 0;
+      while (i < lines.length) {
+        const line = lines[i];
+        const fence = /^```(\w*)$/.exec(line);
+        if (fence) {
+          const lang = fence[1];
+          const start = i;
+          i++;
+          const body = [];
+          while (i < lines.length && !/^```$/.test(lines[i])) {
+            body.push(lines[i]);
+            i++;
+          }
+          tokens.push(makeToken('fence', 0, [start, i + 1], { lang, body: body.join('\n') }));
+          i++;
+          continue;
+        }
+        const heading = /^(#{1,6})\s+(.*)$/.exec(line);
+        if (heading) {
+          tokens.push(makeToken('heading_open', 0, [i, i + 1], { tag: 'h' + heading[1].length, text: heading[2] }));
+          i++;
+          continue;
+        }
+        if (line.trim()) {
+          tokens.push(makeToken('paragraph_open', 0, [i, i + 1], { text: line, env }));
+        }
+        i++;
+      }
+      return tokens;
+    },
+    renderer: {
+      render(tokens, opts, env) {
+        return tokens.map((tok) => {
+          const lineAttr = tok.attrGet('data-fp-source-line')
+            ? ' data-fp-source-line="' + tok.attrGet('data-fp-source-line') + '"'
+            : '';
+          if (tok.type === 'fence') {
+            if (tok.lang === 'mermaid') {
+              return '<pre><code class="language-mermaid">' + esc(tok.body) + '</code></pre>';
+            }
+            const highlighted = opts.highlight?.(tok.body, tok.lang);
+            return '<pre><code class="language-' + esc(tok.lang) + '">' + (highlighted || esc(tok.body)) + '</code></pre>';
+          }
+          if (tok.type === 'heading_open') {
+            return '<' + tok.tag + lineAttr + '>' + esc(tok.text) + '</' + tok.tag + '>';
+          }
+          const refLink = /\[([^\]]+)\]\[([^\]]+)\]/.exec(tok.text);
+          if (refLink) {
+            const def = env?.references?.[refLink[2].trim().replace(/\s+/g, ' ').toUpperCase()];
+            if (def) {
+              return '<p' + lineAttr + '><a href="' + esc(def.href) + '">' + esc(refLink[1]) + '</a></p>';
+            }
+          }
+          return '<p' + lineAttr + '>' + esc(tok.text) + '</p>';
+        }).join('');
+      },
+    },
+  }));
+  return { ...context, observers, highlight };
+}
+
+function buildLongMarkdown({ sections = 10, bodyRepeat = 42, includeMermaid = false, includeRefLink = false } = {}) {
+  const parts = ['---\ntitle: Long Doc\n---\n', '# Master Plan\n'];
+  for (let i = 1; i <= sections; i++) {
+    parts.push(`## Section ${i}\n`);
+    parts.push(`Intro for section ${i}.\n`);
+    if (includeMermaid && (i === 1 || i === 5 || i === 8)) {
+      parts.push('```mermaid\nflowchart TD\nA' + i + '-->B' + i + '\n```\n');
+    }
+    if (includeRefLink && i === sections) {
+      parts.push('See [reference][shared-ref] here.\n');
+    }
+    for (let j = 0; j < bodyRepeat; j++) {
+      parts.push(`Paragraph ${i}.${j}: ` + 'detail '.repeat(24) + '\n');
+    }
+  }
+  if (includeRefLink) {
+    parts.push('\n[shared-ref]: https://example.com/shared\n');
+  }
+  return parts.join('\n');
+}
+
+describe('progressive Markdown budgets and lazy rendering', () => {
+  it('splits Markdown sections without breaking inside code fences or math blocks and carries line offsets and references', () => {
+    const context = setupRichMarkdown();
+    const { splitMarkdownSections } = context.preview._test;
+    const body = [
+      '# Intro',
+      'First paragraph.',
+      '```markdown',
+      '## Heading Inside Backtick Fence',
+      '```',
+      '~~~markdown',
+      '## Heading Inside Tilde Fence',
+      '~~~',
+      '$$',
+      '## Heading Inside Math',
+      '$$',
+      '## Real Section',
+      'See [doc][My Ref].',
+      '## Real Section',
+      'Duplicate title.',
+      '[my ref]: https://example.com/ref "Ref"',
+    ].join('\n');
+    const split = splitMarkdownSections(body, 5);
+    expect(split.sections).toHaveLength(3);
+    expect(split.sections.map((s) => s.title)).toEqual(['Intro', 'Real Section', 'Real Section']);
+    expect(split.sections.map((s) => s.lineOffset)).toEqual([5, 16, 18]);
+    expect(split.sections.map((s) => s.titleId)).toEqual(['intro', 'real-section', 'real-section-1']);
+    expect(split.references['MY REF']).toEqual({ href: 'https://example.com/ref', title: 'Ref' });
+  });
+
+  it('renders long Markdown (~80KB) progressively instead of paging as plain text', async () => {
+    const content = buildLongMarkdown({ sections: 10, bodyRepeat: 40, includeRefLink: true });
+    expect(content.length).toBeGreaterThan(65536);
+    const context = setupRichMarkdown({ withObserver: true });
+    await context.finish(context.render('long-plan.md', content, { isMarkdown: true }));
+    expect(context.box.querySelector('.fp-code-pages')).toBeNull();
+    expect(context.box.querySelector('.fp-md-wrap')).not.toBeNull();
+    expect(context.box.querySelector('.fp-md-outline')).not.toBeNull();
+    const sections = [...context.box.querySelectorAll('.fp-md-section')];
+    expect(sections.length).toBeGreaterThan(4);
+    expect(sections[0].classList.contains('is-pending')).toBe(false);
+    expect(sections.at(-1).classList.contains('is-pending')).toBe(true);
+    expect(context.box.querySelectorAll('.fp-md-section.is-pending').length).toBeGreaterThan(0);
+
+    const planPath = '/Users/massachusetts/projects/tmux-web-panel/.anymux/docs/orca-tern-ux-porting-plan.md';
+    if (existsSync(planPath)) {
+      const realPlan = readFileSync(planPath, 'utf8');
+      expect(context.preview._test.needsMarkdownPaging(realPlan)).toBe(false);
+    }
+  });
+
+  it('hydrates pending sections when IntersectionObserver fires and disconnects on dispose', async () => {
+    const content = buildLongMarkdown({ sections: 8, bodyRepeat: 40, includeRefLink: true });
+    const context = setupRichMarkdown({ withObserver: true });
+    await context.finish(context.render('lazy.md', content, { isMarkdown: true }));
+    const sectionObserver = context.observers.find((obs) => [...obs.targets].some((el) => el.classList?.contains('fp-md-section')));
+    expect(sectionObserver).toBeTruthy();
+    const pending = [...context.box.querySelectorAll('.fp-md-section.is-pending')];
+    const lastPending = pending.at(-1);
+    sectionObserver.trigger([lastPending]);
+    expect(lastPending.classList.contains('is-pending')).toBe(false);
+    expect(lastPending.querySelector('a')?.getAttribute('href')).toBe('https://example.com/shared');
+    context.preview.disposeRendered(context.box);
+    expect(sectionObserver.disconnected).toBe(true);
+  });
+
+  it('hydrates target pending section on heading anchor navigation', async () => {
+    const content = buildLongMarkdown({ sections: 8, bodyRepeat: 40 })
+      + '\n\n## Section 8\n\nDuplicate trailing section.\n';
+    const context = setupRichMarkdown({ withObserver: true });
+    await context.finish(context.render('anchors.md', content, { isMarkdown: true }));
+    const sections = context.box.querySelectorAll('.fp-md-section');
+    const targetSec = sections[8];
+    const dupSec = sections[9];
+    expect(targetSec.classList.contains('is-pending')).toBe(true);
+    expect(dupSec.classList.contains('is-pending')).toBe(true);
+    const wrap = context.box.querySelector('.fp-md-wrap');
+    const jumped = context.preview._test.scrollMarkdownHeading(wrap, 'Section 8');
+    expect(jumped).toBe(true);
+    expect(targetSec.classList.contains('is-pending')).toBe(false);
+    expect(targetSec.querySelector('h2')?.id).toBe('section-8');
+
+    const dupLink = [...wrap.querySelectorAll('.fp-md-outline-link')].at(-1);
+    expect(dupLink.getAttribute('href')).toBe('#section-8-1');
+    dupLink.click();
+    expect(dupSec.classList.contains('is-pending')).toBe(false);
+    expect(dupSec.querySelector('h2')?.id).toBe('section-8-1');
+  });
+
+  it('exports all pending sections in buildStandaloneDoc without mutating live pending DOM', async () => {
+    const content = buildLongMarkdown({ sections: 8, bodyRepeat: 40 });
+    const context = setupRichMarkdown({ withObserver: true, withReviewNotes: true });
+    context.window.fetch = vi.fn(async (url) => {
+      const parsed = new URL(url, 'https://panel.test/');
+      if (parsed.pathname.endsWith('/info')) {
+        return { status: 200, json: async () => ({ success: true, data: {
+          absPath: '/repo/long.md', isText: true, isMarkdown: true, size: content.length, mtimeMs: 1,
+        } }) };
+      }
+      if (parsed.pathname.endsWith('/content')) {
+        return { status: 200, json: async () => ({ success: true, data: { content, language: 'markdown' } }) };
+      }
+      throw new Error('Unexpected fetch: ' + url);
+    });
+    // Replace global fetch inside preview closure by testing via setupRichMarkdown helper with custom fetch.
+    const custom = setup({ fetchImpl: context.window.fetch });
+    custom.window.markdownit = context.window.markdownit;
+    custom.window.IntersectionObserver = context.window.IntersectionObserver;
+    custom.window.ReviewNotes = context.window.ReviewNotes;
+    await custom.finish(custom.preview.openFile('/repo/long.md'));
+    const livePendingBefore = custom.window.document.querySelectorAll('.fp-md-wrap .fp-md-section.is-pending').length;
+    expect(livePendingBefore).toBeGreaterThan(0);
+
+    const exported = new JSDOM((await custom.preview._test.buildStandaloneDoc()).html, { url: 'https://export.test/' });
+    opened.push(exported.window);
+    expect(exported.window.document.querySelectorAll('.fp-md-section.is-pending')).toHaveLength(0);
+    expect(exported.window.document.querySelector('.fp-md-outline')).toBeNull();
+    expect(exported.window.document.querySelector('.fp-md-note-btn')).toBeNull();
+    expect(exported.window.document.body.textContent).toContain('Section 8');
+    expect(custom.window.document.querySelectorAll('.fp-md-wrap .fp-md-section.is-pending')).toHaveLength(livePendingBefore);
+  });
+
+  it('skips hljs highlighting for oversized code fences while keeping normal fences highlighted', async () => {
+    const bigBlock = Array(20).fill('a'.repeat(900)).join('\n');
+    const longLineBlock = 'b'.repeat(2500);
+    const md = [
+      '# Doc',
+      '```js\nconst ok = 1;\n```',
+      '```json\n' + bigBlock + '\n```',
+      '```json\n' + longLineBlock + '\n```',
+    ].join('\n\n');
+    const context = setupRichMarkdown();
+    await context.finish(context.render('mixed-code.md', md, { isMarkdown: true }));
+    expect(context.highlight).toHaveBeenCalledTimes(1);
+    expect(context.highlight.mock.calls[0][0]).toBe('const ok = 1;');
+  });
+
+  it('lazy-observes Mermaid diagrams and renders queued diagrams serially (concurrency = 1)', async () => {
+    const content = buildLongMarkdown({ sections: 8, bodyRepeat: 40, includeMermaid: true });
+    const context = setupRichMarkdown({ withObserver: true });
+    const pendingRenders = [];
+    context.window.mermaid.render.mockImplementation((id, code) => new Promise((resolve) => {
+      pendingRenders.push({ id, code, resolve });
+    }));
+
+    await context.finish(context.render('diagrams.md', content, { isMarkdown: true }));
+    // Section 1 is mounted initially, Section 5 and 8 are pending -> mermaid script is not even loaded yet.
+    expect(context.window.document.querySelector('script[src*="mermaid"]')).toBeNull();
+    expect(context.window.mermaid.render).not.toHaveBeenCalled();
+
+    const mmdObserver = context.observers.find((obs) => [...obs.targets].some((el) => el.querySelector?.('code.language-mermaid')));
+    expect(mmdObserver).toBeTruthy();
+    const secObserver = context.observers.find((obs) => [...obs.targets].some((el) => el.classList?.contains('fp-md-section')));
+
+    // Hydrate section 5 (contains 2nd mermaid) and trigger both diagrams into viewport together.
+    const sec5 = context.box.querySelectorAll('.fp-md-section')[5];
+    secObserver.trigger([sec5]);
+    const hosts = [...context.box.querySelectorAll('pre')].filter((pre) => pre.querySelector('code.language-mermaid'));
+    expect(hosts).toHaveLength(2);
+    mmdObserver.trigger(hosts);
+    await tick();
+    const mmdScript = context.window.document.querySelector('script[src*="mermaid"]');
+    expect(mmdScript).not.toBeNull();
+    mmdScript.dispatchEvent(new context.window.Event('load'));
+
+    await tick();
+    // Strict concurrency = 1: only first diagram starts until resolved.
+    expect(pendingRenders).toHaveLength(1);
+    pendingRenders[0].resolve({ svg: diagramSvg });
+    await tick();
+    expect(pendingRenders).toHaveLength(2);
+    pendingRenders[1].resolve({ svg: diagramSvg });
+    await tick();
+    expect(context.box.querySelectorAll('.fp-mermaid-canvas svg')).toHaveLength(2);
+  });
+
+  it('delegates ReviewNotes +批注 button to a single hovered block with accurate global line numbers', async () => {
+    const content = buildLongMarkdown({ sections: 8, bodyRepeat: 40 });
+    const observers = [];
+    const custom = setup({
+      fetchImpl: async (url) => {
+        const parsed = new URL(url, 'https://panel.test/');
+        if (parsed.pathname.endsWith('/info')) {
+          return { status: 200, json: async () => ({ success: true, data: {
+            absPath: '/repo/notes.md', isText: true, isMarkdown: true, size: content.length, mtimeMs: 1,
+          } }) };
+        }
+        if (parsed.pathname.endsWith('/content')) {
+          return { status: 200, json: async () => ({ success: true, data: { content, language: 'markdown' } }) };
+        }
+        throw new Error('Unexpected fetch: ' + url);
+      },
+    });
+    const rich = setupRichMarkdown({ withObserver: true, withReviewNotes: true });
+    custom.window.markdownit = rich.window.markdownit;
+    custom.window.ReviewNotes = rich.window.ReviewNotes;
+    custom.window.IntersectionObserver = class extends rich.window.IntersectionObserver {
+      constructor(cb, options) {
+        super(cb, options);
+        observers.push(this);
+      }
+    };
+
+    await custom.finish(custom.preview.openFile('/repo/notes.md', '%1'));
+    const wrap = custom.window.document.querySelector('.fp-md-wrap');
+    expect(wrap.querySelectorAll('.fp-md-note-btn')).toHaveLength(0);
+
+    const secObserver = observers.find((obs) => [...obs.targets].some((el) => el.classList?.contains('fp-md-section')));
+    const sec6 = wrap.querySelectorAll('.fp-md-section')[6];
+    secObserver.trigger([sec6]);
+
+    const heading = sec6.querySelector('h2[data-fp-source-line]');
+    expect(heading).not.toBeNull();
+    const expectedLine = Number(heading.getAttribute('data-fp-source-line'));
+    expect(expectedLine).toBeGreaterThan(200);
+
+    heading.dispatchEvent(new custom.window.MouseEvent('mouseover', { bubbles: true }));
+    expect(wrap.querySelectorAll('.fp-md-note-btn')).toHaveLength(1);
+    expect(heading.querySelector('.fp-md-note-btn')).not.toBeNull();
+
+    heading.querySelector('.fp-md-note-btn').click();
+    const editor = wrap.querySelector('.fp-md-note-editor');
+    expect(editor).not.toBeNull();
+    editor.querySelector('textarea').value = 'Check section 6';
+    editor.dispatchEvent(new custom.window.Event('submit', { bubbles: true, cancelable: true }));
+    expect(custom.window.ReviewNotes.addNote).toHaveBeenCalledWith(expect.objectContaining({
+      startLine: expectedLine,
+      endLine: expectedLine,
+      comment: 'Check section 6',
+    }));
+
+    wrap.dispatchEvent(new custom.window.MouseEvent('mouseleave', { bubbles: false }));
+    expect(wrap.querySelectorAll('.fp-md-note-btn')).toHaveLength(0);
+  });
+
+  it('still pages oversized Markdown exceeding hard limits (>512K, >8000 lines, or >8000-char line)', async () => {
+    const overChars = '# Title\n\n' + 'x '.repeat(270000);
+    const overLines = Array.from({ length: 8005 }, (_, i) => `line ${i}`).join('\n');
+    const overLineLen = '# Title\n\n' + 'z'.repeat(8001);
+    for (const sample of [overChars, overLines, overLineLen]) {
+      const context = setupRichMarkdown();
+      await context.finish(context.render('huge.md', sample, { isMarkdown: true }));
+      expect(context.box.querySelector('.fp-code-pages')).not.toBeNull();
+      expect(context.window.markdownit).not.toHaveBeenCalled();
+      expect(context.highlight).not.toHaveBeenCalled();
+    }
   });
 });

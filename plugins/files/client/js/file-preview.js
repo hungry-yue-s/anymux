@@ -779,6 +779,7 @@ var FilePreview = (function () {
       state.forEach(function (item) {
         var el = item.selector ? body.querySelector(item.selector) : body;
         if (!el) return;
+        if (typeof el.__fpHydrateAroundScroll === 'function') el.__fpHydrateAroundScroll(item.top);
         if (item.codeOffset != null && el.__fpRestoreCodeOffset) el.__fpRestoreCodeOffset(item.codeOffset);
         el.scrollTop = item.top;
         el.scrollLeft = item.left;
@@ -831,6 +832,8 @@ var FilePreview = (function () {
     _disposePreview(body);
     body.innerHTML = '';
     while (renderedBody.firstChild) body.appendChild(renderedBody.firstChild);
+    var mdWrap = body.querySelector('.fp-md-wrap');
+    if (mdWrap && typeof mdWrap.__fpActivateMarkdown === 'function') mdWrap.__fpActivateMarkdown();
   }
 
   function _setPreviewTitle(path) {
@@ -1373,6 +1376,8 @@ var FilePreview = (function () {
       });
       if (tab.modal.parentNode !== panels) panels.appendChild(tab.modal);
       tab.modal.hidden = false;
+      var mdWrap = !tab.block && tab.modal.querySelector('.fp-md-wrap');
+      if (mdWrap && typeof mdWrap.__fpActivateMarkdown === 'function') mdWrap.__fpActivateMarkdown();
       if (tab.block) _restoreBlockScroll(tab.modal);
       else if (tab.scrollState) _restorePreviewScroll(tab.modal.querySelector('.fp-body'), tab.scrollState);
     }
@@ -3842,7 +3847,13 @@ var FilePreview = (function () {
     root.__fpMarkdownLive = false;
     root.__fpCodeLive = false;
     root.querySelectorAll('.fp-embedded').forEach(function (box) { box.__fpRender = null; });
-    root.querySelectorAll('.fp-md-wrap').forEach(function (wrap) { wrap.__fpMarkdownLive = false; });
+    root.querySelectorAll('.fp-md-wrap').forEach(function (wrap) {
+      wrap.__fpMarkdownLive = false;
+      if (typeof wrap.__fpMarkdownDispose === 'function') wrap.__fpMarkdownDispose();
+    });
+    if (root.matches && root.matches('.fp-md-wrap') && typeof root.__fpMarkdownDispose === 'function') {
+      root.__fpMarkdownDispose();
+    }
     root.querySelectorAll('.fp-code-wrap').forEach(function (wrap) { wrap.__fpCodeLive = false; });
     root.querySelectorAll('.fp-image-wrap').forEach(function (wrap) {
       if (typeof wrap.__fpImageDispose === 'function') wrap.__fpImageDispose();
@@ -3961,6 +3972,7 @@ var FilePreview = (function () {
       '.fp-md-wrap .fp-callout-danger,.fp-md-wrap .fp-callout-error,.fp-md-wrap .fp-callout-bug,.fp-md-wrap .fp-callout-failure{border-left-color:#f85149;background:color-mix(in srgb,#f85149 12%,transparent);}',
       '.fp-md-wrap .fp-callout-question,.fp-md-wrap .fp-callout-help,.fp-md-wrap .fp-callout-example{border-left-color:#a371f7;background:color-mix(in srgb,#a371f7 12%,transparent);}',
       '.fp-md-wrap .katex-display{overflow-x:auto;padding:4px 0;}',
+      '.fp-md-wrap .fp-md-section:first-of-type>:first-child{margin-top:0;}',
       '.fp-mermaid-embed{position:relative;margin:1.2em 0;border:1px solid var(--border-subtle);border-radius:10px;background:var(--bg-primary);overflow:hidden;}',
       '.fp-mermaid-scroll{overflow-x:auto;overflow-y:hidden;padding:16px;overscroll-behavior-x:contain;overscroll-behavior-y:auto;}',
       '.fp-mermaid-canvas{display:flex;width:max-content;min-width:100%;justify-content:center;align-items:flex-start;cursor:zoom-in;}',
@@ -4113,6 +4125,19 @@ var FilePreview = (function () {
     });
     capture.querySelectorAll('.fp-error-download').forEach(function (control) {
       control.replaceWith(document.createTextNode('请在文件预览中下载完整文件。'));
+    });
+    var mdSectionCopies = capture.querySelectorAll('.fp-md-section');
+    rendered.querySelectorAll('.fp-md-section').forEach(function (sec, i) {
+      var target = mdSectionCopies[i];
+      if (!target) return;
+      if (sec.classList.contains('is-pending') && typeof sec.__fpRenderSectionInto === 'function') {
+        sec.__fpRenderSectionInto(target);
+      }
+      target.classList.remove('is-pending');
+      target.style.minHeight = '';
+    });
+    capture.querySelectorAll('.fp-md-note-btn, .fp-md-note-editor, .fp-md-outline').forEach(function (node) {
+      node.remove();
     });
     var pages = capture.querySelector('.fp-code-pages');
     if (pages && _currentFile.rawContent != null) {
@@ -5463,10 +5488,205 @@ var FilePreview = (function () {
     showPage();
   }
 
+  var MD_MAX_CHARS = 512 * 1024;
+  var MD_MAX_LINES = 8000;
+  var MD_MAX_LINE_LENGTH = 8000;
+  var MD_PROGRESSIVE_CHARS = 24 * 1024;
+  var MD_PROGRESSIVE_LINES = 400;
+  var MD_INITIAL_SECTIONS = 2;
+  var MD_INITIAL_CHARS = 18000;
+  var MD_SECTION_SOFT_CHARS = 12000;
+  var MD_SECTION_SOFT_LINES = 200;
+  var MD_HIGHLIGHT_MAX_CHARS = 16384;
+  var MD_HIGHLIGHT_MAX_LINE = 2000;
+
   function _needsTextPaging(content) {
     if (content.length > 65536) return true;
     var lines = content.split('\n');
     return lines.length > 1000 || lines.some(function (line) { return line.length > 4000; });
+  }
+
+  function _needsMarkdownPaging(content) {
+    if (content.length > MD_MAX_CHARS) return true;
+    var lineCount = 1, pos = 0, len = content.length;
+    while (pos <= len) {
+      var nl = content.indexOf('\n', pos);
+      var end = nl < 0 ? len : nl;
+      if (end - pos > MD_MAX_LINE_LENGTH) return true;
+      if (nl < 0) break;
+      lineCount++;
+      if (lineCount > MD_MAX_LINES) return true;
+      pos = nl + 1;
+    }
+    return false;
+  }
+
+  function _canHighlightMarkdownCode(str) {
+    if (!str || str.length > MD_HIGHLIGHT_MAX_CHARS) return false;
+    var pos = 0, len = str.length;
+    while (pos <= len) {
+      var nl = str.indexOf('\n', pos);
+      var end = nl < 0 ? len : nl;
+      if (end - pos > MD_HIGHLIGHT_MAX_LINE) return false;
+      if (nl < 0) break;
+      pos = nl + 1;
+    }
+    return true;
+  }
+
+  function _stripInlineMarkdownForHeading(text) {
+    return String(text || '')
+      .replace(/[ \t]+#+[ \t]*$/, '')
+      .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+      .replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1')
+      .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, '$2')
+      .replace(/\[\[#?([^\]]+)\]\]/g, '$1')
+      .replace(/`([^`]*)`/g, '$1')
+      .replace(/(\*\*|__|~~|==)(.+?)\1/g, '$2')
+      .replace(/(\*|_)(.+?)\1/g, '$2')
+      .replace(/\\([\\`*_{}\[\]()#+\-.!>~=|])/g, '$1')
+      .trim();
+  }
+
+  function _splitMarkdownSections(bodyText, baseLineOffset) {
+    baseLineOffset = baseLineOffset || 0;
+    var lines = String(bodyText || '').split(/\r?\n/);
+    var sections = [];
+    var references = {};
+    var slugCounts = {};
+    var startLine = 0;
+    var curChars = 0;
+    var curLines = 0;
+    var hasContent = false;
+    var curHeadings = [];
+    var curTitle = '';
+    var curTitleLevel = 0;
+    var curTitleId = '';
+    var fenceChar = '';
+    var fenceLen = 0;
+    var inMath = false;
+
+    function pushSection(endLine) {
+      if (endLine <= startLine) return;
+      var secLines = lines.slice(startLine, endLine);
+      var text = secLines.join('\n');
+      sections.push({
+        index: sections.length,
+        lines: secLines,
+        text: text,
+        lineOffset: baseLineOffset + startLine,
+        lineCount: secLines.length,
+        charCount: text.length,
+        headings: curHeadings,
+        title: curTitle,
+        titleLevel: curTitleLevel,
+        titleId: curTitleId,
+      });
+      startLine = endLine;
+      curChars = 0;
+      curLines = 0;
+      hasContent = false;
+      curHeadings = [];
+      curTitle = '';
+      curTitleLevel = 0;
+      curTitleId = '';
+    }
+
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+      if (fenceChar) {
+        var closeMatch = /^ {0,3}([`~]+)[ \t]*$/.exec(line);
+        if (closeMatch && closeMatch[1].charAt(0) === fenceChar && closeMatch[1].length >= fenceLen) {
+          fenceChar = '';
+          fenceLen = 0;
+        }
+        curChars += line.length + 1;
+        curLines++;
+        if (line.trim()) hasContent = true;
+        continue;
+      }
+
+      var openFence = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (openFence && (openFence[1].charAt(0) !== '`' || openFence[2].indexOf('`') < 0)) {
+        fenceChar = openFence[1].charAt(0);
+        fenceLen = openFence[1].length;
+        curChars += line.length + 1;
+        curLines++;
+        hasContent = true;
+        continue;
+      }
+
+      if (/^ {0,3}\$\$[ \t]*$/.test(line)) {
+        inMath = !inMath;
+        curChars += line.length + 1;
+        curLines++;
+        hasContent = true;
+        continue;
+      }
+
+      if (!inMath) {
+        var refMatch = /^ {0,3}\[([^\]]+)\]:[ \t]*<?(\S+?)>?(?:[ \t]+(?:"([^"]*)"|'([^']*)'|\(([^)]*)\)))?[ \t]*$/.exec(line);
+        if (refMatch) {
+          var refKey = refMatch[1].trim().replace(/\s+/g, ' ').toUpperCase();
+          if (refKey && !(refKey in references)) {
+            references[refKey] = {
+              href: refMatch[2],
+              title: refMatch[3] != null ? refMatch[3] : (refMatch[4] != null ? refMatch[4] : (refMatch[5] || '')),
+            };
+          }
+        }
+
+        var headingMatch = /^ {0,3}(#{1,6})(?:[ \t]+(.*)|[ \t]*)$/.exec(line);
+        if (headingMatch) {
+          var level = headingMatch[1].length;
+          if (hasContent && (level <= 2 || (level === 3 && (curChars >= MD_SECTION_SOFT_CHARS || curLines >= MD_SECTION_SOFT_LINES)))) {
+            pushSection(i);
+          }
+          var cleanHeading = _stripInlineMarkdownForHeading(headingMatch[2] || '');
+          var normalized = _normalizeMarkdownHeading(cleanHeading);
+          var baseSlug = _markdownHeadingSlug(cleanHeading);
+          var count = slugCounts[baseSlug] || 0;
+          slugCounts[baseSlug] = count + 1;
+          var id = count === 0 ? baseSlug : baseSlug + '-' + count;
+          curHeadings.push({
+            level: level,
+            text: cleanHeading,
+            normalized: normalized,
+            slug: baseSlug,
+            id: id,
+          });
+          if (!curTitle && cleanHeading) {
+            curTitle = cleanHeading;
+            curTitleLevel = level;
+            curTitleId = id;
+          }
+          curChars += line.length + 1;
+          curLines++;
+          hasContent = true;
+          continue;
+        }
+      }
+
+      curChars += line.length + 1;
+      curLines++;
+      if (line.trim()) hasContent = true;
+
+      if (!inMath && hasContent && !line.trim()
+          && (curChars >= MD_SECTION_SOFT_CHARS || curLines >= MD_SECTION_SOFT_LINES)
+          && i + 1 < lines.length) {
+        var nextLine = lines[i + 1];
+        if (nextLine.trim()
+            && !/^[ \t>|]/.test(nextLine)
+            && !/^=+|^-{2,}[ \t]*$/.test(nextLine)
+            && !/^(?:[-+*]|\d+[.)])[ \t]/.test(nextLine)) {
+          pushSection(i + 1);
+        }
+      }
+    }
+
+    pushSection(lines.length);
+    return { sections: sections, references: references, totalLines: lines.length };
   }
 
   function _renderCode(body, content, language, targetLine, forcePaging) {
@@ -5605,6 +5825,9 @@ var FilePreview = (function () {
     if (!wrap) return false;
     var headingRef = String(raw || '');
     try { headingRef = decodeURIComponent(headingRef); } catch (_) { /* already decoded */ }
+    if (typeof wrap.__fpEnsureHeadingRendered === 'function') {
+      wrap.__fpEnsureHeadingRendered(headingRef);
+    }
     var headings = Array.prototype.slice.call(wrap.querySelectorAll('h1, h2, h3, h4, h5, h6'));
     var normalized = _normalizeMarkdownHeading(headingRef);
     var target = null;
@@ -5628,17 +5851,21 @@ var FilePreview = (function () {
     return true;
   }
 
-  function _prepareMarkdownNavigation(wrap, sourceAbsPath, paneId) {
+  function _prepareMarkdownNavigation(wrap, sourceAbsPath, paneId, options) {
     if (!wrap) return;
-    var headings = Array.prototype.slice.call(wrap.querySelectorAll('h1, h2, h3, h4, h5, h6'));
-    var ids = {};
-    headings.forEach(function (heading) {
-      var base = _markdownHeadingSlug(heading.textContent);
-      var count = ids[base] || 0;
-      ids[base] = count + 1;
-      heading.id = count === 0 ? base : base + '-' + count;
-      heading.setAttribute('tabindex', '-1');
-    });
+    if (!options || !options.skipHeadingIds) {
+      var headings = Array.prototype.slice.call(wrap.querySelectorAll('h1, h2, h3, h4, h5, h6'));
+      var ids = {};
+      headings.forEach(function (heading) {
+        var base = _markdownHeadingSlug(heading.textContent);
+        var count = ids[base] || 0;
+        ids[base] = count + 1;
+        heading.id = count === 0 ? base : base + '-' + count;
+        heading.setAttribute('tabindex', '-1');
+      });
+    }
+    if (wrap.__fpNavBound) return;
+    wrap.__fpNavBound = true;
 
     wrap.addEventListener('click', function (event) {
       var link = event.target.closest && event.target.closest('a[href]');
@@ -6030,9 +6257,362 @@ var FilePreview = (function () {
     });
   }
 
+  function _renderMarkdownFragment(md, fragmentText, fragmentLines, lineOffset, sharedReferences) {
+    var env = {
+      fpTaskLines: fragmentLines,
+      fpTaskLineOffset: lineOffset || 0,
+    };
+    if (sharedReferences) env.references = Object.assign({}, sharedReferences);
+    var tokens = md.parse(fragmentText, env);
+    if (Array.isArray(tokens)) {
+      tokens.forEach(function (token) {
+        if (token.level === 0 && Array.isArray(token.map) && /_open$/.test(token.type)) {
+          token.attrSet('data-fp-source-line', String(token.map[0] + 1 + (lineOffset || 0)));
+        }
+      });
+    }
+    return md.renderer.render(tokens, md.options, env);
+  }
+
+  function _applyMarkdownHeadingIds(root, headingSpecs, usedIds) {
+    if (!root) return;
+    var headings = Array.prototype.slice.call(root.querySelectorAll('h1, h2, h3, h4, h5, h6'));
+    var specs = Array.isArray(headingSpecs) ? headingSpecs : [];
+    var specIdx = 0;
+    usedIds = usedIds || {};
+    headings.forEach(function (heading) {
+      var text = heading.textContent || '';
+      var norm = _normalizeMarkdownHeading(text);
+      var base = _markdownHeadingSlug(text);
+      var id = '';
+      for (var k = specIdx; k < specs.length; k++) {
+        if (specs[k].normalized === norm || specs[k].slug === base) {
+          id = specs[k].id;
+          specIdx = k + 1;
+          break;
+        }
+      }
+      if (!id) {
+        id = base;
+        var n = 0;
+        while (usedIds[id]) {
+          n++;
+          id = base + '-' + n;
+        }
+      }
+      usedIds[id] = true;
+      heading.id = id;
+      heading.setAttribute('tabindex', '-1');
+    });
+  }
+
+  function _postProcessMarkdownRoot(root, filePath, readOnly, headingSpecs, usedIds) {
+    _prepareMarkdownMedia(root, filePath);
+    _replaceTaskMarkers(root);
+    if (readOnly) {
+      root.querySelectorAll('.fp-task-checkbox').forEach(function (checkbox) { checkbox.disabled = true; });
+    }
+    _renderCallouts(root);
+    if (headingSpecs || usedIds) {
+      _applyMarkdownHeadingIds(root, headingSpecs, usedIds);
+    }
+  }
+
+  function _bindMarkdownReviewNotes(wrap, filePath, paneId) {
+    if (!wrap || !window.ReviewNotes) return function () {};
+    var mdScopeKey = 'md:' + String(filePath || '');
+    var activeBlock = null;
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'fp-md-note-btn';
+    btn.textContent = '+ 批注';
+
+    function detachBtn() {
+      if (btn.parentNode) btn.remove();
+      activeBlock = null;
+    }
+
+    function attachBtn(block) {
+      if (!block || !wrap.contains(block)) return;
+      if (activeBlock === block && btn.parentNode === block) return;
+      activeBlock = block;
+      block.classList.add('fp-md-block-row');
+      var lineNo = Math.max(1, Number(block.getAttribute('data-fp-source-line') || 1));
+      btn.setAttribute('aria-label', '针对第 ' + lineNo + ' 行段落添加批注');
+      block.appendChild(btn);
+    }
+
+    function findBlock(target) {
+      if (!target || !target.closest) return null;
+      var block = target.closest('[data-fp-source-line]');
+      return block && wrap.contains(block) ? block : null;
+    }
+
+    function onPointerEnter(ev) {
+      var block = findBlock(ev.target);
+      if (block) attachBtn(block);
+    }
+
+    function onPointerLeave() {
+      if (document.activeElement !== btn) detachBtn();
+    }
+
+    function onFocusOut(ev) {
+      if (!ev.relatedTarget || !wrap.contains(ev.relatedTarget)) detachBtn();
+    }
+
+    btn.addEventListener('click', function (ev) {
+      ev.stopPropagation();
+      var block = activeBlock || findBlock(btn.parentElement);
+      if (!block) return;
+      var lineNo = Math.max(1, Number(block.getAttribute('data-fp-source-line') || 1));
+      var old = wrap.querySelector('.fp-md-note-editor');
+      if (old) old.remove();
+      var editor = document.createElement('form');
+      editor.className = 'fp-md-note-editor';
+      editor.setAttribute('data-fp-hold-refresh', '1');
+      var ta = document.createElement('textarea');
+      ta.rows = 2;
+      ta.placeholder = '输入对第 ' + lineNo + ' 行段落的批注…';
+      var actions = document.createElement('div');
+      actions.className = 'fp-md-note-actions';
+      var injectBtn = document.createElement('button');
+      injectBtn.type = 'submit';
+      injectBtn.className = 'fp-panzoom-btn';
+      injectBtn.textContent = '添加并注入终端 (不回车)';
+      var cancelBtn = document.createElement('button');
+      cancelBtn.type = 'button';
+      cancelBtn.className = 'fp-panzoom-btn';
+      cancelBtn.textContent = '取消';
+      cancelBtn.addEventListener('click', function () {
+        editor.remove();
+        _syncAutoRefresh();
+      });
+      actions.append(cancelBtn, injectBtn);
+      editor.append(ta, actions);
+      editor.addEventListener('submit', function (subEv) {
+        subEv.preventDefault();
+        var text = ta.value.trim();
+        if (!text) return;
+        var snippet = String(block.textContent || '').replace(/\+\s*批注/, '').trim();
+        var note = window.ReviewNotes.addNote({
+          scopeKey: mdScopeKey,
+          path: filePath,
+          startLine: lineNo,
+          endLine: lineNo,
+          excerpt: snippet,
+          comment: text,
+        });
+        if (note) {
+          window.ReviewNotes.injectToTerminal([note], { paneId: paneId }).catch(function () {});
+        }
+        editor.remove();
+        _syncAutoRefresh();
+      });
+      block.after(editor);
+      ta.focus();
+    });
+
+    wrap.addEventListener('mouseover', onPointerEnter);
+    wrap.addEventListener('focusin', onPointerEnter);
+    wrap.addEventListener('mouseleave', onPointerLeave);
+    wrap.addEventListener('focusout', onFocusOut);
+
+    return function () {
+      wrap.removeEventListener('mouseover', onPointerEnter);
+      wrap.removeEventListener('focusin', onPointerEnter);
+      wrap.removeEventListener('mouseleave', onPointerLeave);
+      wrap.removeEventListener('focusout', onFocusOut);
+      detachBtn();
+    };
+  }
+
+  function _markdownScrollRoot(wrap) {
+    if (!wrap) return null;
+    if (window.getComputedStyle) {
+      var ov = window.getComputedStyle(wrap).overflowY;
+      if (ov === 'auto' || ov === 'scroll') return wrap;
+      var parent = wrap.parentElement;
+      if (parent) {
+        var pov = window.getComputedStyle(parent).overflowY;
+        if (pov === 'auto' || pov === 'scroll') return parent;
+      }
+    }
+    return wrap;
+  }
+
+  function _createMarkdownMermaidRunner(wrap) {
+    var queue = [];
+    var pendingHosts = [];
+    var queuedSet = typeof WeakSet === 'function' ? new WeakSet() : null;
+    var running = false;
+    var activated = false;
+    var diagramSeq = 0;
+    var observer = null;
+    var readyPromise = null;
+
+    function markSeen(host) {
+      if (queuedSet) queuedSet.add(host);
+    }
+
+    function hasSeen(host) {
+      return queuedSet ? queuedSet.has(host) : false;
+    }
+
+    function ensureReady() {
+      if (readyPromise) return readyPromise;
+      readyPromise = _loadScript(CDN.mermaid).then(function () {
+        if (!wrap.__fpMarkdownLive) return false;
+        // Pin a system font so mermaid measures text with the SAME
+        // always-available font it renders with. Waiting on document.fonts.ready
+        // guards against late-loading webfont reflow causing overlapping boxes.
+        _initializeMermaidTheme();
+        var fontsReady = (document.fonts && document.fonts.ready)
+          ? document.fonts.ready : Promise.resolve();
+        return fontsReady.then(function () {
+          return !!wrap.__fpMarkdownLive;
+        });
+      });
+      return readyPromise;
+    }
+
+    function pump() {
+      if (running || !wrap.__fpMarkdownLive || queue.length === 0) return;
+      running = true;
+      ensureReady()
+        .then(function (live) {
+          if (!live || !wrap.__fpMarkdownLive || queue.length === 0) {
+            running = false;
+            return;
+          }
+          var block = queue.shift();
+          if (!block || !block.parentElement || !wrap.contains(block)) {
+            running = false;
+            pump();
+            return;
+          }
+          var code = block.textContent;
+          var idx = diagramSeq++;
+          var container = document.createElement('div');
+          container.className = 'mermaid';
+          container.__fpMermaidSource = code;
+          container.setAttribute('data-fp-export-name', 'mermaid-diagram-' + (idx + 1) + '.png');
+          block.parentElement.replaceWith(container);
+          _initializeMermaidTheme();
+          var id = 'fp-mmd-' + Date.now() + '-' + idx;
+          return window.mermaid.render(id, code)
+            .then(function (res) {
+              if (!wrap.__fpMarkdownLive) return;
+              container.innerHTML = res.svg;
+              _prepareMermaid(container);
+              _installMermaidInteractions(container);
+            })
+            .catch(function (err) {
+              if (!wrap.__fpMarkdownLive) return;
+              var box = document.createElement('div');
+              var msg = document.createElement('div');
+              msg.className = 'fp-mermaid-err';
+              msg.textContent = 'Mermaid 渲染失败：' + (err && err.message ? err.message : err);
+              var p = document.createElement('pre');
+              var c = document.createElement('code');
+              c.textContent = code;
+              p.appendChild(c);
+              box.appendChild(msg);
+              box.appendChild(p);
+              container.replaceWith(box);
+            })
+            .finally(function () {
+              running = false;
+              if (wrap.__fpMarkdownLive) pump();
+            });
+        })
+        .catch(function () {
+          running = false;
+        });
+    }
+
+    function enqueue(block) {
+      if (!block || !wrap.__fpMarkdownLive) return;
+      queue.push(block);
+      pump();
+    }
+
+    function observeRoot(root) {
+      if (!root || !wrap.__fpMarkdownLive) return;
+      var blocks = root.querySelectorAll('code.language-mermaid');
+      var hasObserver = typeof window.IntersectionObserver === 'function';
+      for (var i = 0; i < blocks.length; i++) {
+        var block = blocks[i];
+        var host = block.parentElement || block;
+        if (hasSeen(host)) continue;
+        if (hasObserver && observer) {
+          markSeen(host);
+          observer.observe(host);
+        } else if (!hasObserver && activated) {
+          markSeen(host);
+          enqueue(block);
+        } else {
+          pendingHosts.push({ host: host, block: block });
+        }
+      }
+    }
+
+    function activate() {
+      if (!wrap.__fpMarkdownLive) return;
+      activated = true;
+      if (typeof window.IntersectionObserver === 'function') {
+        if (!observer) {
+          observer = new window.IntersectionObserver(function (entries) {
+            entries.forEach(function (entry) {
+              if (!entry.isIntersecting || !wrap.__fpMarkdownLive) return;
+              observer.unobserve(entry.target);
+              var targetBlock = entry.target.matches && entry.target.matches('code.language-mermaid')
+                ? entry.target
+                : entry.target.querySelector('code.language-mermaid');
+              if (targetBlock) enqueue(targetBlock);
+            });
+          }, { root: _markdownScrollRoot(wrap), rootMargin: '400px 0px' });
+        }
+        var queued = pendingHosts.splice(0);
+        for (var i = 0; i < queued.length; i++) {
+          var item = queued[i];
+          if (hasSeen(item.host)) continue;
+          markSeen(item.host);
+          observer.observe(item.host);
+        }
+        return;
+      }
+      var fallback = pendingHosts.splice(0);
+      for (var j = 0; j < fallback.length; j++) {
+        var fb = fallback[j];
+        if (hasSeen(fb.host)) continue;
+        markSeen(fb.host);
+        enqueue(fb.block);
+      }
+    }
+
+    function dispose() {
+      activated = false;
+      queue.length = 0;
+      pendingHosts.length = 0;
+      running = false;
+      if (observer) {
+        observer.disconnect();
+        observer = null;
+      }
+    }
+
+    return {
+      observeRoot: observeRoot,
+      activate: activate,
+      dispose: dispose,
+    };
+  }
+
   function _renderMarkdown(body, content, filePath, paneId, readOnly, isCurrent) {
     isCurrent = isCurrent || function () { return true; };
     body.innerHTML = '<div class="fp-loading" role="status">正在排版文档\u2026</div>';
+    var hasMath = String(content || '').indexOf('$') >= 0;
 
     return Promise.all([
       _loadScript(CDN.markdownIt),
@@ -6045,8 +6625,8 @@ var FilePreview = (function () {
           html: false,
           linkify: true,
           highlight: function (str, lang) {
-            // Fences in a language highlight.js lacks (mermaid, powershell...) stay plain.
-            if (window.hljs && lang && window.hljs.getLanguage(lang)) {
+            // Fences in a language highlight.js lacks or oversized blocks stay plain.
+            if (window.hljs && lang && window.hljs.getLanguage(lang) && _canHighlightMarkdownCode(str)) {
               try {
                 return window.hljs.highlight(str, { language: lang, ignoreIllegals: true }).value;
               } catch (_) { /* fallback */ }
@@ -6059,7 +6639,7 @@ var FilePreview = (function () {
         md.use(_obsidianMarkdown);
         _installMarkdownTasks(md);
 
-        var katexLoaded = Promise.all([
+        var katexLoaded = !hasMath ? Promise.resolve() : Promise.all([
           _loadCSS(CDN.katexCss),
           _loadScript(CDN.katexJs),
         ])
@@ -6075,152 +6655,293 @@ var FilePreview = (function () {
         if (!md || !isCurrent()) return false;
         var fmExtract = _extractFrontmatter(content);
         var fmHtml = fmExtract.fm ? _renderFrontmatter(fmExtract.fm) : '';
-        var env = {
-          fpTaskLines: fmExtract.body.split(/\r?\n/),
-          fpTaskLineOffset: fmExtract.lineOffset,
-        };
-        var tokens = md.parse(fmExtract.body, env);
-        tokens.forEach(function (token) {
-          if (token.level === 0 && Array.isArray(token.map) && /_open$/.test(token.type)) {
-            token.attrSet('data-fp-source-line', String(token.map[0] + 1 + fmExtract.lineOffset));
-          }
-        });
-        var html = md.renderer.render(tokens, md.options, env);
+        var bodyLines = fmExtract.body.split(/\r?\n/);
+        var isProgressive = fmExtract.body.length > MD_PROGRESSIVE_CHARS || bodyLines.length > MD_PROGRESSIVE_LINES;
+        var split = isProgressive ? _splitMarkdownSections(fmExtract.body, fmExtract.lineOffset) : null;
 
         body.innerHTML = '';
         var wrap = document.createElement('div');
         wrap.className = 'fp-md-wrap';
         wrap.__fpMarkdownLive = true;
-        wrap.innerHTML = fmHtml + html;
-        _prepareMarkdownMedia(wrap, filePath);
-        if (window.ReviewNotes && !readOnly) {
-          var mdScopeKey = 'md:' + String(filePath || '');
-          wrap.querySelectorAll('[data-fp-source-line]').forEach(function (block) {
-            block.classList.add('fp-md-block-row');
-            var lineNo = Math.max(1, Number(block.getAttribute('data-fp-source-line') || 1));
-            var btn = document.createElement('button');
-            btn.type = 'button';
-            btn.className = 'fp-md-note-btn';
-            btn.textContent = '+ 批注';
-            btn.setAttribute('aria-label', '针对第 ' + lineNo + ' 行段落添加批注');
-            btn.addEventListener('click', function (ev) {
+
+        var mermaidRunner = _createMarkdownMermaidRunner(wrap);
+        var notesDispose = function () {};
+        var sectionObserver = null;
+        var scrollTimer = null;
+        var expandFrame = null;
+        var onFallbackScroll = null;
+
+        if (!split || split.sections.length <= 1) {
+          wrap.innerHTML = fmHtml + _renderMarkdownFragment(md, fmExtract.body, bodyLines, fmExtract.lineOffset);
+          body.appendChild(wrap);
+          _postProcessMarkdownRoot(wrap, filePath, readOnly);
+          _prepareMarkdownNavigation(wrap, filePath, paneId);
+          if (!readOnly) _bindMarkdownTaskToggles(wrap, filePath);
+          if (window.ReviewNotes && !readOnly) notesDispose = _bindMarkdownReviewNotes(wrap, filePath, paneId);
+          mermaidRunner.observeRoot(wrap);
+          wrap.__fpActivateMarkdown = function () {
+            if (!wrap.__fpMarkdownLive || !wrap.isConnected) return;
+            mermaidRunner.activate();
+          };
+          wrap.__fpMarkdownDispose = function () {
+            mermaidRunner.dispose();
+            notesDispose();
+          };
+          if (wrap.isConnected) wrap.__fpActivateMarkdown();
+          return true;
+        }
+
+        var sections = split.sections;
+        var usedHeadingIds = {};
+        var sectionNodes = [];
+        var renderedFlags = new Array(sections.length);
+        var expandBtn = null;
+        var activated = false;
+
+        if (fmHtml) {
+          var fmBox = document.createElement('div');
+          fmBox.innerHTML = fmHtml;
+          while (fmBox.firstChild) wrap.appendChild(fmBox.firstChild);
+        }
+
+        var outline = document.createElement('details');
+        outline.className = 'fp-md-outline';
+        var summary = document.createElement('summary');
+        summary.className = 'fp-md-outline-summary';
+        var summaryLabel = document.createElement('span');
+        summaryLabel.className = 'fp-md-outline-label';
+        summaryLabel.textContent = '目录（' + sections.length + ' 节 · ' + bodyLines.length + ' 行）';
+        expandBtn = document.createElement('button');
+        expandBtn.type = 'button';
+        expandBtn.className = 'fp-md-outline-expand';
+        expandBtn.textContent = '展开全部';
+        summary.append(summaryLabel, expandBtn);
+        outline.appendChild(summary);
+
+        var nav = document.createElement('nav');
+        nav.className = 'fp-md-outline-list';
+        sections.forEach(function (sec, idx) {
+          var a = document.createElement('a');
+          a.className = 'fp-md-outline-link';
+          if (sec.titleLevel >= 3) a.classList.add('is-sub');
+          a.textContent = sec.title || ('第 ' + (idx + 1) + ' 节');
+          if (sec.titleId) {
+            a.href = '#' + encodeURIComponent(sec.titleId);
+          } else {
+            a.href = '#fp-md-sec-' + idx;
+            a.addEventListener('click', function (ev) {
+              ev.preventDefault();
               ev.stopPropagation();
-              var old = wrap.querySelector('.fp-md-note-editor');
-              if (old) old.remove();
-              var editor = document.createElement('form');
-              editor.className = 'fp-md-note-editor';
-              editor.setAttribute('data-fp-hold-refresh', '1');
-              var ta = document.createElement('textarea');
-              ta.rows = 2;
-              ta.placeholder = '输入对第 ' + lineNo + ' 行段落的批注…';
-              var actions = document.createElement('div');
-              actions.className = 'fp-md-note-actions';
-              var injectBtn = document.createElement('button');
-              injectBtn.type = 'submit';
-              injectBtn.className = 'fp-panzoom-btn';
-              injectBtn.textContent = '添加并注入终端 (不回车)';
-              var cancelBtn = document.createElement('button');
-              cancelBtn.type = 'button';
-              cancelBtn.className = 'fp-panzoom-btn';
-              cancelBtn.textContent = '取消';
-              cancelBtn.addEventListener('click', function () {
-                editor.remove();
-                _syncAutoRefresh();
-              });
-              actions.append(cancelBtn, injectBtn);
-              editor.append(ta, actions);
-              editor.addEventListener('submit', function (subEv) {
-                subEv.preventDefault();
-                var text = ta.value.trim();
-                if (!text) return;
-                var snippet = String(block.textContent || '').replace(/\+\s*批注/, '').trim();
-                var note = window.ReviewNotes.addNote({
-                  scopeKey: mdScopeKey,
-                  path: filePath,
-                  startLine: lineNo,
-                  endLine: lineNo,
-                  excerpt: snippet,
-                  comment: text,
-                });
-                if (note) {
-                  window.ReviewNotes.injectToTerminal([note], { paneId: paneId }).catch(function () {});
-                }
-                editor.remove();
-                _syncAutoRefresh();
-              });
-              block.after(editor);
-              ta.focus();
+              mountSection(idx);
+              if (typeof sectionNodes[idx].scrollIntoView === 'function') {
+                sectionNodes[idx].scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }
             });
-            block.appendChild(btn);
-          });
-        }
-        body.appendChild(wrap);
+          }
+          nav.appendChild(a);
+        });
+        outline.appendChild(nav);
+        wrap.appendChild(outline);
 
-        _replaceTaskMarkers(wrap);
-        if (readOnly) {
-          wrap.querySelectorAll('.fp-task-checkbox').forEach(function (checkbox) { checkbox.disabled = true; });
-        } else {
-          _bindMarkdownTaskToggles(wrap, filePath);
+        function updateExpandVisibility() {
+          if (!expandBtn) return;
+          var hasPending = false;
+          for (var k = 0; k < renderedFlags.length; k++) {
+            if (!renderedFlags[k]) { hasPending = true; break; }
+          }
+          expandBtn.hidden = !hasPending;
         }
-        _renderCallouts(wrap);
-        _prepareMarkdownNavigation(wrap, filePath, paneId);
 
-        var mermaidBlocks = wrap.querySelectorAll('code.language-mermaid');
-        if (mermaidBlocks.length > 0) {
-          _loadScript(CDN.mermaid)
-            .then(function () {
-              if (!wrap.__fpMarkdownLive) return;
-              // Pin a system font so mermaid measures text with the SAME
-              // always-available font it renders with. Otherwise a late-loading
-              // webfont reflows the text after layout is computed, pushing it
-              // past the boxes/spacing mermaid already sized — the "overlapping"
-              // render. Waiting on document.fonts.ready guards the same hazard.
-              _initializeMermaidTheme();
-              var fontsReady = (document.fonts && document.fonts.ready)
-                ? document.fonts.ready : Promise.resolve();
-              return fontsReady.then(function () {
-                if (!wrap.__fpMarkdownLive) return;
-                var jobs = Array.prototype.map.call(mermaidBlocks, function (block, i) {
-                  var code = block.textContent;
-                  var container = document.createElement('div');
-                  container.className = 'mermaid';
-                  container.__fpMermaidSource = code;
-                  container.setAttribute('data-fp-export-name', 'mermaid-diagram-' + (i + 1) + '.png');
-                  block.parentElement.replaceWith(container);
-                  // render() lays out in mermaid's own sandbox (deterministic),
-                  // then we inject the finished SVG.
-                  var id = 'fp-mmd-' + Date.now() + '-' + i;
-                  return window.mermaid.render(id, code)
-                    .then(function (res) {
-                      if (!wrap.__fpMarkdownLive) return;
-                      container.innerHTML = res.svg;
-                      _prepareMermaid(container);
-                    })
-                    .catch(function (err) {
-                      if (!wrap.__fpMarkdownLive) return;
-                      // Render failed (usually a syntax error) — surface the
-                      // reason above the raw source so it's clear it's not a
-                      // "type unsupported" issue.
-                      var box = document.createElement('div');
-                      var msg = document.createElement('div');
-                      msg.className = 'fp-mermaid-err';
-                      msg.textContent = 'Mermaid 渲染失败：' + (err && err.message ? err.message : err);
-                      var p = document.createElement('pre');
-                      var c = document.createElement('code');
-                      c.textContent = code;
-                      p.appendChild(c);
-                      box.appendChild(msg);
-                      box.appendChild(p);
-                      container.replaceWith(box);
-                    });
-                });
-                return Promise.all(jobs).then(function () {
-                  if (wrap.__fpMarkdownLive) _installMermaidInteractions(wrap);
-                });
+        function renderSectionHtml(sec) {
+          return _renderMarkdownFragment(md, sec.text, sec.lines, sec.lineOffset, split.references);
+        }
+
+        function mountSection(idx) {
+          if (idx < 0 || idx >= sections.length || renderedFlags[idx]) return;
+          renderedFlags[idx] = true;
+          var sec = sections[idx];
+          var secEl = sectionNodes[idx];
+          if (sectionObserver) sectionObserver.unobserve(secEl);
+          secEl.classList.remove('is-pending');
+          secEl.style.minHeight = '';
+          secEl.innerHTML = renderSectionHtml(sec);
+          _postProcessMarkdownRoot(secEl, filePath, readOnly, sec.headings, usedHeadingIds);
+          mermaidRunner.observeRoot(secEl);
+          updateExpandVisibility();
+        }
+
+        var initialChars = 0;
+        for (var i = 0; i < sections.length; i++) {
+          (function (idx, sec) {
+            var secEl = document.createElement('section');
+            secEl.className = 'fp-md-section';
+            secEl.setAttribute('data-fp-section-index', String(idx));
+            secEl.__fpRenderSectionInto = function (targetEl) {
+              targetEl.innerHTML = renderSectionHtml(sec);
+              _postProcessMarkdownRoot(targetEl, filePath, readOnly, sec.headings, {});
+            };
+            sectionNodes.push(secEl);
+            wrap.appendChild(secEl);
+
+            var mountNow = idx === 0 || (idx < MD_INITIAL_SECTIONS && initialChars < MD_INITIAL_CHARS);
+            initialChars += sec.charCount;
+            if (mountNow) {
+              mountSection(idx);
+            } else {
+              renderedFlags[idx] = false;
+              secEl.classList.add('is-pending');
+              secEl.style.minHeight = Math.max(120, Math.min(2400, sec.lineCount * 22)) + 'px';
+              var placeholder = document.createElement('div');
+              placeholder.className = 'fp-md-section-placeholder';
+              var titleSpan = document.createElement('span');
+              titleSpan.className = 'fp-md-section-title';
+              titleSpan.textContent = sec.title || ('第 ' + (idx + 1) + ' 节');
+              var loadBtn = document.createElement('button');
+              loadBtn.type = 'button';
+              loadBtn.className = 'fp-md-section-load';
+              loadBtn.textContent = '加载此节（约 ' + sec.lineCount + ' 行）';
+              loadBtn.addEventListener('click', function () {
+                mountSection(idx);
               });
-            })
-            .catch(function () { /* mermaid optional */ });
+              placeholder.append(titleSpan, loadBtn);
+              secEl.appendChild(placeholder);
+            }
+          })(i, sections[i]);
         }
+
+        updateExpandVisibility();
+
+        expandBtn.addEventListener('click', function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          expandBtn.disabled = true;
+          var cursor = 0;
+          function step() {
+            expandFrame = null;
+            if (!wrap.__fpMarkdownLive) return;
+            var mounted = 0;
+            while (cursor < sections.length && mounted < 2) {
+              if (!renderedFlags[cursor]) {
+                mountSection(cursor);
+                mounted++;
+              }
+              cursor++;
+            }
+            if (cursor < sections.length) {
+              var schedule = window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
+              expandFrame = schedule(step);
+            }
+          }
+          step();
+        });
+
+        wrap.__fpEnsureHeadingRendered = function (headingRef) {
+          var targetNorm = _normalizeMarkdownHeading(headingRef);
+          var targetSlug = _markdownHeadingSlug(headingRef);
+          for (var k = 0; k < sections.length; k++) {
+            var hs = sections[k].headings;
+            for (var h = 0; h < hs.length; h++) {
+              if (hs[h].id === headingRef || hs[h].id === targetSlug) {
+                if (!renderedFlags[k]) mountSection(k);
+                return;
+              }
+            }
+          }
+          for (var k2 = 0; k2 < sections.length; k2++) {
+            var hs2 = sections[k2].headings;
+            for (var h2 = 0; h2 < hs2.length; h2++) {
+              if (hs2[h2].normalized === targetNorm || hs2[h2].slug === targetSlug) {
+                if (!renderedFlags[k2]) mountSection(k2);
+                return;
+              }
+            }
+          }
+          if (targetNorm) {
+            for (var m = 0; m < sections.length; m++) {
+              if (!renderedFlags[m] && sections[m].text.toLowerCase().indexOf(targetNorm) >= 0) {
+                mountSection(m);
+              }
+            }
+          }
+        };
+
+        wrap.__fpHydrateAroundScroll = function (targetTop) {
+          var topPos = Math.max(0, Number(targetTop) || 0);
+          var viewH = wrap.clientHeight || 800;
+          var minY = Math.max(0, topPos - 600);
+          var maxY = topPos + viewH + 600;
+          var cursorY = 0;
+          for (var k = 0; k < sectionNodes.length; k++) {
+            var node = sectionNodes[k];
+            var h = node.offsetHeight || parseFloat(node.style.minHeight) || 240;
+            var top = node.offsetTop || cursorY;
+            cursorY = top + h;
+            if (!renderedFlags[k] && top + h >= minY && top <= maxY) {
+              mountSection(k);
+            }
+          }
+        };
+
+        body.appendChild(wrap);
+        _prepareMarkdownNavigation(wrap, filePath, paneId, { skipHeadingIds: true });
+        if (!readOnly) _bindMarkdownTaskToggles(wrap, filePath);
+        if (window.ReviewNotes && !readOnly) notesDispose = _bindMarkdownReviewNotes(wrap, filePath, paneId);
+
+        wrap.__fpActivateMarkdown = function () {
+          if (!wrap.__fpMarkdownLive || !wrap.isConnected) return;
+          if (!activated) {
+            activated = true;
+            if (typeof window.IntersectionObserver === 'function') {
+              sectionObserver = new window.IntersectionObserver(function (entries) {
+                entries.forEach(function (entry) {
+                  if (!entry.isIntersecting || !wrap.__fpMarkdownLive) return;
+                  var secIdx = Number(entry.target.getAttribute('data-fp-section-index'));
+                  if (Number.isInteger(secIdx)) mountSection(secIdx);
+                });
+              }, { root: _markdownScrollRoot(wrap), rootMargin: '600px 0px' });
+              for (var k = 0; k < sectionNodes.length; k++) {
+                if (!renderedFlags[k]) sectionObserver.observe(sectionNodes[k]);
+              }
+            } else {
+              onFallbackScroll = function () {
+                if (scrollTimer != null || !wrap.__fpMarkdownLive) return;
+                var schedule = window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
+                scrollTimer = schedule(function () {
+                  scrollTimer = null;
+                  if (wrap.__fpMarkdownLive) wrap.__fpHydrateAroundScroll(wrap.scrollTop);
+                });
+              };
+              wrap.addEventListener('scroll', onFallbackScroll, { passive: true });
+            }
+          }
+          mermaidRunner.activate();
+        };
+
+        wrap.__fpMarkdownDispose = function () {
+          if (sectionObserver) {
+            sectionObserver.disconnect();
+            sectionObserver = null;
+          }
+          if (onFallbackScroll) {
+            wrap.removeEventListener('scroll', onFallbackScroll);
+            onFallbackScroll = null;
+          }
+          if (scrollTimer != null) {
+            if (window.cancelAnimationFrame) window.cancelAnimationFrame(scrollTimer);
+            clearTimeout(scrollTimer);
+            scrollTimer = null;
+          }
+          if (expandFrame != null) {
+            if (window.cancelAnimationFrame) window.cancelAnimationFrame(expandFrame);
+            clearTimeout(expandFrame);
+            expandFrame = null;
+          }
+          mermaidRunner.dispose();
+          notesDispose();
+        };
+
+        if (wrap.isConnected) wrap.__fpActivateMarkdown();
+        return true;
       })
       .catch(function () {
         if (isCurrent()) _renderCode(body, content, 'markdown');
@@ -7579,12 +8300,15 @@ var FilePreview = (function () {
       if (!isCurrent()) return false;
       if (options.onContent) options.onContent(data.content);
       var html = !!(info.isHtml || info.language === 'html' || /\.html?$/i.test(filename));
-      if (!html && !/\.(diff|patch)$/i.test(filename) && _needsTextPaging(data.content)) {
-        _renderCode(body, data.content, data.language, options.targetLine);
+      var isDiff = /\.(diff|patch)$/i.test(filename);
+      var needsPaging = info.isMarkdown ? _needsMarkdownPaging(data.content) : _needsTextPaging(data.content);
+      if (!html && !isDiff && needsPaging) {
+        _renderCode(body, data.content, data.language, options.targetLine, true);
         return true;
       }
       // Notebooks, patches and TODO.md boards have their own blocks.
-      var block = window.Blocks && window.Blocks.rendererFor(name, options.readOnly);
+      var block = (!info.isMarkdown || !_needsTextPaging(data.content))
+        && window.Blocks && window.Blocks.rendererFor(name, options.readOnly);
       if (block) return block(body, data.content, info, {
         isCurrent: isCurrent, readOnly: options.readOnly,
         renderText: function () { _renderCode(body, data.content, data.language, options.targetLine, true); return true; },
@@ -8582,6 +9306,9 @@ var FilePreview = (function () {
       refreshMermaidTheme: _refreshMermaidTheme,
       mermaidStandaloneScript: _mermaidStandaloneScript,
       markdownHeadingSlug: _markdownHeadingSlug,
+      needsMarkdownPaging: _needsMarkdownPaging,
+      canHighlightMarkdownCode: _canHighlightMarkdownCode,
+      splitMarkdownSections: _splitMarkdownSections,
       wikilinkHtml: _wikilinkHtml,
       resolveMarkdownHref: _resolveMarkdownHref,
       scrollMarkdownHeading: _scrollMarkdownHeading,
