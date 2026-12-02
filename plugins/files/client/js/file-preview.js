@@ -6609,6 +6609,226 @@ var FilePreview = (function () {
     };
   }
 
+  function _attachMarkdownOutline(wrap, items, options) {
+    options = options || {};
+    if (!wrap || !items || !items.length) return null;
+    wrap.classList.add('fp-has-outline');
+
+    var outline = document.createElement('details');
+    outline.className = 'fp-md-outline';
+
+    var summary = document.createElement('summary');
+    summary.className = 'fp-md-outline-summary';
+
+    var trigger = document.createElement('span');
+    trigger.className = 'fp-md-outline-trigger';
+
+    var caret = document.createElement('span');
+    caret.className = 'fp-md-outline-caret';
+    caret.setAttribute('aria-hidden', 'true');
+    caret.textContent = '▸';
+
+    var summaryLabel = document.createElement('span');
+    summaryLabel.className = 'fp-md-outline-label';
+    summaryLabel.textContent = options.sectionCount != null
+      ? ('目录（' + options.sectionCount + ' 节 · ' + options.lineCount + ' 行）')
+      : ('目录（' + items.length + ' 个标题）');
+
+    var currentEl = document.createElement('span');
+    currentEl.className = 'fp-md-outline-current';
+    trigger.append(caret, summaryLabel, currentEl);
+
+    var actions = document.createElement('span');
+    actions.className = 'fp-md-outline-actions';
+
+    var topBtn = document.createElement('button');
+    topBtn.type = 'button';
+    topBtn.className = 'fp-md-outline-top';
+    topBtn.textContent = '顶部';
+    topBtn.setAttribute('aria-label', '回到顶部');
+    topBtn.hidden = true;
+    actions.appendChild(topBtn);
+
+    var expandBtn = null;
+    if (typeof options.onExpandAll === 'function') {
+      expandBtn = document.createElement('button');
+      expandBtn.type = 'button';
+      expandBtn.className = 'fp-md-outline-expand';
+      expandBtn.textContent = '展开全部';
+      expandBtn.hidden = !options.hasPending;
+      expandBtn.addEventListener('click', function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        expandBtn.disabled = true;
+        options.onExpandAll();
+      });
+      actions.appendChild(expandBtn);
+    }
+
+    summary.append(trigger, actions);
+    outline.appendChild(summary);
+
+    var nav = document.createElement('nav');
+    nav.className = 'fp-md-outline-list';
+    nav.setAttribute('aria-label', '文档目录');
+
+    var linkNodes = [];
+    var activeIdx = -1;
+
+    function setActive(idx) {
+      if (idx === activeIdx) return;
+      if (activeIdx >= 0 && linkNodes[activeIdx]) {
+        linkNodes[activeIdx].classList.remove('is-active');
+        linkNodes[activeIdx].removeAttribute('aria-current');
+      }
+      activeIdx = idx;
+      if (activeIdx >= 0 && linkNodes[activeIdx]) {
+        linkNodes[activeIdx].classList.add('is-active');
+        linkNodes[activeIdx].setAttribute('aria-current', 'location');
+      }
+    }
+
+    items.forEach(function (item, idx) {
+      var a = document.createElement('a');
+      a.className = 'fp-md-outline-link';
+      if (item.level === 1) a.classList.add('is-top');
+      else if (item.level >= 3) a.classList.add('is-sub');
+      a.textContent = item.title;
+      if (item.id) {
+        a.href = '#' + encodeURIComponent(item.id);
+      } else {
+        a.href = '#fp-md-sec-' + (item.sectionIndex != null ? item.sectionIndex : idx);
+      }
+      a.addEventListener('click', function (ev) {
+        outline.open = false;
+        setActive(idx);
+        if (currentEl) currentEl.textContent = '· ' + item.title;
+        if (!item.id && typeof options.onJumpSection === 'function') {
+          ev.preventDefault();
+          ev.stopPropagation();
+          options.onJumpSection(item.sectionIndex);
+        }
+      });
+      linkNodes.push(a);
+      nav.appendChild(a);
+    });
+
+    outline.appendChild(nav);
+
+    var fmEl = wrap.querySelector('.fp-frontmatter');
+    if (fmEl && fmEl.parentNode === wrap) fmEl.after(outline);
+    else wrap.insertBefore(outline, wrap.firstChild);
+
+    var scrollTarget = wrap;
+    var scrollFrame = null;
+    var scrollBound = false;
+
+    function elementTop(el) {
+      if (!el) return 0;
+      if (scrollTarget.clientHeight > 0 && el.getBoundingClientRect && scrollTarget.getBoundingClientRect) {
+        return el.getBoundingClientRect().top - scrollTarget.getBoundingClientRect().top + scrollTarget.scrollTop;
+      }
+      return el.offsetTop || 0;
+    }
+
+    function syncActive() {
+      var scrollTop = scrollTarget ? (scrollTarget.scrollTop || 0) : 0;
+      topBtn.hidden = scrollTop <= 200;
+      var anchorY = scrollTop + 88;
+      var best = -1;
+      for (var i = 0; i < items.length; i++) {
+        var el = typeof items[i].getElement === 'function' ? items[i].getElement() : null;
+        if (!el) continue;
+        if (elementTop(el) <= anchorY) best = i;
+        else if (best >= 0) break;
+      }
+      if (best < 0 && items.length > 0 && scrollTop > 0) best = 0;
+      setActive(best);
+      currentEl.textContent = (best >= 0 && (scrollTop > 40 || best > 0)) ? ('· ' + items[best].title) : '';
+    }
+
+    topBtn.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      outline.open = false;
+      if (scrollTarget && typeof scrollTarget.scrollTo === 'function') {
+        scrollTarget.scrollTo({ top: 0, behavior: 'smooth' });
+      } else if (scrollTarget) {
+        scrollTarget.scrollTop = 0;
+      }
+      if (scrollTarget && scrollTarget !== wrap) wrap.scrollTop = 0;
+      syncActive();
+    });
+
+    outline.addEventListener('toggle', function () {
+      if (!outline.open) return;
+      syncActive();
+      if (activeIdx >= 0 && linkNodes[activeIdx] && nav.clientHeight > 0) {
+        var targetLink = linkNodes[activeIdx];
+        nav.scrollTop = Math.max(0, targetLink.offsetTop - nav.clientHeight / 2);
+      }
+    });
+
+    function onDocMousedown(ev) {
+      if (outline.open && !outline.contains(ev.target)) {
+        outline.open = false;
+      }
+    }
+
+    function onDocKeydown(ev) {
+      if (ev.key === 'Escape' && outline.open) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        outline.open = false;
+        summary.focus();
+      }
+    }
+
+    function onScroll() {
+      if (scrollFrame != null || !wrap.__fpMarkdownLive) return;
+      var schedule = window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
+      scrollFrame = schedule(function () {
+        scrollFrame = null;
+        if (wrap.__fpMarkdownLive) syncActive();
+      });
+    }
+
+    document.addEventListener('mousedown', onDocMousedown);
+    document.addEventListener('keydown', onDocKeydown, true);
+
+    function activate() {
+      if (scrollBound || !wrap.__fpMarkdownLive) return;
+      scrollTarget = _markdownScrollRoot(wrap) || wrap;
+      scrollTarget.addEventListener('scroll', onScroll, { passive: true });
+      scrollBound = true;
+      syncActive();
+    }
+
+    function dispose() {
+      document.removeEventListener('mousedown', onDocMousedown);
+      document.removeEventListener('keydown', onDocKeydown, true);
+      if (scrollBound && scrollTarget) {
+        scrollTarget.removeEventListener('scroll', onScroll);
+        scrollBound = false;
+      }
+      if (scrollFrame != null) {
+        if (window.cancelAnimationFrame) window.cancelAnimationFrame(scrollFrame);
+        clearTimeout(scrollFrame);
+        scrollFrame = null;
+      }
+    }
+
+    return {
+      element: outline,
+      activate: activate,
+      syncActive: syncActive,
+      setHasPending: function (hasPending) {
+        if (expandBtn) expandBtn.hidden = !hasPending;
+      },
+      dispose: dispose,
+    };
+  }
+
   function _renderMarkdown(body, content, filePath, paneId, readOnly, isCurrent) {
     isCurrent = isCurrent || function () { return true; };
     body.innerHTML = '<div class="fp-loading" role="status">正在排版文档\u2026</div>';
@@ -6679,11 +6899,22 @@ var FilePreview = (function () {
           if (!readOnly) _bindMarkdownTaskToggles(wrap, filePath);
           if (window.ReviewNotes && !readOnly) notesDispose = _bindMarkdownReviewNotes(wrap, filePath, paneId);
           mermaidRunner.observeRoot(wrap);
+          var singleHeadings = Array.prototype.slice.call(wrap.querySelectorAll('h1[id], h2[id], h3[id]'));
+          var singleOutlineCtrl = singleHeadings.length >= 4 ? _attachMarkdownOutline(wrap, singleHeadings.map(function (h) {
+            return {
+              title: String(h.textContent || '').trim(),
+              level: Number(h.tagName.slice(1)) || 2,
+              id: h.id,
+              getElement: function () { return h; },
+            };
+          }), { lineCount: bodyLines.length }) : null;
           wrap.__fpActivateMarkdown = function () {
             if (!wrap.__fpMarkdownLive || !wrap.isConnected) return;
+            if (singleOutlineCtrl) singleOutlineCtrl.activate();
             mermaidRunner.activate();
           };
           wrap.__fpMarkdownDispose = function () {
+            if (singleOutlineCtrl) singleOutlineCtrl.dispose();
             mermaidRunner.dispose();
             notesDispose();
           };
@@ -6695,7 +6926,7 @@ var FilePreview = (function () {
         var usedHeadingIds = {};
         var sectionNodes = [];
         var renderedFlags = new Array(sections.length);
-        var expandBtn = null;
+        var outlineCtrl = null;
         var activated = false;
 
         if (fmHtml) {
@@ -6704,52 +6935,67 @@ var FilePreview = (function () {
           while (fmBox.firstChild) wrap.appendChild(fmBox.firstChild);
         }
 
-        var outline = document.createElement('details');
-        outline.className = 'fp-md-outline';
-        var summary = document.createElement('summary');
-        summary.className = 'fp-md-outline-summary';
-        var summaryLabel = document.createElement('span');
-        summaryLabel.className = 'fp-md-outline-label';
-        summaryLabel.textContent = '目录（' + sections.length + ' 节 · ' + bodyLines.length + ' 行）';
-        expandBtn = document.createElement('button');
-        expandBtn.type = 'button';
-        expandBtn.className = 'fp-md-outline-expand';
-        expandBtn.textContent = '展开全部';
-        summary.append(summaryLabel, expandBtn);
-        outline.appendChild(summary);
-
-        var nav = document.createElement('nav');
-        nav.className = 'fp-md-outline-list';
+        var totalSubHeadings = sections.reduce(function (sum, sec) {
+          return sum + sec.headings.filter(function (h) { return h.level <= 3; }).length;
+        }, 0);
+        var includeLevel3 = totalSubHeadings <= 80;
+        var outlineItems = [];
         sections.forEach(function (sec, idx) {
-          var a = document.createElement('a');
-          a.className = 'fp-md-outline-link';
-          if (sec.titleLevel >= 3) a.classList.add('is-sub');
-          a.textContent = sec.title || ('第 ' + (idx + 1) + ' 节');
-          if (sec.titleId) {
-            a.href = '#' + encodeURIComponent(sec.titleId);
+          var list = sec.headings.filter(function (h) { return h.level <= (includeLevel3 ? 3 : 2); });
+          if (list.length > 0) {
+            list.forEach(function (h) {
+              outlineItems.push({
+                title: h.text,
+                level: h.level,
+                id: h.id,
+                sectionIndex: idx,
+                getElement: function () {
+                  var secEl = sectionNodes[idx];
+                  if (!renderedFlags[idx]) return secEl;
+                  var escId = String(h.id || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+                  return (secEl && secEl.querySelector('[id="' + escId + '"]')) || secEl;
+                },
+              });
+            });
           } else {
-            a.href = '#fp-md-sec-' + idx;
-            a.addEventListener('click', function (ev) {
-              ev.preventDefault();
-              ev.stopPropagation();
-              mountSection(idx);
-              if (typeof sectionNodes[idx].scrollIntoView === 'function') {
-                sectionNodes[idx].scrollIntoView({ behavior: 'smooth', block: 'start' });
-              }
+            outlineItems.push({
+              title: sec.title || ('第 ' + (idx + 1) + ' 节'),
+              level: sec.titleLevel || 2,
+              id: sec.titleId || '',
+              sectionIndex: idx,
+              getElement: function () { return sectionNodes[idx]; },
             });
           }
-          nav.appendChild(a);
         });
-        outline.appendChild(nav);
-        wrap.appendChild(outline);
+
+        function expandAllSections() {
+          var cursor = 0;
+          function step() {
+            expandFrame = null;
+            if (!wrap.__fpMarkdownLive) return;
+            var mounted = 0;
+            while (cursor < sections.length && mounted < 2) {
+              if (!renderedFlags[cursor]) {
+                mountSection(cursor);
+                mounted++;
+              }
+              cursor++;
+            }
+            if (cursor < sections.length) {
+              var schedule = window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
+              expandFrame = schedule(step);
+            }
+          }
+          step();
+        }
 
         function updateExpandVisibility() {
-          if (!expandBtn) return;
+          if (!outlineCtrl) return;
           var hasPending = false;
           for (var k = 0; k < renderedFlags.length; k++) {
             if (!renderedFlags[k]) { hasPending = true; break; }
           }
-          expandBtn.hidden = !hasPending;
+          outlineCtrl.setHasPending(hasPending);
         }
 
         function renderSectionHtml(sec) {
@@ -6809,30 +7055,17 @@ var FilePreview = (function () {
           })(i, sections[i]);
         }
 
-        updateExpandVisibility();
-
-        expandBtn.addEventListener('click', function (ev) {
-          ev.preventDefault();
-          ev.stopPropagation();
-          expandBtn.disabled = true;
-          var cursor = 0;
-          function step() {
-            expandFrame = null;
-            if (!wrap.__fpMarkdownLive) return;
-            var mounted = 0;
-            while (cursor < sections.length && mounted < 2) {
-              if (!renderedFlags[cursor]) {
-                mountSection(cursor);
-                mounted++;
-              }
-              cursor++;
+        outlineCtrl = _attachMarkdownOutline(wrap, outlineItems, {
+          sectionCount: sections.length,
+          lineCount: bodyLines.length,
+          hasPending: renderedFlags.some(function (flag) { return !flag; }),
+          onExpandAll: expandAllSections,
+          onJumpSection: function (idx) {
+            mountSection(idx);
+            if (sectionNodes[idx] && typeof sectionNodes[idx].scrollIntoView === 'function') {
+              sectionNodes[idx].scrollIntoView({ behavior: 'smooth', block: 'start' });
             }
-            if (cursor < sections.length) {
-              var schedule = window.requestAnimationFrame || function (fn) { return setTimeout(fn, 16); };
-              expandFrame = schedule(step);
-            }
-          }
-          step();
+          },
         });
 
         wrap.__fpEnsureHeadingRendered = function (headingRef) {
@@ -6914,10 +7147,12 @@ var FilePreview = (function () {
               wrap.addEventListener('scroll', onFallbackScroll, { passive: true });
             }
           }
+          if (outlineCtrl) outlineCtrl.activate();
           mermaidRunner.activate();
         };
 
         wrap.__fpMarkdownDispose = function () {
+          if (outlineCtrl) outlineCtrl.dispose();
           if (sectionObserver) {
             sectionObserver.disconnect();
             sectionObserver = null;

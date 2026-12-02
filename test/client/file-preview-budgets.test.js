@@ -762,4 +762,84 @@ describe('progressive Markdown budgets and lazy rendering', () => {
       expect(context.highlight).not.toHaveBeenCalled();
     }
   });
+
+  it('auto-closes sticky outline on jump, outside click, and Escape without closing the preview modal, and supports scroll-to-top', async () => {
+    const content = buildLongMarkdown({ sections: 8, bodyRepeat: 40 });
+    const rich = setupRichMarkdown({ withObserver: true });
+    const custom = setup({
+      fetchImpl: async (url) => {
+        const parsed = new URL(url, 'https://panel.test/');
+        if (parsed.pathname.endsWith('/info')) {
+          return { status: 200, json: async () => ({ success: true, data: {
+            absPath: '/repo/sticky-outline.md', isText: true, isMarkdown: true, size: content.length, mtimeMs: 1,
+          } }) };
+        }
+        if (parsed.pathname.endsWith('/content')) {
+          return { status: 200, json: async () => ({ success: true, data: { content, language: 'markdown' } }) };
+        }
+        throw new Error('Unexpected fetch: ' + url);
+      },
+    });
+    custom.window.markdownit = rich.window.markdownit;
+    custom.window.IntersectionObserver = rich.window.IntersectionObserver;
+    await custom.finish(custom.preview.openFile('/repo/sticky-outline.md', '%1'));
+
+    const wrap = custom.window.document.querySelector('.fp-md-wrap');
+    expect(wrap.classList.contains('fp-has-outline')).toBe(true);
+    const outline = wrap.querySelector('.fp-md-outline');
+    const topBtn = outline.querySelector('.fp-md-outline-top');
+    expect(topBtn.hidden).toBe(true);
+
+    // Clicking an outline link closes the dropdown and hydrates the target section.
+    outline.open = true;
+    const targetLink = [...outline.querySelectorAll('.fp-md-outline-link')].find((a) => a.textContent === 'Section 8');
+    targetLink.click();
+    expect(outline.open).toBe(false);
+    expect(wrap.querySelectorAll('.fp-md-section')[8].classList.contains('is-pending')).toBe(false);
+
+    // Outside mousedown closes open outline.
+    outline.open = true;
+    custom.window.document.body.dispatchEvent(new custom.window.MouseEvent('mousedown', { bubbles: true }));
+    expect(outline.open).toBe(false);
+
+    // Escape closes open outline WITHOUT closing the preview modal overlay.
+    outline.open = true;
+    custom.window.document.dispatchEvent(new custom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(outline.open).toBe(false);
+    expect(custom.window.document.querySelector('.fp-overlay')).not.toBeNull();
+
+    // Scrolling past 200px reveals the top button; clicking it resets scrollTop and closes outline.
+    wrap.scrollTop = 450;
+    wrap.dispatchEvent(new custom.window.Event('scroll'));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(topBtn.hidden).toBe(false);
+    outline.open = true;
+    topBtn.click();
+    expect(wrap.scrollTop).toBe(0);
+    expect(outline.open).toBe(false);
+    expect(topBtn.hidden).toBe(true);
+
+    custom.preview.close();
+    expect(custom.window.document.querySelector('.fp-overlay')).toBeNull();
+  });
+
+  it('attaches sticky outline to medium single-render Markdown with 4+ headings and cleans up on dispose', async () => {
+    const md = '# Overview\n\n## Alpha\n\nText A\n\n## Beta\n\nText B\n\n## Gamma\n\nText C\n';
+    const context = setupRichMarkdown();
+    await context.finish(context.render('medium.md', md, { isMarkdown: true }));
+    const wrap = context.box.querySelector('.fp-md-wrap');
+    expect(wrap.classList.contains('fp-has-outline')).toBe(true);
+    const outline = wrap.querySelector('.fp-md-outline');
+    expect(outline).not.toBeNull();
+    expect(outline.querySelector('.fp-md-outline-expand')).toBeNull();
+    expect([...outline.querySelectorAll('.fp-md-outline-link')].map((a) => a.textContent)).toEqual([
+      'Overview', 'Alpha', 'Beta', 'Gamma',
+    ]);
+
+    outline.open = true;
+    context.preview.disposeRendered(context.box);
+    // Document listeners were removed; Escape / mousedown no longer touch disposed outline.
+    context.window.document.body.dispatchEvent(new context.window.MouseEvent('mousedown', { bubbles: true }));
+    expect(outline.open).toBe(true);
+  });
 });
