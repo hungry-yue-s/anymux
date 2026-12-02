@@ -134,7 +134,28 @@ body.fp-side-resizing .fp-side-resizer::after { width: 3px; background: var(--fp
 .fp-md-wrap .fp-md-section:not(.is-pending) { content-visibility: auto; contain-intrinsic-size: auto 480px; }
 .fp-md-wrap.fp-has-outline :is(h1, h2, h3, h4, h5, h6)[id],
 .fp-md-wrap.fp-has-outline .fp-md-section {
-  scroll-margin-top: 64px;
+  scroll-margin-top: 76px;
+}
+@keyframes fp-md-jump-flash {
+  0% {
+    background-color: color-mix(in srgb, var(--fp-accent) 26%, transparent);
+    box-shadow: inset 3px 0 0 var(--fp-accent);
+  }
+  55% {
+    background-color: color-mix(in srgb, var(--fp-accent) 14%, transparent);
+    box-shadow: inset 3px 0 0 var(--fp-accent);
+  }
+  100% {
+    background-color: transparent;
+    box-shadow: inset 3px 0 0 transparent;
+  }
+}
+.fp-md-wrap .fp-md-jump-highlight {
+  padding: 2px 8px 2px 10px;
+  margin-left: -10px;
+  margin-right: -8px;
+  border-radius: 6px;
+  animation: fp-md-jump-flash 1.6s cubic-bezier(0.2, 0.8, 0.2, 1) forwards;
 }
 .fp-md-wrap .fp-md-outline {
   position: sticky;
@@ -144,10 +165,8 @@ body.fp-side-resizing .fp-side-resizer::after { width: 3px; background: var(--fp
   padding: 0;
   border: 1px solid var(--fp-line);
   border-radius: 9px;
-  background: color-mix(in srgb, var(--fp-panel) 90%, transparent);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.14);
+  background: var(--fp-panel);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);
 }
 .fp-md-wrap .fp-md-outline-summary {
   list-style: none;
@@ -222,10 +241,8 @@ body.fp-side-resizing .fp-side-resizer::after { width: 3px; background: var(--fp
   padding: 6px;
   border: 1px solid var(--fp-line);
   border-radius: 9px;
-  background: color-mix(in srgb, var(--fp-panel) 96%, transparent);
-  -webkit-backdrop-filter: blur(16px);
-  backdrop-filter: blur(16px);
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.24);
+  background: var(--fp-panel);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.34);
 }
 .fp-md-wrap .fp-md-outline-link {
   color: var(--fp-text);
@@ -360,7 +377,7 @@ html[data-native-transparency] .fp-md-wrap :not(pre) > code { background: color-
 html[data-native-transparency] .fp-md-wrap th { background: color-mix(in srgb, var(--fp-bg) 12%, transparent); }
 html[data-native-transparency] .fp-md-wrap .fp-md-outline,
 html[data-native-transparency] .fp-md-wrap .fp-md-outline-list {
-  background: color-mix(in srgb, var(--fp-bg) 68%, transparent);
+  background: var(--fp-panel);
 }
 html[data-native-transparency] .fp-mermaid-dialog { background: color-mix(in srgb, var(--fp-bg) 12%, transparent); }
 /* Reveal the window's glass, not a second copy of the chart underneath. */
@@ -407,7 +424,7 @@ html[data-wallpaper-active] .fp-md-wrap :not(pre) > code { background: color-mix
 html[data-wallpaper-active] .fp-md-wrap th { background: color-mix(in srgb, var(--fp-bg) 16%, transparent); }
 html[data-wallpaper-active] .fp-md-wrap .fp-md-outline,
 html[data-wallpaper-active] .fp-md-wrap .fp-md-outline-list {
-  background: color-mix(in srgb, var(--fp-bg) 74%, transparent);
+  background: var(--fp-panel);
 }
 html[data-wallpaper-active] .fp-mermaid-dialog { background: color-mix(in srgb, var(--fp-bg) 18%, transparent); }
 html[data-wallpaper-active] :is(.fp-mermaid-embed, .fp-mermaid-dialog) [data-fp-surface="group"] { fill-opacity: .12; }
@@ -441,6 +458,11 @@ html[data-wallpaper-active] :is(.fp-mermaid-embed, .fp-mermaid-dialog) [data-fp-
 }
 @media (prefers-reduced-motion: reduce) {
   .fp-overlay, .fp-modal, .fp-side-resizer::after { animation: none; transition: none; }
+  .fp-md-wrap .fp-md-jump-highlight {
+    animation: none;
+    background-color: color-mix(in srgb, var(--fp-accent) 18%, transparent);
+    box-shadow: inset 3px 0 0 var(--fp-accent);
+  }
 }
 .fp-image-wrap {
   display: flex;

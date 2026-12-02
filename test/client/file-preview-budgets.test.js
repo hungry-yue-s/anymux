@@ -842,4 +842,31 @@ describe('progressive Markdown budgets and lazy rendering', () => {
     context.window.document.body.dispatchEvent(new context.window.MouseEvent('mousedown', { bubbles: true }));
     expect(outline.open).toBe(true);
   });
+
+  it('positions jumped headings cleanly below the sticky outline bar with a temporary highlight and uses opaque outline panels', async () => {
+    const workspaceCss = readFileSync('plugins/files/client/css/file-preview-workspace.css', 'utf8');
+    expect(workspaceCss).not.toContain('color-mix(in srgb, var(--fp-bg) 68%');
+    expect(workspaceCss).not.toContain('color-mix(in srgb, var(--fp-bg) 74%');
+    expect(workspaceCss).toContain('.fp-md-wrap .fp-md-jump-highlight');
+
+    const md = '# Overview\n\n## Alpha\n\nText A\n\n## Beta\n\nText B\n\n## Gamma\n\nText C\n';
+    const context = setupRichMarkdown();
+    await context.finish(context.render('jump-align.md', md, { isMarkdown: true }));
+    const wrap = context.box.querySelector('.fp-md-wrap');
+    const summary = wrap.querySelector('.fp-md-outline-summary');
+    const beta = wrap.querySelector('#beta');
+
+    Object.defineProperty(wrap, 'clientHeight', { value: 600, configurable: true });
+    wrap.scrollTop = 100;
+    wrap.getBoundingClientRect = () => ({ top: 40, height: 600 });
+    summary.getBoundingClientRect = () => ({ top: 48, height: 38 });
+    beta.getBoundingClientRect = () => ({ top: 940 - wrap.scrollTop, height: 28 });
+
+    const jumped = context.preview._test.scrollMarkdownHeading(wrap, 'Beta');
+    expect(jumped).toBe(true);
+    // clearance = ceil(38) + 28 = 66; target aligns to wrap.top (40) + 66 = 106 -> scrollTop = 940 - 106 = 834
+    expect(wrap.scrollTop).toBe(834);
+    expect(beta.getBoundingClientRect().top).toBe(106);
+    expect(beta.classList.contains('fp-md-jump-highlight')).toBe(true);
+  });
 });

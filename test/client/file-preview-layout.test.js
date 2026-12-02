@@ -2408,6 +2408,57 @@ describe('Markdown image HTML tags', () => {
   });
 });
 
+describe('Markdown <br> line break tags', () => {
+  function parseBreak(markup, silent = false) {
+    const { dom, preview } = createPreview();
+    const rules = {};
+    preview._test.installMarkdownLineBreaks({ inline: { ruler: {
+      before: (anchor, name, rule) => { rules[name] = rule; },
+    } } });
+    const tokens = [];
+    const state = {
+      src: markup,
+      pos: 0,
+      posMax: markup.length,
+      push: (type, tag, nesting) => {
+        const token = { type, tag, nesting };
+        tokens.push(token);
+        return token;
+      },
+    };
+    const matched = rules.fp_br_tag(state, silent);
+    return { dom, state, tokens, matched };
+  }
+
+  it('matches bare <br> variants and emits a native hardbreak token', () => {
+    for (const tag of ['<br>', '<BR>', '<br/>', '<br />', '<br\t/>']) {
+      const ctx = parseBreak(tag + ' next');
+      expect(ctx.matched, tag).toBe(true);
+      expect(ctx.tokens).toEqual([{ type: 'hardbreak', tag: 'br', nesting: 0 }]);
+      expect(ctx.state.src.slice(ctx.state.pos)).toBe(' next');
+      ctx.dom.window.close();
+    }
+  });
+
+  it('advances pos without emitting tokens in silent mode', () => {
+    const ctx = parseBreak('<br /> trailing', true);
+    expect(ctx.matched).toBe(true);
+    expect(ctx.tokens).toHaveLength(0);
+    expect(ctx.state.src.slice(ctx.state.pos)).toBe(' trailing');
+    ctx.dom.window.close();
+  });
+
+  it('rejects <br> tags with attributes and unrelated tags', () => {
+    for (const bad of ['<br onclick="alert(1)">', '<br class="x">', '<brand>', '<br/extra>']) {
+      const ctx = parseBreak(bad);
+      expect(ctx.matched, bad).toBe(false);
+      expect(ctx.tokens).toHaveLength(0);
+      expect(ctx.state.pos).toBe(0);
+      ctx.dom.window.close();
+    }
+  });
+});
+
 describe('dock hot cache, scroll persistence, and weighted eviction', () => {
   const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 

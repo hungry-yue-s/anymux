@@ -4139,6 +4139,9 @@ var FilePreview = (function () {
     capture.querySelectorAll('.fp-md-note-btn, .fp-md-note-editor, .fp-md-outline').forEach(function (node) {
       node.remove();
     });
+    capture.querySelectorAll('.fp-md-jump-highlight').forEach(function (node) {
+      node.classList.remove('fp-md-jump-highlight');
+    });
     var pages = capture.querySelector('.fp-code-pages');
     if (pages && _currentFile.rawContent != null) {
       // Snapshots and rich copy need the whole file, not the visible segment.
@@ -5537,6 +5540,7 @@ var FilePreview = (function () {
   function _stripInlineMarkdownForHeading(text) {
     return String(text || '')
       .replace(/[ \t]+#+[ \t]*$/, '')
+      .replace(/<br[ \t]*\/?>/gi, ' ')
       .replace(/!\[([^\]]*)\]\([^)]*\)/g, '$1')
       .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
       .replace(/\[([^\]]+)\]\[[^\]]*\]/g, '$1')
@@ -5821,6 +5825,109 @@ var FilePreview = (function () {
     }
   }
 
+  function _clearMarkdownJumpState(wrap) {
+    if (!wrap) return;
+    if (wrap.__fpJumpHighlightTimer) {
+      clearTimeout(wrap.__fpJumpHighlightTimer);
+      wrap.__fpJumpHighlightTimer = null;
+    }
+    if (typeof wrap.__fpCancelJumpSettle === 'function') {
+      wrap.__fpCancelJumpSettle();
+    }
+  }
+
+  function _highlightMarkdownTarget(wrap, target) {
+    if (!wrap || !target || !target.classList) return;
+    if (wrap.__fpJumpHighlightTimer) {
+      clearTimeout(wrap.__fpJumpHighlightTimer);
+      wrap.__fpJumpHighlightTimer = null;
+    }
+    wrap.querySelectorAll('.fp-md-jump-highlight').forEach(function (node) {
+      node.classList.remove('fp-md-jump-highlight');
+    });
+    void target.offsetWidth;
+    target.classList.add('fp-md-jump-highlight');
+    wrap.__fpJumpHighlightTimer = setTimeout(function () {
+      wrap.__fpJumpHighlightTimer = null;
+      if (target.classList) target.classList.remove('fp-md-jump-highlight');
+    }, 1800);
+  }
+
+  function _scrollMarkdownTarget(wrap, target) {
+    if (!wrap || !target) return;
+    try { target.focus({ preventScroll: true }); } catch (_) { target.focus(); }
+    _highlightMarkdownTarget(wrap, target);
+
+    var scrollRoot = _markdownScrollRoot(wrap) || wrap;
+    if (typeof wrap.__fpCancelJumpSettle === 'function') {
+      wrap.__fpCancelJumpSettle();
+    }
+
+    if (scrollRoot && scrollRoot.clientHeight > 0 && target.getBoundingClientRect && scrollRoot.getBoundingClientRect) {
+      var outlineEl = wrap.querySelector('.fp-md-outline');
+      var barEl = outlineEl ? (outlineEl.querySelector('.fp-md-outline-summary') || outlineEl) : null;
+      var barH = barEl ? ((barEl.getBoundingClientRect && barEl.getBoundingClientRect().height) || barEl.offsetHeight || 40) : 0;
+      var clearance = outlineEl ? Math.ceil(barH) + 28 : 20;
+
+      var align = function (threshold) {
+        if (!wrap.__fpMarkdownLive || !target.isConnected || !scrollRoot.isConnected) return;
+        var delta = target.getBoundingClientRect().top - scrollRoot.getBoundingClientRect().top - clearance;
+        if (Math.abs(delta) > (threshold || 0)) {
+          scrollRoot.scrollTop = Math.max(0, Math.round(scrollRoot.scrollTop + delta));
+        }
+      };
+
+      align(0);
+      if (typeof wrap.__fpSyncOutlineActive === 'function') wrap.__fpSyncOutlineActive();
+
+      var settled = false;
+      var rafId = null;
+      var timerId = null;
+      var cancel = function () {
+        if (settled) return;
+        settled = true;
+        scrollRoot.removeEventListener('wheel', cancel);
+        scrollRoot.removeEventListener('pointerdown', cancel);
+        scrollRoot.removeEventListener('touchstart', cancel);
+        if (rafId != null && window.cancelAnimationFrame) window.cancelAnimationFrame(rafId);
+        if (timerId != null) clearTimeout(timerId);
+        if (wrap.__fpOnSectionMounted === onSectionMounted) wrap.__fpOnSectionMounted = null;
+        if (wrap.__fpCancelJumpSettle === cancel) wrap.__fpCancelJumpSettle = null;
+      };
+      var onSectionMounted = function () {
+        if (!settled) {
+          align(4);
+          if (typeof wrap.__fpSyncOutlineActive === 'function') wrap.__fpSyncOutlineActive();
+        }
+      };
+
+      wrap.__fpOnSectionMounted = onSectionMounted;
+      wrap.__fpCancelJumpSettle = cancel;
+      scrollRoot.addEventListener('wheel', cancel, { passive: true, once: true });
+      scrollRoot.addEventListener('pointerdown', cancel, { passive: true, once: true });
+      scrollRoot.addEventListener('touchstart', cancel, { passive: true, once: true });
+      if (typeof window.requestAnimationFrame === 'function') {
+        rafId = window.requestAnimationFrame(function () {
+          rafId = null;
+          align(4);
+          if (typeof wrap.__fpSyncOutlineActive === 'function') wrap.__fpSyncOutlineActive();
+        });
+      }
+      timerId = setTimeout(function () {
+        timerId = null;
+        align(4);
+        if (typeof wrap.__fpSyncOutlineActive === 'function') wrap.__fpSyncOutlineActive();
+        cancel();
+      }, 120);
+      return;
+    }
+
+    if (typeof target.scrollIntoView === 'function') {
+      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+    if (typeof wrap.__fpSyncOutlineActive === 'function') wrap.__fpSyncOutlineActive();
+  }
+
   function _scrollMarkdownHeading(wrap, raw) {
     if (!wrap) return false;
     var headingRef = String(raw || '');
@@ -5844,10 +5951,7 @@ var FilePreview = (function () {
       }
     }
     if (!target) return false;
-    try { target.focus({ preventScroll: true }); } catch (_) { target.focus(); }
-    if (typeof target.scrollIntoView === 'function') {
-      target.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
+    _scrollMarkdownTarget(wrap, target);
     return true;
   }
 
@@ -5912,6 +6016,21 @@ var FilePreview = (function () {
         });
         var token = state.push('html_inline', '', 0);
         token.content = '<img' + attrs + '>';
+      }
+      state.pos += match[0].length;
+      return true;
+    });
+  }
+
+  // Accept bare <br> / <br/> tags (commonly used inside GFM tables) without
+  // enabling arbitrary HTML or allowing attributes.
+  function _installMarkdownLineBreaks(md) {
+    md.inline.ruler.before('html_inline', 'fp_br_tag', function (state, silent) {
+      if (state.src.charAt(state.pos) !== '<') return false;
+      var match = /^<br[ \t]*\/?>/i.exec(state.src.slice(state.pos, state.posMax));
+      if (!match) return false;
+      if (!silent) {
+        state.push('hardbreak', 'br', 0);
       }
       state.pos += match[0].length;
       return true;
@@ -6825,7 +6944,10 @@ var FilePreview = (function () {
       setHasPending: function (hasPending) {
         if (expandBtn) expandBtn.hidden = !hasPending;
       },
-      dispose: dispose,
+      dispose: function () {
+        if (wrap.__fpSyncOutlineActive === syncActive) wrap.__fpSyncOutlineActive = null;
+        dispose();
+      },
     };
   }
 
@@ -6856,6 +6978,7 @@ var FilePreview = (function () {
         });
 
         md.use(_installMarkdownImages);
+        md.use(_installMarkdownLineBreaks);
         md.use(_obsidianMarkdown);
         _installMarkdownTasks(md);
 
@@ -6908,12 +7031,14 @@ var FilePreview = (function () {
               getElement: function () { return h; },
             };
           }), { lineCount: bodyLines.length }) : null;
+          if (singleOutlineCtrl) wrap.__fpSyncOutlineActive = singleOutlineCtrl.syncActive;
           wrap.__fpActivateMarkdown = function () {
             if (!wrap.__fpMarkdownLive || !wrap.isConnected) return;
             if (singleOutlineCtrl) singleOutlineCtrl.activate();
             mermaidRunner.activate();
           };
           wrap.__fpMarkdownDispose = function () {
+            _clearMarkdownJumpState(wrap);
             if (singleOutlineCtrl) singleOutlineCtrl.dispose();
             mermaidRunner.dispose();
             notesDispose();
@@ -7014,6 +7139,7 @@ var FilePreview = (function () {
           _postProcessMarkdownRoot(secEl, filePath, readOnly, sec.headings, usedHeadingIds);
           mermaidRunner.observeRoot(secEl);
           updateExpandVisibility();
+          if (typeof wrap.__fpOnSectionMounted === 'function') wrap.__fpOnSectionMounted(idx);
         }
 
         var initialChars = 0;
@@ -7062,11 +7188,10 @@ var FilePreview = (function () {
           onExpandAll: expandAllSections,
           onJumpSection: function (idx) {
             mountSection(idx);
-            if (sectionNodes[idx] && typeof sectionNodes[idx].scrollIntoView === 'function') {
-              sectionNodes[idx].scrollIntoView({ behavior: 'smooth', block: 'start' });
-            }
+            if (sectionNodes[idx]) _scrollMarkdownTarget(wrap, sectionNodes[idx]);
           },
         });
+        if (outlineCtrl) wrap.__fpSyncOutlineActive = outlineCtrl.syncActive;
 
         wrap.__fpEnsureHeadingRendered = function (headingRef) {
           var targetNorm = _normalizeMarkdownHeading(headingRef);
@@ -7152,6 +7277,7 @@ var FilePreview = (function () {
         };
 
         wrap.__fpMarkdownDispose = function () {
+          _clearMarkdownJumpState(wrap);
           if (outlineCtrl) outlineCtrl.dispose();
           if (sectionObserver) {
             sectionObserver.disconnect();
@@ -9554,6 +9680,7 @@ var FilePreview = (function () {
       prepareMarkdownMedia: _prepareMarkdownMedia,
       obsidianMarkdown: _obsidianMarkdown,
       installMarkdownImages: _installMarkdownImages,
+      installMarkdownLineBreaks: _installMarkdownLineBreaks,
       renderImage: _renderImage,
       adaptMermaidPalette: _adaptMermaidPalette,
       canAutoRefresh: _canAutoRefresh,
