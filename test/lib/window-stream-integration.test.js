@@ -299,4 +299,54 @@ describe.skipIf(!binary || !existsSync(binary) || process.platform === 'win32')(
       await f.cleanup(error);
     }
   }, 25_000);
+
+  it('survives CLI kill-pane on zoomed/focused pane, unmutes surviving pane, and emits window-exit on last pane under exit-empty off', async () => {
+    const echoProg = "process.stdin.on('data', d => process.stdout.write(d));";
+    const f = await fixture(echoProg);
+    let error;
+    try {
+      await f.run(['set-option', '-g', 'exit-empty', 'off']);
+      const p2 = (await f.run(['split-window', '-h', '-t', f.paneId, '-P', '-F', '#{pane_id}', process.execPath, '-e', echoProg])).trim();
+      const frames = [];
+      const ended = [];
+      const lease = await f.pool.subscribeWindow(
+        { ...f.target, ack: true },
+        frame => frames.push(Buffer.isBuffer(frame) ? decodeBinaryFrame(frame) : frame),
+        { end: (code, reason) => ended.push([code, reason]) },
+      );
+
+      // Zoom / focus exclusively on p2 (mutes f.paneId)
+      await lease.zoomPane(p2, true);
+      await lease.setPaneFocus({ paneId: p2, visiblePaneIds: [p2] });
+      await sleep(50);
+      frames.length = 0;
+
+      // Kill active focused pane p2 externally via tmux CLI
+      await f.run(['kill-pane', '-t', p2]);
+      const layout = await until(
+        () => frames.filter(m => m.type === 'layout').at(-1),
+        l => l?.panes?.length === 1 && l.panes[0].id === f.paneId,
+      );
+      expect(layout.zoomed).toBe(false);
+      expect(frames.some(m => m.type === 'pane-exit' && m.paneId === p2)).toBe(true);
+      expect(frames.some(m => m.kind === 'snapshot' && m.paneId === f.paneId)).toBe(true);
+
+      // Stale input/focus to killed p2 must not kill the connection; surviving f.paneId still accepts input & streams output
+      expect(await lease.input(p2, 'stale\r')).toBe(false);
+      expect(await lease.input(f.paneId, 'SURVIVED_KILL\r')).toBe(true);
+      await until(
+        () => Buffer.concat(frames.filter(m => m.kind === 'output' && m.paneId === f.paneId).map(m => m.data)).toString('utf8'),
+        text => text.includes('SURVIVED_KILL'),
+      );
+
+      // Now kill the last remaining pane under exit-empty off -> must emit window-exit (1000), not WORKSPACE_UNAVAILABLE (1011)
+      frames.length = 0;
+      await f.run(['kill-pane', '-t', f.paneId]);
+      await until(() => ended.length, len => len > 0);
+      expect(frames.some(m => m.type === 'window-exit' && m.windowId === f.windowId && m.reason === 'window_closed')).toBe(true);
+      expect(ended).toEqual([[1000, 'window closed']]);
+
+      lease.close();
+    } catch (err) { error = err; throw err; } finally { await f.cleanup(error); }
+  }, 25_000);
 });

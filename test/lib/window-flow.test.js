@@ -102,4 +102,26 @@ describe('WindowFlowController (Orca multiplexed ACK + pacing)', () => {
 
     flow.dispose();
   });
+
+  it('drains queued sibling panes immediately when removePane frees totalInFlightBytes', () => {
+    const sent = [];
+    const flow = new WindowFlowController({
+      sendFrame: frame => sent.push(frame),
+      onOverflow: () => {},
+    });
+    // Exhaust total window (2 MiB) across 4 panes (512 KiB each)
+    for (const id of ['%1', '%2', '%3', '%4']) {
+      expect(flow.enqueueOutput(id, { id: `${id}-full` }, ACK_STREAM_INITIAL_WINDOW)).toBe(true);
+    }
+    // %5 cannot admit immediately due to totalInFlightBytes === 2 MiB; its pending frame sits queued
+    expect(flow.enqueueOutput('%5', { id: '%5-queued' }, 1024)).toBe(true);
+    expect(sent.some(f => f.id === '%5-queued')).toBe(false);
+
+    // Removing %1 releases its 512 KiB and immediately drains %5
+    flow.removePane('%1');
+    expect(sent.some(f => f.id === '%5-queued')).toBe(true);
+    expect(flow.panes.has('%1')).toBe(false);
+
+    flow.dispose();
+  });
 });

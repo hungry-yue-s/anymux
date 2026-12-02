@@ -968,6 +968,7 @@ export class SeamWindowSession {
     this.layoutRows = null;
     this.layoutZoomed = false;
     this._layoutSyncPending = false;
+    this._pendingPanesChanged = false;
     this._pendingSelectPane = this._localActivePaneId || null;
     this._settledViewportEnv = null;
     this._cancelResizeTimer();
@@ -1003,6 +1004,7 @@ export class SeamWindowSession {
         } else if (message.type === 'layout') {
           this._handleLayoutMessage(message);
         } else if (message.type === 'pane-exit') {
+          if (this.panes.has(message.paneId)) this._pendingPanesChanged = true;
           this._disposePane(message.paneId);
         } else if (message.type === 'input-ack') {
           /* idempotent input ACK acknowledged */
@@ -1011,7 +1013,11 @@ export class SeamWindowSession {
         } else if (message.type === 'exit' || message.type === 'window-exit') {
           this._pause(message.reason || (message.type === 'window-exit' ? 'window_closed' : undefined));
         } else if (message.type === 'error') {
-          this._drop(message.retryable === true, message.message || '无法连接窗口');
+          if (message.code === 'WINDOW_NOT_FOUND' || message.code === 'SESSION_NOT_FOUND') {
+            this._pause('window_closed');
+          } else {
+            this._drop(message.retryable === true, message.message || '无法连接窗口');
+          }
         }
       } catch (error) {
         this._drop(false, error.message || '窗口流协议无效');
@@ -1097,7 +1103,8 @@ export class SeamWindowSession {
       ? this._localActivePaneId
       : (message.activePaneId || activeFromPanes || panes[0]?.id || null);
 
-    let panesTopologyChanged = false;
+    let panesTopologyChanged = Boolean(this._pendingPanesChanged);
+    this._pendingPanesChanged = false;
     for (const paneId of [...this.panes.keys()]) {
       if (!liveIds.has(paneId)) {
         this._disposePane(paneId);
@@ -1357,15 +1364,19 @@ export class SeamWindowSession {
   }
 
   _reportPaneFocus() {
-    if (this.disposed || this.status !== 'live' || this.ws?.readyState !== 1) return;
-    const singlePane = (this.zoomed || this._isMobileSinglePane()) && this.activePaneId && this.panes.has(this.activePaneId);
-    const visiblePaneIds = singlePane ? [this.activePaneId] : null;
-    const sig = `${this.activePaneId || ''}|${visiblePaneIds ? visiblePaneIds.join(',') : '*'}`;
+    if (this.disposed || this.status !== 'live' || this.ws?.readyState !== 1 || this._layoutSyncPending) return;
+    const focusPaneId = (this.activePaneId && this.panes.has(this.activePaneId))
+      ? this.activePaneId
+      : (this.panes.keys().next().value || null);
+    if (!focusPaneId) return;
+    const singlePane = this.zoomed || this._isMobileSinglePane();
+    const visiblePaneIds = singlePane ? [focusPaneId] : null;
+    const sig = `${focusPaneId}|${visiblePaneIds ? visiblePaneIds.join(',') : '*'}`;
     if (sig === this._lastFocusSig) return;
     this._lastFocusSig = sig;
     this._send({
       type: 'pane-focus',
-      paneId: this.activePaneId || null,
+      paneId: focusPaneId,
       visiblePaneIds,
     });
   }
@@ -2925,10 +2936,10 @@ export class SeamWindowSession {
       }
       const childDom = this._reconcileNode(child, branch.firstElementChild);
       if (childDom && (branch.firstElementChild !== childDom || branch.childElementCount !== 1)) {
+        if (childDom.parentElement !== branch) branch.append(childDom);
         for (const extra of [...branch.children]) {
           if (extra !== childDom) extra.remove();
         }
-        if (childDom.parentElement !== branch) branch.append(childDom);
       }
       branches.push(branch);
     }
@@ -3006,10 +3017,10 @@ export class SeamWindowSession {
     if (!rootNode) {
       if (host.childElementCount > 0) host.replaceChildren();
     } else if (host.firstElementChild !== rootNode || host.childElementCount !== 1) {
+      if (rootNode.parentElement !== host) host.append(rootNode);
       for (const extra of [...host.children]) {
         if (extra !== rootNode) extra.remove();
       }
-      if (rootNode.parentElement !== host) host.append(rootNode);
     }
     for (const entry of this.panes.values()) {
       if (entry.body.isConnected && !entry.opened && !entry.isRich) {
@@ -4635,6 +4646,9 @@ export class SeamWindowSession {
     const entry = this.panes.get(paneId);
     if (!entry) return;
     this.panes.delete(paneId);
+    if (this.activePaneId === paneId) this.activePaneId = this.panes.keys().next().value || null;
+    if (this._localActivePaneId === paneId) this._localActivePaneId = null;
+    if (this._pendingSelectPane === paneId) this._pendingSelectPane = null;
     this.global.clearTimeout(entry._locateTimer);
     entry._locateTimer = null;
     entry.gitSlotObserver?.disconnect?.();

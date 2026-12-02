@@ -2187,4 +2187,99 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     session.dispose();
     f.close();
   });
+
+  it('handles pane-exit + ready + layout (zoomed & mobile single-pane) without emitting stale pane-focus or detaching surviving pane DOM', async () => {
+    for (const mode of ['zoomed', 'mobile']) {
+      const f = fixture();
+      if (mode === 'mobile') f.win.MobileUI = { isMobile: () => true };
+      const paneChangedEvents = [];
+      f.win.addEventListener('workbench-panes-changed', (e) => paneChangedEvents.push(e.detail));
+      const session = new SeamWindowSession(f.win, { container: f.host, target });
+      await session.ready;
+      const socket = f.sockets[0];
+      hydrateWindow(socket, { activePaneId: '%2' });
+      if (mode === 'zoomed') {
+        socket.onmessage({ data: JSON.stringify({
+          type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+          windowCols: 120, windowRows: 36, zoomed: true, sizeLease: 'owner', inputAllowed: true, foreignClient: false,
+        }) });
+        sendLayout(socket, { zoomed: true, activePaneId: '%2' });
+      }
+      socket.sent.length = 0;
+      paneChangedEvents.length = 0;
+
+      // Keep track of surviving %1 element removals during 2->1 collapse
+      const p1El = session.panes.get('%1').el;
+      const origRemove = p1El.remove.bind(p1El);
+      let p1RemovedCalls = 0;
+      p1El.remove = () => { p1RemovedCalls += 1; origRemove(); };
+
+      // Order 1: pane-exit -> ready -> layout (old server ordering)
+      socket.onmessage({ data: JSON.stringify({ type: 'pane-exit', paneId: '%2', reason: 'pane_closed' }) });
+      socket.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 120, windowRows: 36, zoomed: false, sizeLease: 'owner', inputAllowed: true, foreignClient: false,
+      }) });
+      // Must NOT emit pane-focus with killed %2
+      expect(socket.sent.some((m) => m.type === 'pane-focus' && m.paneId === '%2')).toBe(false);
+
+      sendLayout(socket, {
+        zoomed: false,
+        activePaneId: '%1',
+        panes: [{ id: '%1', index: 0, active: true, width: 120, height: 36, cwd: '/srv/app-one', command: 'claude' }],
+        tree: { type: 'pane', paneId: '%1', width: 120, height: 36 },
+      });
+
+      expect(session.status).toBe('live');
+      expect(session.activePaneId).toBe('%1');
+      expect([...session.panes.keys()]).toEqual(['%1']);
+      expect(p1RemovedCalls).toBe(0);
+      expect(p1El.isConnected).toBe(true);
+      expect(paneChangedEvents.length).toBeGreaterThanOrEqual(1);
+      expect(socket.sent.some((m) => m.type === 'pane-focus' && m.paneId === '%2')).toBe(false);
+      expect(socket.sent.some((m) => m.type === 'pane-focus' && m.paneId === '%1')).toBe(true);
+
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('handles pane-exit -> layout -> ready ordering and maps WINDOW_NOT_FOUND / SESSION_NOT_FOUND errors to window_closed', async () => {
+    const f = fixture();
+    const states = [];
+    const session = new SeamWindowSession(f.win, {
+      container: f.host,
+      target,
+      onState: (state) => states.push(state),
+    });
+    await session.ready;
+    const socket = f.sockets[0];
+    hydrateWindow(socket, { activePaneId: '%2' });
+    socket.sent.length = 0;
+
+    // Order 2: pane-exit -> layout -> ready (new server ordering)
+    socket.onmessage({ data: JSON.stringify({ type: 'pane-exit', paneId: '%2', reason: 'pane_closed' }) });
+    sendLayout(socket, {
+      zoomed: false,
+      activePaneId: '%1',
+      panes: [{ id: '%1', index: 0, active: true, width: 120, height: 36, cwd: '/srv/app-one', command: 'claude' }],
+      tree: { type: 'pane', paneId: '%1', width: 120, height: 36 },
+    });
+    socket.onmessage({ data: JSON.stringify({
+      type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+      windowCols: 120, windowRows: 36, zoomed: false, sizeLease: 'owner', inputAllowed: true, foreignClient: false,
+    }) });
+    expect(session.status).toBe('live');
+    expect(session.activePaneId).toBe('%1');
+    expect(socket.sent.some((m) => m.type === 'pane-focus' && m.paneId === '%2')).toBe(false);
+
+    // WINDOW_NOT_FOUND error transitions to exited/window_closed instead of invalid
+    socket.onmessage({ data: JSON.stringify({ type: 'error', code: 'WINDOW_NOT_FOUND', message: 'gone', retryable: false }) });
+    expect(session.status).toBe('exited');
+    expect(session.reason).toBe('window_closed');
+    expect(states.at(-1)).toMatchObject({ status: 'exited', reason: 'window_closed' });
+
+    session.dispose();
+    f.close();
+  });
 });

@@ -809,4 +809,88 @@ describe('ControlPool multi-pane window-stream', () => {
     lease.close();
     pool.dispose();
   });
+
+  it('tolerates stale paneIds across all 7 lease methods, clears muted visiblePaneIds on pane removal, orders layout before ready, and maps window close + no-sessions cleanly', async () => {
+    const { AppError, ErrorCode } = await import('../../lib/servers/errors.js');
+    const { pool, controls, target, setWindowSpec, tmux } = makeFixture();
+    const frames = [];
+    const lease = await pool.subscribeWindow(target, f => frames.push(Buffer.isBuffer(f) ? decodeBinaryFrame(f) : f));
+
+    // Invalid paneId format still throws VALIDATION_ERROR
+    await expect(lease.input('bad', 'x')).rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR });
+    await expect(lease.resizePaneBatch([{ paneId: 'bad', cols: 40 }])).rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR });
+    await expect(lease.selectPane('bad')).rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR });
+    await expect(lease.zoomPane('bad', true)).rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR });
+    await expect(lease.takeover({ paneId: 'bad' })).rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR });
+    await expect(lease.resync({ paneId: 'bad' })).rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR });
+    await expect(lease.setPaneFocus({ paneId: 'bad' })).rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR });
+
+    // Simulate single-pane visible focus (zoomed/mobile) on %4 -> mutes %3
+    await lease.setPaneFocus({ paneId: '%4', visiblePaneIds: ['%4'] });
+    expect(controls[0].commands).toContain("refresh-client -A '%3:off'");
+
+    // Kill %4 externally and trigger %layout-change reconciliation
+    frames.length = 0;
+    const invBefore = tmux.invalidations || 0;
+    setWindowSpec({
+      cols: 160,
+      rows: 48,
+      activePaneId: '%3',
+      panes: [{ id: '%3', index: 0, x: 0, y: 0, width: 160, height: 48, command: 'zsh', label: 'left', cwd: '/repo/a' }],
+    });
+    controls[0].emit('notification', '%layout-change @2');
+    await new Promise(r => setTimeout(r, 30));
+
+    // Reconcile emits pane-exit -> layout -> ready (layout before ready!), invalidates workspace, and unmutes+snapshots %3
+    const types = frames.map(f => f.type || f.kind);
+    expect(types.indexOf('pane-exit')).toBeGreaterThanOrEqual(0);
+    expect(types.indexOf('layout')).toBeGreaterThan(types.indexOf('pane-exit'));
+    expect(types.indexOf('ready')).toBeGreaterThan(types.indexOf('layout'));
+    expect(frames.some(f => f.kind === 'snapshot' && f.paneId === '%3')).toBe(true);
+    expect(tmux.invalidations).toBeGreaterThan(invBefore);
+
+    // All 7 lease methods tolerate stale valid paneId %4 without throwing PANE_NOT_FOUND
+    expect(await lease.input('%4', 'ls\r')).toBe(false);
+    expect(await lease.resizePaneBatch([{ paneId: '%4', cols: 50 }])).toBe(false);
+    expect(await lease.selectPane('%4')).toBe(false);
+    expect(await lease.zoomPane('%4', true)).toBe(false);
+    expect(await lease.takeover({ paneId: '%4' })).toBe(false);
+    expect(await lease.resync({ paneId: '%4' })).toBe(false);
+    expect(await lease.setPaneFocus({ paneId: '%4', visiblePaneIds: null })).toBe(true);
+
+    // send-keys failing with tmux control command failed on a just-killed pane resolves false & triggers reconcile instead of rejecting
+    const origCmd = controls[0].command.bind(controls[0]);
+    controls[0].command = async (text, opts) => {
+      if (text.startsWith('send-keys -H -t %3 ')) {
+        throw new AppError(ErrorCode.INTERNAL, 'tmux control command failed');
+      }
+      return origCmd(text, opts);
+    };
+    expect(await lease.input('%3', 'hi')).toBe(false);
+
+    // %window-close immediately followed by control closed (exit-empty off) emits window-exit (1000) instead of WORKSPACE_UNAVAILABLE (1011)
+    const ended = [];
+    const endFrames = [];
+    const lease2 = await pool.subscribeWindow(
+      target,
+      f => endFrames.push(Buffer.isBuffer(f) ? decodeBinaryFrame(f) : f),
+      { end: (code, reason) => ended.push([code, reason]) },
+    );
+    endFrames.length = 0;
+    controls[0].emit('notification', '%window-close @2');
+    controls[0].emit('closed', new Error('Control session ended'));
+    expect(endFrames.some(f => f.type === 'window-exit' && f.windowId === '@2' && f.reason === 'window_closed')).toBe(true);
+    expect(endFrames.some(f => f.type === 'error')).toBe(false);
+    expect(ended).toEqual([[1000, 'window closed']]);
+
+    // _resolveWindowDetails maps "no sessions" to WINDOW_NOT_FOUND
+    const origRun = tmux.run;
+    tmux.run = async () => { throw Object.assign(new Error('no sessions'), { stderr: 'no sessions' }); };
+    await expect(pool.resolveWindow(target)).rejects.toMatchObject({ code: ErrorCode.WINDOW_NOT_FOUND });
+    tmux.run = origRun;
+
+    lease.close();
+    lease2.close();
+    pool.dispose();
+  });
 });

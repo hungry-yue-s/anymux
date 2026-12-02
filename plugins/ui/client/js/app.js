@@ -360,6 +360,22 @@ class StatusSocket {
     this._maxReconnectDelay = 30000;
     this._currentDelay = this._reconnectDelay;
     this.connected = false;
+    this._workspaceRefreshTimer = null;
+    this._lastStructureSig = null;
+  }
+
+  _scheduleWorkspaceRefresh(targetServerId) {
+    var self = this;
+    var sid = targetServerId || Api.activeServerId();
+    if (this._workspaceRefreshTimer) {
+      clearTimeout(this._workspaceRefreshTimer);
+    }
+    this._workspaceRefreshTimer = setTimeout(function () {
+      self._workspaceRefreshTimer = null;
+      if (typeof MsApp !== 'undefined' && typeof MsApp.refreshWorkspace === 'function') {
+        MsApp.refreshWorkspace(sid);
+      }
+    }, 120);
   }
 
   connect() {
@@ -425,6 +441,10 @@ class StatusSocket {
           window.dispatchEvent(new CustomEvent('pane-git-changed', { detail: Object.assign({}, data, { serverId: serverId }) }));
           return;
         }
+        if (data && data.type === 'workspace-changed') {
+          self._scheduleWorkspaceRefresh(serverId);
+          return;
+        }
         if (data && data.type === 'pane-cmd') {
           if (typeof FabScene !== 'undefined') {
             var scenes = FabScene.loadScenes();
@@ -439,7 +459,7 @@ class StatusSocket {
           }
           return;
         }
-        self._handleStatusUpdate(data);
+        self._handleStatusUpdate(data, serverId);
       } catch (_e) {
         // Ignore parse errors
       }
@@ -457,7 +477,7 @@ class StatusSocket {
     };
   }
 
-  _handleStatusUpdate(raw) {
+  _handleStatusUpdate(raw, serverId) {
     // Server sends { type, data: { sessions, ... } } — unwrap if needed
     var data = (raw && raw.data && raw.data.sessions !== undefined) ? raw.data : raw;
 
@@ -477,6 +497,20 @@ class StatusSocket {
           });
         });
       }
+
+      var structureSig = data.sessions.map(function (s) {
+        var sid = s.id || s.name || '';
+        var wins = (s.windowDetails || []).map(function (w) {
+          var wid = w.id || String(w.index || '');
+          var pids = (w.panes || []).map(function (p) { return p.id || ''; }).join(',');
+          return wid + '[' + pids + ']';
+        }).join(';');
+        return sid + '{' + wins + '}';
+      }).join('|');
+      if (this._lastStructureSig !== null && structureSig !== this._lastStructureSig) {
+        this._scheduleWorkspaceRefresh(serverId || Api.activeServerId());
+      }
+      this._lastStructureSig = structureSig;
 
       // Blocks read pane commands and listening ports from the latest snapshot.
       window.__anymuxStatus = data;
@@ -504,6 +538,11 @@ class StatusSocket {
       clearTimeout(this._reconnectTimer);
       this._reconnectTimer = null;
     }
+    if (this._workspaceRefreshTimer) {
+      clearTimeout(this._workspaceRefreshTimer);
+      this._workspaceRefreshTimer = null;
+    }
+    this._lastStructureSig = null;
     if (old) {
       old.onopen = null;
       old.onclose = null;
