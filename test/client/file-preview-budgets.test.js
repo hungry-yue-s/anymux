@@ -597,7 +597,7 @@ describe('progressive Markdown budgets and lazy rendering', () => {
     expect(targetSec.classList.contains('is-pending')).toBe(false);
     expect(targetSec.querySelector('h2')?.id).toBe('section-8');
 
-    const dupLink = [...wrap.querySelectorAll('.fp-md-outline-link')].at(-1);
+    const dupLink = [...context.box.querySelectorAll('.fp-md-outline-link')].at(-1);
     expect(dupLink.getAttribute('href')).toBe('#section-8-1');
     dupLink.click();
     expect(dupSec.classList.contains('is-pending')).toBe(false);
@@ -763,7 +763,7 @@ describe('progressive Markdown budgets and lazy rendering', () => {
     }
   });
 
-  it('auto-closes sticky outline on jump, outside click, and Escape without closing the preview modal, and supports scroll-to-top', async () => {
+  it('auto-closes flex-shell outline popover on jump, outside click, and Escape without closing the preview modal, and tracks scroll/top state', async () => {
     const content = buildLongMarkdown({ sections: 8, bodyRepeat: 40 });
     const rich = setupRichMarkdown({ withObserver: true });
     const custom = setup({
@@ -784,89 +784,115 @@ describe('progressive Markdown budgets and lazy rendering', () => {
     custom.window.IntersectionObserver = rich.window.IntersectionObserver;
     await custom.finish(custom.preview.openFile('/repo/sticky-outline.md', '%1'));
 
+    const shell = custom.window.document.querySelector('.fp-md-shell');
     const wrap = custom.window.document.querySelector('.fp-md-wrap');
-    expect(wrap.classList.contains('fp-has-outline')).toBe(true);
-    const outline = wrap.querySelector('.fp-md-outline');
+    const outline = shell.querySelector('.fp-md-outline');
+    const popover = shell.querySelector('.fp-md-outline-popover');
+    const toggleBtn = outline.querySelector('.fp-md-outline-toggle');
     const topBtn = outline.querySelector('.fp-md-outline-top');
+    const progressFill = outline.querySelector('.fp-md-outline-progress-fill');
+
+    expect(shell.classList.contains('fp-has-outline')).toBe(true);
+    expect(wrap.classList.contains('fp-has-outline')).toBe(true);
+    expect(wrap.contains(outline)).toBe(false);
+    expect(wrap.contains(popover)).toBe(false);
+    expect(popover.hidden).toBe(true);
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
     expect(topBtn.hidden).toBe(true);
 
-    // Clicking an outline link closes the dropdown and hydrates the target section.
-    outline.open = true;
-    const targetLink = [...outline.querySelectorAll('.fp-md-outline-link')].find((a) => a.textContent === 'Section 8');
+    // Clicking the toggle opens the popover; clicking a link closes it, hydrates section 8, and updates bar state.
+    toggleBtn.click();
+    expect(popover.hidden).toBe(false);
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('true');
+    const targetLink = [...popover.querySelectorAll('.fp-md-outline-link')].find((a) => a.textContent === 'Section 8');
     targetLink.click();
-    expect(outline.open).toBe(false);
+    expect(popover.hidden).toBe(true);
+    expect(toggleBtn.getAttribute('aria-expanded')).toBe('false');
     expect(wrap.querySelectorAll('.fp-md-section')[8].classList.contains('is-pending')).toBe(false);
+    expect(outline.querySelector('.fp-md-outline-current').textContent).toBe('Section 8');
+    expect(outline.querySelector('.fp-md-outline-count').textContent).toMatch(/\/ 9$/);
 
-    // Outside mousedown closes open outline.
-    outline.open = true;
+    // Outside mousedown closes open popover.
+    toggleBtn.click();
+    expect(popover.hidden).toBe(false);
     custom.window.document.body.dispatchEvent(new custom.window.MouseEvent('mousedown', { bubbles: true }));
-    expect(outline.open).toBe(false);
+    expect(popover.hidden).toBe(true);
 
-    // Escape closes open outline WITHOUT closing the preview modal overlay.
-    outline.open = true;
+    // Escape closes open popover WITHOUT closing the preview modal overlay.
+    toggleBtn.click();
+    expect(popover.hidden).toBe(false);
     custom.window.document.dispatchEvent(new custom.window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    expect(outline.open).toBe(false);
+    expect(popover.hidden).toBe(true);
     expect(custom.window.document.querySelector('.fp-overlay')).not.toBeNull();
 
-    // Scrolling past 200px reveals the top button; clicking it resets scrollTop and closes outline.
+    // Scrolling past 180px reveals the top button and updates the reading progress bar; clicking top resets scrollTop.
+    Object.defineProperty(wrap, 'scrollHeight', { value: 1200, configurable: true });
+    Object.defineProperty(wrap, 'clientHeight', { value: 400, configurable: true });
     wrap.scrollTop = 450;
     wrap.dispatchEvent(new custom.window.Event('scroll'));
     await new Promise((r) => setTimeout(r, 30));
     expect(topBtn.hidden).toBe(false);
-    outline.open = true;
+    expect(progressFill.style.transform).toContain('scaleX(');
+    expect(progressFill.style.transform).not.toBe('scaleX(0)');
+    toggleBtn.click();
+    expect(popover.hidden).toBe(false);
     topBtn.click();
     expect(wrap.scrollTop).toBe(0);
-    expect(outline.open).toBe(false);
+    expect(popover.hidden).toBe(true);
     expect(topBtn.hidden).toBe(true);
 
     custom.preview.close();
     expect(custom.window.document.querySelector('.fp-overlay')).toBeNull();
   });
 
-  it('attaches sticky outline to medium single-render Markdown with 4+ headings and cleans up on dispose', async () => {
+  it('attaches flex-shell outline to medium single-render Markdown with 4+ headings and cleans up on dispose', async () => {
     const md = '# Overview\n\n## Alpha\n\nText A\n\n## Beta\n\nText B\n\n## Gamma\n\nText C\n';
     const context = setupRichMarkdown();
     await context.finish(context.render('medium.md', md, { isMarkdown: true }));
+    const shell = context.box.querySelector('.fp-md-shell');
     const wrap = context.box.querySelector('.fp-md-wrap');
+    expect(shell.classList.contains('fp-has-outline')).toBe(true);
     expect(wrap.classList.contains('fp-has-outline')).toBe(true);
-    const outline = wrap.querySelector('.fp-md-outline');
+    const outline = shell.querySelector('.fp-md-outline');
+    const popover = shell.querySelector('.fp-md-outline-popover');
+    const toggleBtn = outline.querySelector('.fp-md-outline-toggle');
     expect(outline).not.toBeNull();
+    expect(wrap.contains(outline)).toBe(false);
     expect(outline.querySelector('.fp-md-outline-expand')).toBeNull();
-    expect([...outline.querySelectorAll('.fp-md-outline-link')].map((a) => a.textContent)).toEqual([
+    expect([...popover.querySelectorAll('.fp-md-outline-link')].map((a) => a.textContent)).toEqual([
       'Overview', 'Alpha', 'Beta', 'Gamma',
     ]);
 
-    outline.open = true;
+    toggleBtn.click();
+    expect(popover.hidden).toBe(false);
     context.preview.disposeRendered(context.box);
     // Document listeners were removed; Escape / mousedown no longer touch disposed outline.
     context.window.document.body.dispatchEvent(new context.window.MouseEvent('mousedown', { bubbles: true }));
-    expect(outline.open).toBe(true);
+    expect(popover.hidden).toBe(false);
   });
 
-  it('positions jumped headings cleanly below the sticky outline bar with a temporary highlight and uses opaque outline panels', async () => {
+  it('keeps collapsed outline translucent and expanded popover solid, and aligns jumped headings cleanly with highlight', async () => {
     const workspaceCss = readFileSync('plugins/files/client/css/file-preview-workspace.css', 'utf8');
-    expect(workspaceCss).not.toContain('color-mix(in srgb, var(--fp-bg) 68%');
-    expect(workspaceCss).not.toContain('color-mix(in srgb, var(--fp-bg) 74%');
-    expect(workspaceCss).toContain('.fp-md-wrap .fp-md-jump-highlight');
+    expect(workspaceCss).toMatch(/html:is\(\[data-native-transparency\], \[data-wallpaper-active\]\) \.fp-md-outline\s*\{\s*background:\s*transparent;/);
+    expect(workspaceCss).toMatch(/\.fp-md-outline-popover\s*\{[\s\S]*?background:\s*var\(--ui-surface-raised,\s*var\(--fp-panel\)\);/);
+    expect(workspaceCss).toContain('.fp-md-wrap .fp-md-jump-highlight::before');
 
     const md = '# Overview\n\n## Alpha\n\nText A\n\n## Beta\n\nText B\n\n## Gamma\n\nText C\n';
     const context = setupRichMarkdown();
     await context.finish(context.render('jump-align.md', md, { isMarkdown: true }));
     const wrap = context.box.querySelector('.fp-md-wrap');
-    const summary = wrap.querySelector('.fp-md-outline-summary');
     const beta = wrap.querySelector('#beta');
 
     Object.defineProperty(wrap, 'clientHeight', { value: 600, configurable: true });
     wrap.scrollTop = 100;
-    wrap.getBoundingClientRect = () => ({ top: 40, height: 600 });
-    summary.getBoundingClientRect = () => ({ top: 48, height: 38 });
+    wrap.getBoundingClientRect = () => ({ top: 80, height: 600 });
     beta.getBoundingClientRect = () => ({ top: 940 - wrap.scrollTop, height: 28 });
 
     const jumped = context.preview._test.scrollMarkdownHeading(wrap, 'Beta');
     expect(jumped).toBe(true);
-    // clearance = ceil(38) + 28 = 66; target aligns to wrap.top (40) + 66 = 106 -> scrollTop = 940 - 106 = 834
-    expect(wrap.scrollTop).toBe(834);
-    expect(beta.getBoundingClientRect().top).toBe(106);
+    // Outline sits outside wrap, so target aligns cleanly to wrap.top (80) + 20 = 100 -> scrollTop = 940 - 100 = 840
+    expect(wrap.scrollTop).toBe(840);
+    expect(beta.getBoundingClientRect().top).toBe(100);
     expect(beta.classList.contains('fp-md-jump-highlight')).toBe(true);
   });
 });
