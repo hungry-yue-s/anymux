@@ -303,6 +303,45 @@
   };
 
   var SPINNER_PERIOD_MS = 850;
+  var DONE_FRESH_MS = 30 * 60 * 1000;
+
+  function isDoneFresh(updatedAt, now) {
+    var ts = Number(updatedAt || 0);
+    if (!ts || !Number.isFinite(ts) || ts <= 0) return false;
+    var ref = Number.isFinite(now) ? now : Date.now();
+    return Math.max(0, ref - ts) < DONE_FRESH_MS;
+  }
+
+  function idleDotHtml() {
+    return '<span class="agent-state-ico is-idle" aria-hidden="true">'
+      + '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">'
+      + '<circle cx="8" cy="8" r="2.5" fill="currentColor"/></svg>'
+      + '</span>';
+  }
+
+  function doneDotHtml(unread) {
+    var cls = 'agent-state-ico is-done-dot' + (unread ? ' is-unread' : '');
+    return '<span class="' + cls + '" aria-hidden="true" title="有未读的已完成任务">'
+      + '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">'
+      + '<circle cx="8" cy="8" r="3.4" fill="currentColor"/></svg>'
+      + '</span>';
+  }
+
+  function doneCheckHtml(unread, expiresAt) {
+    if (unread) {
+      return '<span class="agent-state-ico is-done is-unread" aria-hidden="true" title="已完成（未读）">'
+        + '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">'
+        + '<circle cx="8" cy="8" r="5.5" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.35"/>'
+        + '<path d="m5.5 8.1 1.7 1.7 3.4-3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+        + '</span>';
+    }
+    var expAttr = expiresAt > 0 ? ' data-done-expires-at="' + escAttr(String(expiresAt)) + '"' : '';
+    return '<span class="agent-state-ico is-done is-read"' + expAttr + ' aria-hidden="true" title="已完成">'
+      + '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">'
+      + '<circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.25"/>'
+      + '<path d="m5.5 8.1 1.7 1.7 3.4-3.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+      + '</span>';
+  }
 
   function appIcon(kind, uidKey) {
     var raw = String(kind || 'shell').trim().toLowerCase().replace(/[_\s]+/g, '-');
@@ -337,8 +376,17 @@
     return '<span class="agent-app-icon is-letter' + agentCls + '" data-letter="' + escAttr(letter) + '" aria-hidden="true"></span>';
   }
 
-  function statusIcon(status, unread) {
-    if (!status || status === 'idle' || status === 'session_ended') return '';
+  function statusIcon(status, unread, options) {
+    var opts = options && typeof options === 'object' ? options : {};
+    var surface = opts.surface || 'pane';
+    var now = Number.isFinite(opts.now) ? opts.now : Date.now();
+    var updatedAt = Number(opts.updatedAt || 0);
+    if (!status || status === 'idle' || status === 'session_ended') {
+      if ((surface === 'pane' && status === 'idle') || (surface === 'window' && opts.showIdleDot)) {
+        return idleDotHtml();
+      }
+      return '';
+    }
     if (status === 'working') {
       return '<span class="agent-state-ico is-working" aria-hidden="true" title="Agent 正在执行">'
         + '<span class="agent-spinner">'
@@ -369,6 +417,7 @@
         + '</span>';
     }
     if (status === 'interrupted') {
+      if (surface === 'session') return '';
       return '<span class="agent-state-ico is-interrupted" aria-hidden="true" title="已中断">'
         + '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">'
         + '<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4"/>'
@@ -376,12 +425,18 @@
         + '</span>';
     }
     if (status === 'done') {
-      var cls = 'agent-state-ico is-done' + (unread ? ' is-unread' : '');
-      return '<span class="' + cls + '" aria-hidden="true" title="已完成">'
-        + '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">'
-        + '<circle cx="8" cy="8" r="5.5" fill="currentColor" fill-opacity="' + (unread ? '0.24' : '0.12') + '" stroke="currentColor" stroke-width="1.35"/>'
-        + '<path d="m5.5 8.1 1.7 1.7 3.4-3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
-        + '</span>';
+      if (surface === 'session') {
+        return unread ? doneDotHtml(true) : '';
+      }
+      if (surface === 'window') {
+        return unread ? doneDotHtml(true) : (opts.showIdleDot ? idleDotHtml() : '');
+      }
+      if (surface === 'pane-header') {
+        return unread ? doneCheckHtml(true, 0) : '';
+      }
+      if (unread) return doneCheckHtml(true, 0);
+      if (isDoneFresh(updatedAt, now)) return doneCheckHtml(false, updatedAt + DONE_FRESH_MS);
+      return idleDotHtml();
     }
     return '';
   }
@@ -476,6 +531,15 @@
       updatedAt: 0,
       command: command,
     };
+  }
+
+  function paneSortRank(info, now) {
+    if (!info) return 0;
+    if (info.status === 'done') {
+      if (info.unread) return 1.5;
+      return isDoneFresh(info.updatedAt, now) ? 1 : 0;
+    }
+    return STATUS_PRIORITY[info.status] || 0;
   }
 
   var _byServer = Object.create(null);
@@ -618,8 +682,9 @@
         if (!info.agentType && (!info.status || info.status === 'idle')) continue;
         result.push({ pane: pane, info: info });
       }
+      var sortNow = Date.now();
       result.sort(function (a, b) {
-        var diff = (STATUS_PRIORITY[b.info.status] || 0) - (STATUS_PRIORITY[a.info.status] || 0);
+        var diff = paneSortRank(b.info, sortNow) - paneSortRank(a.info, sortNow);
         if (diff !== 0) return diff;
         return Number(a.pane.index || 0) - Number(b.pane.index || 0);
       });
@@ -711,7 +776,25 @@
         }
       });
 
-      if (t.windowId && snap.windows && snap.windows[t.windowId] && snap.windows[t.windowId].status === 'done' && snap.windows[t.windowId].unread) {
+      if (workspace && Array.isArray(workspace.sessions) && snap.windows) {
+        workspace.sessions.forEach(function (sess) {
+          (sess.windows || []).forEach(function (win) {
+            var wEntry = snap.windows[win.id];
+            if (!wEntry || !wEntry.unread) return;
+            if (t.windowId && win.id !== t.windowId && !((win.panes || []).some(function (p) { return targetPaneIds[p.id]; }))) {
+              return;
+            }
+            var stillUnread = (win.panes || []).some(function (p) {
+              var pEntry = snap.panes[p.id];
+              return Boolean(pEntry && pEntry.unread);
+            });
+            if (!stillUnread) {
+              wEntry.unread = false;
+              changed = true;
+            }
+          });
+        });
+      } else if (t.windowId && snap.windows && snap.windows[t.windowId] && snap.windows[t.windowId].unread) {
         snap.windows[t.windowId].unread = false;
         changed = true;
       }
@@ -730,7 +813,7 @@
         });
       }
 
-      _notifyUi(false);
+      _notifyUi(true);
 
       if (global.Api && typeof global.Api.post === 'function' && typeof global.Api.nodeUrl === 'function') {
         var ackPayload = {
@@ -751,6 +834,14 @@
         var el = nodes[i];
         var ts = Number(el.getAttribute('data-ts') || 0);
         if (ts > 0) el.textContent = formatRelativeTime(ts, now);
+      }
+      var doneNodes = global.document.querySelectorAll('.agent-state-ico.is-done.is-read[data-done-expires-at]');
+      for (var j = 0; j < doneNodes.length; j += 1) {
+        var exp = Number(doneNodes[j].getAttribute('data-done-expires-at') || 0);
+        if (exp > 0 && now >= exp) {
+          _notifyUi(true);
+          break;
+        }
       }
     },
 
@@ -773,6 +864,8 @@
   };
 
   global.AgentIcons = {
+    DONE_FRESH_MS: DONE_FRESH_MS,
+    isDoneFresh: isDoneFresh,
     resolveKind: resolveKind,
     isAgentKind: isAgentKind,
     appIcon: appIcon,

@@ -74,7 +74,13 @@ export function registerWorkbenchShell(global, api) {
     const created = existing || await api.create({ serverId, sessionId: session.id, instanceId,
       ...(win ? { windowId: win.id } : {}), title: win?.name || session.name });
     if (isCurrent() && created?.id) {
-      if (win?.id) noteRecentWindow(serverId, session.id, win.id, paneId || null);
+      if (win?.id) {
+        noteRecentWindow(serverId, session.id, win.id, paneId || null);
+        global.AgentStatus?.acknowledge?.(serverId, {
+          windowId: win.id,
+          paneId: paneId || '',
+        });
+      }
       if (replace) api.open(created.id, { replace: true });
       else api.open(created.id);
       if (paneId) api.selectPane?.(paneId);

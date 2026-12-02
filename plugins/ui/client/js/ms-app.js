@@ -490,8 +490,7 @@
       if (global.AgentStatus && typeof global.AgentStatus.acknowledge === 'function') {
         global.AgentStatus.acknowledge(serverId, {
           windowId: win.id,
-          paneId: global.state.currentPane,
-          sessionId: session.id,
+          paneId: global.state.currentPane || '',
         });
       }
       // renderTerminal calls embedTerminalChrome itself, on every render. It mounts
@@ -933,6 +932,25 @@
 
     /** Single delegated listener for the whole shell. */
     _bindEvents() {
+      const acknowledgeCurrentTerminal = () => {
+        if (global.document && global.document.visibilityState === 'hidden') return;
+        if (!global.AgentStatus || typeof global.AgentStatus.acknowledge !== 'function') return;
+        const selected = global.Blocks?.ui?.selectedContext?.();
+        if (selected && selected.onTerminal && (selected.windowId || selected.paneId)) {
+          global.AgentStatus.acknowledge(selected.serverId || 'local', {
+            windowId: selected.windowId || '',
+            paneId: selected.paneId || '',
+          });
+          return;
+        }
+        const route = global.Router?.current?.();
+        if (route && route.name === 'terminal' && route.params && route.params.windowId) {
+          global.AgentStatus.acknowledge(route.params.serverId || 'local', {
+            windowId: route.params.windowId,
+            paneId: global.state?.currentPane || route.params.paneId || '',
+          });
+        }
+      };
       global.addEventListener('terminal-context-changed', (event) => {
         const ctx = event && event.detail;
         if (!ctx || !ctx.onTerminal) return;
@@ -940,13 +958,26 @@
           global.AgentStatus.acknowledge(ctx.serverId || 'local', {
             windowId: ctx.windowId,
             paneId: ctx.paneId,
-            sessionId: ctx.sessionId,
           });
         }
         if (ctx.paneId && global.NotificationPanel && typeof global.NotificationPanel.markReadByPane === 'function') {
           global.NotificationPanel.markReadByPane(ctx.paneId);
         }
       });
+      global.addEventListener('focus', acknowledgeCurrentTerminal);
+      if (global.document && typeof global.document.addEventListener === 'function') {
+        global.document.addEventListener('visibilitychange', () => {
+          if (global.document.visibilityState === 'visible') acknowledgeCurrentTerminal();
+        });
+        const onTerminalInteraction = (event) => {
+          const view = global.document.getElementById('ms-view');
+          if (!view || !view.classList.contains('terminal-mode')) return;
+          if (event && event.target && typeof view.contains === 'function' && !view.contains(event.target)) return;
+          acknowledgeCurrentTerminal();
+        };
+        global.document.addEventListener('pointerdown', onTerminalInteraction);
+        global.document.addEventListener('keydown', onTerminalInteraction);
+      }
       global.addEventListener('terminal-views-changed', () => {
         global.AppShell.render();
         const route = global.Router.current();

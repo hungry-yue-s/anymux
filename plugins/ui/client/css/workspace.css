@@ -579,6 +579,10 @@ button { touch-action:manipulation; }
 .agent-state-ico.is-failed { color: var(--agent-failed); }
 .agent-state-ico.is-done { color: var(--agent-done); }
 .agent-state-ico.is-done.is-unread { filter: drop-shadow(0 0 4px color-mix(in srgb, var(--agent-done) 55%, transparent)); }
+.agent-state-ico.is-done.is-read { opacity: 0.48; }
+.agent-state-ico.is-done-dot { color: var(--agent-done); }
+.agent-state-ico.is-done-dot.is-unread { filter: drop-shadow(0 0 4px color-mix(in srgb, var(--agent-done) 50%, transparent)); }
+.agent-state-ico.is-idle { color: var(--workspace-muted); opacity: 0.4; }
 .agent-state-ico.is-monitoring { color: var(--agent-monitoring); }
 .agent-state-ico.is-interrupted { color: var(--workspace-muted); opacity: 0.8; }
 
@@ -622,6 +626,8 @@ button { touch-action:manipulation; }
 .tree-session-status { display: inline-flex; align-items: center; margin-right: 2px; }
 .tree-window-row > .tree-item.active .agent-app-icon,
 .tree-window-row > .tree-item.active .agent-state-ico { color: inherit; opacity: 1; }
+.tree-window-row > .tree-item.active .agent-state-ico.is-idle { color: inherit; opacity: 0.45; }
+.tree-window-row > .tree-item.active .agent-state-ico.is-done-dot { color: inherit; opacity: 0.92; filter: none; }
 
 .ms-app .tree-window-row > .tree-item.is-attention {
   color: var(--workspace-text);

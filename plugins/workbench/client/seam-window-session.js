@@ -2222,12 +2222,16 @@ export class SeamWindowSession {
       }
       const st = agentInfo?.status;
       if (st && st !== 'idle' && st !== 'session_ended' && typeof agentIcons.statusIcon === 'function') {
-        const stateKey = st + ':' + Boolean(agentInfo.unread);
+        const stateHtml = agentIcons.statusIcon(st, agentInfo.unread, {
+          surface: 'pane-header',
+          updatedAt: agentInfo.updatedAt,
+        });
+        const stateKey = st + ':' + Boolean(agentInfo.unread) + ':' + Boolean(stateHtml);
         if (entry._agentStateKey !== stateKey) {
           entry._agentStateKey = stateKey;
-          entry.agentStateEl.innerHTML = agentIcons.statusIcon(st, agentInfo.unread);
+          entry.agentStateEl.innerHTML = stateHtml;
         }
-        entry.agentStateEl.hidden = false;
+        entry.agentStateEl.hidden = !stateHtml;
       } else {
         entry._agentStateKey = '';
         entry.agentStateEl.hidden = true;
@@ -2613,7 +2617,10 @@ export class SeamWindowSession {
         icoWrap.className = 'seam-mobile-pane-ico';
         const st = agentInfo?.status;
         const stHtml = (st && st !== 'idle' && st !== 'session_ended' && typeof agentIcons.statusIcon === 'function')
-          ? agentIcons.statusIcon(st, agentInfo.unread)
+          ? agentIcons.statusIcon(st, agentInfo.unread, {
+              surface: 'pane-header',
+              updatedAt: agentInfo.updatedAt,
+            })
           : '';
         icoWrap.innerHTML = stHtml + agentIcons.appIcon(resolvedKind);
         return { icoWrap, agentInfo };

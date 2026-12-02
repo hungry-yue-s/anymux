@@ -1517,6 +1517,23 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     expect(pane1.querySelector('.pane-title').textContent).toBe('🐋 解释 MAS 的 HWID');
     expect(pane1.querySelector('.pane-cmd-chip').textContent).toBe('DeepSeek Harness');
 
+    // Unread done shows green check in pane header; once acknowledged, it hides immediately
+    const recentTs = Date.now();
+    f.win.AgentStatus.setSnapshot('dev', {
+      hasAgents: true,
+      panes: {
+        '%1': { paneId: '%1', agentType: 'dsh', appKind: 'dsh', status: 'done', unread: true, updatedAt: recentTs },
+      },
+      windows: { '@1': { windowId: '@1', status: 'done', unread: true, agentCount: 1, updatedAt: recentTs } },
+      sessions: { '$1': { sessionId: '$1', status: 'done', unread: true, agentCount: 1, updatedAt: recentTs } },
+    });
+    expect(pane1.querySelector('.pane-agent-state').hidden).toBe(false);
+    expect(pane1.querySelector('.pane-agent-state .agent-state-ico.is-done.is-unread')).not.toBeNull();
+
+    f.win.AgentStatus.acknowledge('dev', { windowId: '@1', paneId: '%1' });
+    expect(pane1.querySelector('.pane-agent-state').hidden).toBe(true);
+    expect(pane1.querySelector('.pane-agent-state').innerHTML).toBe('');
+
     session.dispose();
     f.close();
   });

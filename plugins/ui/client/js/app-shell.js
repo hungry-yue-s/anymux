@@ -441,7 +441,10 @@
           ? global.AgentStatus.getSession(serverId, session)
           : null;
         var sessionStatusHtml = sessionAgent && sessionAgent.status && global.AgentIcons
-          ? global.AgentIcons.statusIcon(sessionAgent.status, sessionAgent.unread)
+          ? global.AgentIcons.statusIcon(sessionAgent.status, sessionAgent.unread, {
+              surface: 'session',
+              updatedAt: sessionAgent.updatedAt,
+            })
           : '';
         return '<div class="tree-session-group ' + (isActive ? 'active' : '') + '">'
           + '<div class="tree-session-row ' + (isActive ? 'active' : '') + '"'
@@ -591,7 +594,10 @@
           + '<button type="button" class="tree-agent-btn ' + (isPaneActive ? 'active' : '') + '"'
           + navAttrs
           + ' title="' + esc(tooltipText) + '">'
-          + global.AgentIcons.statusIcon(info.status, info.unread)
+          + global.AgentIcons.statusIcon(info.status, info.unread, {
+              surface: 'pane',
+              updatedAt: info.updatedAt,
+            })
           + global.AgentIcons.appIcon(info.appKind || info.agentType || 'shell', 'pane-' + pane.id)
           + '<span class="agent-row-title">' + esc(titleText) + '</span>'
           + subagentHtml
@@ -628,8 +634,12 @@
       var winAgent = global.AgentStatus && typeof global.AgentStatus.getWindow === 'function'
         ? global.AgentStatus.getWindow(serverId, win)
         : null;
-      var winStatusHtml = winAgent && winAgent.status && global.AgentIcons
-        ? global.AgentIcons.statusIcon(winAgent.status, winAgent.unread)
+      var winStatusHtml = winAgent && global.AgentIcons
+        ? global.AgentIcons.statusIcon(winAgent.status, winAgent.unread, {
+            surface: 'window',
+            updatedAt: winAgent.updatedAt,
+            showIdleDot: Boolean(childAgentRows),
+          })
         : '';
       var appKind = (winAgent && winAgent.appKind)
         || (global.AgentIcons && displayPane ? global.AgentIcons.resolveKind(displayPane.command || displayPane.name, displayPane.agentType) : '');

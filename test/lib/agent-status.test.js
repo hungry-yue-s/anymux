@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import {
   AGENT_STATES,
   STATUS_PRIORITY,
+  DONE_FRESH_MS,
   rankAgentStatus,
   isShellCommand,
   normalizeAgentType,
@@ -441,6 +442,56 @@ describe('agent-status core detection and fusion', () => {
       status: 'working',
       agentCount: 1,
       unread: false,
+    });
+  });
+
+  it('clears stale read done state on exited shell panes after DONE_FRESH_MS while preserving live agents', () => {
+    const now = 10_000_000;
+    const withinWindow = now - (DONE_FRESH_MS - 60_000);
+    const expired = now - (DONE_FRESH_MS + 60_000);
+
+    // Exited shell with unread done stays visible even past DONE_FRESH_MS until read
+    expect(fusePaneAgentStatus({
+      pane: { id: '%1', command: 'fish', path: '/repo', windowId: '@1' },
+      hookState: { status: 'done', agentType: 'claude', cwd: '/repo', windowId: '@1', updatedAt: expired },
+      prevStatus: { status: 'done', agentType: 'claude', unread: true, updatedAt: expired },
+      now,
+    })).toMatchObject({ status: 'done', unread: true });
+
+    // Exited shell with read done within DONE_FRESH_MS remains preserved
+    expect(fusePaneAgentStatus({
+      pane: { id: '%1', command: 'fish', path: '/repo', windowId: '@1' },
+      hookState: { status: 'done', agentType: 'claude', cwd: '/repo', windowId: '@1', updatedAt: withinWindow },
+      prevStatus: { status: 'done', agentType: 'claude', unread: false, updatedAt: withinWindow },
+      now,
+    })).toMatchObject({ status: 'done', unread: false });
+
+    // Exited shell with read done past DONE_FRESH_MS clears out (hook path & prevStatus fallback path)
+    expect(fusePaneAgentStatus({
+      pane: { id: '%1', command: 'fish', path: '/repo', windowId: '@1' },
+      hookState: { status: 'done', agentType: 'claude', cwd: '/repo', windowId: '@1', updatedAt: expired },
+      prevStatus: { status: 'done', agentType: 'claude', unread: false, updatedAt: expired },
+      now,
+    })).toBeNull();
+
+    expect(fusePaneAgentStatus({
+      pane: { id: '%1', command: 'fish', path: '/repo', windowId: '@1' },
+      prevStatus: { status: 'done', agentType: 'claude', unread: false, updatedAt: expired },
+      now,
+    })).toBeNull();
+
+    // Live agent process past DONE_FRESH_MS stays preserved with its prompt and model intact
+    expect(fusePaneAgentStatus({
+      pane: { id: '%2', command: 'agy', path: '/repo', windowId: '@1' },
+      processMatch: { agentType: 'antigravity', pid: 901, command: 'agy' },
+      hookState: { status: 'done', agentType: 'antigravity', prompt: 'Keep metadata', model: 'Gemini 4 Neon', updatedAt: expired },
+      prevStatus: { status: 'done', agentType: 'antigravity', unread: false, prompt: 'Keep metadata', model: 'Gemini 4 Neon', updatedAt: expired },
+      now,
+    })).toMatchObject({
+      status: 'done',
+      unread: false,
+      prompt: 'Keep metadata',
+      shortModel: 'gemini-4',
     });
   });
 });

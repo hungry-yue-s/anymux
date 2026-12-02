@@ -452,6 +452,28 @@ describe('StatusMonitor', () => {
       expect(sent(ws, 'agent-status')).toHaveLength(1);
     });
 
+    it('scopes acknowledgePane to target pane/window without clearing sibling windows in the same session', async () => {
+      const store = recordingStore();
+      const agentEvents = new AgentEventService({ notificationStore: store });
+      monitor = new StatusMonitor({ notificationStore: store, agentEvents, scanProcesses: async () => new Map() });
+
+      const stop1 = agentEvents.ingest({ agent: 'codex', event: 'Stop', session: 'main', windowIndex: 0, windowId: '@1', paneId: '%1' });
+      const stop2 = agentEvents.ingest({ agent: 'claude', event: 'Stop', session: 'main', windowIndex: 1, windowId: '@2', paneId: '%2' });
+      monitor.handleAgentEvent(stop1.event);
+      monitor.handleAgentEvent(stop2.event);
+      expect(monitor.getAgentStatus().panes['%1'].unread).toBe(true);
+      expect(monitor.getAgentStatus().panes['%2'].unread).toBe(true);
+
+      // Even if sessionId is passed alongside paneId/windowId, sibling window @2 stays unread
+      expect(monitor.acknowledgePane({ paneId: '%1', windowId: '@1', sessionId: 'main' })).toBe(true);
+      expect(monitor.getAgentStatus().panes['%1'].unread).toBe(false);
+      expect(monitor.getAgentStatus().panes['%2'].unread).toBe(true);
+
+      // Passing sessionId alone without paneId/windowId still acknowledges remaining panes in that session
+      expect(monitor.acknowledgePane({ sessionId: 'main' })).toBe(true);
+      expect(monitor.getAgentStatus().panes['%2'].unread).toBe(false);
+    });
+
     it('detects non-spinning agents (agy) via capturePaneTails, propagates pane label, and notifies on idle transition', async () => {
       const store = recordingStore();
       const agentEvents = new AgentEventService({ notificationStore: store });

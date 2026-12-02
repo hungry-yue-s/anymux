@@ -365,4 +365,148 @@ describe('AgentIcons & AgentStatus UI integration', () => {
     expect(sameSpinner).toBe(spinner);
     expect(w.document.querySelector('#ms-server-context .server-switcher small').textContent).toContain('48ms');
   });
+
+  it('de-noises done checkmarks by hierarchy, fades read done after 30 minutes, and sorts unread first', () => {
+    const w = bootSidebarDom();
+    const now = Date.now();
+    const freshTs = now - 5 * 60 * 1000;
+    const staleTs = now - 35 * 60 * 1000;
+
+    w.Store.setWorkspace('local', {
+      provider: 'tmux',
+      instanceId: '1:1',
+      actions: {},
+      sessions: [
+        {
+          id: '$1',
+          name: 'work',
+          windows: [
+            {
+              id: '@1',
+              index: 0,
+              name: 'multi',
+              panes: [
+                { id: '%1', index: 0, command: 'agy', active: true },
+                { id: '%2', index: 1, command: 'codex', active: false },
+              ],
+            },
+            {
+              id: '@2',
+              index: 1,
+              name: 'single',
+              panes: [
+                { id: '%3', index: 0, command: 'claude', active: true },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+
+    w.AgentStatus.setSnapshot('local', {
+      hasAgents: true,
+      serverInstance: '1:1',
+      updatedAt: now,
+      panes: {
+        '%1': {
+          paneId: '%1',
+          agentType: 'antigravity',
+          appKind: 'antigravity',
+          status: 'done',
+          shortModel: 'gemini-4',
+          prompt: 'Expired read task',
+          unread: false,
+          updatedAt: staleTs,
+        },
+        '%2': {
+          paneId: '%2',
+          agentType: 'codex',
+          appKind: 'codex',
+          status: 'done',
+          shortModel: 'gpt-5.3',
+          prompt: 'Fresh unread task',
+          unread: true,
+          updatedAt: freshTs,
+        },
+        '%3': {
+          paneId: '%3',
+          agentType: 'claude',
+          appKind: 'claude',
+          status: 'done',
+          label: 'claude',
+          unread: true,
+          updatedAt: freshTs,
+        },
+      },
+      windows: {
+        '@1': { windowId: '@1', status: 'done', appKind: 'codex', agentCount: 2, unread: true, updatedAt: freshTs },
+        '@2': { windowId: '@2', status: 'done', appKind: 'claude', agentCount: 1, unread: true, updatedAt: freshTs },
+      },
+      sessions: {
+        '$1': { sessionId: '$1', sessionName: 'work', status: 'done', appKind: 'codex', agentCount: 3, unread: true, updatedAt: freshTs },
+      },
+    });
+
+    const tree = w.document.getElementById('tree');
+    const renderTree = () => {
+      tree.innerHTML = w.AppShell._renderTree('local', { name: 'terminal', params: { serverId: 'local', sessionId: '$1', windowId: '@1' } });
+    };
+    renderTree();
+
+    // Session & windows show compact emerald dot (not full checkmark) while unread
+    expect(tree.querySelector('.tree-session-status .agent-state-ico.is-done-dot.is-unread')).not.toBeNull();
+    expect(tree.querySelector('.tree-session-status .agent-state-ico.is-done')).toBeNull();
+    const win1Row = tree.querySelector('.tree-window-row[data-window="@1"]');
+    const win2Row = tree.querySelector('.tree-window-row[data-window="@2"]');
+    expect(win1Row.querySelector('.agent-state-ico.is-done-dot.is-unread')).not.toBeNull();
+    expect(win1Row.querySelector('.agent-state-ico.is-done')).toBeNull();
+    expect(win2Row.querySelector('.agent-state-ico.is-done-dot.is-unread')).not.toBeNull();
+
+    // Unread done sorts ahead of expired read done; stale read done becomes neutral .is-idle dot
+    const agentRows = tree.querySelectorAll('.tree-agent-list[data-window="@1"] .tree-agent-row');
+    expect(agentRows).toHaveLength(2);
+    expect(agentRows[0].dataset.pane).toBe('%2');
+    expect(agentRows[0].classList.contains('is-done-unread')).toBe(true);
+    expect(agentRows[0].querySelector('.agent-state-ico.is-done.is-unread')).not.toBeNull();
+    expect(agentRows[1].dataset.pane).toBe('%1');
+    expect(agentRows[1].querySelector('.agent-state-ico.is-idle')).not.toBeNull();
+    expect(agentRows[1].querySelector('.agent-state-ico.is-done')).toBeNull();
+    expect(agentRows[1].querySelector('.agent-row-title').textContent).toBe('Expired read task');
+
+    // Acknowledge @1 (%2): session remains unread due to @2, @1 drops green dot to .is-idle, %2 turns quiet outline .is-read
+    w.AgentStatus.acknowledge('local', { windowId: '@1', paneId: '%2' });
+    renderTree();
+    expect(tree.querySelector('.tree-session-status .agent-state-ico.is-done-dot.is-unread')).not.toBeNull();
+    const win1AfterAck = tree.querySelector('.tree-window-row[data-window="@1"]');
+    expect(win1AfterAck.querySelector('.agent-state-ico.is-done-dot')).toBeNull();
+    expect(win1AfterAck.querySelector('.agent-state-ico.is-idle')).not.toBeNull();
+    const pane2AfterAck = tree.querySelector('.tree-agent-row[data-pane="%2"]');
+    const readDoneIco = pane2AfterAck.querySelector('.agent-state-ico.is-done.is-read');
+    expect(readDoneIco).not.toBeNull();
+    expect(Number(readDoneIco.getAttribute('data-done-expires-at'))).toBe(freshTs + w.AgentIcons.DONE_FRESH_MS);
+
+    // Acknowledge @2 (%3): session clears green dot completely; single-pane collapsed window restores appIcon
+    w.AgentStatus.acknowledge('local', { windowId: '@2', paneId: '%3' });
+    renderTree();
+    expect(tree.querySelector('.tree-session-status')).toBeNull();
+    const win2AfterAck = tree.querySelector('.tree-window-row[data-window="@2"]');
+    expect(win2AfterAck.querySelector('.agent-state-ico')).toBeNull();
+    expect(win2AfterAck.querySelector('.agent-app-icon.is-kind-claude')).not.toBeNull();
+
+    // Pane-header surface suppresses read done
+    expect(w.AgentIcons.statusIcon('done', true, { surface: 'pane-header', updatedAt: freshTs })).toContain('is-done is-unread');
+    expect(w.AgentIcons.statusIcon('done', false, { surface: 'pane-header', updatedAt: freshTs })).toBe('');
+
+    // refreshRelativeTimes() notifies UI when an expired data-done-expires-at badge crosses deadline
+    const onChanged = vi.fn();
+    w.addEventListener('agent-status-changed', onChanged);
+    const prevRender = w.AppShell.render;
+    w.AppShell.render = vi.fn();
+    tree.querySelector('.tree-agent-row[data-pane="%2"] .agent-state-ico.is-done.is-read')
+      .setAttribute('data-done-expires-at', String(Date.now() - 1000));
+    w.AgentStatus.refreshRelativeTimes();
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(w.AppShell.render).toHaveBeenCalledTimes(1);
+    w.AppShell.render = prevRender;
+  });
 });
