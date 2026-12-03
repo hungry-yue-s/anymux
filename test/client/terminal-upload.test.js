@@ -96,6 +96,30 @@ describe('the pasted path', () => {
   });
 });
 
+it('keeps a submitted native upload bound to its originating pane', async () => {
+  const window = setup();
+  const target = window.document.querySelector('.xterm');
+  let finish;
+  window.fetch = vi.fn(() => new Promise((resolve) => { finish = resolve; }));
+  let current = '%2';
+  const paste = vi.fn(), copy = vi.fn();
+  const cleanup = window.TerminalUpload.install(target, {
+    serverId: () => 'remote',
+    isCurrent: (pane) => pane === current,
+    paste, copy,
+  });
+  try {
+    expect(window.TerminalUpload.submit(target, [image(window)], 'image', '%2')).toBe(true);
+    await settle(window);
+    current = '%3';
+    finish(await respond({ path: '/tmp/paste.png' }));
+    await settle(window);
+    expect(paste).not.toHaveBeenCalled();
+    expect(copy).toHaveBeenCalledWith('/tmp/paste.png');
+  } finally { cleanup(); }
+  expect(window.TerminalUpload.submit(target, [image(window)], 'image', '%2')).toBe(false);
+});
+
 describe('pasting an image into a terminal', () => {
   function mount(window, overrides = {}) {
     const element = window.document.querySelector('.xterm');

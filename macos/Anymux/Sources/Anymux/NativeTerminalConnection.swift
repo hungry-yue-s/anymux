@@ -1,108 +1,136 @@
 import Foundation
+import Security
 
-private final class LocalTerminalRedirectPolicy: NSObject, URLSessionTaskDelegate, Sendable {
+private final class NativeTerminalSocketDelegate: NSObject, URLSessionWebSocketDelegate, Sendable {
+    let host: String
+    let pinnedDER: Data?
+    let didOpen: @Sendable (URLSessionWebSocketTask) -> Void
+
+    init(host: String, pinnedDER: Data?, didOpen: @escaping @Sendable (URLSessionWebSocketTask) -> Void) {
+        self.host = host
+        self.pinnedDER = pinnedDER
+        self.didOpen = didOpen
+    }
+
+    func urlSession(_ session: URLSession, webSocketTask: URLSessionWebSocketTask, didOpenWithProtocol protocol: String?) {
+        didOpen(webSocketTask)
+    }
+
     func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
                     newRequest request: URLRequest, completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
         completionHandler(nil)
+    }
+
+    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
+                    completionHandler: @escaping @Sendable (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
+        guard let pinnedDER,
+              challenge.protectionSpace.authenticationMethod == NSURLAuthenticationMethodServerTrust else {
+            completionHandler(.performDefaultHandling, nil)
+            return
+        }
+        guard challenge.protectionSpace.host.caseInsensitiveCompare(host) == .orderedSame,
+              let trust = challenge.protectionSpace.serverTrust,
+              let chain = SecTrustCopyCertificateChain(trust) as? [SecCertificate],
+              let leaf = chain.first, SecCertificateCopyData(leaf) as Data == pinnedDER else {
+            completionHandler(.cancelAuthenticationChallenge, nil)
+            return
+        }
+        completionHandler(.useCredential, URLCredential(trust: trust))
     }
 }
 
 @MainActor
 final class NativeTerminalConnection {
-    private struct Command: Encodable, Sendable {
-        let type: String
-        var paneId: String?
-        var encoding: String?
-        var data: String?
-        var bytes: Int?
-        var cols: Int?
-        var rows: Int?
+    enum Event {
+        case open
+        case message(String)
+        case frame(paneId: String, NativeTerminalWire.Event)
+        case close(code: Int, reason: String)
+        case error(String)
     }
 
-    private struct Control: Decodable {
-        struct Pane: Decodable {
-            let id: String
-            let kind: String?
-        }
-        struct PaneLease: Decodable {
-            let inputAllowed: Bool
-        }
-
-        let type: String
-        let protocolVersion: Int?
-        let instanceId: String?
-        let sessionId: String?
-        let windowId: String?
-        let inputAllowed: Bool?
-        let sizeLease: String?
-        let paneLeases: [String: PaneLease]?
-        let panes: [Pane]?
-        let windowCols: Int?
-        let windowRows: Int?
-        let message: String?
-
-        enum CodingKeys: String, CodingKey {
-            case type, instanceId, sessionId, windowId, inputAllowed, sizeLease, paneLeases
-            case panes, windowCols, windowRows, message
-            case protocolVersion = "protocol"
-        }
+    private struct Ack {
+        let fence: UInt64
+        var unacknowledged = 0
+        var pending = 0
     }
 
-    private enum Failure: LocalizedError {
-        case identity, layout, timeout, backlog, closed, server(String)
+    private struct InputCommand: Encodable {
+        let type = "input"
+        let paneId: String
+        let encoding = "base64"
+        let data: String
+    }
 
-        var errorDescription: String? {
+    private struct VisibilityCommand: Decodable {
+        let type: String
+        let visible: Bool
+    }
+
+    private enum Outgoing {
+        case message(String)
+        case input(paneId: String, Data)
+        case ack(paneId: String, fence: UInt64, bytes: Int)
+
+        var bytes: Int {
             switch self {
-            case .identity: "窗口流实例或协议不匹配"
-            case .layout: "实验画布只支持单终端窗格窗口"
-            case .timeout: "等待终端快照超时"
-            case .backlog: "终端发送队列已满"
-            case .closed: "终端窗口已关闭"
-            case let .server(message): message
+            case let .message(raw): raw.utf8.count
+            case let .input(_, data): data.count
+            case .ack: 64
             }
         }
     }
 
-    private let target: NativeTerminalTarget
-    private let onEvent: (NativeTerminalWire.Event) -> Void
-    private let onGrid: (NativeTerminalGrid) -> Void
-    private let onStatus: (String) -> Void
+    private static let maxQueuedBytes = 4 * 1024 * 1024
+    private static let maxCommandBytes = 512 * 1024
+    private static let maxInputBytes = 1024 * 1024
+    private static let inputChunkBytes = 64 * 1024
+    private static let ackBatchBytes = 64 * 1024
+
+    private let request: URLRequest
+    private let pinnedDER: Data?
+    private let onEvent: (Event) -> Void
+    private let encoder = JSONEncoder()
     private var session: URLSession?
     private var socket: URLSessionWebSocketTask?
     private var reader: Task<Void, Never>?
     private var writer: Task<Void, Never>?
-    private var timeout: Task<Void, Never>?
-    private var resizeTask: Task<Void, Never>?
-    private var outgoing: AsyncStream<[Command]>.Continuation?
-    private var paneId: String?
-    private var wire: NativeTerminalWire?
-    private var lease: Control?
-    private var desiredGrid: NativeTerminalGrid?
-    private var serverGrid: NativeTerminalGrid?
-    private var requestedGrid: NativeTerminalGrid?
-    private var applyingSnapshot = false
+    private var outgoing: AsyncStream<Outgoing>.Continuation?
+    private var queuedBytes = 0
+    private var opened = false
+    private var wire: NativeTerminalWindowWire?
+    private var ackTimer: Task<Void, Never>?
+    private var acks: [String: Ack] = [:]
+    private var nextFence: UInt64 = 0
 
-    init(target: NativeTerminalTarget,
-         onEvent: @escaping (NativeTerminalWire.Event) -> Void,
-         onGrid: @escaping (NativeTerminalGrid) -> Void,
-         onStatus: @escaping (String) -> Void) {
-        self.target = target
+    init(request: URLRequest, pinnedDER: Data?, onEvent: @escaping (Event) -> Void) {
+        self.request = request
+        self.pinnedDER = pinnedDER
         self.onEvent = onEvent
-        self.onGrid = onGrid
-        self.onStatus = onStatus
     }
 
     func start() {
         guard socket == nil else { return }
+        guard let target = NativeTerminalTarget(request: request), let url = request.url, let host = url.host,
+              pinnedDER == nil || url.scheme == "wss" else {
+            onEvent(.error("终端窗口流地址无效"))
+            onEvent(.close(code: 1008, reason: "invalid window stream address"))
+            return
+        }
         let configuration = URLSessionConfiguration.ephemeral
         configuration.httpShouldSetCookies = false
+        configuration.httpCookieStorage = nil
         configuration.urlCredentialStorage = nil
-        let session = URLSession(configuration: configuration, delegate: LocalTerminalRedirectPolicy(), delegateQueue: nil)
+        let delegate = NativeTerminalSocketDelegate(host: host, pinnedDER: pinnedDER) { [weak self] socket in
+            Task { @MainActor in self?.didOpen(socket) }
+        }
+        let session = URLSession(configuration: configuration, delegate: delegate, delegateQueue: nil)
+        let socket = session.webSocketTask(with: request)
+        socket.maximumMessageSize = NativeTerminalWire.maxSnapshotBytes + 21
         self.session = session
-        let socket = session.webSocketTask(with: target.request)
-        socket.maximumMessageSize = 8 * 1024 * 1024
         self.socket = socket
-        let (messages, continuation) = AsyncStream.makeStream(of: [Command].self, bufferingPolicy: .bufferingOldest(128))
+        wire = NativeTerminalWindowWire(target: target)
+        let (queue, continuation) = AsyncStream.makeStream(of: Outgoing.self, bufferingPolicy: .bufferingOldest(128))
         outgoing = continuation
         socket.resume()
 
@@ -111,159 +139,173 @@ final class NativeTerminalConnection {
                 while !Task.isCancelled {
                     let message = try await socket.receive()
                     guard let self, self.socket === socket else { return }
+                    self.didOpen(socket)
+                    guard self.socket === socket else { return }
                     try self.receive(message)
                 }
-            } catch { self?.fail(error, from: socket) }
+            } catch {
+                self?.finish(socket, error: error)
+            }
         }
         writer = Task { [weak self] in
-            let encoder = JSONEncoder()
             do {
-                for await batch in messages {
-                    for command in batch {
-                        let json = String(decoding: try encoder.encode(command), as: UTF8.self)
-                        try await socket.send(.string(json))
-                    }
+                for await item in queue {
+                    guard let self, self.socket === socket else { return }
+                    try await self.write(item, to: socket)
+                    if self.socket === socket { self.queuedBytes -= item.bytes }
                 }
-            } catch { self?.fail(error, from: socket) }
-        }
-        timeout = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(12))
-            guard !Task.isCancelled else { return }
-            self?.fail(Failure.timeout, from: socket)
+            } catch {
+                self?.finish(socket, error: error)
+            }
         }
     }
 
     func stop() {
+        let closedSocket = socket
+        socket = nil
         outgoing?.finish()
         outgoing = nil
         reader?.cancel()
+        reader = nil
         writer?.cancel()
-        timeout?.cancel()
-        resizeTask?.cancel()
-        socket?.cancel(with: .goingAway, reason: nil)
-        socket = nil
+        writer = nil
+        ackTimer?.cancel()
+        ackTimer = nil
+        closedSocket?.cancel(with: .goingAway, reason: nil)
         session?.invalidateAndCancel()
         session = nil
-        paneId = nil
         wire = nil
-        lease = nil
-        serverGrid = nil
-        requestedGrid = nil
+        opened = false
+        queuedBytes = 0
+        acks.removeAll()
     }
 
-    func input(_ bytes: Data) {
-        guard !applyingSnapshot, wire?.hydrated == true, let paneId, allowsInput,
-              !bytes.isEmpty else { return }
-        guard bytes.count <= 1_048_576 else {
-            onStatus("单次输入超过 1 MiB")
+    func send(_ data: String) {
+        guard data.utf8.count <= Self.maxCommandBytes else {
+            if let socket { finish(socket, message: "终端指令超过发送上限", code: 1009) }
             return
         }
-        let chunkSize = 64 * 1024
-        let batch = stride(from: bytes.startIndex, to: bytes.endIndex, by: chunkSize).map { start in
-            let chunk = bytes[start..<min(start + chunkSize, bytes.endIndex)]
-            return Command(type: "input", paneId: paneId, encoding: "base64", data: chunk.base64EncodedString())
+        if let command = try? JSONDecoder().decode(VisibilityCommand.self, from: Data(data.utf8)),
+           command.type == "visibility" {
+            wire?.setVisibility(command.visible)
+            if !command.visible { acks.removeAll() }
         }
-        enqueue(batch)
+        _ = enqueue(.message(data))
     }
 
-    func resize(_ grid: NativeTerminalGrid) {
-        guard grid.isValid, desiredGrid != grid else { return }
-        desiredGrid = grid
-        scheduleResize()
-    }
-
-    private var allowsInput: Bool {
-        guard let paneId else { return false }
-        return lease?.paneLeases?[paneId]?.inputAllowed ?? lease?.inputAllowed ?? false
-    }
-
-    private func scheduleResize() {
-        resizeTask?.cancel()
-        guard wire?.hydrated == true, lease?.sizeLease == "owner",
-              let grid = desiredGrid, grid != serverGrid, grid != requestedGrid else { return }
-        resizeTask = Task { [weak self] in
-            try? await Task.sleep(for: .milliseconds(65))
-            guard !Task.isCancelled, let self, lease?.sizeLease == "owner", wire?.hydrated == true,
-                  desiredGrid == grid, grid != serverGrid else { return }
-            requestedGrid = grid
-            enqueue([Command(type: "resize-window", cols: grid.cols, rows: grid.rows)])
+    @discardableResult
+    func sendInput(_ data: Data, paneId: String) -> Bool {
+        guard !data.isEmpty, data.count <= Self.maxInputBytes, wire?.allowsInput(paneId: paneId) == true else {
+            return false
         }
+        return enqueue(.input(paneId: paneId, data))
+    }
+
+    func snapshotHistory(paneId: String) -> (lines: Int, total: Int)? {
+        wire?.snapshotHistory(paneId: paneId)
+    }
+
+    /// The canvas calls this after consuming live VT bytes. A snapshot replaces the
+    /// pane's flow window and invalidates queued acknowledgements from its old fence.
+    func acknowledge(paneId: String, bytes: Int) {
+        guard bytes > 0, wire?.isHydrated(paneId: paneId) == true,
+              var ack = acks[paneId], bytes <= ack.unacknowledged else { return }
+        ack.unacknowledged -= bytes
+        ack.pending += bytes
+        acks[paneId] = ack
+        if ack.pending >= Self.ackBatchBytes {
+            flushAcks()
+        } else if ackTimer == nil {
+            ackTimer = Task { [weak self] in
+                try? await Task.sleep(for: .milliseconds(4))
+                if !Task.isCancelled { self?.flushAcks() }
+            }
+        }
+    }
+
+    private func didOpen(_ socket: URLSessionWebSocketTask) {
+        guard self.socket === socket, !opened else { return }
+        opened = true
+        onEvent(.open)
     }
 
     private func receive(_ message: URLSessionWebSocketTask.Message) throws {
         switch message {
         case let .string(raw):
-            try receive(JSONDecoder().decode(Control.self, from: Data(raw.utf8)))
-        case let .data(frame):
-            guard let paneId, lease != nil else { throw Failure.identity }
-            if let event = try wire?.consume(frame) {
-                switch event {
+            try wire?.consume(control: raw)
+            acks = acks.filter { wire?.isHydrated(paneId: $0.key) == true }
+            onEvent(.message(raw))
+        case let .data(raw):
+            guard let frame = try wire?.consume(frame: raw) else { return }
+            if wire?.ackEnabled == true {
+                switch frame.event {
                 case .snapshot:
-                    applyingSnapshot = true
-                    onEvent(event)
-                    applyingSnapshot = false
-                    timeout?.cancel()
-                    publishStatus()
-                    scheduleResize()
+                    nextFence &+= 1
+                    acks[frame.paneId] = Ack(fence: nextFence)
                 case let .output(bytes):
-                    onEvent(event)
-                    if !bytes.isEmpty { enqueue([Command(type: "ack", paneId: paneId, bytes: bytes.count)]) }
+                    acks[frame.paneId]?.unacknowledged += bytes.count
                 }
             }
+            onEvent(.frame(paneId: frame.paneId, frame.event))
         @unknown default:
             throw NativeTerminalWire.Error.malformedFrame
         }
     }
 
-    private func receive(_ message: Control) throws {
-        switch message.type {
-        case "ready", "size-lease":
-            guard message.protocolVersion == 1, message.instanceId == target.instanceId,
-                  message.sessionId == target.sessionId, message.windowId == target.windowId else { throw Failure.identity }
-            if lease?.sizeLease != message.sizeLease { requestedGrid = nil }
-            lease = message
-            publishStatus()
-            scheduleResize()
-        case "layout":
-            guard message.windowId == target.windowId, let panes = message.panes, panes.count == 1,
-                  let pane = panes.first, pane.kind == nil || pane.kind == "terminal",
-                  pane.id.first == "%", let number = UInt32(pane.id.dropFirst()), pane.id == "%\(number)",
-                  paneId == nil || paneId == pane.id,
-                  let cols = message.windowCols, let rows = message.windowRows else { throw Failure.layout }
-            if paneId == nil {
-                paneId = pane.id
-                wire = NativeTerminalWire(pane: number)
+    private func flushAcks() {
+        ackTimer?.cancel()
+        ackTimer = nil
+        for (paneId, ack) in acks where ack.pending > 0 {
+            acks[paneId]?.pending = 0
+            guard enqueue(.ack(paneId: paneId, fence: ack.fence, bytes: ack.pending)) else { return }
+        }
+    }
+
+    private func enqueue(_ item: Outgoing) -> Bool {
+        guard let socket, let outgoing else { return false }
+        guard item.bytes <= Self.maxQueuedBytes - queuedBytes, case .enqueued = outgoing.yield(item) else {
+            finish(socket, message: "终端发送队列已满", code: 1013)
+            return false
+        }
+        queuedBytes += item.bytes
+        return true
+    }
+
+    private func write(_ item: Outgoing, to socket: URLSessionWebSocketTask) async throws {
+        switch item {
+        case let .message(raw):
+            try await socket.send(.string(raw))
+        case let .input(paneId, data):
+            for start in stride(from: data.startIndex, to: data.endIndex, by: Self.inputChunkBytes) {
+                guard self.socket === socket, wire?.allowsInput(paneId: paneId) == true else { return }
+                let end = min(start + Self.inputChunkBytes, data.endIndex)
+                let command = InputCommand(paneId: paneId, data: data[start..<end].base64EncodedString())
+                let raw = String(decoding: try encoder.encode(command), as: UTF8.self)
+                try await socket.send(.string(raw))
             }
-            let grid = NativeTerminalGrid(cols: cols, rows: rows)
-            guard grid.isValid else { throw Failure.layout }
-            serverGrid = grid
-            if requestedGrid == grid { requestedGrid = nil }
-            onGrid(grid)
-            scheduleResize()
-        case "pane-exit", "exit", "window-exit":
-            throw Failure.closed
-        case "error":
-            throw Failure.server(message.message ?? "终端流连接失败")
-        default:
-            break
+        case let .ack(paneId, fence, bytes):
+            guard acks[paneId]?.fence == fence, wire?.isHydrated(paneId: paneId) == true else { return }
+            try await socket.send(.string("{\"type\":\"ack\",\"paneId\":\"\(paneId)\",\"bytes\":\(bytes)}"))
         }
     }
 
-    private func publishStatus() {
-        guard wire?.hydrated == true else { return }
-        onStatus(allowsInput ? "Metal 终端已连接" : "Metal 终端 · 只读")
-    }
-
-    private func enqueue(_ batch: [Command]) {
-        guard let outgoing, let socket else { return }
-        if case .dropped = outgoing.yield(batch) {
-            fail(Failure.backlog, from: socket)
+    private func finish(_ socket: URLSessionWebSocketTask, error: Swift.Error) {
+        guard self.socket === socket else { return }
+        if socket.closeCode != .invalid {
+            let reason = socket.closeReason.map { String(decoding: $0, as: UTF8.self) } ?? ""
+            finish(socket, code: socket.closeCode.rawValue, reason: reason)
+        } else if error is NativeTerminalWire.Error || error is DecodingError {
+            finish(socket, message: "终端窗口流协议无效", code: 1002)
+        } else {
+            let code = (error as NSError).code
+            finish(socket, message: "终端连接已断开（\(code)）", code: 1006)
         }
     }
 
-    private func fail(_ error: Swift.Error, from socket: URLSessionWebSocketTask) {
+    private func finish(_ socket: URLSessionWebSocketTask, message: String? = nil, code: Int, reason: String = "") {
         guard self.socket === socket else { return }
         stop()
-        onStatus("连接结束 · \(error.localizedDescription)")
+        if let message { onEvent(.error(message)) }
+        onEvent(.close(code: code, reason: reason.isEmpty ? (message ?? "") : reason))
     }
 }

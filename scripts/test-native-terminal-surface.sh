@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+PACKAGE="$ROOT/macos/Anymux"
+SOURCE="$PACKAGE/Sources/Anymux"
+TARGET="$(uname -m)-apple-macosx${ANYMUX_MINIMUM_MACOS:-13.5}"
+mkdir -p "$ROOT/.anymux"
+PROBE_DIR="$(mktemp -d "$ROOT/.anymux/native-surface-test.XXXXXX")"
+trap 'rm -rf "$PROBE_DIR"' EXIT
+
+SWIFT_BUILD=(swift build --package-path "$PACKAGE" --configuration release --triple "$TARGET")
+if [[ "${ANYMUX_SURFACE_USE_EXISTING_BUILD:-0}" == 0 ]]; then
+  "${SWIFT_BUILD[@]}"
+fi
+BIN_DIR="$("${SWIFT_BUILD[@]}" --show-bin-path)"
+cp -R "$BIN_DIR/SwiftTerm_SwiftTerm.bundle" "$PROBE_DIR/"
+swiftc -target "$TARGET" -parse-as-library -swift-version 6 -I "$BIN_DIR/Modules" \
+  "$SOURCE/NativeTerminalView.swift" "$SOURCE/NativeTerminalWire.swift" \
+  "$SOURCE/NativeTerminalBridgePolicy.swift" "$SOURCE/PanelEndpoint.swift" \
+  "$SOURCE/FullscreenEscapeGuard.swift" "$SOURCE/NativeAppearanceConfig.swift" \
+  "$PACKAGE/Tests/NativeTerminalSurfaceTests.swift" "$BIN_DIR/SwiftTerm.build/"*.swift.o \
+  -o "$PROBE_DIR/surface-test"
+codesign --force --sign "${ANYMUX_CODESIGN_IDENTITY:--}" "$PROBE_DIR/surface-test"
+"$PROBE_DIR/surface-test"

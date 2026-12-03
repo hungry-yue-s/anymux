@@ -15,6 +15,12 @@ import {
 } from './terminal/keyboard.js';
 import { createPaneSearchController } from './terminal/search.js';
 import {
+  createNativeTerminalSocket,
+  isNativeTerminalTransient,
+  nativeTerminalAvailable,
+  readNativeTerminalGeometry,
+} from './terminal/native-bridge.js';
+import {
   applyDomBlockFills,
   createWebglRecoveryPolicy,
   forceRepaintThroughRenderPause,
@@ -743,6 +749,7 @@ export class SeamWindowSession {
     const mobile = !!global.MobileUI?.isMobile();
     const typo = global.Theme?.getTerminalTypography?.() || {};
     this._lastMobileMode = mobile;
+    this.nativeTerminal = !mobile && nativeTerminalAvailable(global);
     const baseFont = typo.fontSize || (mobile ? 13 : 14);
     this.fontDelta = Number.isFinite(fontDelta)
       ? Math.max(-8, Math.min(8, Math.round(fontDelta)))
@@ -803,6 +810,7 @@ export class SeamWindowSession {
           this._sendInput(pane.paneId, mode2031SequenceFor(colorScheme), false);
         }
       }
+      this._scheduleNativeGeometry();
     };
     const typographySync = () => {
       if (this.disposed) return;
@@ -843,6 +851,7 @@ export class SeamWindowSession {
       const mobileNow = this._isMobile();
       if (mobileNow !== this._lastMobileMode) {
         this._lastMobileMode = mobileNow;
+        this._switchNativeRenderer(!mobileNow && nativeTerminalAvailable(global));
         this._renderTree();
         this._renderMobilePaneBar();
         this._resetResizeGuard();
@@ -856,8 +865,25 @@ export class SeamWindowSession {
     }
     this._listen(global, 'resize', handleViewportResize);
     if (global.visualViewport) this._listen(global.visualViewport, 'resize', handleViewportResize);
+    this._listen(global, 'anymux-native-terminal-change', () => {
+      this._switchNativeRenderer(!this._isMobile() && nativeTerminalAvailable(global));
+    });
+    if (typeof global.webkit?.messageHandlers?.anymuxNativeTerminal?.postMessage === 'function') {
+      const updateGeometry = () => this._scheduleNativeGeometry();
+      const handleWebFocus = (event) => {
+        if (!isNativeTerminalTransient(event.target)) this.nativeKeyboardPane = null;
+        updateGeometry();
+      };
+      this._listen(doc, 'scroll', updateGeometry, true);
+      this._listen(doc, 'focusin', handleWebFocus);
+      this._listen(doc, 'fullscreenchange', updateGeometry);
+      this._listen(doc, 'transitionend', updateGeometry);
+      this._listen(doc, 'animationend', updateGeometry);
+      if (global.MutationObserver) this.nativeGeometryObserver = new global.MutationObserver(updateGeometry);
+      this._observeNativeGeometry();
+    }
 
-    this._prepareFonts();
+    if (!this.nativeTerminal) this._prepareFonts();
     this.ready = Promise.resolve().then(() => {
       if (this.disposed || !container.isConnected) return;
       if (this.visible && !this.ws) this._connect();
@@ -936,6 +962,12 @@ export class SeamWindowSession {
       }
       pane.term.options.cursorBlink = ready && pane.paneId === this.activePaneId && this.cursorBlink;
     }
+    this._scheduleNativeGeometry();
+  }
+
+  _canSendPaneInput(entry) {
+    return this.status === 'live' && Boolean(entry?.term || entry?.nativePlaceholder)
+      && entry.hydrated && !entry.restoring && this._isPaneInputAllowed(entry.paneId);
   }
 
   _url() {
@@ -987,10 +1019,18 @@ export class SeamWindowSession {
       pane.snapshotAssembly = null;
       pane.historyLoading = false;
       pane.historyRequestedLines = 0;
+      pane.nativeScroll = null;
     }
     this._setStatus('connecting', this.attempt ? '正在重新连接' : '正在连接');
 
-    const ws = new this.global.WebSocket(this._url());
+    this.nativeGeometrySignature = null;
+    this.nativeFailure = null;
+    const url = this._url();
+    const ws = this.nativeTerminal
+      ? createNativeTerminalSocket(this.global, url, (event) => {
+        if (current()) this._handleNativeEvent(event);
+      })
+      : new this.global.WebSocket(url);
     ws.binaryType = 'arraybuffer';
     this.ws = ws;
     this.connectTimer = this.global.setTimeout(() => { if (current()) this._drop(true, '连接超时'); }, 20_000);
@@ -1030,9 +1070,172 @@ export class SeamWindowSession {
     ws.onclose = (event) => {
       if (!current()) return;
       if (event.code === 1000) this._pause(event.reason === 'window closed' ? 'window_closed' : undefined);
-      else this._drop(![1008, 1013].includes(event.code), '连接已断开');
+      else {
+        const permanent = ws.native ? [1002, 1008, 1009, 1013] : [1008, 1013];
+        this._drop(!permanent.includes(event.code), this.nativeFailure || '连接已断开');
+      }
     };
     ws.onerror = () => {};
+    try { ws.open?.(); } catch { this._drop(true, '无法连接原生终端'); }
+  }
+
+  _switchNativeRenderer(nativeTerminal) {
+    if (nativeTerminal === this.nativeTerminal || this.disposed || this.parked || !this.visible) return;
+    this.nativeTerminal = nativeTerminal;
+    this.nativeCellMetrics = null;
+    this.nativeFocusRequest = null;
+    this.nativeKeyboardPane = null;
+    this._disconnect();
+    this._observeNativeGeometry();
+    if (!nativeTerminal && !this.fontReady) this._prepareFonts();
+    for (const entry of this.panes.values()) {
+      if (entry.isRich) continue;
+      this._teardownPaneRenderer(entry);
+      entry.hydrated = false;
+      this._ensurePaneRenderer(entry);
+    }
+    this.refresh();
+  }
+
+  _observeNativeGeometry() {
+    this.nativeGeometryObserver?.disconnect();
+    if (!this.nativeTerminal || this.parked || !this.visible || this.disposed) return;
+    this.nativeGeometryObserver?.observe(this.global.document.body, {
+      subtree: true,
+      childList: true,
+      attributes: true,
+      attributeFilter: ['aria-modal', 'class', 'hidden', 'inert', 'open', 'style'],
+    });
+  }
+
+  _scheduleNativeGeometry() {
+    if (!this.nativeTerminal || !this.ws?.native || this.disposed || this.parked || !this.visible || this.nativeGeometryTimer != null) return;
+    const update = () => {
+      this.nativeGeometryTimer = null;
+      this._syncNativeGeometry();
+    };
+    this.nativeGeometryTimer = typeof this.global.requestAnimationFrame === 'function'
+      ? this.global.requestAnimationFrame(update) : this.global.setTimeout(update, 0);
+  }
+
+  _syncNativeGeometry() {
+    if (!this.nativeTerminal || !this.ws?.native || this.disposed) return;
+    const geometry = readNativeTerminalGeometry(this.global, this.viewport, this.panes, (pane) => this._canSendPaneInput(pane), {
+      visible: this.visible && !this.parked,
+      dragging: this._draggingDivider,
+    });
+    const activeElement = this.global.document.activeElement;
+    if (this.nativeBlocked && !geometry.blocked && !this.nativeFocusRequest && activeElement === this.global.document.body) {
+      this.nativeFocusRequest = this.nativeKeyboardPane;
+    }
+    this.nativeBlocked = geometry.blocked;
+    const { Theme } = this.global;
+    const colorScheme = Theme?.getColorScheme?.() || 'dark';
+    const allowTransparency = Boolean(Theme?.isBackdropActive?.() || (Theme?.getTransparency?.() || 0) > 0);
+    const args = {
+      ...geometry,
+      focusedPaneId: this.activePaneId,
+      theme: {
+        ...(Theme?.getOpaqueTerminalTheme?.() || Theme?.getTerminalTheme?.()),
+        colorScheme,
+        allowTransparency,
+        // The panel backdrop already carries the configured tint.
+        backgroundOpacity: allowTransparency ? 0 : 1,
+        allowUpload: this.global.PanelSlots?.hasPlugin?.('upload', this.target.serverId) ?? true,
+        minimumContrastRatio: resolveMinimumContrastRatio(colorScheme),
+      },
+      typography: { fontFamily: FONT_FAMILY, fontSize: this.fontSize, lineHeight: this.lineHeight, cursorStyle: this.cursorStyle, cursorBlink: this.cursorBlink },
+    };
+    const signature = JSON.stringify(args);
+    if (signature !== this.nativeGeometrySignature) {
+      this.nativeGeometrySignature = signature;
+      this.ws.native('geometry', args);
+    }
+    const paneId = this.nativeFocusRequest === true ? this.activePaneId : this.nativeFocusRequest;
+    if (paneId && !geometry.blocked && geometry.panes.some((pane) => pane.paneId === paneId && pane.visible)) {
+      this.nativeFocusRequest = null;
+      this.ws.native('focus', { paneId });
+    }
+  }
+
+  _handleNativeEvent(event) {
+    if (event.type === 'error') {
+      this.nativeFailure = event.message || event.reason || '原生终端连接已断开';
+      this.ws.readyState = 2;
+      return;
+    }
+    if (event.type === 'upload' && /^%\d+$/.test(event.paneId) && Array.isArray(event.files)) {
+      this._submitNativeUploads(event.paneId, event.files, event.what);
+      return;
+    }
+    if (event.type === 'metrics') {
+      if (!(event.cellWidth > 2 && event.cellHeight > 4 && Number.isFinite(event.cellWidth) && Number.isFinite(event.cellHeight))) return;
+      if (this.nativeCellMetrics?.width === event.cellWidth && this.nativeCellMetrics?.height === event.cellHeight) return;
+      this.nativeCellMetrics = { width: event.cellWidth, height: event.cellHeight };
+      this._resetResizeGuard();
+      this.fit();
+      return;
+    }
+    const entry = this.panes.get(event.paneId);
+    if (!entry?.nativePlaceholder) return;
+    if (event.type === 'frame' && event.kind === 'snapshot') {
+      this._applySnapshotHistory(entry, event.historyLines || 0, event.historyTotal || 0);
+      entry.hydrated = true;
+      entry.everHydrated = true;
+      entry.restoring = false;
+      this._syncHistoryPill(entry);
+      this._becameReady();
+      return;
+    }
+    if (this.parked || !this.visible || !entry.nativePlaceholder.isConnected) return;
+    if (event.type === 'scroll' && Number.isFinite(event.position) && event.position >= 0 && event.position <= 1) {
+      entry.nativeScroll = { position: event.position, alternate: event.alternate === true };
+      this._syncHistoryPill(entry);
+      this._checkHistoryExpand(entry);
+    } else if (event.type === 'focus') {
+      this.nativeKeyboardPane = entry.paneId;
+      const focused = this.global.document.activeElement;
+      if (focused !== this.global.document.body) focused?.blur?.();
+      this.selectPane(entry.paneId, { focusNative: false });
+      this.onFocus();
+    } else if (event.type === 'menu' && Number.isFinite(event.x) && Number.isFinite(event.y)) {
+      this._openStageMenu?.(entry.body, event.x, event.y, event.selection);
+    } else if ((event.type === 'link' || event.type === 'link-at') && this.status === 'live' && entry.hydrated) {
+      const link = event.type === 'link'
+        ? this.global.LinkDetect?.parseHyperlink?.(event.url)
+        : this.global.FilePreview?.hitTest?.(event.text, event.column);
+      if (link?.kind === 'file' || link?.kind === 'ambiguous') {
+        this.global.FilePreview?.activateHit?.(link, entry.paneId, { serverId: this.target.serverId, paneId: entry.paneId });
+      } else if (link?.kind === 'web') {
+        this.ws.native('open-link', { paneId: entry.paneId, url: link.href });
+      } else if (link?.kind === 'other') {
+        this.global._showToast?.('面板不打开 ' + link.text + ': 链接');
+      }
+    } else if (event.type === 'shortcut' && typeof event.data === 'string' && /^[a-z]$/.test(event.data)) {
+      const upper = event.data.toUpperCase();
+      entry.nativePlaceholder.dispatchEvent(new this.global.KeyboardEvent('keydown', {
+        key: event.shift ? upper : event.data,
+        code: 'Key' + upper,
+        bubbles: true,
+        cancelable: true,
+        metaKey: event.meta !== false,
+        ctrlKey: event.ctrl === true,
+        altKey: event.alt === true,
+        shiftKey: event.shift === true,
+      }));
+    }
+  }
+
+  _submitNativeUploads(paneId, items, kind) {
+    const files = [];
+    for (const item of items.slice(0, 10)) {
+      if (typeof item?.name !== 'string' || typeof item.base64 !== 'string' || typeof item.mime !== 'string') continue;
+      try {
+        const bytes = Uint8Array.from(this.global.atob(item.base64), (char) => char.charCodeAt(0));
+        files.push(new this.global.File([bytes], item.name, { type: item.mime }));
+      } catch { /* Native upload may be cancelled or invalid. */ }
+    }
+    if (files.length) this.global.TerminalUpload?.submit?.(this.container, files, kind === 'image' ? 'image' : 'file', paneId);
   }
 
   _handleLeaseMessage(message) {
@@ -1222,18 +1425,8 @@ export class SeamWindowSession {
       && Number(prevBuf.baseY) > 0
       && Number(prevBuf.viewportY) < Number(prevBuf.baseY)
     ) ? (Number(prevBuf.baseY) - Number(prevBuf.viewportY)) : 0;
-    const prevReq = entry.historyRequestedLines || 0;
-    const prevLines = entry.historyPrevLines || 0;
     entry.lastSeq = frame.seq;
-    entry.historyTotal = frame.historyTotal;
-    entry.historyLines = frame.historyLines;
-    entry.historyLoading = false;
-    entry.historyRequestedLines = 0;
-    if (prevReq > 0 && frame.historyLines <= prevLines && frame.historyTotal > frame.historyLines) {
-      entry.historyExhausted = true;
-    } else if (frame.historyLines > prevLines) {
-      entry.historyExhausted = false;
-    }
+    this._applySnapshotHistory(entry, frame.historyLines, frame.historyTotal);
     entry.hydrated = false;
     entry.restoring = true;
     entry.pendingWrites = [];
@@ -1385,9 +1578,31 @@ export class SeamWindowSession {
     });
   }
 
+  _applySnapshotHistory(entry, historyLines, historyTotal) {
+    const previous = entry.historyPrevLines || 0;
+    if (entry.historyRequestedLines && historyLines <= previous && historyTotal > historyLines) {
+      entry.historyExhausted = true;
+    } else if (historyLines > previous) {
+      entry.historyExhausted = false;
+    }
+    entry.historyLoading = false;
+    entry.historyRequestedLines = 0;
+    entry.historyLines = historyLines;
+    entry.historyTotal = historyTotal;
+  }
+
+  _historyViewport(entry) {
+    if (!entry?.nativePlaceholder) return entry?.term?.buffer?.active;
+    if (!entry.nativeScroll) return null;
+    return {
+      type: entry.nativeScroll.alternate ? 'alternate' : 'normal',
+      viewportY: entry.nativeScroll.position * entry.historyLines,
+    };
+  }
+
   _syncHistoryPill(entry) {
     const pill = entry?.historyPill;
-    const buf = entry?.term?.buffer?.active;
+    const buf = this._historyViewport(entry);
     if (!pill || !buf || entry.isRich || buf.type === 'alternate') {
       if (pill) pill.hidden = true;
       return;
@@ -1407,9 +1622,9 @@ export class SeamWindowSession {
   }
 
   _checkHistoryExpand(entry) {
-    if (this.disposed || this.status !== 'live' || !entry?.term || entry.isRich || !entry.hydrated || entry.restoring) return;
+    if (this.disposed || this.status !== 'live' || !entry || entry.isRich || !entry.hydrated || entry.restoring) return;
     if (entry.historyLoading || entry.historyExhausted) return;
-    const buf = entry.term.buffer?.active;
+    const buf = this._historyViewport(entry);
     if (!buf || buf.type === 'alternate') return;
     if (Number(buf.viewportY) > 24) return;
     const total = entry.historyTotal || 0;
@@ -1503,6 +1718,7 @@ export class SeamWindowSession {
     entry.term?.dispose?.();
     entry.term = null;
     entry.fitAddon = null;
+    entry.nativePlaceholder = null;
     entry.tileHandle?.dispose?.();
     entry.tileHandle = null;
     entry.opened = false;
@@ -1565,6 +1781,17 @@ export class SeamWindowSession {
     entry.renderedKind = 'terminal';
     entry.renderedPayload = '';
     entry.el.classList.remove('is-rich');
+    if (this.nativeTerminal) {
+      if (!entry.nativePlaceholder) {
+        entry.nativePlaceholder = this.global.document.createElement('div');
+        entry.nativePlaceholder.className = 'seam-native-terminal';
+        entry.nativePlaceholder.setAttribute('aria-hidden', 'true');
+        entry.body.append(entry.nativePlaceholder);
+      }
+      entry.opened = true;
+      this._scheduleNativeGeometry();
+      return;
+    }
     if (!entry.term) {
       const created = this._createTerminalInstance();
       entry.term = created.term;
@@ -1584,7 +1811,7 @@ export class SeamWindowSession {
 
     const doc = this.global.document;
     const isRich = Boolean(meta.kind && meta.kind !== 'terminal');
-    const created = isRich ? { term: null, fitAddon: null } : this._createTerminalInstance();
+    const created = isRich || this.nativeTerminal ? { term: null, fitAddon: null } : this._createTerminalInstance();
     const term = created.term;
     const fitAddon = created.fitAddon;
 
@@ -1790,10 +2017,13 @@ export class SeamWindowSession {
       linkMouseSuppressor: null,
     };
 
-    const focusThisPane = () => {
+    const focusThisPane = (event) => {
       if (this.disposed) return;
       if (this.activePaneId !== paneId) this.selectPane(paneId);
-      else this.onFocus();
+      else {
+        if (entry.nativePlaceholder && body.contains(event.target)) this.focus(paneId);
+        this.onFocus();
+      }
     };
     el.addEventListener('pointerdown', focusThisPane, true);
     rail.addEventListener('mousedown', (event) => {
@@ -1877,6 +2107,12 @@ export class SeamWindowSession {
 
   openSearch(paneId = this.activePaneId) {
     const entry = paneId && this.panes.get(paneId);
+    if (entry?.nativePlaceholder && this.ws?.readyState === 1) {
+      this._syncNativeGeometry();
+      if (this.nativeBlocked) return false;
+      this.ws.native('search', { paneId });
+      return true;
+    }
     if (!entry || entry.isRich || !entry.term) return false;
     if (!entry.searchController) {
       entry.searchController = createPaneSearchController({
@@ -3100,9 +3336,13 @@ export class SeamWindowSession {
     targetEl.classList.add('is-dragging');
     for (const div of activeDividers) div.classList.add('is-dragging');
     this.stage.classList.add('is-dragging-divider', cursorClass);
+    this._syncNativeGeometry();
 
     const handleMove = (moveEvent) => {
-      if (!ended) onMove(moveEvent);
+      if (!ended) {
+        onMove(moveEvent);
+        this._scheduleNativeGeometry();
+      }
     };
 
     const finish = (commit, upEvent = null) => {
@@ -3129,6 +3369,7 @@ export class SeamWindowSession {
         this._syncTreeInPlace(this.layoutTree, this.treeHost.firstElementChild);
         this._syncJunctions();
       }
+      this._scheduleNativeGeometry();
     };
 
     const onUp = (upEvent) => finish(true, upEvent);
@@ -3354,9 +3595,16 @@ export class SeamWindowSession {
         { id: 'respawn', label: '重置窗格', danger: true, action: () => this.onAction('respawn-pane', { paneId }) },
         { id: 'close', label: '关闭窗格', danger: true, action: () => (this.panes.size <= 1 ? this.onAction('close-window', { paneId }) : this.onAction('close-pane', { paneId })) },
       ],
-      onClose: () => entry?.term?.focus(),
+      ...this._menuTerminalFocus(entry),
     });
     return true;
+  }
+
+  _menuTerminalFocus(entry) {
+    if (entry?.nativePlaceholder) {
+      return { returnFocus: { isConnected: entry.nativePlaceholder.isConnected, focus: () => this.focus(entry.paneId) } };
+    }
+    return { onClose: () => entry?.term?.focus() };
   }
 
   _bindStageMenus() {
@@ -3371,7 +3619,7 @@ export class SeamWindowSession {
         { id: 'git-preview-right', label: '向右分窗展示', action: () => this.onAction('open-git-preview', { paneId, mode: 'split-right' }) },
       ],
     });
-    const openMenuForTarget = (targetEl, clientX, clientY) => {
+    const openMenuForTarget = (targetEl, clientX, clientY, nativeSelection) => {
       const ContextMenu = this.global.ContextMenu;
       if (!ContextMenu) return false;
       const rail = targetEl.closest?.('[data-context-zone="pane-rail"]');
@@ -3399,7 +3647,7 @@ export class SeamWindowSession {
         const paneId = body.dataset.paneId;
         const entry = this.panes.get(paneId);
         if (entry?.isRich) return false;
-        const sel = entry?.term?.getSelection?.() || '';
+        const sel = typeof nativeSelection === 'string' ? nativeSelection : (entry?.term?.getSelection?.() || '');
         const cwd = entry?.meta?.cwd || '';
         ContextMenu.open({
           x: clientX,
@@ -3423,13 +3671,14 @@ export class SeamWindowSession {
             { id: 'respawn', label: '重置窗格', danger: true, action: () => this.onAction('respawn-pane', { paneId }) },
             { id: 'close', label: '关闭窗格', danger: true, action: () => (this.panes.size <= 1 ? this.onAction('close-window', { paneId }) : this.onAction('close-pane', { paneId })) },
           ],
-          onClose: () => entry?.term?.focus(),
+          ...this._menuTerminalFocus(entry),
         });
         return true;
       }
       return false;
     };
 
+    this._openStageMenu = openMenuForTarget;
     this._listen(this.stage, 'contextmenu', (event) => {
       // Zone 2: Shift+Right-Click passes straight through to tmux / TUI mouse apps.
       if (event.shiftKey && event.target.closest?.('[data-context-zone="pane-body"]')) return;
@@ -3480,7 +3729,7 @@ export class SeamWindowSession {
         this.onAction('rename-pane', { paneId, label });
       }
       this._syncChromelessState();
-      entry.term?.focus();
+      this.focus(entry.paneId);
     };
     input.addEventListener('keydown', (event) => {
       if (event.key === 'Enter') { event.preventDefault(); finish(true); }
@@ -3672,7 +3921,7 @@ export class SeamWindowSession {
 
   send(data, trackIntent = true, paneId = this.activePaneId) {
     const entry = paneId && this.panes.get(paneId);
-    if (this.status !== 'live' || !this._isPaneInputAllowed(paneId) || !entry?.term || !entry?.hydrated || entry.restoring || typeof data !== 'string') return false;
+    if (!this._canSendPaneInput(entry) || typeof data !== 'string') return false;
     if (hasActiveStickyModifier(this.stickyModifiers)) {
       const prevCtrl = this.stickyCtrl;
       const prevSerialized = `${this.stickyModifiers.ctrl}|${this.stickyModifiers.alt}|${this.stickyModifiers.shift}`;
@@ -3686,14 +3935,22 @@ export class SeamWindowSession {
 
   paste(text, paneId = this.activePaneId, options = {}) {
     const entry = paneId && this.panes.get(paneId);
-    if (this.status !== 'live' || !this._isPaneInputAllowed(paneId) || !entry?.term || !entry?.hydrated || entry.restoring) return false;
+    if (!this._canSendPaneInput(entry) || typeof text !== 'string') return false;
+    if (entry.nativePlaceholder) {
+      if (this.ws?.readyState !== 1) return false;
+      this._syncNativeGeometry();
+      if (this.nativeBlocked) return false;
+      this.ws.native('paste', { paneId, text, forceBracketedPaste: options.forceBracketedPaste === true });
+      this.inputVersion++;
+      return true;
+    }
     return pasteTerminalText(entry.term, text, {
       ...options,
       sendFallback: (payload) => this.send(payload, true, paneId),
     });
   }
 
-  selectPane(paneId) {
+  selectPane(paneId, { focusNative = true } = {}) {
     if (this.disposed || !this.panes.has(paneId)) return false;
     const prev = this.activePaneId;
     this.activePaneId = paneId;
@@ -3715,6 +3972,7 @@ export class SeamWindowSession {
     if (!this._isMobile()) {
       const targetEntry = this.panes.get(paneId);
       targetEntry?.term?.focus();
+      if (targetEntry?.nativePlaceholder && focusNative) this.focus(paneId);
       if (prev && prev !== paneId && this.panes.size > 1 && targetEntry?.el) {
         this.global.clearTimeout(targetEntry._locateTimer);
         targetEntry.el.classList.remove('is-locate-flash');
@@ -3836,6 +4094,7 @@ export class SeamWindowSession {
   }
 
   _hasMeasuredCellMetrics() {
+    if (this.nativeTerminal) return Boolean(this.nativeCellMetrics);
     let hasTerminal = false;
     for (const entry of this.panes.values()) {
       if (!entry?.term || entry.isRich) continue;
@@ -3854,6 +4113,7 @@ export class SeamWindowSession {
   }
 
   _cellMetrics() {
+    if (this.nativeTerminal && this.nativeCellMetrics) return this.nativeCellMetrics;
     const active = this.activePaneId && this.panes.get(this.activePaneId);
     const ordered = active ? [active, ...this.panes.values()] : [...this.panes.values()];
     for (const entry of ordered) {
@@ -3991,6 +4251,7 @@ export class SeamWindowSession {
   }
 
   fit() {
+    this._scheduleNativeGeometry();
     if (this.disposed || this.parked || !this.visible || !this.treeHost.isConnected) {
       this._cancelResizeTimer();
       return;
@@ -4185,6 +4446,11 @@ export class SeamWindowSession {
     const next = Boolean(parked);
     if (this.disposed || this.parked === next) return;
     this.parked = next;
+    this.nativeFocusRequest = null;
+    this.nativeKeyboardPane = null;
+    if (!next) this._switchNativeRenderer(!this._isMobile() && nativeTerminalAvailable(this.global));
+    this._observeNativeGeometry();
+    this._syncNativeGeometry();
     if (next) {
       this._captureParkedScroll();
       this._cancelResizeTimer();
@@ -4213,6 +4479,13 @@ export class SeamWindowSession {
   setVisible(visible) {
     if (this.visible === visible) return;
     this.visible = visible;
+    if (visible) this._switchNativeRenderer(!this._isMobile() && nativeTerminalAvailable(this.global));
+    else {
+      this.nativeFocusRequest = null;
+      this.nativeKeyboardPane = null;
+    }
+    this._observeNativeGeometry();
+    this._syncNativeGeometry();
     if (!visible) this._cancelStableFit();
     if (this.ws?.readyState === 1) {
       this._send({ type: 'visibility', visible, ...(visible && this.parked ? { background: true } : {}) });
@@ -4227,6 +4500,12 @@ export class SeamWindowSession {
   focus(paneId = this.activePaneId) {
     if (this.disposed) return;
     const target = (paneId && this.panes.get(paneId)) || this.panes.values().next().value;
+    if (this.nativeTerminal && !this.parked && this.visible) {
+      if (target && !target.nativePlaceholder) return;
+      this.nativeFocusRequest = target?.paneId || this.target.paneId || true;
+      this._scheduleNativeGeometry();
+      return;
+    }
     if (!target?.term) return;
     if (this._isMobile()) {
       const doc = this.global.document;
@@ -4693,12 +4972,15 @@ export class SeamWindowSession {
     if (this.activePaneId === paneId) this.activePaneId = this.panes.keys().next().value || null;
     if (this._localActivePaneId === paneId) this._localActivePaneId = null;
     if (this._pendingSelectPane === paneId) this._pendingSelectPane = null;
+    if (this.nativeFocusRequest === paneId) this.nativeFocusRequest = null;
+    if (this.nativeKeyboardPane === paneId) this.nativeKeyboardPane = null;
     this.global.clearTimeout(entry._locateTimer);
     entry._locateTimer = null;
     entry.gitSlotObserver?.disconnect?.();
     entry.gitSlotObserver = null;
     this._teardownPaneRenderer(entry);
     entry.el.remove();
+    this._scheduleNativeGeometry();
   }
 
   _disconnect() {
@@ -4775,6 +5057,11 @@ export class SeamWindowSession {
     this._disconnect();
     this.global.clearTimeout(this.wheelTimer);
     this.resizeObserver?.disconnect();
+    this.nativeGeometryObserver?.disconnect();
+    if (this.nativeGeometryTimer != null) {
+      if (typeof this.global.cancelAnimationFrame === 'function') this.global.cancelAnimationFrame(this.nativeGeometryTimer);
+      else this.global.clearTimeout(this.nativeGeometryTimer);
+    }
     for (const cleanup of this.cleanups) {
       if (typeof cleanup === 'function') cleanup();
       else cleanup?.dispose?.();

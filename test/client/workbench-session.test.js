@@ -163,6 +163,260 @@ export function fixture({ runScripts = false } = {}) {
 
 afterEach(() => vi.useRealTimers());
 
+function nativeFixture() {
+  const f = fixture();
+  const messages = [];
+  f.win.__anymuxNativeTerminal = true;
+  f.win.webkit = { messageHandlers: { anymuxNativeTerminal: { postMessage: (message) => messages.push(message) } } };
+  return { ...f, messages };
+}
+
+describe('native Seam window stream', () => {
+  it('uses native placeholders and only enables input after the matching snapshot and lease', async () => {
+    const f = nativeFixture();
+    const contexts = [];
+    const session = new SeamWindowSession(f.win, { container: f.host, target, onContext: (ctx) => contexts.push(ctx) });
+    try {
+      await session.ready;
+      expect(f.sockets).toHaveLength(0);
+      const open = f.messages.find((message) => message.action === 'open');
+      expect(open.url).toContain('/n/dev/ws/window-stream/%401');
+      const event = (type, props = {}) => f.win.__anymuxNativeTerminalEvent({ ...props, id: open.id, type });
+      const socket = { onmessage: ({ data }) => event('message', { data }) };
+      event('open');
+      event('message', { data: JSON.stringify({ type: 'ready', protocol: 1, paneLeases: { '%2': { inputAllowed: false } } }) });
+      sendLayout(socket);
+      expect(f.host.querySelectorAll('.seam-native-terminal')).toHaveLength(2);
+      expect(f.terminals).toHaveLength(0);
+      expect(session.send('before snapshot', true, '%1')).toBe(false);
+      event('frame', { paneId: '%1', kind: 'snapshot' });
+      event('frame', { paneId: '%2', kind: 'snapshot' });
+      expect(session.send('one', true, '%1')).toBe(true);
+      expect(session.send('two', true, '%2')).toBe(false);
+      expect(f.messages.filter((message) => message.action === 'send').map((message) => JSON.parse(message.data)))
+        .toContainEqual({ type: 'input', paneId: '%1', data: 'one' });
+      event('focus', { paneId: '%2' });
+      expect(contexts.at(-1).paneId).toBe('%2');
+      expect(f.host.querySelector('.seam-pane.is-active').dataset.paneId).toBe('%2');
+      expect(f.messages.filter((message) => message.action === 'send').map((message) => JSON.parse(message.data)))
+        .toContainEqual({ type: 'select-pane', paneId: '%2' });
+      event('error', { reason: '终端窗口流协议无效' });
+      expect(session.status).toBe('live');
+      event('close', { code: 1002 });
+      expect(session.status).toBe('invalid');
+      expect(session.message).toBe('终端窗口流协议无效');
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('reports visible terminal rectangles, modal blocking, and hidden warm views', async () => {
+    const f = nativeFixture();
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    try {
+      await session.ready;
+      const { id } = f.messages.find((message) => message.action === 'open');
+      const event = (type, props = {}) => f.win.__anymuxNativeTerminalEvent({ ...props, id, type });
+      event('open');
+      const socket = { onmessage: ({ data }) => event('message', { data }) };
+      sendLayout(socket);
+      const setRect = (node, x, y, width, height) => {
+        node.getBoundingClientRect = () => ({ x, y, left: x, top: y, right: x + width, bottom: y + height, width, height });
+      };
+      setRect(f.host.querySelector('.seam-viewport'), 50, 30, 500, 300);
+      const [left, right] = f.host.querySelectorAll('.seam-native-terminal');
+      setRect(left, 55, 66, 230, 250);
+      setRect(right, 295, 66, 270, 250);
+      const geometry = () => f.messages.findLast((message) => message.action === 'geometry');
+      const waitForGeometry = () => new Promise((resolve) => f.win.setTimeout(resolve, 35));
+      await waitForGeometry();
+      expect(geometry()).toMatchObject({ blocked: false, panes: [
+        { paneId: '%1', x: 55, y: 66, width: 230, height: 250, visible: true },
+        { paneId: '%2', x: 295, y: 66, width: 270, height: 250, visible: true, clip: { x: 295, y: 66, width: 255, height: 250 } },
+      ] });
+
+      const popup = f.win.document.createElement('div');
+      popup.className = 'seam-context-menu';
+      setRect(popup, 250, 100, 200, 100);
+      f.win.document.body.append(popup);
+      await waitForGeometry();
+      expect(geometry()).toMatchObject({ blocked: true, obscured: false, panes: [
+        { occlusions: [{ x: 250, y: 100, width: 35, height: 100 }] },
+        { occlusions: [{ x: 295, y: 100, width: 155, height: 100 }] },
+      ] });
+      popup.remove();
+
+      const modal = f.win.document.createElement('div');
+      modal.setAttribute('aria-modal', 'true');
+      setRect(modal, 100, 100, 300, 200);
+      f.win.document.body.append(modal);
+      await waitForGeometry();
+      expect(geometry().blocked).toBe(true);
+      modal.remove();
+      await waitForGeometry();
+      expect(geometry().blocked).toBe(false);
+
+      session.setParked(true);
+      await waitForGeometry();
+      expect(geometry().panes.map(({ visible }) => visible)).toEqual([false, false]);
+      session.setParked(false);
+      await waitForGeometry();
+      expect(geometry().panes.map(({ visible }) => visible)).toEqual([true, true]);
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('preserves Swift pane identity through zoom and drops its bridge when switching to the mobile renderer', async () => {
+    const f = nativeFixture();
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    try {
+      await session.ready;
+      const { id } = f.messages.find((message) => message.action === 'open');
+      const event = (type, props = {}) => f.win.__anymuxNativeTerminalEvent({ id, type, ...props });
+      const socket = { onmessage: ({ data }) => event('message', { data }) };
+      event('open');
+      event('message', { data: JSON.stringify({ type: 'ready', protocol: 1 }) });
+      sendLayout(socket);
+      event('frame', { kind: 'snapshot', paneId: '%1' });
+      event('frame', { kind: 'snapshot', paneId: '%2' });
+      const left = f.host.querySelector('[data-pane-id="%1"] .seam-native-terminal');
+      const right = f.host.querySelector('[data-pane-id="%2"] .seam-native-terminal');
+      sendLayout(socket, { zoomed: true, activePaneId: '%2' });
+      expect(left.isConnected).toBe(false);
+      expect(right.isConnected).toBe(true);
+      sendLayout(socket, { zoomed: false, activePaneId: '%2' });
+      expect(left.isConnected).toBe(true);
+      expect(f.messages.filter((message) => message.action === 'open')).toHaveLength(1);
+
+      f.win.MobileUI.isMobile = () => true;
+      f.win.dispatchEvent(new f.win.Event('resize'));
+      expect(f.messages).toContainEqual({ action: 'close', id });
+      expect(f.sockets).toHaveLength(1);
+      expect(f.host.querySelector('.seam-native-terminal')).toBeNull();
+      event('frame', { kind: 'snapshot', paneId: '%2' });
+      expect(session.send('must wait for the replacement snapshot')).toBe(false);
+      hydrateWindow(f.sockets[0], { activePaneId: '%2' });
+      expect(session.send('from mobile')).toBe(true);
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('loads deeper terminal history from native normal-screen scroll without requesting it from the alternate screen', async () => {
+    const f = nativeFixture();
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    try {
+      await session.ready;
+      const { id } = f.messages.find((message) => message.action === 'open');
+      const event = (type, props = {}) => f.win.__anymuxNativeTerminalEvent({ id, type, ...props });
+      event('open');
+      event('message', { data: JSON.stringify({ type: 'ready', protocol: 1 }) });
+      sendLayout({ onmessage: ({ data }) => event('message', { data }) });
+      const snapshot = { kind: 'snapshot', paneId: '%1', historyLines: 1000, historyTotal: 13_000 };
+      event('frame', snapshot);
+      const resyncs = () => f.messages.filter((message) => message.action === 'send')
+        .map((message) => JSON.parse(message.data)).filter((message) => message.type === 'resync');
+      event('scroll', { paneId: '%1', position: 0, alternate: true });
+      event('scroll', { paneId: '%1', position: 0.8, alternate: false });
+      expect(resyncs()).toEqual([]);
+      event('scroll', { paneId: '%1', position: 0, alternate: false });
+      expect(resyncs()).toEqual([{ type: 'resync', paneId: '%1', forceSnapshot: true, historyLines: 5000 }]);
+      const pill = f.host.querySelector('.seam-pane[data-pane-id="%1"] .wb-history-pill');
+      expect(pill.hidden).toBe(false);
+      expect(pill.textContent).toContain('正在加载');
+      event('frame', snapshot); // the server's byte budget leaves the depth unchanged
+      expect(pill.textContent).toContain('还有 12000 行');
+      event('scroll', { paneId: '%1', position: 0, alternate: true });
+      expect(pill.hidden).toBe(true);
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('switches renderers in the current document and waits for the replacement snapshot', async () => {
+    const f = nativeFixture();
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    try {
+      await session.ready;
+      const id = f.messages.find((message) => message.action === 'open').id;
+      const event = (type, props = {}) => f.win.__anymuxNativeTerminalEvent({ id, type, ...props });
+      event('open');
+      event('message', { data: JSON.stringify({ type: 'ready', protocol: 1 }) });
+      sendLayout({ onmessage: ({ data }) => event('message', { data }) });
+      event('frame', { kind: 'snapshot', paneId: '%1' });
+      event('frame', { kind: 'snapshot', paneId: '%2' });
+      f.win.__anymuxNativeTerminal = false;
+      f.win.dispatchEvent(new f.win.Event('anymux-native-terminal-change'));
+      expect(f.messages).toContainEqual({ id, action: 'close' });
+      expect(f.sockets).toHaveLength(1);
+      expect(session.send('stale')).toBe(false);
+      hydrateWindow(f.sockets[0]);
+      expect(session.send('fresh')).toBe(true);
+      f.win.__anymuxNativeTerminal = true;
+      f.win.dispatchEvent(new f.win.Event('anymux-native-terminal-change'));
+      expect(f.messages.filter((message) => message.action === 'open')).toHaveLength(2);
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('routes native pane interactions through the existing workbench actions with their source pane', async () => {
+    const f = nativeFixture();
+    const actions = [];
+    const links = [];
+    const uploads = [];
+    const shortcuts = [];
+    f.win.ContextMenu = { open: (menu) => actions.push(menu) };
+    f.win.LinkDetect = { parseHyperlink: (text) => ({ kind: 'file', text }) };
+    f.win.FilePreview = {
+      activateHit: (...args) => links.push(args),
+      hitTest: (line, column) => column === 5 ? { kind: 'file', text: line.trim() } : null,
+    };
+    f.win.TerminalUpload = { submit: (...args) => uploads.push(args) };
+    f.win.document.addEventListener('keydown', (e) => shortcuts.push([e.key, e.code, e.metaKey, e.shiftKey]));
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    try {
+      await session.ready;
+      const { id } = f.messages.find((message) => message.action === 'open');
+      const event = (type, props = {}) => f.win.__anymuxNativeTerminalEvent({ id, type, ...props });
+      event('open');
+      event('message', { data: JSON.stringify({ type: 'ready', protocol: 1 }) });
+      sendLayout({ onmessage: ({ data }) => event('message', { data }) });
+      const rect = { x: 0, y: 0, width: 300, height: 200 };
+      for (const element of f.host.querySelectorAll('.seam-viewport, .seam-native-terminal')) element.getBoundingClientRect = () => rect;
+      event('frame', { kind: 'snapshot', paneId: '%1' });
+      event('frame', { kind: 'snapshot', paneId: '%2' });
+      event('menu', { paneId: '%2', x: 120, y: 200, selection: 'selected' });
+      expect(actions.at(-1)).toMatchObject({ x: 120, y: 200, items: expect.arrayContaining([expect.objectContaining({ id: 'copy', disabled: false })]) });
+      expect(session.paste('report.png', '%2')).toBe(true);
+      expect(f.messages.at(-1)).toMatchObject({ action: 'paste', paneId: '%2', text: 'report.png' });
+      expect(session.openSearch('%2')).toBe(true);
+      expect(f.messages.at(-1)).toMatchObject({ action: 'search', paneId: '%2' });
+      event('link', { paneId: '%2', url: './report.md' });
+      expect(links).toEqual([[{ kind: 'file', text: './report.md' }, '%2', { serverId: 'dev', paneId: '%2' }]]);
+      event('link-at', { paneId: '%2', text: ' ./plain.txt ', column: 5 });
+      expect(links.at(-1)).toEqual([{ kind: 'file', text: './plain.txt' }, '%2', { serverId: 'dev', paneId: '%2' }]);
+      event('upload', { paneId: '%2', what: 'image', files: [{ name: 'report.png', mime: 'image/png', base64: 'cG5n' }] });
+      expect(uploads).toEqual([[f.host, [expect.objectContaining({ name: 'report.png', type: 'image/png', size: 3 })], 'image', '%2']]);
+      expect(session.activePaneId).toBe('%1');
+      event('shortcut', { paneId: '%2', data: 'o', shift: true });
+      expect(shortcuts).toEqual([['O', 'KeyO', true, true]]);
+      session.setParked(true);
+      event('upload', { paneId: '%2', files: [{ name: 'report.txt', mime: 'text/plain', base64: 'dGV4dA==' }] });
+      expect(uploads.at(-1)).toEqual([f.host, [expect.objectContaining({ name: 'report.txt', type: 'text/plain', size: 4 })], 'file', '%2']);
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+});
+
 describe('SeamWindowSession multi-pane workbench session', () => {
   it('decodes big-endian 0x01 output and 0x02 snapshot binary frames', () => {
     const out = decodeWindowBinaryFrame(encodeOutputBinary({ paneId: '%12', seq: 42, text: 'hello' }));

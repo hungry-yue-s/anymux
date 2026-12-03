@@ -1,77 +1,64 @@
-# macOS 原生终端数据面
+# macOS 原生 Metal 终端
 
-原型使用 **SwiftTerm 1.20.0 + Metal**，用 Swift WebSocket 直连本机的二进制 `window-stream`。当前实验支持固定的单终端窗格，原生画布放在左侧，右侧继续运行完整的 WKWebView。启动前设置 `ANYMUX_NATIVE_TERMINAL` 才启用实验，窗口内可随时关闭原生画布。
+Anymux 的 macOS 应用可以在现有 Seam 布局内渲染原生终端。设置菜单中的 **原生 Metal 终端渲染** 会记住选择。切换时用同一个 tmux 窗口的快照恢复画布，Web 页面和右侧 Dock 保留当前实例。首装使用 xterm。SwiftTerm 1.20.0 是目前通过多窗格实测的原生引擎。
 
-## 渲染选型
+## 布局、输入与工具
 
-实测环境为 Apple M5 Pro（arm64）、macOS 27.2.1（26B131）、Swift 6.3.3、Command Line Tools、macOS SDK 26.5。实验构建沿用 Anymux 的 arm64 macOS 13.5 部署目标。
+每个活动窗口通过一条 Swift WebSocket 接收二进制 `window-stream`。`NativeTerminalWindowWire` 在核对 tmux 实例、会话和窗口后，按 pane number 分发快照、快照分片和实时 VT 字节。SwiftTerm 直接解析并绘制，Swift 按已消费字节确认流量。按键在输入租约和快照状态允许时直接进入 Swift socket。远端窗格使用相同的帧格式。
 
-| 方案 | 本机证据 | 集成代价 |
-| --- | --- | --- |
-| SwiftTerm 1.20.0 | arm64 SwiftPM target 编译通过。AppKit 自测确认 `setUseMetal(true)` 启用 Metal，签名应用带 shader 资源包，应用共 6.5 MiB | MIT。约 1.8 MiB 终端源码，主包通过一个固定版本集成。锁文件额外解析 ArgumentParser，终端 target 本身无该依赖 |
-| libghostty-vt 1.0.2 | 用官方 XCFramework 的 macOS 静态库，通过 Swift 直接导入、链接、创建 80×24 VT、写入 ANSI 并释放。压缩包 7.5 MiB，全部 slice 展开 51 MiB，macOS 通用静态库 26 MiB，最小 arm64 探针 2.6 MiB | MIT。SwiftPM 可用带 checksum 的 `binaryTarget` 接入。它提供 VT 状态与渲染 API，仍需实现 AppKit 视图、字形绘制、键鼠与选区 |
-| GhosttyKit | 对 Ghostty `5207048` 源树执行 `xcodebuild -list -project macos/Ghostty.xcodeproj`，CLT 报需要完整 Xcode。本机缺 Zig，完整 GhosttyKit 构建和产物大小未验证 | MIT。完整 Zig/GhosttyKit 与应用自带视图深度耦合，需维护预构建 XCFramework 或 Zig + Xcode 链 |
-| 自研 Metal 网格 | `swiftc` 编译 89 KiB arm64 探针，CoreText 绘制四个字形，运行时编译 Metal kernel 合成 2×2 网格，GPU 回读验证字形与格底色。CLT 没有离线 `metal` 命令 | 无第三方依赖。需自行支持 VT、宽字符、组合字形、双缓冲、历史、选区、IME、链接、可访问性与 atlas 生命周期 |
+Web 仍负责会话、Seam 树、尺寸取舍、分隔线、工具 Dock 和接管按钮。原生窗格只创建 Web 占位节点。Swift 接收视口矩形、舞台裁剪、可见性和遮挡位置，在 WKWebView 之上放置独立的 AppKit 画布。分隔线拖动先改变裁剪范围，待 tmux 确认网格后再调整终端缓冲。原生画布通过 AppKit responder 处理输入法，点按后把窗格标识交回 Web 发出既有焦点与工具上下文事件。菜单与浮层按遮挡矩形让出绘制和命中，Web 模态框打开时让出完整终端区。
 
-SwiftTerm 已封装终端状态、字体测量、选区和 IME，适合先验证数据面。后续只有在基准确认 VT 解析或 renderer 成为瓶颈时，才值得拆成 libghostty-vt 与自有画布。探针可在 worktree 的 `.anymux/native-terminal/` 复跑。 [SwiftTerm Metal 文档](https://migueldeicaza.github.io/SwiftTerm/documentation/swiftterm/gpurendering/) · [Ghostty VT 安装与制品](https://lib.ghostty.org/vt/installing.html) · [Ghostty MIT 许可证](https://github.com/ghostty-org/ghostty/blob/main/LICENSE)
+SwiftTerm 的鼠标模式服务于 tmux。Option 拖动切换本地选区，支持本地复制。OSC 8 交回 Web 识别目标，HTTP(S) 交给系统浏览器，文件路径走既有 scoped FilePreview。拖入文件或粘贴图片时，Web 的 TerminalUpload 校验原始 pane 与连接，目标切换后把上传路径留在剪贴板。颜色和字号由 Web 主题更新，Metal 默认背景可以透出 WebKit 和 PanelBackgroundView 的玻璃效果。AppKit 使用系统已注册的等宽字体，Web 专用字体格式缺失时用系统等宽字体。
 
-## 传输与实例边界
+## 连接与隔离
 
-| 接入点 | 代价与适用范围 |
+方案 1 的回环监听默认是 `127.0.0.1:7682`，该监听关闭 WebSocket 压缩。原生窗格复用当前页面来源，HTTPS 或 Hub 地址由既有 Web 控制面选择。Swift 接受同源的 `/ws/window-stream/@N` 和 `/n/:serverId/ws/window-stream/@N`，复用 WK 的目标 Cookie 或 Web 传入的 token。回环 HTTPS 使用已配置的证书固定，其他 HTTPS 按系统信任验证。连接拒绝重定向。Web 沿用断线重连、接管与快照流程。
+
+验收使用私有 patched tmux、随机回环端口、一次性 HTTPS 证书和私有 Hub/Node。私有 Hub 经过实际的 NodeLink 认证、证书固定与 WebSocket 代理，测试中的端口转发对端在同一台 Mac。测试程序核对 tmux socket 和 PID 后回收夹具。选择随机端口可以与运行中的 7681、7682 监听并行运行。
+
+## 渲染器选型
+
+| 引擎 | 本机验证与取舍 |
 | --- | --- |
-| Swift 经 `AnymuxTerminalHelper` 直连 tmux control-mode | 可少一层本机 WebSocket，但需复刻 `ControlProcess` 的结果/通知分流、`ControlPool` 的快照、暂停与输出积压恢复、尺寸/输入租约，以及身份校验。还需管理子进程和发现私有 socket 与补丁版本，本机实现天然与 Hub 的远程转发分开 |
-| 本机二进制 `window-stream` | 复用 `lib/terminal/window-gateway.js` 和 `lib/terminal/control-pool.js`。原型没有改动服务端协议。今后可把同一协议接到 Hub 的 `/n/:serverId`，由现有 Node/SSH 链路转发，并补齐客户端登录凭据、证书固定和重连 |
+| SwiftTerm 1.20.0 | 固定 SwiftPM 版本，AppKit 负责键鼠、IME 和选区，Metal 负责出图。arm64 构建、资源包、签名与双窗格实际输出通过。MIT，约 1.8 MiB 终端源码 |
+| libghostty-vt | 官方 1.0.2 XCFramework 在 Apple M5 Pro 上通过 Swift 导入、链接、创建 VT 和写入 ANSI。Zig 0.17.1 也从源码 `5207048` 构建出 1.0.3 arm64，动态库约 2.1 MiB、静态库约 12 MiB。MIT，需要另外接入 AppKit、渲染和输入 |
+| GhosttyKit | Swift 与 Zig 工具就绪，完整 macOS 构建依赖 Xcode。当前安装为 CLT，待 `/Applications/Xcode.app` 可用后测完整渲染器 |
+| 自研 Metal 网格 | CoreText 字形与 2×2 Metal 着色网格已通过 GPU 像素回读。要自行承担 VT、字形与选区等兼容面 |
 
-`NativeTerminalConnection` 接受显式的 `ws://127.0.0.1:<port>/ws/window-stream/@N?instanceId=PID:START&sessionId=$N`，使用同源 Origin、拒绝转址和凭据参数。每次握手核对协议及 tmux 实例、会话、窗口，收到并应用完整的 `0x02` 快照或 `0x03` 分片组后开放输入。接收 `0x01` 后按应用字节数回 ACK。窗格/尺寸租约独立，原型在拥有尺寸租约时才发送 `resize-window`。AppKit 先裁剪旧网格，收到 tmux 发布的尺寸后才更新终端缓冲。实验使用独立窗口。把网页和原生客户端同时指向一个窗口时，新订阅可能按服务端租约成为输入或尺寸所有者。
+引擎接在 `NativeTerminalSurfaceProtocol` 下。GhosttyKit 对比需使用同一套窗口流数据、相同窗口矩形、字体与采样程序。在 Ghostty checkout 内构建时可指定 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`，并用 `zig build -Doptimize=ReleaseFast -Demit-macos-app=true` 验证完整工具链。当前分支以已实际通过集成的 SwiftTerm Metal 提供原生模式。[SwiftTerm Metal](https://migueldeicaza.github.io/SwiftTerm/documentation/swiftterm/gpurendering/) · [Ghostty VT 工具链](https://lib.ghostty.org/vt/installing.html)
 
-本机无压缩由监听端决定。夹具明确关闭 `perMessageDeflate`，当前生产 WebSocket 配置仍由 `plugins/http/index.js` 管理。对比时须核对握手扩展，不能把 `ws:` 本身视为关闭了压缩。
-
-## AppKit 与 WebKit 合成
-
-当前切片用 `HSplitView` 拆分原生画布和 `PanelWebView`，两个区域各自接收事件。左侧保留顶部系统窗口区域，右侧沿用 `PanelTitlebarDragView`、`PanelBackgroundView`、`MaterialView` 与 WK 自己的模态框、Dock 和拖拽。原生端在 responder chain 内处理 Esc，未处理的取消动作由 `FullscreenEscapeGuard` 约束。单窗格内拖选后用 ⌘C 复制，⌘V 处理文本；OSC 8 的 HTTP(S) 链接走系统浏览器。右侧的文件、Git、浏览器等工具仍由 Web 工作台管理，它们的焦点来源独立于左侧实验窗格。
-
-将来若把画布嵌入 Seam，建议由 Web 工作台继续管理布局树、分隔线拖拽、窗格焦点和工具上下文，Swift 用稳定的实例／窗口／窗格标识把每块终端画布挂到对应的内容矩形。矩形需随 resize、滚动、页面缩放、Dock 拖拽和标签切换更新，并受内容区裁剪。标题栏、菜单、浮层、Web 模态框出现时应撤掉对应画布的事件命中，关闭后再恢复。布局坐标从 Web 视口转 AppKit 点，Retina 像素换算留给 renderer。焦点变化由原生发送控制消息，关联工具时用服务端即时窗格上下文，避免异步操作错绑目标。
-
-生产化时需把原生选区区分为 tmux 裸拖和 Option 本地选择。OSC 8 以单元格元数据优先，文件/相对路径交回现有 scoped 文件预览，保留来源窗格与目录校验。图片粘贴或拖入用 `TerminalUpload` 的上传分流与路径回执契约，使用发起时的 pane 和连接标识，切窗后将路径留在剪贴板。当前切片没有实现内嵌 Seam 画布、跨区模态、文件链接路由或图片上传。
-
-## 可重复的延迟与刷屏基准
-
-1. 用同一私有 patched tmux、同一字体/格子与同一显示器刷新率。用真实 `WindowStreamGateway` 的本机无压缩监听分别测原生和 xterm，Web 路径再加 TLS/压缩单独对照。每轮先等初始快照完成，固定是否可见、是否前台、是否有 Dock、行列数和输出字节数。
-2. 用 raw-mode PTY 程序立即回显唯一 ASCII 序号。重复至少 500 次，输入间隔随机化避免锁到刷新周期。用同一单调时钟记录键事件、Socket 收到回显、VT 处理结束、实际帧呈现。Metal 用 drawable 的 presented handler/time 或 Instruments，Web 单靠 `requestAnimationFrame` 只可记录提交时点，两端的真实可见画面可用同一台外部高速摄像机核验。分别报告 p50、p95、p99 和丢失数。
-3. 固定大小的 ANSI/Unicode 刷屏分别跑 30 秒，含普通滚动和 2026 同步输出全屏重绘，再加入持续 resize。记录有效输出 MiB/s、实际呈现帧数、帧间隔 p95、是否出现积压/快照恢复，以及应用／WebContent／Node 的 CPU、RSS 和 GPU 占用。对照结束后检查末尾序号与正文，防止把漏画当作高吞吐。当前已验证功能，尚未测量实际显示延迟或稳态帧率。
-
-## 本地运行
-
-先 `npm ci`，再在 worktree 根执行下列命令。夹具只运行真实 Gateway 和私有 tmux，并在回环临时端口提供测试网页。它直接读取已存在的 patched tmux 可执行文件，不安装组件。退出前会核对私有 socket 与 PID。
+## 复现验收和基准
 
 ```sh
-env -u TMUX -u TMUX_PANE \
-  ANYMUX_CONTROL_TEST_TMUX="$HOME/.local/share/anymux/bin/tmux" \
-  node test/helpers/native-terminal-fixture.mjs
-```
-
-使用夹具输出的两个 URL，在另一终端启动签名应用。单引号保留 `sessionId=$N` 的字面值。
-
-```sh
-ANYMUX_CODESIGN_IDENTITY="Anymux Dev" ANYMUX_BUNDLE_RUNTIME=0 bash scripts/build-macos-app.sh
+env -u TMUX -u TMUX_PANE node test/helpers/verify-native-terminal-workbench.mjs
+ANYMUX_CODESIGN_IDENTITY='Anymux Dev' ANYMUX_BUNDLE_RUNTIME=0 bash scripts/build-macos-app.sh
 codesign --verify --deep --strict dist/macos/Anymux.app
-
-env -u TMUX -u TMUX_PANE \
-  ANYMUX_URL='http://127.0.0.1:<port>/' \
-  ANYMUX_NATIVE_TERMINAL='ws://127.0.0.1:<port>/ws/window-stream/@0?instanceId=<PID:START>&sessionId=$0' \
-  dist/macos/Anymux.app/Contents/MacOS/Anymux
+ANYMUX_CODESIGN_IDENTITY='Anymux Dev' bash scripts/test-native-terminal-surface.sh
+env -u TMUX -u TMUX_PANE node test/helpers/run-native-terminal-benchmark.mjs metal xterm-loopback xterm-https metal-hub
+ANYMUX_BENCHMARK_INTERACTION_SMOKE=1 ANYMUX_BENCHMARK_SAMPLES=5 ANYMUX_BENCHMARK_BURST_MS=2500 \
+  env -u TMUX -u TMUX_PANE node test/helpers/run-native-terminal-benchmark.mjs metal
 ```
 
-输入 `A` 时左侧应显示 `ECHO:41`。拉动中间分隔线时应看到新的 `GRID:列x行`。拖选并用 ⌘C 复制后可粘贴到右侧输入框，右侧按钮可打开 Web 模态框。退出应用或关闭左侧画布只释放实验连接。退出夹具会回收它自己的 tmux。
+基准对每条链路启动同一个签名应用和一个全新的双窗格夹具。程序向本次应用 PID 注入按键，私有 tmux 内的 raw-mode 程序转换为 ANSI 色块。用同一个单调时钟计算按键注入到 ScreenCaptureKit 捕获的可见帧。持续输出混合 ANSI、Unicode 和 DEC 2026 同步重绘，并连续调整应用窗口尺寸。判定依据包括实际颜色、末尾文本、压缩扩展、网格变化及快照计数。
 
-本机验收覆盖 Swift 二进制协议自测、真实 Gateway + 私有 tmux 的快照／UTF-8 输入／PTY resize，以及 AppKit 的 Metal 启用、键盘、选区和相邻 WKWebView 模态框。签名后的应用也连接了同一夹具，私有 PTY 回报了应用窗口请求的尺寸。验收页面使用夹具，真实右侧文档、Git 和浏览器的原生焦点联动仍待后续集成。
+最终签名包（可执行文件 SHA-256 前缀 `2bd0d29e118f`）另通过双窗格交互验收。点按第二个 Metal 画布时，Web 激活态与 `workbench-focus-changed` 的工具来源都切到第二窗格，真实输入只到达该窗格。`⌘K` 打开命令面板时，ScreenCaptureKit 验证后方终端色块被遮挡。关闭面板后可点回第一窗格继续输入。输入法组合与提交、选区、OSC 8、粘贴、透明度和鼠标穿透由 SwiftTerm 表面测试覆盖。上传目标锁定、FilePreview 来源和运行时渲染器切换由 Web 自动化测试覆盖。
 
-独立运行原生传输自测的命令如下。它需要一个刚启动、尚无其他连接的夹具。
+### Apple M5 Pro 实测
 
-```sh
-swiftc -swift-version 6 -parse-as-library \
-  macos/Anymux/Sources/Anymux/NativeTerminalWire.swift \
-  macos/Anymux/Sources/Anymux/NativeTerminalConnection.swift \
-  macos/Anymux/Tests/NativeTerminalStreamSmoke.swift -o .anymux/native-terminal-smoke
-ANYMUX_NATIVE_TERMINAL='<夹具打印的 ws URL>' .anymux/native-terminal-smoke
-```
+macOS 27.2.1（26B131），Swift 6.3.3，arm64 macOS 13.5 部署目标。四条链路都使用 SHA-256 前缀 `7c845566ae62` 的签名应用，分别执行 500 次随机间隔按键和 30 秒刷屏。帧率指捕获到画面实际变化的帧。吞吐是服务端送入窗口流的 VT 字节。
+
+| 链路 | p50 / p95 / p99（ms） | 漏回显 | 30 秒 MiB/s | 变化帧/s | 帧间隔 p95（ms） | 网格数 / 恢复快照 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Metal · 本机无压缩 | 20.06 / 29.97 / 36.54 | 0 / 500 | 0.657 | 56.2 | 32.14 | 15 / 0 |
+| Metal · 私有 HTTPS Hub → Node | 19.63 / 28.85 / 37.10 | 0 / 500 | 0.652 | 50.2 | 32.99 | 15 / 0 |
+| WKWebView + xterm WebGL · 本机无压缩 | 25.53 / 35.85 / 40.00 | 0 / 500 | 0.643 | 58.2 | 30.02 | 15 / 0 |
+| WKWebView + xterm WebGL · HTTPS/deflate | 26.09 / 35.56 / 42.61 | 0 / 500 | 0.646 | 57.9 | 30.00 | 15 / 0 |
+
+| 链路 | 应用主进程 CPU / 峰值 RSS | 私有 tmux CPU / 峰值 RSS | 设备 GPU 均值 |
+| --- | ---: | ---: | ---: |
+| Metal · 本机 | 29.6% / 165.9 MiB | 6.0% / 7.0 MiB | 58.3% |
+| Metal · Hub | 32.2% / 166.9 MiB | 6.4% / 6.9 MiB | 57.3% |
+| xterm WebGL · 本机 | 8.1% / 117.0 MiB | 7.5% / 7.0 MiB | 56.7% |
+| xterm WebGL · HTTPS | 7.3% / 99.3 MiB | 7.2% / 8.3 MiB | 54.9% |
+
+本机 Metal 的输入延迟 p50 比同条件 xterm 低 5.47 ms，xterm 的变化帧率高 2.0 帧/s。CPU 以单核为 100%，应用主进程数字不含 WebKit 辅助进程。GPU 是整机采样。截图确认两窗格分开绘制，主窗格显示最终 ANSI 色块与 Unicode 标记，tmux 最终捕获保留逐字节文本。两项 xterm 对照另核对了实际视口缓冲。

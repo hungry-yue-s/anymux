@@ -32,7 +32,9 @@ describe('file modal beside workbench tool tabs', () => {
       expect(block.onClose).not.toHaveBeenCalled();
       expect(draft.value).toBe('unfinished commit');
     } finally { preview.closeDocked(); win.close(); }
-  });  it('invalidates an old native file link source after the client loses its verified instance', async () => {
+  });
+
+  it('invalidates an old native file link source after the client loses its verified instance', async () => {
     const dom = new JSDOM('', { url: 'https://panel.test' }); const win = dom.window;
     const fetch = vi.fn();
     new Function('window', readFileSync('plugins/terminal/client/js/link-detect.js', 'utf8'))(win);
@@ -40,12 +42,21 @@ describe('file modal beside workbench tool tabs', () => {
     const term = new xterm.Terminal({ cols: 80, rows: 24, allowProposedApi: true }); let provider, verified = true;
     const registration = { dispose: vi.fn() };
     term.registerLinkProvider = (value) => { provider = value; return registration; };
-    const returned = win.FilePreview.registerLinkProvider(term, '%1', () => '%1', { serverId: 'remote', paneId: '%1', isCurrent: () => verified });
-    expect(returned).toBe(registration);
-    await new Promise((resolve) => term.write('./src/main.js:12', resolve)); let links;
-    provider.provideLinks(1, (value) => { links = value; }); expect(links.length).toBeGreaterThan(0);
-    verified = false; links[0].activate(); await Promise.resolve();
-    expect(fetch).not.toHaveBeenCalled(); term.dispose(); win.close();
+    const linksRegistration = win.FilePreview.registerLinkProvider(term, '%1', () => '%1', { serverId: 'remote', paneId: '%1', isCurrent: () => verified });
+    try {
+      await new Promise((resolve) => term.write('./src/main.js:12', resolve));
+      const links = await new Promise((resolve) => provider.provideLinks(1, resolve));
+      expect(links).toHaveLength(1);
+      verified = false;
+      links[0].activate();
+      await Promise.resolve();
+      expect(fetch).not.toHaveBeenCalled();
+    } finally {
+      linksRegistration.dispose();
+      term.dispose();
+      win.close();
+    }
+    expect(registration.dispose).toHaveBeenCalledOnce();
   });
 
 });

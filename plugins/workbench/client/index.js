@@ -527,8 +527,9 @@ export function createWorkbench(global, options = {}) {
     const session = owner.session;
     owner.uploadCleanup = global.TerminalUpload?.install(owner.terminal, {
       serverId: () => (hasPlugin('upload', owner.serverId) ? owner.serverId : null),
-      isCurrent: () => mounted === owner && owner.session === session,
-      paste: (text) => session.paste(text),
+      resolvePaneId: (event) => event.target?.closest?.('.seam-pane')?.dataset.paneId || session.activePaneId,
+      isCurrent: (paneId) => mounted === owner && owner.session === session && (!paneId || paneId === session.activePaneId),
+      paste: (text, paneId) => paneId ? session.paste(text, paneId) : session.paste(text),
       copy: (text) => session.copy(text),
       notify: (message, duration) => global._showToast?.(message, duration),
     });
@@ -717,8 +718,8 @@ export function createWorkbench(global, options = {}) {
           if (!owner.session?.paste(text)) throw new Error('终端尚未连接，内容未发送');
         }), command('更多历史', () => api.openHistory()),
         command('重置窗格', () => api.respawnPane()),
-        command('减小字号', () => owner.session?.setFontSize(owner.session.term.options.fontSize - 1)),
-        command('增大字号', () => owner.session?.setFontSize(owner.session.term.options.fontSize + 1)),
+        command('减小字号', () => owner.session?.setFontSize(owner.session.fontSize - 1)),
+        command('增大字号', () => owner.session?.setFontSize(owner.session.fontSize + 1)),
         command('重命名工作台', () => api.renameView(viewId)),
         command('关闭本地工作台', () => {
           const closing = viewNow() || view;

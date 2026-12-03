@@ -64,7 +64,7 @@ describe('terminal font configuration', () => {
       'utf8',
     );
 
-    expect(webViewSource).toContain("classList.add('tmux-native-shell')");
+    expect(webViewSource).toMatch(/classList\.add\(['"]tmux-native-shell['"](?:,|\))/);
     expect(styleSource).toMatch(/html\.tmux-native-shell body\s*\{[\s\S]*?-webkit-font-smoothing:\s*auto/);
   });
 
