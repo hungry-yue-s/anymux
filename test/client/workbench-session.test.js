@@ -724,6 +724,91 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     f.close();
   });
 
+  it('keeps seam-junction above all dividers without a stacking context trap and reveals seam-hover preview cleanly', async () => {
+    const css = readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
+    const dividerRule = css.match(/\.seam-divider\s*\{([^}]*)\}/)?.[1] || '';
+    expect(dividerRule).not.toMatch(/z-index\s*:/);
+    const dividerBeforeRule = css.match(/\.seam-divider::before\s*\{([^}]*)\}/)?.[1] || '';
+    const dividerAfterRule = css.match(/\.seam-divider::after\s*\{([^}]*)\}/)?.[1] || '';
+    expect(dividerBeforeRule).toMatch(/z-index:\s*6;/);
+    expect(dividerAfterRule).toMatch(/z-index:\s*7;/);
+    const junctionRule = css.match(/\.seam-junction\s*\{([^}]*)\}/)?.[1] || '';
+    expect(junctionRule).toMatch(/z-index:\s*12;/);
+    expect(junctionRule).toMatch(/width:\s*24px;/);
+    expect(junctionRule).toMatch(/height:\s*24px;/);
+    expect(junctionRule).toMatch(/border-radius:\s*50%;/);
+    expect(css).toContain('.seam-junction.is-seam-hover::after');
+
+    const f = fixture();
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    await session.ready;
+    const socket = f.sockets[0];
+    hydrateWindow(socket);
+
+    const panes = [
+      { id: '%1', index: 0, active: true, width: 60, height: 18, command: 'fish' },
+      { id: '%2', index: 1, active: false, width: 59, height: 18, command: 'fish' },
+      { id: '%3', index: 2, active: false, width: 60, height: 17, command: 'fish' },
+      { id: '%4', index: 3, active: false, width: 59, height: 17, command: 'fish' },
+    ];
+    const buildTree = () => ({
+      type: 'split', dir: 'row', width: 120, height: 36, x: 0, y: 0,
+      children: [
+        {
+          type: 'split', dir: 'col', width: 60, height: 36, x: 0, y: 0,
+          children: [
+            { type: 'pane', paneId: '%1', width: 60, height: 18, x: 0, y: 0 },
+            { type: 'pane', paneId: '%3', width: 60, height: 17, x: 0, y: 19 },
+          ],
+        },
+        {
+          type: 'split', dir: 'col', width: 59, height: 36, x: 61, y: 0,
+          children: [
+            { type: 'pane', paneId: '%2', width: 59, height: 18, x: 61, y: 0 },
+            { type: 'pane', paneId: '%4', width: 59, height: 17, x: 61, y: 19 },
+          ],
+        },
+      ],
+    });
+    sendLayout(socket, { windowCols: 120, windowRows: 36, activePaneId: '%1', panes, tree: buildTree() });
+
+    const firstHandle = f.host.querySelector('.seam-junction');
+    expect(firstHandle).toBeTruthy();
+    const outerV = f.host.querySelector('.seam-tree-host > .seam-split.is-row > .seam-divider');
+    const rightH = f.host.querySelectorAll('.seam-split.is-col > .seam-divider')[1];
+    expect(outerV).toBeTruthy();
+    expect(rightH).toBeTruthy();
+
+    outerV.dispatchEvent(new f.win.MouseEvent('pointerenter', { bubbles: false }));
+    expect(firstHandle.classList.contains('is-seam-hover')).toBe(true);
+    rightH.dispatchEvent(new f.win.MouseEvent('pointerenter', { bubbles: false }));
+    outerV.dispatchEvent(new f.win.MouseEvent('pointerleave', { bubbles: false }));
+    expect(firstHandle.classList.contains('is-seam-hover')).toBe(true);
+    rightH.dispatchEvent(new f.win.MouseEvent('pointerleave', { bubbles: false }));
+    expect(firstHandle.classList.contains('is-seam-hover')).toBe(false);
+
+    // Re-sync layout: old handle must be detached & cleaned up without stale listeners
+    sendLayout(socket, {
+      windowCols: 120,
+      windowRows: 36,
+      activePaneId: '%2',
+      panes: panes.map((p) => ({ ...p, active: p.id === '%2' })),
+      tree: buildTree(),
+    });
+    const nextHandle = f.host.querySelector('.seam-junction');
+    expect(nextHandle).toBeTruthy();
+    expect(nextHandle).not.toBe(firstHandle);
+
+    outerV.dispatchEvent(new f.win.MouseEvent('pointerenter', { bubbles: false }));
+    expect(firstHandle.classList.contains('is-seam-hover')).toBe(false);
+    expect(nextHandle.classList.contains('is-seam-hover')).toBe(true);
+    outerV.dispatchEvent(new f.win.MouseEvent('pointerleave', { bubbles: false }));
+
+    session.dispose();
+    expect(session._junctionCleanups).toHaveLength(0);
+    f.close();
+  });
+
   it('marks the session exited with window_closed instead of detached when window-exit arrives', async () => {
     const f = fixture();
     const states = [];

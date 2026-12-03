@@ -728,6 +728,7 @@ export class SeamWindowSession {
     this._treeTopologyKey = null;
     this._draggingDivider = false;
     this._activeDragCleanup = null;
+    this._junctionCleanups = [];
     this.parked = false;
     this._webglAttachHandle = null;
     this._webglRetentionRegistry = webglRetentionRegistry || getHiddenWebglRetentionRegistry();
@@ -3187,9 +3188,17 @@ export class SeamWindowSession {
     });
   }
 
+  _clearJunctions() {
+    while (this._junctionCleanups.length) {
+      const cleanup = this._junctionCleanups.pop();
+      try { cleanup(); } catch { /* noop */ }
+    }
+    for (const old of this.treeHost.querySelectorAll('.seam-junction')) old.remove();
+  }
+
   _syncJunctions() {
     if (this._draggingDivider) return;
-    for (const old of this.treeHost.querySelectorAll('.seam-junction')) old.remove();
+    this._clearJunctions();
     if (this.zoomed || !this.layoutTree || !this.treeHost.firstElementChild) return;
     const segments = collectDividerSegments(this.layoutTree, this.treeHost.firstElementChild, this.panes);
     const junctions = findLayoutJunctions(segments);
@@ -3210,9 +3219,30 @@ export class SeamWindowSession {
 
   _bindJunction(handle, junction) {
     const allDividers = [...new Set([...junction.vSegments.map((s) => s.divider), ...junction.hSegments.map((s) => s.divider)])];
+    const hoveredDividers = new Set();
     const setHover = (hovered) => {
       for (const div of allDividers) div.classList.toggle('is-junction-hover', hovered);
     };
+    const syncSeamHover = () => {
+      handle.classList.toggle('is-seam-hover', hoveredDividers.size > 0);
+    };
+    for (const div of allDividers) {
+      const onDividerEnter = () => {
+        hoveredDividers.add(div);
+        syncSeamHover();
+      };
+      const onDividerLeave = () => {
+        hoveredDividers.delete(div);
+        syncSeamHover();
+      };
+      div.addEventListener('pointerenter', onDividerEnter);
+      div.addEventListener('pointerleave', onDividerLeave);
+      this._junctionCleanups.push(() => {
+        div.removeEventListener('pointerenter', onDividerEnter);
+        div.removeEventListener('pointerleave', onDividerLeave);
+        div.classList.remove('is-junction-hover');
+      });
+    }
     handle.addEventListener('pointerenter', () => setHover(true));
     handle.addEventListener('pointerleave', () => { if (!handle.classList.contains('is-dragging')) setHover(false); });
     handle.addEventListener('dblclick', (event) => {
@@ -3256,6 +3286,8 @@ export class SeamWindowSession {
           for (const st of hStates) this._previewAxisDelta(st, pendingDY);
         },
         onFinish: (commit, upEvent) => {
+          hoveredDividers.clear();
+          handle.classList.remove('is-seam-hover');
           if (!commit) return false;
           const dx = upEvent && Number.isFinite(upEvent.clientX) ? clampX(upEvent.clientX) : pendingDX;
           const dy = upEvent && Number.isFinite(upEvent.clientY) ? clampY(upEvent.clientY) : pendingDY;
@@ -4739,6 +4771,7 @@ export class SeamWindowSession {
     this._cancelWebglAttach();
     this._cancelStableFit();
     this._activeDragCleanup?.(false);
+    this._clearJunctions();
     this._disconnect();
     this.global.clearTimeout(this.wheelTimer);
     this.resizeObserver?.disconnect();
