@@ -32,6 +32,8 @@ const lanes = {
 const selected = process.argv.slice(2);
 const names = selected.length ? selected : ['metal', 'xterm-loopback', 'xterm-https'];
 for (const name of names) assert.ok(lanes[name], `Unknown lane ${name}`);
+const testSwitch = env.ANYMUX_BENCHMARK_SWITCH_RENDERER === '1';
+assert.ok(!testSwitch || (names.length === 1 && names[0] === 'xterm-loopback'), 'Renderer switch smoke starts from xterm-loopback');
 const samples = Number(env.ANYMUX_BENCHMARK_SAMPLES || 500);
 const burstMs = Number(env.ANYMUX_BENCHMARK_BURST_MS || 30_000);
 assert.ok(Number.isSafeInteger(samples) && samples > 0 && Number.isSafeInteger(burstMs) && burstMs > 0);
@@ -167,6 +169,7 @@ for (const name of names) {
       }
       const [code] = await probe.done;
       assert.ok(code === 0 && result, `${name}: presentation benchmark failed`);
+      if (testSwitch) assert.equal(result.rendererSwitch?.secondaryTextRestored, true, 'Renderer switch smoke did not validate restored text');
     } finally {
       clearInterval(timer);
     }

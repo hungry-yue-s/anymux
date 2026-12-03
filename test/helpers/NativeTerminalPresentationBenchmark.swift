@@ -185,6 +185,41 @@ private func resizableWindow(_ pid: pid_t) -> AXUIElement? {
     return (raw as? [AXUIElement])?.first
 }
 
+private func axAttribute(_ element: AXUIElement, _ attribute: String) -> CFTypeRef? {
+    var value: CFTypeRef?
+    return AXUIElementCopyAttributeValue(element, attribute as CFString, &value) == .success ? value : nil
+}
+
+private func axChildren(_ element: AXUIElement) -> [AXUIElement] {
+    axAttribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? []
+}
+
+private func rendererMenuItem(in root: AXUIElement, depth: Int = 3) -> AXUIElement? {
+    if axAttribute(root, kAXTitleAttribute) as? String == "原生 Metal 终端渲染" { return root }
+    guard depth > 0 else { return nil }
+    return axChildren(root).lazy.compactMap { rendererMenuItem(in: $0, depth: depth - 1) }.first
+}
+
+@MainActor private func pressRendererMenu(in pid: pid_t) async throws {
+    let app = AXUIElementCreateApplication(pid)
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+          let menuBar = axAttribute(app, kAXMenuBarAttribute), CFGetTypeID(menuBar) == AXUIElementGetTypeID() else {
+        throw ProbeError("renderer menu isn't available on the frontmost test app")
+    }
+    let menus = axChildren(menuBar as! AXUIElement)
+    let viewTitles = ["View", "显示", "視圖", "檢視", "查看"]
+    guard let menu = menus.first(where: { rendererMenuItem(in: $0) != nil })
+            ?? menus.first(where: { viewTitles.contains(axAttribute($0, kAXTitleAttribute) as? String ?? "") }) else {
+        throw ProbeError("couldn't find the isolated app menu containing the renderer setting")
+    }
+    guard AXUIElementPerformAction(menu, kAXPressAction as CFString) == .success else { throw ProbeError("couldn't open renderer menu") }
+    try await Task.sleep(for: .milliseconds(100))
+    guard NSWorkspace.shared.frontmostApplication?.processIdentifier == pid,
+          let item = rendererMenuItem(in: menu), AXUIElementPerformAction(item, kAXPressAction as CFString) == .success else {
+        throw ProbeError("couldn't invoke the native renderer toggle menu item")
+    }
+}
+
 @main private struct NativeTerminalPresentationBenchmark {
     @MainActor static func main() async {
         do { try await run() }
@@ -234,11 +269,15 @@ private func resizableWindow(_ pid: pid_t) -> AXUIElement? {
                 focus(point, window: window, pid: pid)
             }
             try await Task.sleep(for: .milliseconds(250))
-            let interactions: [String: Any]?
-            if metal && ProcessInfo.processInfo.environment["ANYMUX_BENCHMARK_INTERACTION_SMOKE"] == "1" {
+            var interactions: [String: Any]?
+            var rendererSwitch: [String: Any]?
+            let environment = ProcessInfo.processInfo.environment
+            if !metal && environment["ANYMUX_BENCHMARK_SWITCH_RENDERER"] == "1" {
+                let evidence = try await checkRendererSwitch(fixture, ready: ready, primaryPoint: point, window: window, pid: pid, frames: frames)
+                interactions = evidence.interactions
+                rendererSwitch = evidence.switching
+            } else if metal && environment["ANYMUX_BENCHMARK_INTERACTION_SMOKE"] == "1" {
                 interactions = try await checkSecondaryPane(fixture, ready: ready, primaryPoint: point, window: window, pid: pid, frames: frames)
-            } else {
-                interactions = nil
             }
             var previous = Swatch.yellow
             var latencies: [Double] = []
@@ -315,6 +354,7 @@ private func resizableWindow(_ pid: pid_t) -> AXUIElement? {
                 "distinctTmuxGrids": grids.count, "requestedResizes": i,
                 "resizeSource": useAXResize ? "AppKit window via Accessibility" : "private tmux window",
                 "interactions": interactions as Any? ?? NSNull(),
+                "rendererSwitch": rendererSwitch as Any? ?? NSNull(),
                 "fidelity": ["tmuxText": capture.contains(marker), "presentedFinalSwatch": true,
                              "xtermViewportText": metal ? NSNull() : (renderedText?.contains(marker) == true) as Any,
                              "screenshot": screenshot.path],
@@ -327,6 +367,40 @@ private func resizableWindow(_ pid: pid_t) -> AXUIElement? {
             try? await stream.stopCapture()
             throw error
         }
+    }
+
+    @MainActor private static func checkRendererSwitch(_ fixture: Fixture, ready: [String: Any], primaryPoint: CGPoint,
+                                                        window: SCWindow, pid: pid_t, frames: ScreenFrames) async throws
+      -> (interactions: [String: Any], switching: [String: Any]) {
+        guard let route = ready["route"] as? String, let documentID = ready["documentID"] as? String else {
+            throw ProbeError("Web startup did not identify its workbench page")
+        }
+        try await pressRendererMenu(in: pid)
+        let native = try await waitForWorkbench(fixture, metal: true)
+        guard native["route"] as? String == route, native["documentID"] as? String == documentID else {
+            throw ProbeError("enabling Metal changed the workbench document or route")
+        }
+
+        let interactions = try await checkSecondaryPane(fixture, ready: native, primaryPoint: primaryPoint, window: window, pid: pid, frames: frames)
+        guard interactions["workbenchModalOpened"] as? Bool == true, interactions["nativeSwatchOccluded"] as? Bool == true else {
+            throw ProbeError("command palette wasn't verified over the native surface")
+        }
+
+        try await pressRendererMenu(in: pid)
+        let web = try await waitForWorkbench(fixture, metal: false)
+        guard web["route"] as? String == route, web["documentID"] as? String == documentID else {
+            throw ProbeError("disabling Metal changed the workbench document or route")
+        }
+        let restored = try await waitForInteraction(fixture) { page in
+            let panes = page["panes"] as? [[String: Any]] ?? []
+            return panes.count == fixture.panes.count
+                && panes.allSatisfy { $0["xterm"] as? Bool == true && $0["native"] as? Bool == false }
+                && panes.contains { $0["id"] as? String == fixture.panes[1] && $0["key"] as? String == "KEY d SECONDARY" }
+        }
+        guard restored != nil else { throw ProbeError("the web renderer didn't restore the second pane's native-entered text") }
+        focus(primaryPoint, window: window, pid: pid, throughHID: true)
+        return (interactions, ["startedWithWebGL": true, "enabledMetalThroughMenu": true, "restoredWebGLThroughMenu": true,
+                               "sameWorkbenchRoute": true, "sameWebDocument": true, "secondaryTextRestored": true, "route": route])
     }
 
     @MainActor private static func checkSecondaryPane(_ fixture: Fixture, ready: [String: Any], primaryPoint: CGPoint,

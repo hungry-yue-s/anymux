@@ -17,6 +17,7 @@
   let lastReport = '';
   let prepared = false;
   let source = null;
+  const documentID = String(Math.random());
   const initialKeyEvents = [];
   addEventListener('workbench-focus-changed', (event) => { source = event.detail?.source ?? null; });
   addEventListener('keydown', (event) => {
@@ -39,9 +40,10 @@
       return { id: body.parentElement.dataset.paneId, x, y, width, height,
         webgl: [...body.querySelectorAll('canvas')].some(canvas => webglCanvases.has(canvas)),
         xterm: !!terminal, native: !!body.querySelector('.seam-native-terminal'),
+        key: text.find(line => line === 'KEY d SECONDARY') ?? null,
         final: text.find(line => line?.includes('ANYMUX END')) ?? null };
     });
-    const report = JSON.stringify({ route: location.hash, active: active?.dataset.paneId ?? null,
+    const report = JSON.stringify({ route: location.hash, documentID, active: active?.dataset.paneId ?? null,
       viewport: { width: innerWidth, height: innerHeight }, panes, focus: document.activeElement?.className ?? null, initialKeyEvents,
       source, modal: Boolean(document.querySelector('[aria-modal="true"]')) });
     if (lastReport === report) return;

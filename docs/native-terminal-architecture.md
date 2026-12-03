@@ -1,6 +1,6 @@
 # macOS 原生 Metal 终端
 
-Anymux 的 macOS 应用可以在现有 Seam 布局内渲染原生终端。设置菜单中的 **原生 Metal 终端渲染** 会记住选择。切换时用同一个 tmux 窗口的快照恢复画布，Web 页面和右侧 Dock 保留当前实例。首装使用 xterm。SwiftTerm 1.20.0 是目前通过多窗格实测的原生引擎。
+Anymux 的生产 Metal 引擎采用 SwiftTerm 1.20.0。首装默认使用 xterm，用户可以在菜单中打开 **原生 Metal 终端渲染**，应用会记住选择。切换时用同一个 tmux 窗口的快照恢复画布，Web 页面和右侧 Dock 保留当前实例。原生渲染初始化失败时，本次运行自动回到 xterm，保留用户偏好。
 
 ## 布局、输入与工具
 
@@ -22,10 +22,49 @@ SwiftTerm 的鼠标模式服务于 tmux。Option 拖动切换本地选区，支�
 | --- | --- |
 | SwiftTerm 1.20.0 | 固定 SwiftPM 版本，AppKit 负责键鼠、IME 和选区，Metal 负责出图。arm64 构建、资源包、签名与双窗格实际输出通过。MIT，约 1.8 MiB 终端源码 |
 | libghostty-vt | 官方 1.0.2 XCFramework 在 Apple M5 Pro 上通过 Swift 导入、链接、创建 VT 和写入 ANSI。Zig 0.17.1 也从源码 `5207048` 构建出 1.0.3 arm64，动态库约 2.1 MiB、静态库约 12 MiB。MIT，需要另外接入 AppKit、渲染和输入 |
-| GhosttyKit | Swift 与 Zig 工具就绪，完整 macOS 构建依赖 Xcode。当前安装为 CLT，待 `/Applications/Xcode.app` 可用后测完整渲染器 |
+| GhosttyKit | 全渲染器的嵌入 ABI 将每个 Surface 绑定到本地命令和 PTY。`ghostty_surface_text` 是粘贴输入，宿主无法用它实现 `NativeTerminalSurfaceProtocol.render` |
 | 自研 Metal 网格 | CoreText 字形与 2×2 Metal 着色网格已通过 GPU 像素回读。要自行承担 VT、字形与选区等兼容面 |
 
-引擎接在 `NativeTerminalSurfaceProtocol` 下。GhosttyKit 对比需使用同一套窗口流数据、相同窗口矩形、字体与采样程序。在 Ghostty checkout 内构建时可指定 `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer`，并用 `zig build -Doptimize=ReleaseFast -Demit-macos-app=true` 验证完整工具链。当前分支以已实际通过集成的 SwiftTerm Metal 提供原生模式。[SwiftTerm Metal](https://migueldeicaza.github.io/SwiftTerm/documentation/swiftterm/gpurendering/) · [Ghostty VT 工具链](https://lib.ghostty.org/vt/installing.html)
+SwiftTerm 可以按 tmux 网格同步重置、回放快照和消费实时字节。我们的输入回调只把用户输入送回已获租约的窗格。GhosttyKit 的嵌入头文件同时缺少外部 VT 输入和出站输入字节回调。要接入同一数据面，需要增加无子进程的 IO 后端、有序的网格与快照接口，以及回放副作用过滤。临时 PTY 会额外启动进程，并改变控制字符、回显和 resize 路径，无法用于同数据面的性能对照。由此定型 SwiftTerm，GhosttyKit 不进入下表的 500 次与 30 秒对照。[GhosttyKit 头文件](https://github.com/ghostty-org/ghostty/blob/5207048aea7d069085138ae3c756ea221d2f99cf/include/ghostty.h#L1096-L1128) · [Surface 后端](https://github.com/ghostty-org/ghostty/blob/5207048aea7d069085138ae3c756ea221d2f99cf/src/Surface.zig#L687-L721) · [文本输入实现](https://github.com/ghostty-org/ghostty/blob/5207048aea7d069085138ae3c756ea221d2f99cf/src/apprt/embedded.zig#L2107-L2129)
+
+本机无压缩链路上，SwiftTerm Metal 降低了按键延迟，持续刷屏的 WebGL 变化帧率略高。CPU 和 RSS 只统计应用主进程，现有结果也来自一台 Apple Silicon Mac，因此启用策略保留为用户选择。[SwiftTerm Metal](https://migueldeicaza.github.io/SwiftTerm/documentation/swiftterm/gpurendering/)
+
+### GhosttyKit 构建实测
+
+Apple M5 Pro 上以 Xcode 27.2（27B52）、Metal Toolchain 27B47 和 Zig 0.17.1 构建上游 `5207048aea7d069085138ae3c756ea221d2f99cf`。实际构建 216 步全部通过，依赖缓存已预热，Metal shader 与 Ghostty 静态库均在这次编译，墙钟耗时 116.49 秒。`GhosttyKit.xcframework` 是 arm64 macOS 切片，文件合计 151,012,010 字节（144.02 MiB），其中 `libghostty-internal.a` 为 150,970,568 字节，生成的 `Ghostty.metallib` 为 52,477 字节。静态库 SHA-256 为 `1a1915b716a5a8abdd80f786347e0d0d4501cb932f7a548378c717a4a435da10`。
+
+Xcode 的 `metal` 启动器可被 `xcrun -f` 找到时，真实编译仍提示缺少独立的 Metal Toolchain。用 `xcodebuild -downloadComponent MetalToolchain -exportPath <worktree-dir>` 安装并以实际 shader 编译验证。Zig 访问依赖主机收到 403，本次用 `curl` 下载原始归档，逐一以 `zig fetch` 比对预期哈希后解包到本地包目录。构建使用同一批固定依赖和未修改的 Ghostty 源码。[Apple Xcode 组件说明](https://developer.apple.com/documentation/xcode/downloading-and-installing-additional-xcode-components)
+
+在 worktree 中保留 Ghostty checkout 和本地包目录后，使用本次成功的命令构建。
+
+```sh
+cd .anymux/native-terminal/ghostty
+env DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer \
+  ZIG_GLOBAL_CACHE_DIR="$PWD/.zig-global-cache" ZIG_LOCAL_PKG_DIR="$PWD/../ghostty-packages-final" \
+  TMPDIR="$PWD/../tmp" /usr/bin/time -l /opt/homebrew/bin/zig build \
+  -Doptimize=ReleaseFast -Dxcframework-target=native -Demit-xcframework=true -Demit-macos-app=false \
+  -j6 --summary all
+```
+
+### GhosttyKit 嵌入实测
+
+小型 C 宿主成功链接该产物，`ghostty_info` 返回 `1.4.1-main+5207048`，`ghostty_init` 返回 0。`nm -gjU` 导出的 Surface 接口有 `ghostty_surface_text`、`ghostty_surface_paste_text` 和 `ghostty_surface_preedit`，没有接收外部 VT 输出的入口。前两者由同一份源码分别调用输入和粘贴回调。
+
+在独立 AppKit/WKWebView 宿主的一次运行中，两个 Ghostty Metal 画布分别启动了自己的本地 PTY 子进程。两个子进程输出的标记可从各自选区读取。第二个画布取得焦点，隐藏后点击命中回到 WebKit。随后透明像素断言失败，原生画布可见与隐藏时的绿色分量分别为 255 和 223。其余组合探针启动多次收到 `SIGKILL`（137）。因此本轮未取得 GhosttyKit 的透明合成、IME、OSC 8 或端到端性能通过证据。Seam 的实际双窗格、透明与输入验证以 SwiftTerm 路径为准。[嵌入探针](../test/helpers/GhosttyKitExternalStreamProbe.m)
+
+以下命令从 Anymux worktree 根目录编译并启动独立探针。它创建两个受控的本地 PTY 子进程，用非持久 WKWebView 加载本地 HTML，透明度采样需要屏幕录制权限。
+
+```sh
+checkout="$PWD/.anymux/native-terminal/ghostty"
+kit="$checkout/macos/GhosttyKit.xcframework/macos-arm64"
+probe="$(mktemp -d "$PWD/.anymux/ghostty-embed.XXXXXX")"
+env DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer clang -fobjc-arc \
+  -mmacos-version-min=14.0 -I "$kit/Headers" test/helpers/GhosttyKitExternalStreamProbe.m \
+  "$kit/libghostty-internal.a" -lc++ -framework AppKit -framework ScreenCaptureKit \
+  -framework WebKit -framework QuartzCore -framework Carbon -framework Metal \
+  -framework CoreText -framework CoreVideo -framework IOSurface -framework IOKit -o "$probe/probe"
+env -u TMUX -u TMUX_PANE GHOSTTY_RESOURCES_DIR="$checkout/zig-out/share/ghostty" "$probe/probe" "$probe"
+```
 
 ## 复现验收和基准
 
@@ -37,11 +76,13 @@ ANYMUX_CODESIGN_IDENTITY='Anymux Dev' bash scripts/test-native-terminal-surface.
 env -u TMUX -u TMUX_PANE node test/helpers/run-native-terminal-benchmark.mjs metal xterm-loopback xterm-https metal-hub
 ANYMUX_BENCHMARK_INTERACTION_SMOKE=1 ANYMUX_BENCHMARK_SAMPLES=5 ANYMUX_BENCHMARK_BURST_MS=2500 \
   env -u TMUX -u TMUX_PANE node test/helpers/run-native-terminal-benchmark.mjs metal
+ANYMUX_BENCHMARK_SWITCH_RENDERER=1 ANYMUX_BENCHMARK_SAMPLES=5 ANYMUX_BENCHMARK_BURST_MS=2500 \
+  env -u TMUX -u TMUX_PANE node test/helpers/run-native-terminal-benchmark.mjs xterm-loopback
 ```
 
 基准对每条链路启动同一个签名应用和一个全新的双窗格夹具。程序向本次应用 PID 注入按键，私有 tmux 内的 raw-mode 程序转换为 ANSI 色块。用同一个单调时钟计算按键注入到 ScreenCaptureKit 捕获的可见帧。持续输出混合 ANSI、Unicode 和 DEC 2026 同步重绘，并连续调整应用窗口尺寸。判定依据包括实际颜色、末尾文本、压缩扩展、网格变化及快照计数。
 
-最终签名包（可执行文件 SHA-256 前缀 `2bd0d29e118f`）另通过双窗格交互验收。点按第二个 Metal 画布时，Web 激活态与 `workbench-focus-changed` 的工具来源都切到第二窗格，真实输入只到达该窗格。`⌘K` 打开命令面板时，ScreenCaptureKit 验证后方终端色块被遮挡。关闭面板后可点回第一窗格继续输入。输入法组合与提交、选区、OSC 8、粘贴、透明度和鼠标穿透由 SwiftTerm 表面测试覆盖。上传目标锁定、FilePreview 来源和运行时渲染器切换由 Web 自动化测试覆盖。
+Xcode 27.2 重新构建的签名包（可执行文件 SHA-256 前缀 `e8c9018d18cf`）通过双窗格交互验收。第二个 Metal 画布被点按后，Web 激活态和工具来源指向第二窗格，按键只到达该窗格。`⌘K` 打开命令面板时，ScreenCaptureKit 验证后方终端色块被遮挡。菜单切换验收用真实 AppKit 菜单执行 xterm WebGL → Metal → xterm WebGL，同时核对 Web 文档、工作台路由和 tmux 窗口保持，回到 xterm 后从实际缓冲读出 Metal 阶段在副窗格输入的文字。回退后 5 次按键全部上屏。SwiftTerm 表面测试覆盖输入法组合与提交、选区、OSC 8、粘贴、透明度和鼠标穿透。Web 自动化覆盖上传目标锁定和 FilePreview 来源。
 
 ### Apple M5 Pro 实测
 

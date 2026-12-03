@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 PACKAGE_DIR="$PROJECT_DIR/macos/Anymux"
 IDENTITY="${ANYMUX_CODESIGN_IDENTITY:--}"
-TEST_DIRECTORY="$(mktemp -d /tmp/anymux-self-test.XXXXXX)"
+TEST_DIRECTORY="$(mktemp -d "${TMPDIR:-/tmp}/anymux-self-test.XXXXXX")"
 TEST_BINARY="$TEST_DIRECTORY/self-test"
 
 cleanup() {

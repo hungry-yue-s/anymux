@@ -15,11 +15,18 @@ if [[ "${ANYMUX_SURFACE_USE_EXISTING_BUILD:-0}" == 0 ]]; then
 fi
 BIN_DIR="$("${SWIFT_BUILD[@]}" --show-bin-path)"
 cp -R "$BIN_DIR/SwiftTerm_SwiftTerm.bundle" "$PROBE_DIR/"
-swiftc -target "$TARGET" -parse-as-library -swift-version 6 -I "$BIN_DIR/Modules" \
+if [[ -f "$BIN_DIR/SwiftTerm.o" ]]; then
+  MODULES="$BIN_DIR"
+  OBJECTS=("$BIN_DIR/SwiftTerm.o")
+else
+  MODULES="$BIN_DIR/Modules"
+  OBJECTS=("$BIN_DIR/SwiftTerm.build/"*.swift.o)
+fi
+swiftc -target "$TARGET" -parse-as-library -swift-version 6 -I "$MODULES" \
   "$SOURCE/NativeTerminalView.swift" "$SOURCE/NativeTerminalWire.swift" \
   "$SOURCE/NativeTerminalBridgePolicy.swift" "$SOURCE/PanelEndpoint.swift" \
   "$SOURCE/FullscreenEscapeGuard.swift" "$SOURCE/NativeAppearanceConfig.swift" \
-  "$PACKAGE/Tests/NativeTerminalSurfaceTests.swift" "$BIN_DIR/SwiftTerm.build/"*.swift.o \
+  "$PACKAGE/Tests/NativeTerminalSurfaceTests.swift" "${OBJECTS[@]}" \
   -o "$PROBE_DIR/surface-test"
 codesign --force --sign "${ANYMUX_CODESIGN_IDENTITY:--}" "$PROBE_DIR/surface-test"
 "$PROBE_DIR/surface-test"
