@@ -4368,6 +4368,8 @@ var FilePreview = (function () {
   }
 
   var _lanHost = null;
+  var _lanProtocol = null;
+  var _lanPort = null;
   var _lanHostPromise = null;
   function _ensureLanHost() {
     if (_lanHost) return Promise.resolve(_lanHost);
@@ -4375,18 +4377,22 @@ var FilePreview = (function () {
     _lanHostPromise = fetch('/api/share/lan-host', {
       headers: typeof Auth !== 'undefined' ? Auth.headers() : {}, cache: 'no-store',
     }).then(function (r) { return r.json(); }).then(function (j) {
-      _lanHost = (j && j.data && j.data.host) || null;
+      var data = j && j.data;
+      _lanHost = (data && data.host) || null;
+      _lanProtocol = (data && (data.protocol === 'http' || data.protocol === 'https')) ? (data.protocol + ':') : null;
+      _lanPort = (data && Number.isInteger(data.port) && data.port > 0) ? String(data.port) : null;
       return _lanHost;
     }).catch(function () { return null; });
     return _lanHostPromise;
   }
 
-  // Share links are meant for other machines, so prefer the LAN address over
-  // the loopback origin the panel itself is browsed on.
+  // Share links are meant for other machines, so prefer the LAN address and
+  // external HTTPS port over the loopback origin the panel itself is browsed on.
   function _shareOrigin() {
     if (!_lanHost) return window.location.origin;
-    var port = window.location.port || (window.location.protocol === 'https:' ? '443' : '80');
-    return window.location.protocol + '//' + _lanHost + ':' + port;
+    var protocol = _lanProtocol || window.location.protocol;
+    var port = _lanPort || window.location.port || (protocol === 'https:' ? '443' : '80');
+    return protocol + '//' + _lanHost + ':' + port;
   }
 
   function _copyText(text) {

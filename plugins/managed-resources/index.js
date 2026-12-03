@@ -31,7 +31,9 @@ export async function apply(ctx) {
     // CODEX_HOME, CLAUDE_CONFIG_DIR, QODER_CONFIG_DIR, DSH_HOME move the agents' homes.
     env: process.env,
     nodeCommand: process.execPath,
-    panelUrl: `${launch.tls ? 'https' : 'http'}://127.0.0.1:${launch.port || 7681}/api/agent-events`,
+    panelUrl: ctx.http.localPort
+      ? `http://127.0.0.1:${ctx.http.localPort}/api/agent-events`
+      : `${launch.tls ? 'https' : 'http'}://127.0.0.1:${ctx.http.port || launch.port || 7681}/api/agent-events`,
     tokenFileName: launch.tokenFileName,
   });
   await resources.load();

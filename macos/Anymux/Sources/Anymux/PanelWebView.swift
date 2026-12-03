@@ -124,7 +124,7 @@ struct PanelWebView: NSViewRepresentable {
             withError error: Error
         ) {
             guard webView === primaryWebView else { return }
-            model?.markFailed(error.localizedDescription)
+            model?.handleNavigationFailure(error: error)
         }
 
         func webView(
@@ -133,7 +133,7 @@ struct PanelWebView: NSViewRepresentable {
             withError error: Error
         ) {
             guard webView === primaryWebView else { return }
-            model?.markFailed(error.localizedDescription)
+            model?.handleNavigationFailure(error: error)
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {

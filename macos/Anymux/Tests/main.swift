@@ -55,9 +55,61 @@ private func testEndpointResolution() throws {
     try expect(envEndpoint.url.absoluteString == "https://127.0.0.1:18443/", "ANYMUX_ENV_FILE port resolution failed")
     try expect(envEndpoint.pinnedCertificateDER == certificateDER, "ANYMUX_ENV_FILE cert pin resolution failed")
 
+    let localEndpointURL = directory.appendingPathComponent("local-endpoint.json")
+    try #"{"url":"http://127.0.0.1:18444/","externalPort":18443}"#.write(to: localEndpointURL, atomically: true, encoding: .utf8)
+    let localEndpoint = PanelEndpointResolver.resolve(
+        environment: [:],
+        launchAgentURL: envPlistURL,
+        localEndpointURL: localEndpointURL
+    )
+    try expect(localEndpoint.url.absoluteString == "http://127.0.0.1:18444/", "local-endpoint.json loopback resolution failed")
+    try expect(localEndpoint.pinnedCertificateDER == certificateDER, "local endpoint should retain TLS fallback pin")
+
+    let fallbackEndpoint = PanelEndpointResolver.resolve(
+        environment: [:],
+        launchAgentURL: envPlistURL,
+        localEndpointURL: localEndpointURL,
+        preferLocalLoopback: false
+    )
+    try expect(fallbackEndpoint.url.absoluteString == "https://127.0.0.1:18443/", "TLS fallback resolution failed")
+
+    try #"{"url":"http://127.0.0.1:18444/","externalPort":9999}"#.write(to: localEndpointURL, atomically: true, encoding: .utf8)
+    let mismatchEndpoint = PanelEndpointResolver.resolve(
+        environment: [:],
+        launchAgentURL: envPlistURL,
+        localEndpointURL: localEndpointURL
+    )
+    try expect(mismatchEndpoint.url.absoluteString == "https://127.0.0.1:18443/", "mismatched externalPort must be ignored")
+
+    try #"{"url":"http://192.168.1.50:18444/","externalPort":18443}"#.write(to: localEndpointURL, atomically: true, encoding: .utf8)
+    let nonLoopbackEndpoint = PanelEndpointResolver.resolve(
+        environment: [:],
+        launchAgentURL: envPlistURL,
+        localEndpointURL: localEndpointURL
+    )
+    try expect(nonLoopbackEndpoint.url.absoluteString == "https://127.0.0.1:18443/", "non-loopback local-endpoint.json must be rejected")
+
+    try #"{"url":"http://127.0.0.1:18444/","externalPort":18443}"#.write(to: localEndpointURL, atomically: true, encoding: .utf8)
+    let disabledEnvFile = directory.appendingPathComponent("service-disabled-local.env")
+    try "PORT=18443\nLOCAL_PORT=0\nTLS_CERT=\"\(certificateURL.path)\"\n".write(to: disabledEnvFile, atomically: true, encoding: .utf8)
+    let disabledPlistURL = directory.appendingPathComponent("panel-disabled-local.plist")
+    let disabledPlistData = try PropertyListSerialization.data(
+        fromPropertyList: ["EnvironmentVariables": ["ANYMUX_ENV_FILE": disabledEnvFile.path]],
+        format: .xml,
+        options: 0
+    )
+    try disabledPlistData.write(to: disabledPlistURL)
+    let disabledEndpoint = PanelEndpointResolver.resolve(
+        environment: [:],
+        launchAgentURL: disabledPlistURL,
+        localEndpointURL: localEndpointURL
+    )
+    try expect(disabledEndpoint.url.absoluteString == "https://127.0.0.1:18443/", "LOCAL_PORT=0 must disable local loopback")
+
     let override = PanelEndpointResolver.resolve(
         environment: ["ANYMUX_URL": "http://localhost:8080"],
-        launchAgentURL: plistURL
+        launchAgentURL: plistURL,
+        localEndpointURL: localEndpointURL
     )
     try expect(override.url.absoluteString == "http://localhost:8080/", "URL override failed")
     try expect(PanelEndpointResolver.normalizedURL("file:///tmp/panel") == nil, "unsafe URL scheme accepted")

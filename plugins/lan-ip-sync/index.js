@@ -12,7 +12,17 @@ export function apply(ctx) {
   const service = new LanIpSyncService({
     configDir: ctx.launch.configDir,
     tls: ctx.launch.tls,
-    reloadTls: () => ctx.http.reloadTls(),
+    reloadTls: async () => {
+      const reloaded = ctx.http.reloadTls();
+      if (reloaded) {
+        try {
+          await ctx.get('node')?.refreshPairing?.();
+        } catch (err) {
+          ctx.logger.warn('failed to refresh node pairing fingerprint after TLS reload: %s', err?.message || err);
+        }
+      }
+      return reloaded;
+    },
     logger: ctx.logger,
   });
 

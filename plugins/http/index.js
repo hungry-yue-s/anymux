@@ -17,14 +17,18 @@
 // then the upgrade routes.
 
 import { readFileSync } from 'node:fs';
+import { chmod, mkdir, unlink, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { createServer as createSecureServer } from 'node:https';
+import { dirname, join } from 'node:path';
 import { constants as zlibConstants } from 'node:zlib';
 import { Service } from 'cordis';
 import compression from 'compression';
 import express from 'express';
 import { WebSocketServer } from 'ws';
+import { replaceFile } from '../../lib/atomic-file.js';
 import { SOCKET_DEFLATE } from '../../lib/terminal/protocol.js';
+import { isPrivateServer } from '../../lib/tmux-server.js';
 import { compilePath, HttpError, matchPath, readJson, sendError, sendJson } from './router.js';
 
 export { HttpError, readJson, sendJson } from './router.js';
@@ -55,6 +59,8 @@ function byPrecedence(a, b) {
  * @typedef {object} HttpConfig
  * @property {string} [host] default: the launch settings' host
  * @property {number} [port] default: the launch settings' port; 0 picks a free port
+ * @property {number | null} [localPort] optional uncompressed 127.0.0.1 plain-HTTP port (only with TLS)
+ * @property {string | null} [localEndpointPath] override path for local-endpoint.json discovery file
  * @property {{ cert: string, key: string } | null} [tls] default: the launch settings'
  * @property {number | null} [httpPort] plain-HTTP port that redirects to HTTPS (only with TLS)
  * @property {boolean} [compression] default true
@@ -67,9 +73,12 @@ export default class HttpService extends Service {
   constructor(ctx, config) {
     super(ctx, 'http');
     const launch = ctx.launch;
+    const explicitPortZero = config?.port === 0 && config?.localPort === undefined;
     this.config = {
       host: config?.host ?? launch.host,
       port: config?.port ?? launch.port,
+      localPort: config?.localPort !== undefined ? config.localPort : (explicitPortZero ? null : (launch.localPort ?? null)),
+      localEndpointPath: config?.localEndpointPath ?? null,
       tls: config?.tls !== undefined ? config.tls : launch.tls,
       httpPort: config?.httpPort !== undefined ? config.httpPort : launch.httpPort,
       compression: config?.compression ?? true,
@@ -80,6 +89,10 @@ export default class HttpService extends Service {
     this.upgrades = [];
     this.upgradeHooks = [];
     this.port = null;
+    this.localPort = null;
+    this.localUrl = null;
+    this.localServer = null;
+    this.localWss = null;
     this.redirectServer = null;
 
     const app = express();
@@ -89,8 +102,10 @@ export default class HttpService extends Service {
       app.use(compression({
         threshold: 1024,
         brotli: { params: { [zlibConstants.BROTLI_PARAM_QUALITY]: 5 } },
-        // Raw files are streamed with byte ranges (video) and uploads stream in.
-        filter: (req, res) => !req.path.startsWith('/api/files/raw')
+        // Raw files are streamed with byte ranges (video), uploads stream in,
+        // and the local loopback HTTP listener skips compression to cut latency.
+        filter: (req, res) => (!this.localServer || req.socket?.server !== this.localServer)
+          && !req.path.startsWith('/api/files/raw')
           && !req.path.startsWith('/api/upload')
           && !req.path.startsWith('/api/appearance/wallpapers/')
           && compression.filter(req, res),
@@ -106,7 +121,7 @@ export default class HttpService extends Service {
     this.server = this.config.tls
       ? createSecureServer({ cert: readFileSync(this.config.tls.cert), key: readFileSync(this.config.tls.key) }, app)
       : createServer(app);
-    this.server.on('upgrade', (req, socket, head) => this._upgrade(req, socket, head));
+    this.server.on('upgrade', (req, socket, head) => this._upgrade(req, socket, head, { local: false }));
 
     // One WebSocket server for every socket path, as before.
     this.wss = new WebSocketServer({
@@ -117,6 +132,47 @@ export default class HttpService extends Service {
       // (outputFrameOptions); the threshold alone does not do it.
       perMessageDeflate: SOCKET_DEFLATE,
     });
+
+    if (this.config.tls && this.config.localPort !== null && !launch.nodeOnly) {
+      this.localServer = createServer(app);
+      this.localWss = new WebSocketServer({
+        noServer: true,
+        maxPayload: 1024 * 1024,
+        perMessageDeflate: false,
+      });
+      this.localServer.on('upgrade', (req, socket, head) => this._upgrade(req, socket, head, { local: true }));
+    }
+  }
+
+  _localEndpointFile() {
+    if (this.config.localEndpointPath) return this.config.localEndpointPath;
+    if (!isPrivateServer() && this.config.port !== 0 && this.ctx.launch.configDir) {
+      return join(this.ctx.launch.configDir, 'local-endpoint.json');
+    }
+    return null;
+  }
+
+  async _syncLocalEndpointFile() {
+    const targetPath = this._localEndpointFile();
+    if (!targetPath) return;
+    if (!this.localServer || !this.localPort || !this.localUrl) {
+      await unlink(targetPath).catch(() => {});
+      return;
+    }
+    await mkdir(dirname(targetPath), { recursive: true, mode: 0o700 });
+    const tempPath = `${targetPath}.${process.pid}.tmp`;
+    const payload = JSON.stringify({
+      url: this.localUrl,
+      host: '127.0.0.1',
+      port: this.localPort,
+      externalProtocol: this.config.tls ? 'https' : 'http',
+      externalPort: this.port,
+      pid: process.pid,
+      updatedAt: new Date().toISOString(),
+    }, null, 2) + '\n';
+    await writeFile(tempPath, payload, { mode: 0o600 });
+    await chmod(tempPath, 0o600).catch(() => {});
+    await replaceFile(tempPath, targetPath);
   }
 
   async [Service.init]() {
@@ -124,14 +180,46 @@ export default class HttpService extends Service {
     await listen(this.server, port, host);
     this.port = this.server.address().port;
     this.ctx.logger.info('listening on %s://%s:%d', tls ? 'https' : 'http', host, this.port);
-    if (tls && httpPort !== null && httpPort !== undefined) this._startRedirect(httpPort);
-    return () => new Promise((resolve) => {
-      for (const client of this.wss.clients) client.close(1001, 'Server shutting down');
-      this.wss.close();
-      this.redirectServer?.close();
-      this.server.close(() => resolve());
-      this.server.closeAllConnections();
+    if (this.localServer) {
+      try {
+        try {
+          await listen(this.localServer, this.config.localPort, '127.0.0.1');
+        } catch (error) {
+          if (error?.code === 'EADDRINUSE' && this.config.localPort > 0) {
+            this.ctx.logger.warn('local loopback port %d in use, falling back to ephemeral port', this.config.localPort);
+            await listen(this.localServer, 0, '127.0.0.1');
+          } else {
+            throw error;
+          }
+        }
+        this.localPort = this.localServer.address().port;
+        this.localUrl = `http://127.0.0.1:${this.localPort}/`;
+        this.ctx.logger.info('local loopback HTTP listening on %s (uncompressed)', this.localUrl);
+      } catch (error) {
+        this.server.close();
+        this.server.closeAllConnections();
+        throw error;
+      }
+    }
+    await this._syncLocalEndpointFile().catch((error) => {
+      this.ctx.logger.warn('failed to update local-endpoint.json: %s', error?.message || error);
     });
+    if (tls && httpPort !== null && httpPort !== undefined) this._startRedirect(httpPort);
+    return () => Promise.all([
+      new Promise((resolve) => {
+        for (const client of this.wss.clients) client.close(1001, 'Server shutting down');
+        this.wss.close();
+        this.redirectServer?.close();
+        this.server.close(() => resolve());
+        this.server.closeAllConnections();
+      }),
+      this.localServer ? new Promise((resolve) => {
+        for (const client of this.localWss?.clients || []) client.close(1001, 'Server shutting down');
+        this.localWss?.close();
+        this.localServer.close(() => resolve());
+        this.localServer.closeAllConnections();
+      }) : Promise.resolve(),
+    ]);
   }
 
   /** Reload TLS cert and key on the active HTTPS server without dropping HTTP(S) or tmux. */
@@ -219,8 +307,8 @@ export default class HttpService extends Service {
    * Connections the handler keeps are its own to close when it unloads.
    */
   websocket(path, handler) {
-    return this.upgrade(path, ({ req, socket, head, url, params }) => {
-      this.wss.handleUpgrade(req, socket, head, (ws) => {
+    return this.upgrade(path, ({ req, socket, head, url, params, wss }) => {
+      (wss || this.wss).handleUpgrade(req, socket, head, (ws) => {
         req[UPGRADED_SOCKET] = ws;
         handler({ ws, req, url, params });
       });
@@ -322,15 +410,16 @@ export default class HttpService extends Service {
     sendError(res, new HttpError(500, 'INTERNAL', 'Internal error'));
   }
 
-  async _upgrade(req, socket, head) {
+  async _upgrade(req, socket, head, { local = false } = {}) {
     const refuse = (status, text) => {
       if (socket.writable) socket.end(`HTTP/1.1 ${status} ${text}\r\n\r\n`);
       socket.destroy();
     };
+    const targetWss = local && this.localWss ? this.localWss : this.wss;
     try {
       for (const { hook } of [...this.upgradeHooks]) {
         const seen = new URL(req.url || '/', 'http://localhost');
-        if (await hook({ req, socket, head, url: seen })) return;
+        if (await hook({ req, socket, head, url: seen, wss: targetWss })) return;
         if (socket.destroyed) return;
       }
       // A hook may have rewritten req.url (the /n/local/ relay does).
@@ -338,7 +427,7 @@ export default class HttpService extends Service {
       for (const route of [...this.upgrades]) {
         const params = matchPath(route, url.pathname);
         if (!params) continue;
-        await route.handler({ req, socket, head, url, params });
+        await route.handler({ req, socket, head, url, params, wss: targetWss });
         return;
       }
       refuse(404, 'Not Found');

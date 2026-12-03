@@ -197,7 +197,7 @@ final class DesktopSetupManager: ObservableObject {
     var endpoint: PanelEndpoint? {
         guard isManaged, let raw = status?.endpoint, let url = PanelEndpointResolver.normalizedURL(raw) else { return nil }
         let pin = paths?.tlsCertificate.flatMap { PanelEndpointResolver.loadCertificateDER(at: $0) }
-        return PanelEndpoint(url: url, pinnedCertificateDER: pin)
+        return PanelEndpoint(url: url, pinnedCertificateDER: pin, certificatePath: paths?.tlsCertificate)
     }
 
     func takeSessionToken() -> String? {

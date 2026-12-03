@@ -68,9 +68,11 @@ issue_leaf() {
   mkdir -p "$TLS_DIR"
   chmod 700 "$TLS_DIR"
 
-  local cnf csr
+  local cnf csr tmp_key tmp_crt
   cnf="$(mktemp "${TMPDIR:-/tmp}/local-ca.XXXXXX")"
   csr="$TLS_DIR/.leaf.csr"
+  tmp_key="$TLS_DIR/.key.pem.tmp.$$"
+  tmp_crt="$TLS_DIR/.cert.pem.tmp.$$"
   {
     printf '%s\n' '[req]' 'distinguished_name = dn' 'req_extensions = v3_req' 'prompt = no'
     printf '%s\n' '[dn]' "CN = ${short}"
@@ -82,18 +84,20 @@ issue_leaf() {
   } > "$cnf"
 
   if ! openssl req -new -newkey rsa:2048 -nodes \
-        -keyout "$LEAF_KEY" -out "$csr" -config "$cnf" 2>/dev/null \
+        -keyout "$tmp_key" -out "$csr" -config "$cnf" 2>/dev/null \
      || ! openssl x509 -req -in "$csr" -CA "$CA_CRT" -CAkey "$CA_KEY" -CAcreateserial \
-          -out "$LEAF_CRT" -days "$LEAF_DAYS" -sha256 \
+          -out "$tmp_crt" -days "$LEAF_DAYS" -sha256 \
           -extfile "$cnf" -extensions v3_req 2>/dev/null; then
-    rm -f "$cnf" "$csr"
+    rm -f "$cnf" "$csr" "$tmp_key" "$tmp_crt"
     echo "local-ca: failed to issue leaf certificate" >&2
     return 1
   fi
 
   rm -f "$cnf" "$csr"
-  chmod 600 "$LEAF_KEY"
-  chmod 644 "$LEAF_CRT"
+  chmod 600 "$tmp_key"
+  chmod 644 "$tmp_crt"
+  mv -f "$tmp_key" "$LEAF_KEY"
+  mv -f "$tmp_crt" "$LEAF_CRT"
 }
 
 ensure_ca || exit 1

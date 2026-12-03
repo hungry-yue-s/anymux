@@ -23,4 +23,14 @@ describe('share lan-host endpoint', () => {
       expect(host.startsWith('127.')).toBe(false);
     }
   });
+
+  it('reports external protocol and port when provided for local loopback clients', async () => {
+    const app = express();
+    app.use('/api/share', createShareRouter(stubStore, { externalProtocol: 'https', externalPort: () => 7681 }));
+
+    const res = await request(app).get('/api/share/lan-host');
+    expect(res.status).toBe(200);
+    expect(res.body.data.protocol).toBe('https');
+    expect(res.body.data.port).toBe(7681);
+  });
 });

@@ -32,7 +32,10 @@ export async function apply(ctx) {
   const store = new ShareStore(join(ctx.launch.configDir, 'shares.json'));
   await store.load();
 
-  ctx.http.mount('/api/share', createShareRouter(store), { json: { limit: '16mb' } });
+  ctx.http.mount('/api/share', createShareRouter(store, {
+    externalProtocol: ctx.launch.tls ? 'https' : 'http',
+    externalPort: () => ctx.http.port || ctx.launch.port,
+  }), { json: { limit: '16mb' } });
 
   const viewer = express.Router();
   viewer.get('/:id', async (req, res) => {
