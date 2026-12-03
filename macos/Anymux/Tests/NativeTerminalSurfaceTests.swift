@@ -1,0 +1,50 @@
+import AppKit
+import SwiftTerm
+
+@main
+@MainActor
+struct NativeTerminalSurfaceTests {
+    static func main() throws {
+        _ = NSApplication.shared
+        let parent = NSView(frame: CGRect(x: 0, y: 0, width: 800, height: 450))
+        let viewport = NativeTerminalViewport(frame: parent.bounds)
+        parent.addSubview(viewport)
+        let surface = viewport.surface
+        try surface.startMetal()
+        precondition(surface.isUsingMetalRenderer)
+        surface.applyAppearance(theme: [
+            "background": "#223344", "foreground": "#ddeeff",
+            "allowTransparency": true, "backgroundOpacity": 0.35,
+        ], typography: ["fontSize": 14, "lineHeight": 1.2])
+        precondition(abs(surface.backgroundOpacity - 0.35) < 0.01)
+        surface.applyGrid(NativeTerminalGrid(cols: 80, rows: 24))
+        viewport.setVisibleAreas([CGRect(x: 0, y: 0, width: 100, height: 100)])
+        precondition(viewport.hitTest(CGPoint(x: 10, y: 440)) != nil)
+        precondition(viewport.hitTest(CGPoint(x: 110, y: 440)) == nil)
+        viewport.setHitTestingEnabled(false)
+        precondition(viewport.hitTest(CGPoint(x: 10, y: 440)) == nil)
+
+        var input: [Data] = []
+        surface.inputAllowed = true
+        surface.onInput = { bytes in input.append(bytes); return true }
+        let noReplacement = NSRange(location: NSNotFound, length: 0)
+        surface.setMarkedText("zhong", selectedRange: NSRange(location: 5, length: 0), replacementRange: noReplacement)
+        precondition(surface.hasMarkedText() && input.isEmpty)
+        surface.insertText("中文", replacementRange: noReplacement)
+        precondition(!surface.hasMarkedText() && input == [Data("中文".utf8)])
+        surface.pasteText("a\u{1b}[201~b", forceBracketedPaste: true)
+        precondition(input.last == Data("\u{1b}[200~a␛[201~b\u{1b}[201~".utf8))
+
+        input.removeAll()
+        surface.render(.output(Data("\u{1b}[6n".utf8)))
+        precondition(input.isEmpty)
+        let link = "file:///tmp/native-example.md"
+        surface.render(.output(Data("\u{1b}[H\u{1b}]8;;\(link)\u{7}文档\u{1b}]8;;\u{7}".utf8)))
+        let resolved = surface.getTerminal().link(at: .screen(Position(col: 0, row: 0)), mode: .explicitOnly)
+        precondition(resolved == link)
+        surface.selectAll(nil)
+        precondition(surface.getSelection()?.contains("文档") == true)
+        precondition(surface.responds(to: NSSelectorFromString("copy:")))
+        print("SwiftTerm Metal surface checks passed: composition, selection, OSC 8, paste and overlay hit testing")
+    }
+}

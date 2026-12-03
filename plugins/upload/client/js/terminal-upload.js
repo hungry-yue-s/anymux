@@ -12,6 +12,7 @@
   var AGENT_IMAGE_TYPES = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/gif': 'gif', 'image/webp': 'webp' };
   var MAX_FILES = 10;
   var GENERIC_NAMES = /^(?:image|images|blob|clipboard|pasted|untitled|upload|file)$/i;
+  var installed = new WeakMap();
 
   function lines(text) {
     return String(text || '').split(/\r?\n/).map(function (line) { return line.trim(); }).filter(Boolean);
@@ -155,8 +156,9 @@
       if (typeof show === 'function') show(message, duration);
     };
 
-    function send(files, what) {
-      var serverId = options.serverId();
+    function send(files, what, targetPaneId) {
+      var pane = targetPaneId == null ? [] : [targetPaneId];
+      var serverId = options.serverId(...pane);
       if (serverId == null) {
         notify('该服务器未安装面板服务，无法上传' + what, 3000);
         return;
@@ -170,7 +172,7 @@
       // Pastes land in the order they were made, whichever upload finishes first.
       queue = queue.then(function () { return uploads; }).then(function (paths) {
         var texts = paths.map(pasteText);
-        if (!options.isCurrent()) {
+        if (!options.isCurrent(...pane)) {
           if (options.copy) options.copy(texts.join(' '));
           notify('终端已切换，路径已复制', 3000);
           return;
@@ -178,7 +180,7 @@
         for (var i = 0; i < texts.length; i++) {
           // One paste per path: Claude Code reads a paste of several Windows
           // paths as one path. The space keeps them apart in a shell.
-          if (options.paste(texts[i] + (i < texts.length - 1 ? ' ' : '')) === false) {
+          if (options.paste(texts[i] + (i < texts.length - 1 ? ' ' : ''), ...pane) === false) {
             if (options.copy) options.copy(texts.join(' '));
             notify('终端未连接，路径已复制', 3000);
             return;
@@ -195,7 +197,7 @@
       // Before xterm turns it into an empty paste.
       event.preventDefault();
       event.stopImmediatePropagation();
-      send(files, '图片');
+      send(files, '图片', options.resolvePaneId?.(event));
     }
     function onDragOver(event) {
       if (!carriesFiles(event.dataTransfer)) return;
@@ -208,13 +210,15 @@
       event.stopPropagation();
       var files = droppedFiles(event.dataTransfer);
       if (!files.length) { notify('不支持拖入文件夹', 3000); return; }
-      send(files, '文件');
+      send(files, '文件', options.resolvePaneId?.(event));
     }
 
     element.addEventListener('paste', onPaste, true);
     element.addEventListener('dragover', onDragOver);
     element.addEventListener('drop', onDrop);
+    installed.set(element, send);
     return function () {
+      if (installed.get(element) === send) installed.delete(element);
       element.removeEventListener('paste', onPaste, true);
       element.removeEventListener('dragover', onDragOver);
       element.removeEventListener('drop', onDrop);
@@ -223,6 +227,12 @@
 
   global.TerminalUpload = {
     install: install,
+    submit: function (element, files, what, paneId) {
+      var send = installed.get(element);
+      if (!send || !files.length) return false;
+      send(files.slice(0, MAX_FILES), what === 'image' ? '图片' : '文件', paneId);
+      return true;
+    },
     pastedImages: pastedImages,
     droppedFiles: droppedFiles,
     uploadName: uploadName,

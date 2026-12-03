@@ -5,7 +5,7 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 PROJECT_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 PACKAGE_DIR="$PROJECT_DIR/macos/Anymux"
 IDENTITY="${ANYMUX_CODESIGN_IDENTITY:--}"
-TEST_DIRECTORY="$(mktemp -d /tmp/anymux-self-test.XXXXXX)"
+TEST_DIRECTORY="$(mktemp -d "${TMPDIR:-/tmp}/anymux-self-test.XXXXXX")"
 TEST_BINARY="$TEST_DIRECTORY/self-test"
 
 cleanup() {
@@ -25,6 +25,23 @@ swiftc \
 
 codesign --force --sign "$IDENTITY" "$TEST_BINARY" >/dev/null
 "$TEST_BINARY"
+
+TERMINAL_TEST_BINARY="$TEST_DIRECTORY/native-terminal-self-test"
+swiftc -parse-as-library \
+  "$PACKAGE_DIR/Sources/Anymux/NativeTerminalWire.swift" \
+  "$PACKAGE_DIR/Tests/NativeTerminalWireTests.swift" \
+  -o "$TERMINAL_TEST_BINARY"
+codesign --force --sign "$IDENTITY" "$TERMINAL_TEST_BINARY" >/dev/null
+"$TERMINAL_TEST_BINARY"
+
+BRIDGE_TEST_BINARY="$TEST_DIRECTORY/native-bridge-self-test"
+swiftc -parse-as-library \
+  "$PACKAGE_DIR/Sources/Anymux/PanelEndpoint.swift" \
+  "$PACKAGE_DIR/Sources/Anymux/NativeTerminalBridgePolicy.swift" \
+  "$PACKAGE_DIR/Tests/NativeTerminalBridgeTests.swift" \
+  -o "$BRIDGE_TEST_BINARY"
+codesign --force --sign "$IDENTITY" "$BRIDGE_TEST_BINARY" >/dev/null
+"$BRIDGE_TEST_BINARY"
 
 SETUP_TEST_BINARY="$TEST_DIRECTORY/setup-self-test"
 swiftc -parse-as-library \

@@ -58,6 +58,16 @@ enum PanelEndpointResolver {
         localEndpointURL: URL = SourceInstall.localEndpointURL(),
         preferLocalLoopback: Bool = true
     ) -> PanelEndpoint {
+        if let override = SourceInstall.environmentValue("URL", in: environment), let url = normalizedURL(override) {
+            if url.scheme == "https", let host = url.host, isLoopback(host),
+               let path = SourceInstall.environmentValue("URL_CERT", in: environment) {
+                return PanelEndpoint(url: url, pinnedCertificateDER: loadCertificateDER(at: path), certificatePath: path)
+            }
+            if environment["ANYMUX_TERMINAL_RENDERER"] != nil,
+               SourceInstall.environmentValue("DATA_DIR", in: environment) != nil {
+                return PanelEndpoint(url: url, pinnedCertificateDER: nil)
+            }
+        }
         let launchAgent = readLaunchAgentDetails(at: launchAgentURL)
         let certificate = launchAgent.certificatePath.flatMap(loadCertificateDER(at:))
 

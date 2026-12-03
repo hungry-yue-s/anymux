@@ -426,8 +426,15 @@ private final class FullscreenProbeWindow: NSWindow {
 @MainActor
 private final class GuardedResponderView: NSView {
     override var acceptsFirstResponder: Bool { true }
+    private(set) var cancelOperationCount = 0
+
+    override func keyDown(with event: NSEvent) {
+        // The test view must interpret the key binding to exercise the responder action.
+        interpretKeyEvents([event])
+    }
 
     override func cancelOperation(_ sender: Any?) {
+        cancelOperationCount += 1
         if FullscreenEscapeGuard.shouldBlockCancelOperation(in: window) {
             return
         }
@@ -554,6 +561,7 @@ private func testFullscreenEscapeGuard() throws {
     window.cancelOperationCount = 0
     window.simulatedFullScreen = true
     window.sendEvent(esc)
+    try expect(guardedView.cancelOperationCount == 1, "Esc must invoke GuardedResponderView.cancelOperation in fullscreen")
     try expect(window.cancelOperationCount == 0, "GuardedResponderView must block cancelOperation from reaching fullscreen window")
 
     window.simulatedFullScreen = false

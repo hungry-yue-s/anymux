@@ -90,7 +90,8 @@ printf '%s\\n' "\${SIGN_FLAGS[@]}"
       expect(result.status, result.stderr).toBe(0);
       const flags = result.stdout.trimEnd().split('\n');
       expect(flags.slice(0, 3)).toEqual(['--force', '--sign', identity]);
-      expect(flags.includes('--timestamp')).toBe(identity !== '-');
+      expect(flags.includes('--timestamp')).toBe(hardened);
+      expect(flags.includes('--timestamp=none')).toBe(identity !== '-' && !hardened);
       expect(flags.includes('--options')).toBe(hardened);
       expect(flags.includes('runtime')).toBe(hardened);
     }

@@ -913,6 +913,7 @@
   padding: var(--terminal-pane-padding, 4px) calc(var(--terminal-pane-padding, 6px) + 2px) var(--terminal-pane-padding, 6px);
 }
 .pane-body > .xterm { height: 100%; padding: 0; }
+.seam-native-terminal { width: 100%; height: 100%; }
 .pane-body .xterm-viewport { background: var(--workspace-bg, var(--bg-primary)); }
 .seam-pane.is-rich .pane-body { padding: 0; display: flex; flex-direction: column; }
 

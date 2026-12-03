@@ -32,10 +32,16 @@ WORK="$(mktemp -d "$DIST_DIR/.app-build.XXXXXX")"
 APP_PATH="$WORK/Anymux.app"
 trap 'rm -rf "$WORK"' EXIT
 
-swift build --package-path "$PACKAGE_DIR" --configuration "$CONFIGURATION" --triple "$MACHINE-apple-macosx$MINIMUM_MACOS"
-BIN_DIR="$(swift build --package-path "$PACKAGE_DIR" --configuration "$CONFIGURATION" --triple "$MACHINE-apple-macosx$MINIMUM_MACOS" --show-bin-path)"
+SWIFT_BUILD_FLAGS=(--package-path "$PACKAGE_DIR" --configuration "$CONFIGURATION" --triple "$MACHINE-apple-macosx$MINIMUM_MACOS")
+if [[ "${ANYMUX_SWIFTPM_DISABLE_SANDBOX:-0}" == 1 ]]; then
+  SWIFT_BUILD_FLAGS+=(--disable-sandbox)
+fi
+swift build "${SWIFT_BUILD_FLAGS[@]}"
+BIN_DIR="$(swift build "${SWIFT_BUILD_FLAGS[@]}" --show-bin-path)"
 mkdir -p "$APP_PATH/Contents/MacOS" "$APP_PATH/Contents/Resources"
 cp "$BIN_DIR/Anymux" "$APP_PATH/Contents/MacOS/Anymux"
+cp -R "$BIN_DIR/SwiftTerm_SwiftTerm.bundle" "$APP_PATH/Contents/Resources/"
+cp "$PACKAGE_DIR/.build/checkouts/SwiftTerm/LICENSE" "$APP_PATH/Contents/Resources/SwiftTerm-LICENSE.txt"
 /usr/bin/lipo "$APP_PATH/Contents/MacOS/Anymux" -verify_arch "$MACHINE"
 cp "$PACKAGE_DIR/Resources/Info.plist" "$APP_PATH/Contents/Info.plist"
 plutil -replace LSMinimumSystemVersion -string "$MINIMUM_MACOS" "$APP_PATH/Contents/Info.plist"

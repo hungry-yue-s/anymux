@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Metal
 import Security
 import SwiftUI
 import WebKit
@@ -13,37 +14,29 @@ struct PanelWebView: NSViewRepresentable {
 
     func makeNSView(context: Context) -> PanelBackgroundView {
         let configuration = WKWebViewConfiguration()
-        var transparencyCapability = ""
-        if PanelWKWebView.supportsBackgroundTransparency {
-            transparencyCapability = "; window.__anymuxTransparency = true; window.__tmuxPanelTransparency = true; window.__anymuxGlassEngine = 'material'"
-            if PanelBackgroundView.supportsLiquidGlass {
-                transparencyCapability += "; window.__anymuxLiquidGlass = true"
-            }
-        }
-        configuration.userContentController.addUserScript(WKUserScript(
-            source: "document.documentElement.classList.add('tmux-native-shell'); document.documentElement.classList.add('tmux-native-titlebar')" + transparencyCapability,
-            injectionTime: .atDocumentStart,
-            forMainFrameOnly: true
-        ))
         for name in Coordinator.allHandlerNames {
             configuration.userContentController.add(context.coordinator, name: name)
         }
         configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
-        configuration.websiteDataStore = .default()
+        configuration.websiteDataStore = model.usesIsolatedWebData ? .nonPersistent() : .default()
 
         let webView = PanelWKWebView(frame: .zero, configuration: configuration)
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsMagnification = true
-        context.coordinator.attachPrimary(webView)
+        let background = webView.makeGlassContainer(integratedTitlebar: true)
+        context.coordinator.attachPrimary(webView, nativeTerminal: model.nativeTerminalEnabled)
         model.attach(webView: webView)
         context.coordinator.load(model.initialLoadURL(), in: webView)
-        return webView.makeGlassContainer(integratedTitlebar: true)
+        return background
     }
 
-    func updateNSView(_ view: PanelBackgroundView, context: Context) {}
+    func updateNSView(_ view: PanelBackgroundView, context: Context) {
+        context.coordinator.setNativeTerminal(model.nativeTerminalEnabled, publish: true)
+    }
 
     static func dismantleNSView(_ view: PanelBackgroundView, coordinator: Coordinator) {
+        coordinator.resetTerminals()
         guard let webView = view.subviews.compactMap({ $0 as? WKWebView }).first else { return }
         for name in Coordinator.allHandlerNames {
             webView.configuration.userContentController.removeScriptMessageHandler(forName: name)
@@ -59,6 +52,7 @@ struct PanelWebView: NSViewRepresentable {
         static let openWindowHandlerName = "anymuxOpenWindow"
         static let openBrowserHandlerName = "anymuxOpenBrowser"
         static let appearanceHandlerName = "anymuxAppearance"
+        static let nativeTerminalHandlerName = "anymuxNativeTerminal"
         /// What a panel from before the rename calls each handler. The app answers
         /// both, so it keeps working with servers that have not been updated.
         static let legacyHandlerNames: [String: String] = [
@@ -77,6 +71,7 @@ struct PanelWebView: NSViewRepresentable {
                 openWindowHandlerName,
                 openBrowserHandlerName,
                 appearanceHandlerName,
+                nativeTerminalHandlerName,
             ] + legacyHandlerNames.keys.sorted()
         }
         static let maximumClipboardBytes = 1_048_576
@@ -87,6 +82,8 @@ struct PanelWebView: NSViewRepresentable {
         private weak var primaryWebView: WKWebView?
         private let endpoint: PanelEndpoint
         private var currentPinnedDER: Data?
+        private var nativeTerminalEnabled: Bool?
+        private var nativeTerminals: NativeTerminalWorkspace?
         private var childWindows: [ObjectIdentifier: NSWindowController] = [:]
         private var appearanceConfig = NativeAppearanceConfig.default
         private var downloadDestinations: [ObjectIdentifier: (temporary: URL, final: URL)] = [:]
@@ -101,13 +98,52 @@ struct PanelWebView: NSViewRepresentable {
             webView.load(URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData))
         }
 
-        func attachPrimary(_ webView: WKWebView) {
+        func attachPrimary(_ webView: WKWebView, nativeTerminal: Bool) {
             primaryWebView = webView
+            setNativeTerminal(nativeTerminal, publish: false)
         }
+
+        func setNativeTerminal(_ requested: Bool, publish: Bool) {
+            guard let webView = primaryWebView else { return }
+            let address = endpoint.url
+            let enabled = requested && MTLCreateSystemDefaultDevice() != nil
+                && (address.scheme == "https" || address.host.map(PanelEndpointResolver.isLoopback) == true)
+            guard enabled != nativeTerminalEnabled else { return }
+            nativeTerminalEnabled = enabled
+            var source = "document.documentElement.classList.add('tmux-native-shell', 'tmux-native-titlebar')"
+            if PanelWKWebView.supportsBackgroundTransparency {
+                source += "; window.__anymuxTransparency = true; window.__tmuxPanelTransparency = true; window.__anymuxGlassEngine = 'material'"
+                if PanelBackgroundView.supportsLiquidGlass { source += "; window.__anymuxLiquidGlass = true" }
+            }
+            source += "; window.__anymuxNativeTerminal = \(enabled)"
+            let controller = webView.configuration.userContentController
+            controller.removeAllUserScripts()
+            controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
+            if enabled {
+                nativeTerminals = NativeTerminalWorkspace(webView: webView, endpoint: endpoint, pin: { [weak self] in
+                    guard let self else { return nil }
+                    if let path = self.endpoint.certificatePath {
+                        return PanelEndpointResolver.loadCertificateDER(at: path) ?? self.currentPinnedDER
+                    }
+                    return self.currentPinnedDER
+                }, onUnavailable: { [weak model] in
+                    Task { @MainActor in model?.fallbackToWebTerminal() }
+                })
+            } else {
+                nativeTerminals?.detach()
+                nativeTerminals = nil
+            }
+            if publish, webView.url != nil {
+                webView.evaluateJavaScript("window.__anymuxNativeTerminal = \(enabled); dispatchEvent(new Event('anymux-native-terminal-change'))")
+            }
+        }
+
+        func resetTerminals() { nativeTerminals?.reset() }
 
         func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
             (webView as? PanelWKWebView)?.resetTitlebarDragRegions()
             guard webView === primaryWebView else { return }
+            resetTerminals()
             model?.markLoading()
         }
 
@@ -143,6 +179,12 @@ struct PanelWebView: NSViewRepresentable {
                 return
             }
             let name = Self.legacyHandlerNames[message.name] ?? message.name
+            if name == Self.nativeTerminalHandlerName, message.webView === primaryWebView,
+               PanelEndpointResolver.isAllowedPrimaryDocument(sourceURL, as: endpoint.url),
+               let body = message.body as? [String: Any] {
+                nativeTerminals?.receive(body)
+                return
+            }
 
             if name == Self.notificationHandlerName,
                let payload = NativeNotificationPayload(messageBody: message.body) {
@@ -358,7 +400,7 @@ struct PanelWebView: NSViewRepresentable {
             let configuration = WKWebViewConfiguration()
             configuration.userContentController = primaryWebView.configuration.userContentController
             configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
-            configuration.websiteDataStore = .default()
+            configuration.websiteDataStore = primaryWebView.configuration.websiteDataStore
 
             if let html = body["html"] as? String,
                html.utf8.count <= Self.maximumWindowHTMLBytes {

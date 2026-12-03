@@ -13,6 +13,7 @@ function setup() {
     http: { websocket: (path, handler) => sockets.set(path, handler), mount: (prefix, router) => app.use(prefix, express.json(), router) },
     node: { setCapability: (name, probe) => { capabilities.set(name, probe); return () => capabilities.delete(name); } },
     effect: effect => { const cleanup = effect(); if (cleanup) cleanups.push(cleanup); },
+    inject: (names, callback) => { if (names.every(name => ctx[name])) callback(ctx); },
     provide: (name, service) => { ctx[name] = service; },
   };
   apply(ctx);

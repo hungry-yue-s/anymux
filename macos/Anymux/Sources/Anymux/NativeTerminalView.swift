@@ -1,0 +1,526 @@
+import AppKit
+import SwiftTerm
+import UniformTypeIdentifiers
+
+@MainActor
+protocol NativeTerminalSurfaceProtocol: AnyObject {
+    var nativeView: NSView { get }
+    var cellSize: CGSize { get }
+    func applyGrid(_ grid: NativeTerminalGrid)
+    func render(_ event: NativeTerminalWire.Event)
+    func pasteText(_ text: String, forceBracketedPaste: Bool)
+}
+
+/// A clipped AppKit surface sits above its WebKit placeholder. Tmux still owns
+/// the terminal grid, so resizing the placeholder never reflows the VT buffer.
+@MainActor
+final class NativeTerminalViewport: NSView {
+    let surface = NativeTerminalSurface(frame: .zero)
+    private let clipping = CAShapeLayer()
+    private var hitAreas: [CGRect] = []
+    private var hitTestingEnabled = true
+    override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        layer?.mask = clipping
+        layer?.masksToBounds = true
+        addSubview(surface.nativeView)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func setVisibleAreas(_ areas: [CGRect]) {
+        hitAreas = areas
+        let path = CGMutablePath()
+        for rect in areas { path.addRect(rect) }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        clipping.frame = bounds
+        clipping.isGeometryFlipped = layer?.isGeometryFlipped ?? false
+        clipping.path = path
+        CATransaction.commit()
+        isHidden = areas.isEmpty
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard hitTestingEnabled, !isHidden, window?.attachedSheet == nil else { return nil }
+        let local = convert(point, from: superview)
+        guard hitAreas.contains(where: { $0.contains(local) }) else { return nil }
+        return super.hitTest(point)
+    }
+
+    func setHitTestingEnabled(_ enabled: Bool) { hitTestingEnabled = enabled }
+}
+
+@MainActor
+final class NativeTerminalSurface: TerminalView, @preconcurrency TerminalViewDelegate, NativeTerminalSurfaceProtocol {
+    enum Interaction {
+        case focus
+        case menu(NSPoint, String?)
+        case link(String)
+        case linkAt(String, Int)
+        case shortcut(String, shift: Bool, alt: Bool)
+        case upload([[String: String]], String)
+        case scroll(position: Double, alternate: Bool)
+    }
+
+    var onInteraction: ((Interaction) -> Void)?
+    var onInput: ((Data) -> Bool)?
+    var inputAllowed = false {
+        didSet { if inputAllowed && !oldValue { notifyColorModeIfNeeded() } }
+    }
+
+    private var updatingTerminal = false
+    private var styleKey = Data()
+    private var theme: [String: Any] = [:]
+    private var cursorStyle: CursorStyle = .steadyBlock
+    private var colorMode = Mode2031()
+    private var lastReportedScheme: String?
+    private var allowUpload = true
+    private var snapshotHistoryLines = 0
+    private var optionSelection = false
+    private var commandClick = false
+    private var commandDragging = false
+    private var rightMousePassThrough = false
+    private static let uploadLimit = 25 * 1024 * 1024
+
+    var nativeView: NSView { self }
+
+    var cellSize: CGSize {
+        let terminal = getTerminal()
+        let ideal = getOptimalFrameSize().size
+        let inset = subviews.contains { $0 is NSScroller && !$0.isHidden }
+            ? NSScroller.scrollerWidth(for: .regular, scrollerStyle: scrollerStyle) : 0
+        return CGSize(width: (ideal.width - inset) / CGFloat(terminal.cols),
+                      height: ideal.height / CGFloat(terminal.rows))
+    }
+
+    func startMetal() throws {
+        try setUseMetal(true)
+        getTerminal().changeScrollback(10_000)
+        terminalDelegate = self
+        registerForDraggedTypes([.fileURL, .png, .tiff])
+    }
+
+    func applyGrid(_ grid: NativeTerminalGrid) {
+        let terminal = getTerminal()
+        if terminal.cols != grid.cols || terminal.rows != grid.rows {
+            terminal.resize(cols: grid.cols, rows: grid.rows)
+        }
+        let ideal = getOptimalFrameSize().size
+        if frame.size != ideal { setFrameSize(ideal) }
+    }
+
+    func render(_ event: NativeTerminalWire.Event) {
+        switch event {
+        case let .snapshot(grid, bytes):
+            updatingTerminal = true
+            applyGrid(grid)
+            getTerminal().resetToInitialState()
+            getTerminal().setCursorStyle(cursorStyle)
+            colorMode = Mode2031()
+            lastReportedScheme = nil
+            colorMode.consume(bytes)
+            feed(byteArray: Array(bytes)[...])
+            updatingTerminal = false
+            notifyColorModeIfNeeded()
+        case let .output(bytes):
+            colorMode.consume(bytes)
+            updatingTerminal = true
+            feed(byteArray: Array(bytes)[...])
+            updatingTerminal = false
+            notifyColorModeIfNeeded()
+        }
+    }
+
+    func replaceSnapshot(_ event: NativeTerminalWire.Event, historyLines: Int) {
+        let keepOffset = canScroll && scrollPosition < 0.999
+            ? Int((1 - scrollPosition) * Double(snapshotHistoryLines)) : 0
+        snapshotHistoryLines = historyLines
+        render(event)
+        if keepOffset > 0 {
+            updatingTerminal = true
+            scrollTo(row: max(0, historyLines - keepOffset))
+            updatingTerminal = false
+        }
+    }
+
+    func applyAppearance(theme: [String: Any], typography: [String: Any]) {
+        let key = try? JSONSerialization.data(withJSONObject: [theme, typography], options: .sortedKeys)
+        guard let key, key != styleKey else { return }
+        styleKey = key
+        self.theme = theme
+        allowUpload = theme["allowUpload"] as? Bool ?? true
+
+        let terminal = getTerminal()
+        let grid = NativeTerminalGrid(cols: terminal.cols, rows: terminal.rows)
+        let size = CGFloat(max(8, min(40, NativeAppearanceConfig.doubleValue(typography["fontSize"]) ?? 14)))
+        let family = (typography["fontFamily"] as? String)?.split(separator: ",")
+            .map { $0.trimmingCharacters(in: .init(charactersIn: " \"'")) } ?? []
+        let font = family.lazy.compactMap { NSFont(name: $0, size: size) }.first
+            ?? NSFont.monospacedSystemFont(ofSize: size, weight: .regular)
+        let spacing = CGFloat(max(0.8, min(2, NativeAppearanceConfig.doubleValue(typography["lineHeight"]) ?? 1)))
+        if font != self.font || lineSpacing != spacing {
+            setFrameSize(.zero)
+            if font != self.font { self.font = font }
+            if lineSpacing != spacing { lineSpacing = spacing }
+            applyGrid(grid)
+        }
+
+        let blink = typography["cursorBlink"] as? Bool ?? true
+        switch typography["cursorStyle"] as? String {
+        case "bar": cursorStyle = blink ? .blinkBar : .steadyBar
+        case "underline": cursorStyle = blink ? .blinkUnderline : .steadyUnderline
+        default: cursorStyle = blink ? .blinkBlock : .steadyBlock
+        }
+        terminal.setCursorStyle(cursorStyle)
+
+        let alpha = theme["allowTransparency"] as? Bool == true
+            ? CGFloat(max(0, min(1, NativeAppearanceConfig.doubleValue(theme["backgroundOpacity"]) ?? 0))) : 1
+        if let background = Self.parseColor(theme["background"]) { nativeBackgroundColor = background }
+        backgroundOpacity = alpha
+        if let foreground = Self.parseColor(theme["foreground"]) { nativeForegroundColor = contrast(foreground) }
+        if let cursor = Self.parseColor(theme["cursor"]) { caretColor = cursor }
+        if let cursorAccent = Self.parseColor(theme["cursorAccent"]) { caretTextColor = cursorAccent }
+        if let selection = Self.parseColor(theme["selectionBackground"]) { selectedTextBackgroundColor = selection }
+        if let selection = Self.parseColor(theme["selectionForeground"]) { selectedTextForegroundColor = selection }
+        var palette: [SwiftTerm.Color] = []
+        for name in ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white",
+                     "brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite"] {
+            guard let color = Self.parseColor(theme[name]) else { break }
+            let rgb = contrast(color)
+            palette.append(SwiftTerm.Color(red: UInt16(rgb.redComponent * 65535),
+                                           green: UInt16(rgb.greenComponent * 65535),
+                                           blue: UInt16(rgb.blueComponent * 65535)))
+        }
+        if palette.count == 16 { installColors(palette) }
+        notifyColorModeIfNeeded()
+    }
+
+    private static func parseColor(_ value: Any?) -> NSColor? {
+        guard let raw = value as? String else { return nil }
+        if let hex = NativeAppearanceConfig.normalizeHex(raw), let rgb = UInt32(hex.dropFirst(), radix: 16) {
+            return NSColor(srgbRed: CGFloat((rgb >> 16) & 255) / 255, green: CGFloat((rgb >> 8) & 255) / 255,
+                           blue: CGFloat(rgb & 255) / 255, alpha: 1)
+        }
+        guard raw.hasPrefix("rgb"), let start = raw.firstIndex(of: "("), let end = raw.lastIndex(of: ")"),
+              start < end else { return nil }
+        let values = raw[raw.index(after: start)..<end].split(separator: ",").compactMap {
+            Double($0.trimmingCharacters(in: .whitespaces))
+        }
+        guard values.count >= 3, values.prefix(3).allSatisfy({ (0...255).contains($0) }) else { return nil }
+        return NSColor(srgbRed: values[0] / 255, green: values[1] / 255, blue: values[2] / 255,
+                       alpha: values.count == 4 ? min(1, max(0, values[3])) : 1)
+    }
+
+    private func contrast(_ color: NSColor) -> NSColor {
+        let minimum = CGFloat(max(1, min(21, NativeAppearanceConfig.doubleValue(theme["minimumContrastRatio"]) ?? 1)))
+        guard minimum > 1, let background = nativeBackgroundColor.usingColorSpace(.sRGB) else { return color }
+        func luminance(_ value: NSColor) -> CGFloat {
+            func channel(_ x: CGFloat) -> CGFloat { x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4) }
+            return channel(value.redComponent) * 0.2126 + channel(value.greenComponent) * 0.7152 + channel(value.blueComponent) * 0.0722
+        }
+        let reference = luminance(background) + 0.05
+        func sufficient(_ value: NSColor) -> Bool {
+            let sample = luminance(value) + 0.05
+            return max(reference, sample) / min(reference, sample) >= minimum
+        }
+        if sufficient(color) { return color }
+        let value: CGFloat = reference > sqrt(0.05 * 1.05) ? 0 : 1
+        let destination = NSColor(srgbRed: value, green: value, blue: value, alpha: color.alphaComponent)
+        var lower: CGFloat = 0
+        var upper: CGFloat = 1
+        for _ in 0..<8 {
+            let mid = (lower + upper) / 2
+            if sufficient(color.blended(withFraction: mid, of: destination) ?? destination) { upper = mid } else { lower = mid }
+        }
+        return color.blended(withFraction: upper, of: destination)?.usingColorSpace(.sRGB) ?? destination
+    }
+
+    private func notifyColorModeIfNeeded() {
+        guard colorMode.subscribed else { lastReportedScheme = nil; return }
+        let scheme = theme["colorScheme"] as? String == "light" ? "2" : "1"
+        guard inputAllowed, scheme != lastReportedScheme else { return }
+        if onInput?(Data("\u{1b}[?997;\(scheme)n".utf8)) == true { lastReportedScheme = scheme }
+    }
+
+    func focus() {
+        if window?.firstResponder !== self, window?.makeFirstResponder(self) == true {
+            onInteraction?(.focus)
+        }
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func cancelOperation(_ sender: Any?) {
+        if FullscreenEscapeGuard.shouldBlockCancelOperation(in: window) { return }
+        super.cancelOperation(sender)
+    }
+
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let shift = modifiers.contains(.shift)
+        let alt = modifiers.contains(.option)
+        if let key = event.charactersIgnoringModifiers?.lowercased(),
+           (modifiers.contains(.command) && modifiers.subtracting([.command, .shift, .capsLock]).isEmpty
+                && (["k", "l"].contains(key) || (key == "o" && shift)))
+            || (alt && shift && modifiers.subtracting([.option, .shift, .capsLock]).isEmpty && key == "p") {
+            onInteraction?(.shortcut(key, shift: shift, alt: alt))
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        focus()
+        if event.modifierFlags.contains(.control) {
+            rightMouseDown(with: event)
+            return
+        }
+        optionSelection = event.modifierFlags.contains(.option)
+        commandClick = event.modifierFlags.contains(.command)
+        commandDragging = false
+        allowMouseReporting = !optionSelection && !commandClick
+        super.mouseDown(with: event)
+    }
+
+    override func mouseDragged(with event: NSEvent) {
+        if commandClick { commandDragging = true }
+        super.mouseDragged(with: event)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        defer {
+            optionSelection = false
+            commandClick = false
+            allowMouseReporting = true
+        }
+        if commandClick, !commandDragging, let (col, row) = cell(at: event) {
+            activateLink(col: col, row: row)
+        } else {
+            super.mouseUp(with: event)
+            if optionSelection, let text = getSelection(), !text.isEmpty { copyText(text) }
+        }
+    }
+
+    override func rightMouseDown(with event: NSEvent) {
+        focus()
+        rightMousePassThrough = event.modifierFlags.contains(.shift)
+        if rightMousePassThrough {
+            reportRightClick(event, release: false)
+            return
+        }
+        onInteraction?(.menu(event.locationInWindow, getSelection()))
+    }
+
+    override func rightMouseUp(with event: NSEvent) {
+        if rightMousePassThrough { reportRightClick(event, release: true) }
+        rightMousePassThrough = false
+    }
+
+    private func cell(at event: NSEvent) -> (Int, Int)? {
+        let point = convert(event.locationInWindow, from: nil)
+        let size = cellSize
+        guard bounds.contains(point), size.width > 0, size.height > 0 else { return nil }
+        let terminal = getTerminal()
+        let col = Int(point.x / size.width)
+        let row = min(terminal.rows - 1, Int((bounds.height - point.y) / size.height))
+        guard col < terminal.cols, row >= 0 else { return nil }
+        return (col, row)
+    }
+
+    private func reportRightClick(_ event: NSEvent, release: Bool) {
+        guard inputAllowed, let (col, row) = cell(at: event) else { return }
+        let terminal = getTerminal()
+        guard terminal.mouseMode != .off, !release || terminal.mouseMode != .x10 else { return }
+        let flags = terminal.encodeButton(button: 2, release: release, shift: true,
+                                          meta: event.modifierFlags.contains(.option), control: false)
+        let point = convert(event.locationInWindow, from: nil)
+        terminal.sendEvent(buttonFlags: flags, x: col, y: row,
+                           pixelX: Int(point.x) + 1, pixelY: Int(bounds.height - point.y) + 1)
+    }
+
+    private func activateLink(col: Int, row: Int) {
+        let terminal = getTerminal()
+        if let link = terminal.link(at: .screen(Position(col: col, row: row)), mode: .explicitAndImplicit) {
+            onInteraction?(.link(link))
+            return
+        }
+        var text = ""
+        var index = 0
+        for cell in 0..<terminal.cols {
+            guard let data = terminal.getCharData(col: cell, row: row), data.width > 0 else { continue }
+            if cell <= col { index = text.utf16.count }
+            let char = terminal.getCharacter(col: cell, row: row) ?? " "
+            text.append(char == "\0" ? " " : char)
+        }
+        onInteraction?(.linkAt(text, index))
+    }
+
+    override func paste(_ sender: Any) {
+        guard inputAllowed else { return }
+        let board = NSPasteboard.general
+        let text = board.string(forType: .string) ?? ""
+        let files = pastedFileURLs(board)
+        let urlsOrFileNames = text.split(whereSeparator: \.isNewline).allSatisfy { line in
+            line.hasPrefix("https://") || line.hasPrefix("http://") || line.hasPrefix("file://")
+                || files.contains { $0.lastPathComponent == line }
+        }
+        if allowUpload, urlsOrFileNames {
+            if !files.isEmpty, files.allSatisfy({ UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true }) {
+                loadFiles(files)
+                return
+            }
+            if let bytes = imageData(board), bytes.count <= Self.uploadLimit {
+                deliver([Self.filePayload("paste.png", mime: "image/png", bytes: bytes)], kind: "image")
+                return
+            }
+        }
+        pasteText(text, forceBracketedPaste: false)
+    }
+
+    func pasteText(_ text: String, forceBracketedPaste: Bool) {
+        guard inputAllowed, !text.isEmpty else { return }
+        let normalized = text.replacingOccurrences(of: "\r\n", with: "\r")
+            .replacingOccurrences(of: "\n", with: "\r")
+            .replacingOccurrences(of: "\u{1b}", with: "␛")
+        if forceBracketedPaste || getTerminal().bracketedPasteMode {
+            _ = onInput?(Data(("\u{1b}[200~" + normalized + "\u{1b}[201~").utf8))
+        } else {
+            _ = onInput?(Data(normalized.utf8))
+        }
+    }
+
+    func showTerminalFind() {
+        focus()
+        let command = NSMenuItem()
+        command.tag = NSTextFinder.Action.showFindInterface.rawValue
+        performTextFinderAction(command)
+    }
+
+    override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation {
+        return inputAllowed && allowUpload ? .copy : []
+    }
+
+    override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
+        guard inputAllowed, allowUpload else { return false }
+        let board = sender.draggingPasteboard
+        let files = pastedFileURLs(board)
+        if !files.isEmpty { loadFiles(files); return true }
+        if let bytes = imageData(board), bytes.count <= Self.uploadLimit {
+            deliver([Self.filePayload("drop.png", mime: "image/png", bytes: bytes)], kind: "image")
+            return true
+        }
+        return false
+    }
+
+    private func pastedFileURLs(_ board: NSPasteboard) -> [URL] {
+        let values = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        return Array(values.prefix(10))
+    }
+
+    private func imageData(_ board: NSPasteboard) -> Data? {
+        if let png = board.data(forType: .png) { return png }
+        guard let tiff = board.data(forType: .tiff), tiff.count <= Self.uploadLimit else { return nil }
+        return NSBitmapImageRep(data: tiff)?.representation(using: .png, properties: [:])
+    }
+
+    private func loadFiles(_ files: [URL]) {
+        // Keep the callback for the original pane while reading a dropped file.
+        // Web's upload queue verifies the binding again before pasting.
+        let callback = onInteraction
+        let limit = Self.uploadLimit
+        Task {
+            let result = await Task.detached {
+                var total = 0
+                var payload: [[String: String]] = []
+                for url in files {
+                    guard let info = try? url.resourceValues(forKeys: [.isRegularFileKey, .fileSizeKey]),
+                          info.isRegularFile == true, let size = info.fileSize, size <= limit - total,
+                          let bytes = try? Data(contentsOf: url), bytes.count <= limit - total else { continue }
+                    total += bytes.count
+                    let mime = UTType(filenameExtension: url.pathExtension)?.preferredMIMEType ?? "application/octet-stream"
+                    payload.append(["name": url.lastPathComponent, "mime": mime, "base64": bytes.base64EncodedString()])
+                }
+                return payload
+            }.value
+            if !result.isEmpty { callback?(.upload(result, "file")) }
+        }
+    }
+
+    private static func filePayload(_ name: String, mime: String, bytes: Data) -> [String: String] {
+        ["name": name, "mime": mime, "base64": bytes.base64EncodedString()]
+    }
+
+    private func deliver(_ files: [[String: String]], kind: String) {
+        onInteraction?(.upload(files, kind))
+    }
+
+    func clipboardCopy(source: TerminalView, content: Data) {
+        guard inputAllowed, !updatingTerminal, content.count <= 1_048_576,
+              let text = String(data: content, encoding: .utf8), !text.isEmpty else { return }
+        copyText(text)
+    }
+
+    private func copyText(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+
+    func send(source: TerminalView, data: ArraySlice<UInt8>) {
+        if inputAllowed && !updatingTerminal { _ = onInput?(Data(data)) }
+    }
+
+    func requestOpenLink(source: TerminalView, link: String, params: [String: String]) {
+        onInteraction?(.link(link))
+    }
+
+    func sizeChanged(source: TerminalView, newCols: Int, newRows: Int) {}
+    func setTerminalTitle(source: TerminalView, title: String) {}
+    func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
+    func scrolled(source: TerminalView, position: Double) {
+        if !updatingTerminal {
+            onInteraction?(.scroll(position: position, alternate: getTerminal().isCurrentBufferAlternate))
+        }
+    }
+    func rangeChanged(source: TerminalView, startY: Int, endY: Int) {}
+}
+
+private struct Mode2031 {
+    private enum State { case ground, escape, csi, parameters }
+    private var state = State.ground
+    private var parameter = 0
+    private var includesMode = false
+    private(set) var subscribed = false
+
+    mutating func consume(_ bytes: Data) {
+        guard state != .ground || bytes.contains(0x1b) || bytes.contains(0x9b) else { return }
+        for byte in bytes {
+            if byte == 0x1b { state = .escape; continue }
+            if byte == 0x9b { state = .csi; continue }
+            switch state {
+            case .ground: break
+            case .escape: state = byte == 0x5b ? .csi : .ground
+            case .csi:
+                state = byte == 0x3f ? .parameters : .ground
+                parameter = 0
+                includesMode = false
+            case .parameters:
+                if (0x30...0x39).contains(byte) {
+                    parameter = min(9999, parameter * 10 + Int(byte - 0x30))
+                } else if byte == 0x3b {
+                    includesMode = includesMode || parameter == 2031
+                    parameter = 0
+                } else {
+                    if includesMode || parameter == 2031 {
+                        if byte == 0x68 { subscribed = true }
+                        if byte == 0x6c { subscribed = false }
+                    }
+                    state = .ground
+                }
+            }
+        }
+    }
+}

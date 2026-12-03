@@ -20,8 +20,11 @@ enum WebState: Equatable {
 
 @MainActor
 final class AppModel: ObservableObject {
+    private static let terminalPreference = "anymux.nativeTerminalMetal"
     @Published private(set) var endpoint: PanelEndpoint
     @Published private(set) var webViewID = UUID()
+    @Published private(set) var nativeTerminalEnabled: Bool
+    let usesIsolatedWebData: Bool
     let desktop = DesktopSetupManager()
     let permissions = MacPermissionsManager()
 
@@ -39,6 +42,11 @@ final class AppModel: ObservableObject {
 
     init(endpoint: PanelEndpoint = PanelEndpointResolver.resolve()) {
         self.endpoint = endpoint
+        let environment = ProcessInfo.processInfo.environment
+        let renderer = environment["ANYMUX_TERMINAL_RENDERER"]
+        usesIsolatedWebData = renderer != nil && SourceInstall.environmentValue("DATA_DIR", in: environment) != nil
+            && SourceInstall.environmentValue("URL", in: environment) != nil
+        nativeTerminalEnabled = renderer.map { $0 == "metal" } ?? UserDefaults.standard.bool(forKey: Self.terminalPreference)
         desktopObservation = desktop.$revision.dropFirst().sink { [weak self] _ in
             self?.applyDesktopState()
         }
@@ -50,6 +58,16 @@ final class AppModel: ObservableObject {
         statusTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refreshServices() }
         }
+    }
+
+    func setNativeTerminalEnabled(_ enabled: Bool) {
+        guard enabled != nativeTerminalEnabled else { return }
+        if !usesIsolatedWebData { UserDefaults.standard.set(enabled, forKey: Self.terminalPreference) }
+        nativeTerminalEnabled = enabled
+    }
+
+    func fallbackToWebTerminal() {
+        nativeTerminalEnabled = false
     }
 
     var menuBarSymbol: String {
@@ -179,6 +197,7 @@ final class AppModel: ObservableObject {
     }
 
     func refreshServices() {
+        guard !usesIsolatedWebData else { return }
         Task {
             if desktop.isManaged {
                 await desktop.refresh()

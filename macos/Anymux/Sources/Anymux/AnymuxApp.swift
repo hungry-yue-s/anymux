@@ -48,8 +48,7 @@ private struct PanelContentView: View {
             } else if setup.needsSetup {
                 DesktopWelcomeView(setup: setup, permissions: permissions)
             } else {
-                PanelWebView(model: model)
-                    .id(model.webViewID).ignoresSafeArea()
+                PanelWebView(model: model).id(model.webViewID).ignoresSafeArea()
                 if case let .failed(message) = model.webState {
                     ConnectionFailureView(message: message)
                         .environmentObject(model)
@@ -161,12 +160,15 @@ struct StatusRow: View {
 }
 
 struct PanelCommands: Commands {
-    let model: AppModel
+    @ObservedObject var model: AppModel
 
     var body: some Commands {
         CommandGroup(after: .toolbar) {
             Button("设置与运行状态…") { model.desktop.present() }
                 .keyboardShortcut(",", modifiers: .command)
+            Toggle("原生 Metal 终端渲染", isOn: Binding(
+                get: { model.nativeTerminalEnabled }, set: { model.setNativeTerminalEnabled($0) }
+            ))
             Button("重新加载面板") { model.reload() }
                 .keyboardShortcut("r", modifiers: .command)
             Button("切换全屏") { model.toggleFullScreen() }
