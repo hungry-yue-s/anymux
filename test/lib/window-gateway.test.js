@@ -34,6 +34,7 @@ describe('window stream gateway', () => {
       resizeWindow: (cols, rows) => calls.push(['resize-window', cols, rows]),
       resizePaneSize: (paneId, dims) => calls.push(['resize-pane-size', paneId, dims]),
       resizePaneBatch: (resizes) => calls.push(['resize-pane-batch', resizes]),
+      resizeSplits: (adjustments, opts) => calls.push(['resize-splits', adjustments, opts]),
       selectPane: paneId => calls.push(['select-pane', paneId]),
       zoomPane: (paneId, zoomed) => calls.push(['zoom-pane', paneId, zoomed]),
       takeover: opts => calls.push(opts ? ['takeover', opts] : ['takeover']),
@@ -61,6 +62,11 @@ describe('window stream gateway', () => {
     ws.emit('message', JSON.stringify({ type: 'resize-window', cols: 120, rows: 40 }));
     ws.emit('message', JSON.stringify({ type: 'resize-pane-size', paneId: '%5', cols: 60 }));
     ws.emit('message', JSON.stringify({ type: 'resize-pane-batch', resizes: [{ paneId: '%5', cols: 64 }, { paneId: '%6', rows: 22 }] }));
+    ws.emit('message', JSON.stringify({
+      type: 'resize-splits',
+      layoutSig: 'row(pane(%5),pane(%6))',
+      adjustments: [{ path: [], index: 0, dir: 'row', delta: 6 }],
+    }));
     ws.emit('message', JSON.stringify({ type: 'select-pane', paneId: '%5' }));
     ws.emit('message', JSON.stringify({ type: 'zoom-pane', paneId: '%5', zoomed: true }));
     ws.emit('message', JSON.stringify({ type: 'takeover' }));
@@ -78,6 +84,7 @@ describe('window stream gateway', () => {
       ['resize-window', 120, 40],
       ['resize-pane-size', '%5', { cols: 60, rows: undefined }],
       ['resize-pane-batch', [{ paneId: '%5', cols: 64 }, { paneId: '%6', rows: 22 }]],
+      ['resize-splits', [{ path: [], index: 0, dir: 'row', delta: 6 }], { layoutSig: 'row(pane(%5),pane(%6))' }],
       ['select-pane', '%5'],
       ['zoom-pane', '%5', true],
       ['takeover'],
@@ -126,5 +133,30 @@ describe('window stream gateway', () => {
       device: 'mobile',
       paneId: '%5',
     });
+  });
+
+  it('rejects malformed resize-splits messages with VALIDATION_ERROR', async () => {
+    const gw = new WindowStreamGateway({
+      pool: {
+        subscribeWindow: async () => ({
+          close: vi.fn(),
+          resizeSplits: vi.fn(),
+        }),
+      },
+    });
+    for (const payload of [
+      { type: 'resize-splits', adjustments: [] },
+      { type: 'resize-splits', adjustments: [{ path: [], index: 0, dir: 'row', delta: 0 }] },
+      { type: 'resize-splits', adjustments: [{ path: [-1], index: 0, dir: 'row', delta: 4 }] },
+      { type: 'resize-splits', adjustments: [{ path: [], index: 0, dir: 'diag', delta: 4 }] },
+      { type: 'resize-splits', layoutSig: 'x'.repeat(2049), adjustments: [{ path: [], index: 0, dir: 'row', delta: 4 }] },
+    ]) {
+      const ws = new Socket();
+      await gw.handle(ws, '/ws/window-stream/%402', params());
+      ws.emit('message', JSON.stringify(payload));
+      await new Promise(r => setTimeout(r, 10));
+      expect(ws.code).toBe(1008);
+      expect(ws.frames.some(f => f.type === 'error' && f.code === 'VALIDATION_ERROR')).toBe(true);
+    }
   });
 });

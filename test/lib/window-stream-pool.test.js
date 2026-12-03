@@ -7,14 +7,14 @@ import { compactNativeSnapshot, decodeBinaryFrame } from '../../lib/terminal/win
 const SEP = '=:=';
 const withChecksum = body => `${tmuxLayoutChecksum(body)},${body}`;
 
-function makeWindowListOutput({ cols = 160, rows = 48, zoomed = false, activePaneId = '%3', panes = null } = {}) {
-  const layoutBody = panes ? undefined : `${cols}x${rows},0,0{80x${rows},0,0,3,79x${rows},81,0,4}`;
+function makeWindowListOutput({ cols = 160, rows = 48, zoomed = false, activePaneId = '%3', panes = null, layoutBody = null } = {}) {
+  const defaultBody = panes ? undefined : `${cols}x${rows},0,0{80x${rows},0,0,3,79x${rows},81,0,4}`;
   const defaultPanes = [
     { id: '%3', index: 0, x: 0, y: 0, width: 80, height: rows, command: 'zsh', label: 'left', cwd: '/repo/a' },
     { id: '%4', index: 1, x: 81, y: 0, width: 79, height: rows, command: 'claude', label: 'right', cwd: `/repo/with${SEP}sep` },
   ];
   const actualPanes = panes || defaultPanes;
-  const body = layoutBody || (actualPanes.length === 1
+  const body = layoutBody || defaultBody || (actualPanes.length === 1
     ? `${cols}x${rows},0,0,${actualPanes[0].id.slice(1)}`
     : `${cols}x${rows},0,0{${actualPanes.map(p => `${p.width}x${p.height},${p.x},${p.y},${p.id.slice(1)}`).join(',')}}`);
   const layout = withChecksum(body);
@@ -114,7 +114,7 @@ describe('ControlPool multi-pane window-stream', () => {
     const lease = await pool.subscribeWindow(target, frame => received.push(Buffer.isBuffer(frame) ? decodeBinaryFrame(frame) : frame));
 
     expect(controls[0].commands).toContain('refresh-client -f pause-after=5');
-    expect(received[0]).toMatchObject({ type: 'ready', sizeLease: 'owner', inputAllowed: true, windowCols: 160, windowRows: 48 });
+    expect(received[0]).toMatchObject({ type: 'ready', sizeLease: 'owner', inputAllowed: true, resizeSplits: true, windowCols: 160, windowRows: 48 });
     expect(received[1]).toMatchObject({ type: 'layout', windowId: '@2', activePaneId: '%3' });
     expect(received[1].tree.type).toBe('split');
     expect(received[1].panes[1].cwd).toBe(`/repo/with${SEP}sep`);
@@ -891,6 +891,89 @@ describe('ControlPool multi-pane window-stream', () => {
 
     lease.close();
     lease2.close();
+    pool.dispose();
+  });
+
+  it('executes resizeSplits atomically via select-layout, preserves unadjusted child ratios in layoutIntent, and resyncs layout on reject/no-op', async () => {
+    const { pool, controls, target, setWindowSpec, setClients } = makeFixture();
+    const initialBody = '237x84,0,0{121x84,0,0[121x42,0,0{60x42,0,0,1,60x42,61,0,81},121x41,0,43{50x41,0,43,67,70x41,51,43,75}],115x84,122,0[115x42,122,0,45,115x41,122,43,72]}';
+    const panes = [
+      { id: '%1', index: 0, x: 0, y: 0, width: 60, height: 42, command: 'zsh', label: 'p1', cwd: '/a' },
+      { id: '%81', index: 1, x: 61, y: 0, width: 60, height: 42, command: 'zsh', label: 'p2', cwd: '/a' },
+      { id: '%67', index: 2, x: 0, y: 43, width: 50, height: 41, command: 'zsh', label: 'p3', cwd: '/a' },
+      { id: '%75', index: 3, x: 51, y: 43, width: 70, height: 41, command: 'zsh', label: 'p4', cwd: '/a' },
+      { id: '%45', index: 4, x: 122, y: 0, width: 115, height: 42, command: 'zsh', label: 'p5', cwd: '/a' },
+      { id: '%72', index: 5, x: 122, y: 43, width: 115, height: 41, command: 'zsh', label: 'p6', cwd: '/a' },
+    ];
+    setWindowSpec({ cols: 237, rows: 84, activePaneId: '%1', panes, layoutBody: initialBody });
+    const frames = [];
+    const lease = await pool.subscribeWindow(target, f => frames.push(Buffer.isBuffer(f) ? decodeBinaryFrame(f) : f));
+    expect(frames.find(f => f.type === 'ready')?.resizeSplits).toBe(true);
+
+    // 1. Apply outer vertical divider resize (path: [], index: 0, dir: 'row', delta: -116 -> COL_LEFT=5)
+    // Expect single select-layout command and layoutIntent preserving child ratios (ROW_BOT 50:70)
+    const afterShrinkBody = '237x84,0,0{5x84,0,0[5x42,0,0{2x42,0,0,1,2x42,3,0,81},5x41,0,43{2x41,0,43,67,2x41,3,43,75}],231x84,6,0[231x42,6,0,45,231x41,6,43,72]}';
+    const origCmd = controls[0].command.bind(controls[0]);
+    controls[0].command = async (text, opts) => {
+      if (text.startsWith('select-layout -t @2 ')) {
+        setWindowSpec({
+          cols: 237,
+          rows: 84,
+          activePaneId: '%1',
+          layoutBody: afterShrinkBody,
+          panes: [
+            { id: '%1', index: 0, x: 0, y: 0, width: 2, height: 42, command: 'zsh', label: 'p1', cwd: '/a' },
+            { id: '%81', index: 1, x: 3, y: 0, width: 2, height: 42, command: 'zsh', label: 'p2', cwd: '/a' },
+            { id: '%67', index: 2, x: 0, y: 43, width: 2, height: 41, command: 'zsh', label: 'p3', cwd: '/a' },
+            { id: '%75', index: 3, x: 3, y: 43, width: 2, height: 41, command: 'zsh', label: 'p4', cwd: '/a' },
+            { id: '%45', index: 4, x: 6, y: 0, width: 231, height: 42, command: 'zsh', label: 'p5', cwd: '/a' },
+            { id: '%72', index: 5, x: 6, y: 43, width: 231, height: 41, command: 'zsh', label: 'p6', cwd: '/a' },
+          ],
+        });
+      }
+      return origCmd(text, opts);
+    };
+    expect(await lease.resizeSplits([{ path: [], index: 0, dir: 'row', delta: -116 }])).toBe(true);
+    const selectCmd = controls[0].commands.find(c => c.startsWith("select-layout -t @2 '"));
+    expect(selectCmd).toContain(afterShrinkBody);
+    const ratioPersistCmd = controls[0].commands.filter(c => c.includes('@anymux_layout_ratios')).at(-1);
+    expect(ratioPersistCmd).toContain('0.416667'); // 50/(50+70) preserved inside ROW_BOT instead of 0.5 from 2:2!
+
+    // 2. Stale layoutSig is rejected and re-sends current layout frame
+    frames.length = 0;
+    expect(await lease.resizeSplits([{ path: [], index: 0, dir: 'row', delta: 5 }], { layoutSig: 'stale' })).toBe(false);
+    expect(frames.at(-1)?.type).toBe('layout');
+
+    // 3. Leaf order mismatch between layoutTree and panes guards against select-layout permutation
+    setWindowSpec({
+      cols: 237,
+      rows: 84,
+      activePaneId: '%1',
+      layoutBody: afterShrinkBody,
+      panes: [
+        { id: '%81', index: 0, x: 3, y: 0, width: 2, height: 42, command: 'zsh', label: 'p2', cwd: '/a' },
+        { id: '%1', index: 1, x: 0, y: 0, width: 2, height: 42, command: 'zsh', label: 'p1', cwd: '/a' },
+        { id: '%67', index: 2, x: 0, y: 43, width: 2, height: 41, command: 'zsh', label: 'p3', cwd: '/a' },
+        { id: '%75', index: 3, x: 3, y: 43, width: 2, height: 41, command: 'zsh', label: 'p4', cwd: '/a' },
+        { id: '%45', index: 4, x: 6, y: 0, width: 231, height: 42, command: 'zsh', label: 'p5', cwd: '/a' },
+        { id: '%72', index: 5, x: 6, y: 43, width: 231, height: 41, command: 'zsh', label: 'p6', cwd: '/a' },
+      ],
+    });
+    controls[0].emit('notification', '%layout-change @2');
+    await new Promise(r => setTimeout(r, 20));
+    frames.length = 0;
+    expect(await lease.resizeSplits([{ path: [], index: 0, dir: 'row', delta: 5 }])).toBe(false);
+    expect(frames.at(-1)?.type).toBe('layout');
+
+    // 4. Non-owner lease re-sends layout frame instead of dropping client preview
+    setClients('$1|99999\n');
+    controls[0].emit('notification', '%client-session-changed $1');
+    await new Promise(r => setTimeout(r, 20));
+    frames.length = 0;
+    expect(await lease.resizeSplits([{ path: [], index: 0, dir: 'row', delta: 5 }])).toBe(false);
+    expect(frames.some(f => f.type === 'layout')).toBe(true);
+
+    lease.close();
     pool.dispose();
   });
 });

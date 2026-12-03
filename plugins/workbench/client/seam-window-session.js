@@ -540,6 +540,48 @@ function firstLeafPaneId(node, side = 'start') {
   return firstLeafPaneId(side === 'end' ? children[children.length - 1] : children[0], side);
 }
 
+function layoutTreeTopologySignature(node) {
+  if (!node) return '';
+  if (node.type === 'pane') return 'pane(' + (node.paneId || '') + ')';
+  if (node.type !== 'split' || !Array.isArray(node.children)) return '';
+  return node.dir + '(' + node.children.map(layoutTreeTopologySignature).join(',') + ')';
+}
+
+function minLayoutSpan(node, dir, panes) {
+  if (!node) return 2;
+  if (node.type === 'pane') {
+    const entry = panes?.get(node.paneId);
+    const nodeDim = dir === 'row' ? node.width : node.height;
+    const metaDim = dir === 'row' ? entry?.meta?.width : entry?.meta?.height;
+    const minContent = Math.min(2, Math.max(1, metaDim || nodeDim || 2));
+    const border = (Number.isInteger(nodeDim) && Number.isInteger(metaDim))
+      ? Math.max(0, Math.min(2, nodeDim - metaDim))
+      : 0;
+    return minContent + border;
+  }
+  const children = (node.children || []).filter((child) => child && (child.type !== 'pane' || !panes || panes.has(child.paneId)));
+  if (!children.length) return 2;
+  const childMins = children.map((child) => minLayoutSpan(child, dir, panes));
+  if (node.dir === dir) {
+    return childMins.reduce((sum, n) => sum + n, 0) + Math.max(0, children.length - 1);
+  }
+  return Math.max(2, ...childMins);
+}
+
+function findDirectAxisLeaf(node, dir, prefer = 'end') {
+  if (!node) return null;
+  if (node.type === 'pane') return node.paneId || node.id || null;
+  if (node.dir === dir) return null;
+  const children = node.children || [];
+  if (!children.length) return null;
+  const ordered = prefer === 'end' ? [...children].reverse() : children;
+  for (const child of ordered) {
+    const found = findDirectAxisLeaf(child, dir, prefer);
+    if (found) return found;
+  }
+  return null;
+}
+
 function collectLayoutPaneIds(node, panes = null, out = new Set()) {
   if (!node) return out;
   if (node.type === 'pane') {
@@ -562,40 +604,50 @@ function collectDomPaneIds(el, out = new Set()) {
   return out;
 }
 
-function collectDividerSegments(node, domNode, panes = null, fallbackX = 0, fallbackY = 0, out = []) {
+function collectDividerSegments(node, domNode, panes = null, fallbackX = 0, fallbackY = 0, out = [], path = []) {
   if (!node || !domNode || node.type === 'pane') return out;
   if (!domNode.classList?.contains('seam-split')) return out;
   const splitX = Number.isInteger(node.x) ? node.x : fallbackX;
   const splitY = Number.isInteger(node.y) ? node.y : fallbackY;
-  const activeChildren = (node.children || []).filter((child) => child && (child.type !== 'pane' || !panes || panes.has(child.paneId)));
+  const rawChildren = node.children || [];
+  const activeEntries = [];
+  for (let origIdx = 0; origIdx < rawChildren.length; origIdx++) {
+    const child = rawChildren[origIdx];
+    if (child && (child.type !== 'pane' || !panes || panes.has(child.paneId))) {
+      activeEntries.push({ child, origIdx });
+    }
+  }
   const branches = [];
   const dividers = [];
   for (const el of domNode.children) {
     if (el.classList?.contains('seam-branch')) branches.push(el);
     else if (el.classList?.contains('seam-divider')) dividers.push(el);
   }
-  if (branches.length !== activeChildren.length || dividers.length !== Math.max(0, activeChildren.length - 1)) {
+  if (branches.length !== activeEntries.length || dividers.length !== Math.max(0, activeEntries.length - 1)) {
     return out;
   }
   let cursorX = splitX;
   let cursorY = splitY;
-  for (let idx = 0; idx < activeChildren.length; idx++) {
-    const child = activeChildren[idx];
+  for (let idx = 0; idx < activeEntries.length; idx++) {
+    const { child, origIdx } = activeEntries[idx];
     const childX = Number.isInteger(child.x) ? child.x : cursorX;
     const childY = Number.isInteger(child.y) ? child.y : cursorY;
     const childW = child.width || 1;
     const childH = child.height || 1;
-    collectDividerSegments(child, branches[idx].firstElementChild, panes, childX, childY, out);
+    collectDividerSegments(child, branches[idx].firstElementChild, panes, childX, childY, out, [...path, origIdx]);
     if (idx < dividers.length) {
       if (node.dir === 'row') {
         const divX = childX + childW;
         out.push({
           dir: 'row',
+          path,
+          index: origIdx,
+          siblingCount: rawChildren.length,
           divider: dividers[idx],
           leftBranch: branches[idx],
           rightBranch: branches[idx + 1],
           leftNode: child,
-          rightNode: activeChildren[idx + 1],
+          rightNode: activeEntries[idx + 1].child,
           x: divX,
           y1: splitY,
           y2: splitY + (node.height || childH),
@@ -605,11 +657,14 @@ function collectDividerSegments(node, domNode, panes = null, fallbackX = 0, fall
         const divY = childY + childH;
         out.push({
           dir: 'col',
+          path,
+          index: origIdx,
+          siblingCount: rawChildren.length,
           divider: dividers[idx],
           leftBranch: branches[idx],
           rightBranch: branches[idx + 1],
           leftNode: child,
-          rightNode: activeChildren[idx + 1],
+          rightNode: activeEntries[idx + 1].child,
           y: divY,
           x1: splitX,
           x2: splitX + (node.width || childW),
@@ -728,6 +783,8 @@ export class SeamWindowSession {
     this._treeTopologyKey = null;
     this._draggingDivider = false;
     this._activeDragCleanup = null;
+    this._dragCommitGuardTimer = null;
+    this._resizeSplitsSupported = false;
     this._junctionCleanups = [];
     this.parked = false;
     this._webglAttachHandle = null;
@@ -972,6 +1029,7 @@ export class SeamWindowSession {
     this.layoutRows = null;
     this.layoutZoomed = false;
     this._layoutSyncPending = false;
+    this._resizeSplitsSupported = false;
     this._pendingPanesChanged = false;
     this._pendingSelectPane = this._localActivePaneId || null;
     this._settledViewportEnv = null;
@@ -1073,6 +1131,7 @@ export class SeamWindowSession {
     if (message.type === 'ready') {
       this.serverReady = true;
       if (message.inputAck !== undefined) this._inputAckSupported = Boolean(message.inputAck);
+      if (message.resizeSplits !== undefined) this._resizeSplitsSupported = Boolean(message.resizeSplits);
     }
     this._syncInputGates();
     this._renderLeaseBar();
@@ -1084,6 +1143,10 @@ export class SeamWindowSession {
   _handleLayoutMessage(message) {
     this.layoutReceived = true;
     this._layoutSyncPending = false;
+    if (this._dragCommitGuardTimer != null) {
+      this.global.clearTimeout(this._dragCommitGuardTimer);
+      this._dragCommitGuardTimer = null;
+    }
     if (Number.isInteger(message.windowCols)) {
       this.windowCols = message.windowCols;
       this.layoutCols = message.windowCols;
@@ -2815,8 +2878,15 @@ export class SeamWindowSession {
       : (metrics.contentCols + ' 1 ' + metrics.chromeW + 'px');
   }
 
-  _updateDividerMeta(divider, leftNode, rightNode) {
-    divider._seamNodes = { leftNode, rightNode };
+  _updateDividerMeta(divider, leftNode, rightNode, meta = null) {
+    divider._seamNodes = {
+      leftNode,
+      rightNode,
+      path: Array.isArray(meta?.path) ? meta.path : (divider._seamNodes?.path || null),
+      index: Number.isInteger(meta?.index) ? meta.index : (Number.isInteger(divider._seamNodes?.index) ? divider._seamNodes.index : null),
+      dir: meta?.dir || divider._seamNodes?.dir || null,
+      siblingCount: Number.isInteger(meta?.siblingCount) ? meta.siblingCount : (Number.isInteger(divider._seamNodes?.siblingCount) ? divider._seamNodes.siblingCount : null),
+    };
     const leftPane = firstLeafPaneId(leftNode, 'end');
     const rightPane = firstLeafPaneId(rightNode, 'start');
     if (leftPane) divider.dataset.leftPane = leftPane;
@@ -2825,7 +2895,7 @@ export class SeamWindowSession {
     else delete divider.dataset.rightPane;
   }
 
-  _createDivider(dir, leftNode, rightNode) {
+  _createDivider(dir, leftNode, rightNode, meta = null) {
     const doc = this.global.document;
     const divider = doc.createElement('div');
     divider.className = 'seam-divider ' + (dir === 'col' ? 'is-h' : 'is-v');
@@ -2834,51 +2904,66 @@ export class SeamWindowSession {
     divider.tabIndex = 0;
     divider.dataset.contextZone = 'divider';
     divider.dataset.splitDir = dir === 'col' ? 'col' : 'row';
-    this._updateDividerMeta(divider, leftNode, rightNode);
+    this._updateDividerMeta(divider, leftNode, rightNode, meta);
     this._bindDivider(divider, dir);
     return divider;
   }
 
-  _syncTreeInPlace(node, domNode) {
+  _syncTreeInPlace(node, domNode, path = []) {
     if (!node || !domNode) return false;
     if (node.type === 'pane') return domNode.dataset?.paneId === node.paneId;
     if (!domNode.classList?.contains('seam-split')) return false;
     if (!domNode.classList.contains(node.dir === 'col' ? 'is-col' : 'is-row')) return false;
-    const activeChildren = (node.children || []).filter((child) => {
-      if (!child) return false;
-      if (child.type === 'pane') return this.panes.has(child.paneId);
-      return true;
-    });
+    const rawChildren = node.children || [];
+    const activeEntries = [];
+    for (let origIdx = 0; origIdx < rawChildren.length; origIdx++) {
+      const child = rawChildren[origIdx];
+      if (!child) continue;
+      if (child.type === 'pane' && !this.panes.has(child.paneId)) continue;
+      activeEntries.push({ child, origIdx });
+    }
     const branches = [];
     const dividers = [];
     for (const el of domNode.children) {
       if (el.classList?.contains('seam-branch')) branches.push(el);
       else if (el.classList?.contains('seam-divider')) dividers.push(el);
     }
-    if (branches.length !== activeChildren.length || dividers.length !== Math.max(0, activeChildren.length - 1)) {
+    if (branches.length !== activeEntries.length || dividers.length !== Math.max(0, activeEntries.length - 1)) {
       return false;
     }
-    for (let idx = 0; idx < activeChildren.length; idx++) {
-      const child = activeChildren[idx];
+    for (let idx = 0; idx < activeEntries.length; idx++) {
+      const { child, origIdx } = activeEntries[idx];
       const branch = branches[idx];
       if (!this._draggingDivider) {
         branch.style.flex = this._branchFlex(child, node.dir);
       }
-      if (!this._syncTreeInPlace(child, branch.firstElementChild)) return false;
+      if (!this._syncTreeInPlace(child, branch.firstElementChild, [...path, origIdx])) return false;
       if (idx < dividers.length) {
-        this._updateDividerMeta(dividers[idx], child, activeChildren[idx + 1]);
+        this._updateDividerMeta(dividers[idx], child, activeEntries[idx + 1].child, {
+          path,
+          index: origIdx,
+          dir: node.dir,
+          siblingCount: rawChildren.length,
+        });
       }
     }
     return true;
   }
 
-  _reconcileNode(node, existingDom) {
+  _reconcileNode(node, existingDom, path = []) {
     if (!node) return null;
     if (node.type === 'pane') {
       return this.panes.get(node.paneId)?.el || null;
     }
-    const activeChildren = (node.children || []).filter((child) => collectLayoutPaneIds(child, this.panes).size > 0);
-    if (!activeChildren.length) return null;
+    const rawChildren = node.children || [];
+    const activeEntries = [];
+    for (let origIdx = 0; origIdx < rawChildren.length; origIdx++) {
+      const child = rawChildren[origIdx];
+      if (collectLayoutPaneIds(child, this.panes).size > 0) {
+        activeEntries.push({ child, origIdx });
+      }
+    }
+    if (!activeEntries.length) return null;
 
     const doc = this.global.document;
     const dir = node.dir === 'col' ? 'col' : 'row';
@@ -2897,11 +2982,11 @@ export class SeamWindowSession {
     }
 
     const usedBranches = new Set();
-    const matched = new Array(activeChildren.length).fill(null);
+    const matched = new Array(activeEntries.length).fill(null);
 
     // Pass 1: exact single-pane leaf match preserves stationary branches in place.
-    for (let i = 0; i < activeChildren.length; i++) {
-      const child = activeChildren[i];
+    for (let i = 0; i < activeEntries.length; i++) {
+      const { child } = activeEntries[i];
       if (child.type !== 'pane') continue;
       const found = oldBranches.find((item) => !usedBranches.has(item) && item.el.firstElementChild?.dataset?.paneId === child.paneId);
       if (found) {
@@ -2911,9 +2996,9 @@ export class SeamWindowSession {
     }
 
     // Pass 2: largest subtree pane overlap (with same-dir tiebreaker) preserves newly split containers.
-    for (let i = 0; i < activeChildren.length; i++) {
+    for (let i = 0; i < activeEntries.length; i++) {
       if (matched[i]) continue;
-      const child = activeChildren[i];
+      const { child } = activeEntries[i];
       const wantPanes = collectLayoutPaneIds(child, this.panes);
       let best = null;
       let bestScore = 0;
@@ -2940,14 +3025,14 @@ export class SeamWindowSession {
     }
 
     const branches = [];
-    for (let i = 0; i < activeChildren.length; i++) {
-      const child = activeChildren[i];
+    for (let i = 0; i < activeEntries.length; i++) {
+      const { child, origIdx } = activeEntries[i];
       const branch = matched[i] || doc.createElement('div');
       if (!matched[i]) branch.className = 'seam-branch';
       if (!this._draggingDivider) {
         branch.style.flex = this._branchFlex(child, dir);
       }
-      const childDom = this._reconcileNode(child, branch.firstElementChild);
+      const childDom = this._reconcileNode(child, branch.firstElementChild, [...path, origIdx]);
       if (childDom && (branch.firstElementChild !== childDom || branch.childElementCount !== 1)) {
         if (childDom.parentElement !== branch) branch.append(childDom);
         for (const extra of [...branch.children]) {
@@ -2970,11 +3055,17 @@ export class SeamWindowSession {
           && adjacent.classList.contains(wantDividerClass))
           ? adjacent
           : null;
+        const divMeta = {
+          path,
+          index: activeEntries[i].origIdx,
+          dir,
+          siblingCount: rawChildren.length,
+        };
         if (divider) {
           usedDividers.add(divider);
-          this._updateDividerMeta(divider, activeChildren[i], activeChildren[i + 1]);
+          this._updateDividerMeta(divider, activeEntries[i].child, activeEntries[i + 1].child, divMeta);
         } else {
-          divider = this._createDivider(dir, activeChildren[i], activeChildren[i + 1]);
+          divider = this._createDivider(dir, activeEntries[i].child, activeEntries[i + 1].child, divMeta);
         }
         desiredChildren.push(divider);
       }
@@ -3051,7 +3142,14 @@ export class SeamWindowSession {
 
   _buildAxisDragState(seg, cell) {
     const dir = seg.dir;
-    const { leftNode: curLeft, rightNode: curRight } = seg.divider._seamNodes || { leftNode: seg.leftNode, rightNode: seg.rightNode };
+    const seamNodes = seg.divider?._seamNodes || {};
+    const curLeft = seamNodes.leftNode || seg.leftNode;
+    const curRight = seamNodes.rightNode || seg.rightNode;
+    const path = Array.isArray(seg.path) ? seg.path : (Array.isArray(seamNodes.path) ? seamNodes.path : null);
+    const index = Number.isInteger(seg.index) ? seg.index : (Number.isInteger(seamNodes.index) ? seamNodes.index : null);
+    const siblingCount = Number.isInteger(seg.siblingCount)
+      ? seg.siblingCount
+      : (Number.isInteger(seamNodes.siblingCount) ? seamNodes.siblingCount : null);
     const leftPaneId = firstLeafPaneId(curLeft, 'end');
     if (!leftPaneId) return null;
     const railPx = this._effectiveRailPx();
@@ -3061,62 +3159,131 @@ export class SeamWindowSession {
     const startRightUnits = dir === 'row' ? rightMetrics.contentCols : rightMetrics.contentRows;
     const leftChromePx = dir === 'row' ? leftMetrics.chromeW : leftMetrics.chromeH;
     const rightChromePx = dir === 'row' ? rightMetrics.chromeW : rightMetrics.chromeH;
-    const leafMeta = this.panes.get(leftPaneId)?.meta;
-    const leafRawUnits = dir === 'row' ? leafMeta?.width : leafMeta?.height;
-    const leafStartUnits = Number.isInteger(leafRawUnits) && leafRawUnits >= 2 ? leafRawUnits : startLeftUnits;
-    const rightBranch = seg.rightBranch || (seg.divider.nextElementSibling?.classList?.contains('seam-branch') ? seg.divider.nextElementSibling : null);
-    const minDelta = Math.max(2 - startLeftUnits, 2 - leafStartUnits);
-    const maxDelta = Math.max(minDelta, startRightUnits - 2);
+    const rightBranch = seg.rightBranch || (seg.divider?.nextElementSibling?.classList?.contains('seam-branch') ? seg.divider.nextElementSibling : null);
+
+    const leftLayoutSize = (dir === 'row' ? curLeft?.width : curLeft?.height) || startLeftUnits;
+    const rightLayoutSize = (dir === 'row' ? curRight?.width : curRight?.height) || startRightUnits;
+    const leftMinLayout = minLayoutSpan(curLeft, dir, this.panes);
+    const rightMinLayout = minLayoutSpan(curRight, dir, this.panes);
+    let minDelta = Math.min(0, leftMinLayout - leftLayoutSize);
+    let maxDelta = Math.max(0, rightLayoutSize - rightMinLayout);
+
+    let legacyTarget = null;
+    const directLeft = findDirectAxisLeaf(curLeft, dir, 'end');
+    if (directLeft) {
+      const lm = this.panes.get(directLeft)?.meta;
+      const raw = dir === 'row' ? lm?.width : lm?.height;
+      legacyTarget = {
+        paneId: directLeft,
+        sign: 1,
+        startUnits: Number.isInteger(raw) && raw >= 2 ? raw : startLeftUnits,
+      };
+    } else if (index !== null && siblingCount !== null && index === siblingCount - 2) {
+      const directRight = findDirectAxisLeaf(curRight, dir, 'start');
+      if (directRight) {
+        const rm = this.panes.get(directRight)?.meta;
+        const raw = dir === 'row' ? rm?.width : rm?.height;
+        legacyTarget = {
+          paneId: directRight,
+          sign: -1,
+          startUnits: Number.isInteger(raw) && raw >= 2 ? raw : startRightUnits,
+        };
+      }
+    }
+    if (!legacyTarget) {
+      const lm = this.panes.get(leftPaneId)?.meta;
+      const raw = dir === 'row' ? lm?.width : lm?.height;
+      legacyTarget = {
+        paneId: leftPaneId,
+        sign: 1,
+        startUnits: Number.isInteger(raw) && raw >= 2 ? raw : startLeftUnits,
+      };
+    }
+    if (!this._resizeSplitsSupported) {
+      if (legacyTarget.sign > 0) minDelta = Math.max(minDelta, 2 - legacyTarget.startUnits);
+      else maxDelta = Math.min(maxDelta, legacyTarget.startUnits - 2);
+      if (minDelta > maxDelta) {
+        minDelta = 0;
+        maxDelta = 0;
+      }
+    }
+
+    const fallbackStep = Math.max(4, dir === 'row' ? cell.width : cell.height);
+    let stepPx = fallbackStep;
+    const lRect = seg.leftBranch?.getBoundingClientRect?.();
+    const rRect = rightBranch?.getBoundingClientRect?.();
+    const lPx = dir === 'row' ? lRect?.width : lRect?.height;
+    const rPx = dir === 'row' ? rRect?.width : rRect?.height;
+    const totalUnits = startLeftUnits + startRightUnits;
+    if (Number.isFinite(lPx) && lPx > 0 && Number.isFinite(rPx) && rPx > 0 && totalUnits > 0) {
+      const freePx = (lPx - leftChromePx) + (rPx - rightChromePx);
+      if (freePx > totalUnits * 2) {
+        stepPx = Math.max(2, freePx / totalUnits);
+      }
+    }
+
     return {
       dir,
+      path,
+      index,
       leftPaneId,
+      legacyTarget,
       leftBranch: seg.leftBranch,
       rightBranch,
       startLeftUnits,
       startRightUnits,
       leftChromePx,
       rightChromePx,
-      leafStartUnits,
+      leafStartUnits: legacyTarget.startUnits,
+      stepPx,
       minDelta,
       maxDelta,
     };
   }
 
   _previewAxisDelta(state, clampedDelta) {
-    state.leftBranch.style.flex = (state.startLeftUnits + clampedDelta) + ' 1 ' + state.leftChromePx + 'px';
+    state.leftBranch.style.flex = Math.max(1, state.startLeftUnits + clampedDelta) + ' 1 ' + state.leftChromePx + 'px';
     if (state.rightBranch) {
-      state.rightBranch.style.flex = (state.startRightUnits - clampedDelta) + ' 1 ' + state.rightChromePx + 'px';
+      state.rightBranch.style.flex = Math.max(1, state.startRightUnits - clampedDelta) + ' 1 ' + state.rightChromePx + 'px';
     }
-    return state.leafStartUnits + clampedDelta;
+    return clampedDelta;
   }
 
   _startAxisDrag(event, targetEl, { cursorClass, activeDividers = [], onMove, onFinish }) {
     this._activeDragCleanup?.(false);
     let ended = false;
-    if (typeof event.pointerId === 'number') {
-      try { targetEl.setPointerCapture?.(event.pointerId); } catch { /* noop */ }
+    const activePointerId = typeof event.pointerId === 'number' ? event.pointerId : null;
+    if (activePointerId !== null) {
+      try { targetEl.setPointerCapture?.(activePointerId); } catch { /* noop */ }
     }
     this._draggingDivider = true;
     targetEl.classList.add('is-dragging');
     for (const div of activeDividers) div.classList.add('is-dragging');
     this.stage.classList.add('is-dragging-divider', cursorClass);
 
+    const matchesPointer = (ev) => (
+      activePointerId === null
+      || typeof ev?.pointerId !== 'number'
+      || ev.pointerId === activePointerId
+    );
+
     const handleMove = (moveEvent) => {
-      if (!ended) onMove(moveEvent);
+      if (!ended && matchesPointer(moveEvent)) onMove(moveEvent);
     };
 
     const finish = (commit, upEvent = null) => {
       if (ended) return;
       ended = true;
       if (this._activeDragCleanup === finish) this._activeDragCleanup = null;
-      this.global.removeEventListener('pointermove', handleMove);
-      this.global.removeEventListener('pointerup', onUp);
-      this.global.removeEventListener('pointercancel', onCancel);
-      this.global.removeEventListener('blur', onCancel);
-      targetEl.removeEventListener('lostpointercapture', onCancel);
-      if (typeof event.pointerId === 'number') {
+      this.global.removeEventListener('pointermove', handleMove, true);
+      this.global.removeEventListener('pointerup', onUp, true);
+      this.global.removeEventListener('pointercancel', onCancel, true);
+      this.global.removeEventListener('blur', onBlur);
+      this.global.removeEventListener('keydown', onKeyDown, true);
+      targetEl.removeEventListener('lostpointercapture', onLostCapture);
+      if (activePointerId !== null) {
         try {
-          if (targetEl.hasPointerCapture?.(event.pointerId)) targetEl.releasePointerCapture?.(event.pointerId);
+          if (targetEl.hasPointerCapture?.(activePointerId)) targetEl.releasePointerCapture?.(activePointerId);
         } catch { /* noop */ }
       }
       this._draggingDivider = false;
@@ -3125,20 +3292,41 @@ export class SeamWindowSession {
       this.stage.classList.remove('is-dragging-divider', cursorClass);
 
       const didCommit = onFinish(commit, upEvent);
-      if (!didCommit && this.layoutTree && this.treeHost.firstElementChild) {
+      if (didCommit) {
+        if (this._dragCommitGuardTimer != null) this.global.clearTimeout(this._dragCommitGuardTimer);
+        this._dragCommitGuardTimer = this.global.setTimeout(() => {
+          this._dragCommitGuardTimer = null;
+          if (!this.disposed && !this._draggingDivider && this.layoutTree && this.treeHost.firstElementChild) {
+            this._syncTreeInPlace(this.layoutTree, this.treeHost.firstElementChild);
+            this._syncJunctions();
+          }
+        }, 1500);
+      } else if (this.layoutTree && this.treeHost.firstElementChild) {
         this._syncTreeInPlace(this.layoutTree, this.treeHost.firstElementChild);
         this._syncJunctions();
       }
     };
 
-    const onUp = (upEvent) => finish(true, upEvent);
-    const onCancel = () => finish(false, null);
+    const onUp = (upEvent) => { if (matchesPointer(upEvent)) finish(true, upEvent); };
+    const onCancel = (cancelEvent) => { if (matchesPointer(cancelEvent)) finish(false, null); };
+    const onBlur = () => finish(false, null);
+    const onKeyDown = (keyEvent) => {
+      if (keyEvent.key === 'Escape') {
+        keyEvent.preventDefault?.();
+        finish(false, null);
+      }
+    };
+    const onLostCapture = () => {
+      if (targetEl.isConnected && !this.disposed) finish(true, null);
+      else finish(false, null);
+    };
     this._activeDragCleanup = finish;
-    this.global.addEventListener('pointermove', handleMove);
-    this.global.addEventListener('pointerup', onUp);
-    this.global.addEventListener('pointercancel', onCancel);
-    this.global.addEventListener('blur', onCancel);
-    targetEl.addEventListener('lostpointercapture', onCancel);
+    this.global.addEventListener('pointermove', handleMove, true);
+    this.global.addEventListener('pointerup', onUp, true);
+    this.global.addEventListener('pointercancel', onCancel, true);
+    this.global.addEventListener('blur', onBlur);
+    this.global.addEventListener('keydown', onKeyDown, true);
+    targetEl.addEventListener('lostpointercapture', onLostCapture);
   }
 
   _bindDivider(divider, dir, leftNode = null, rightNode = null) {
@@ -3148,18 +3336,27 @@ export class SeamWindowSession {
       this.onAction('equalize', { layout: dir === 'col' ? 'even-vertical' : 'even-horizontal' });
     });
     divider.addEventListener('pointerdown', (event) => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || this.sizeLease !== 'owner') return;
       const leftBranch = divider.previousElementSibling?.classList?.contains('seam-branch') ? divider.previousElementSibling : null;
       if (!leftBranch) return;
       const cell = this._cellMetrics();
       const nodes = divider._seamNodes || { leftNode, rightNode };
-      const state = this._buildAxisDragState({ dir, divider, leftBranch, leftNode: nodes.leftNode, rightNode: nodes.rightNode }, cell);
+      const state = this._buildAxisDragState({
+        dir,
+        divider,
+        leftBranch,
+        leftNode: nodes.leftNode,
+        rightNode: nodes.rightNode,
+        path: nodes.path,
+        index: nodes.index,
+        siblingCount: nodes.siblingCount,
+      }, cell);
       if (!state) return;
       event.preventDefault();
 
       const startPos = dir === 'row' ? event.clientX : event.clientY;
-      const stepPx = Math.max(4, dir === 'row' ? cell.width : cell.height);
-      let pendingTargetUnits = state.leafStartUnits;
+      const stepPx = state.stepPx || Math.max(4, dir === 'row' ? cell.width : cell.height);
+      let pendingDelta = 0;
 
       const clampDelta = (clientPos) => {
         const raw = Number.isFinite(clientPos) ? Math.round((clientPos - startPos) / stepPx) : 0;
@@ -3169,20 +3366,30 @@ export class SeamWindowSession {
       this._startAxisDrag(event, divider, {
         cursorClass: dir === 'col' ? 'is-dragging-h' : 'is-dragging-v',
         onMove: (moveEvent) => {
-          const clamped = clampDelta(dir === 'row' ? moveEvent.clientX : moveEvent.clientY);
-          pendingTargetUnits = this._previewAxisDelta(state, clamped);
+          pendingDelta = clampDelta(dir === 'row' ? moveEvent.clientX : moveEvent.clientY);
+          this._previewAxisDelta(state, pendingDelta);
         },
         onFinish: (commit, upEvent) => {
           if (!commit) return false;
           const clientPos = upEvent ? (dir === 'row' ? upEvent.clientX : upEvent.clientY) : NaN;
-          const targetUnits = Number.isFinite(clientPos) ? (state.leafStartUnits + clampDelta(clientPos)) : pendingTargetUnits;
-          if (targetUnits === state.leafStartUnits) return false;
-          this._send({
+          const delta = Number.isFinite(clientPos) ? clampDelta(clientPos) : pendingDelta;
+          if (delta === 0) return false;
+          if (this._resizeSplitsSupported && Array.isArray(state.path) && Number.isInteger(state.index)) {
+            return this._send({
+              type: 'resize-splits',
+              layoutSig: layoutTreeTopologySignature(this.layoutTree),
+              adjustments: [{ path: state.path, index: state.index, dir, delta }],
+            });
+          }
+          const target = state.legacyTarget;
+          if (!target) return false;
+          return this._send({
             type: 'resize-pane-size',
-            paneId: state.leftPaneId,
-            ...(dir === 'row' ? { cols: targetUnits } : { rows: targetUnits }),
+            paneId: target.paneId,
+            ...(dir === 'row'
+              ? { cols: target.startUnits + target.sign * delta }
+              : { rows: target.startUnits + target.sign * delta }),
           });
-          return true;
         },
       });
     });
@@ -3251,7 +3458,7 @@ export class SeamWindowSession {
       this.onAction('equalize', { layout: 'tiled' });
     });
     handle.addEventListener('pointerdown', (event) => {
-      if (event.button !== 0) return;
+      if (event.button !== 0 || this.sizeLease !== 'owner') return;
       event.preventDefault();
       event.stopPropagation();
       const cell = this._cellMetrics();
@@ -3264,12 +3471,17 @@ export class SeamWindowSession {
         const max = Math.min(...states.map((s) => s.maxDelta));
         return min <= max ? [min, max] : [0, 0];
       };
+      const meanStep = (states, fallback) => {
+        const valid = states.map((s) => s.stepPx).filter((n) => Number.isFinite(n) && n > 0);
+        if (!valid.length) return fallback;
+        return valid.reduce((sum, n) => sum + n, 0) / valid.length;
+      };
       const [minDeltaX, maxDeltaX] = boundAxis(vStates);
       const [minDeltaY, maxDeltaY] = boundAxis(hStates);
       const startX = event.clientX;
       const startY = event.clientY;
-      const stepX = Math.max(4, cell.width);
-      const stepY = Math.max(4, cell.height);
+      const stepX = meanStep(vStates, Math.max(4, cell.width));
+      const stepY = meanStep(hStates, Math.max(4, cell.height));
       let pendingDX = 0;
       let pendingDY = 0;
 
@@ -3291,29 +3503,52 @@ export class SeamWindowSession {
           if (!commit) return false;
           const dx = upEvent && Number.isFinite(upEvent.clientX) ? clampX(upEvent.clientX) : pendingDX;
           const dy = upEvent && Number.isFinite(upEvent.clientY) ? clampY(upEvent.clientY) : pendingDY;
+          if (this._resizeSplitsSupported) {
+            const adjustments = [];
+            const seen = new Set();
+            const pushAdj = (st, delta) => {
+              if (!delta || !Array.isArray(st.path) || !Number.isInteger(st.index)) return;
+              const key = st.path.join('.') + ':' + st.index;
+              if (seen.has(key)) return;
+              seen.add(key);
+              adjustments.push({ path: st.path, index: st.index, dir: st.dir, delta });
+            };
+            if (dx !== 0) for (const st of vStates) pushAdj(st, dx);
+            if (dy !== 0) for (const st of hStates) pushAdj(st, dy);
+            if (adjustments.length > 0) {
+              return this._send({
+                type: 'resize-splits',
+                layoutSig: layoutTreeTopologySignature(this.layoutTree),
+                adjustments,
+              });
+            }
+            return false;
+          }
           const byPane = new Map();
           if (dx !== 0) {
             for (const st of vStates) {
-              const prev = byPane.get(st.leftPaneId) || { paneId: st.leftPaneId };
-              prev.cols = st.leafStartUnits + dx;
-              byPane.set(st.leftPaneId, prev);
+              const target = st.legacyTarget;
+              if (!target) continue;
+              const prev = byPane.get(target.paneId) || { paneId: target.paneId };
+              prev.cols = target.startUnits + target.sign * dx;
+              byPane.set(target.paneId, prev);
             }
           }
           if (dy !== 0) {
             for (const st of hStates) {
-              const prev = byPane.get(st.leftPaneId) || { paneId: st.leftPaneId };
-              prev.rows = st.leafStartUnits + dy;
-              byPane.set(st.leftPaneId, prev);
+              const target = st.legacyTarget;
+              if (!target) continue;
+              const prev = byPane.get(target.paneId) || { paneId: target.paneId };
+              prev.rows = target.startUnits + target.sign * dy;
+              byPane.set(target.paneId, prev);
             }
           }
           const resizes = [...byPane.values()];
           if (resizes.length === 1) {
-            this._send({ type: 'resize-pane-size', ...resizes[0] });
-            return true;
+            return this._send({ type: 'resize-pane-size', ...resizes[0] });
           }
           if (resizes.length > 1) {
-            this._send({ type: 'resize-pane-batch', resizes });
-            return true;
+            return this._send({ type: 'resize-pane-batch', resizes });
           }
           return false;
         },
@@ -4703,7 +4938,7 @@ export class SeamWindowSession {
 
   _disconnect() {
     this.epoch++;
-    for (const key of ['connectTimer', 'resizeTimer', 'retryTimer', '_ackTimer']) {
+    for (const key of ['connectTimer', 'resizeTimer', 'retryTimer', '_ackTimer', '_dragCommitGuardTimer']) {
       this.global.clearTimeout(this[key]);
       this[key] = null;
     }

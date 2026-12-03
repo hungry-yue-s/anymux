@@ -349,4 +349,83 @@ describe.skipIf(!binary || !existsSync(binary) || process.platform === 'win32')(
       lease.close();
     } catch (err) { error = err; throw err; } finally { await f.cleanup(error); }
   }, 25_000);
+
+  it('resizes nested 6-pane and 8-pane outer dividers and cross junctions via resizeSplits on real tmux with pane-border-status top', async () => {
+    const prog = 'setInterval(()=>{},1000);';
+    const f = await fixture(prog, { border: 'top', cols: 237, rows: 84 });
+    let error;
+    try {
+      const p1 = f.paneId;
+      const split = async (targetPane, flag) => (await f.run(['split-window', flag, '-t', targetPane, '-P', '-F', '#{pane_id}', process.execPath, '-e', prog])).trim();
+      const p5 = await split(p1, '-h');
+      const p3 = await split(p1, '-v');
+      const p2 = await split(p1, '-h');
+      const p4 = await split(p3, '-h');
+      const p6 = await split(p5, '-v');
+
+      const frames = [];
+      const lease = await f.pool.subscribeWindow(f.target, frame => frames.push(Buffer.isBuffer(frame) ? decodeBinaryFrame(frame) : frame));
+      expect(frames.find(m => m.type === 'ready')?.resizeSplits).toBe(true);
+      const initialLayout = await until(
+        () => frames.filter(m => m.type === 'layout').at(-1),
+        l => l?.panes?.length === 6,
+      );
+      const leftColBefore = initialLayout.tree.children[0].width;
+      const rightColBefore = initialLayout.tree.children[1].width;
+      const leftTopBefore = initialLayout.tree.children[0].children[0].height;
+
+      // 1. Resize outer vertical divider (between nested left column and right column) by +12 cols
+      expect(await lease.resizeSplits([{ path: [], index: 0, dir: 'row', delta: 12 }])).toBe(true);
+      const afterOuterV = await until(
+        () => frames.filter(m => m.type === 'layout').at(-1),
+        l => l?.tree?.children?.[0]?.width === leftColBefore + 12,
+      );
+      expect(afterOuterV.windowCols).toBe(237);
+      expect(afterOuterV.windowRows).toBe(84);
+      expect(afterOuterV.tree.children[1].width).toBe(rightColBefore - 12);
+      const byId1 = Object.fromEntries(afterOuterV.panes.map(p => [p.id, p]));
+      expect(byId1[p1].width + byId1[p2].width + 1).toBe(leftColBefore + 12);
+      expect(byId1[p3].width + byId1[p4].width + 1).toBe(leftColBefore + 12);
+      expect(byId1[p5].width).toBe(rightColBefore - 12);
+      expect(byId1[p6].width).toBe(rightColBefore - 12);
+
+      // 2. Cross-junction 2D resize (2/5/4/6 meeting point): -8 cols and -6 rows on both columns
+      expect(await lease.resizeSplits([
+        { path: [], index: 0, dir: 'row', delta: -8 },
+        { path: [0], index: 0, dir: 'col', delta: -6 },
+        { path: [1], index: 0, dir: 'col', delta: -6 },
+      ])).toBe(true);
+      const afterCross = await until(
+        () => frames.filter(m => m.type === 'layout').at(-1),
+        l => l?.tree?.children?.[0]?.width === leftColBefore + 4 && l?.tree?.children?.[0]?.children?.[0]?.height === leftTopBefore - 6,
+      );
+      const byId2 = Object.fromEntries(afterCross.panes.map(p => [p.id, p]));
+      expect(afterCross.tree.children[1].children[0].height).toBe(leftTopBefore - 6);
+      expect(byId2[p1].height).toBe(byId2[p5].height);
+      expect(byId2[p3].height).toBe(byId2[p6].height);
+      expect(byId2[p5].width).toBe(rightColBefore - 4);
+
+      // 3. 8-pane nested-both-sides: split p5 and p6 horizontally so BOTH sides of V_OUTER are nested rows
+      const p7 = await split(p5, '-h');
+      const p8 = await split(p6, '-h');
+      const eightLayout = await until(
+        () => frames.filter(m => m.type === 'layout').at(-1),
+        l => l?.panes?.length === 8,
+      );
+      const eightLeftBefore = eightLayout.tree.children[0].width;
+      const eightRightBefore = eightLayout.tree.children[1].width;
+
+      expect(await lease.resizeSplits([{ path: [], index: 0, dir: 'row', delta: 10 }])).toBe(true);
+      const afterEight = await until(
+        () => frames.filter(m => m.type === 'layout').at(-1),
+        l => l?.tree?.children?.[0]?.width === eightLeftBefore + 10,
+      );
+      expect(afterEight.tree.children[1].width).toBe(eightRightBefore - 10);
+      const byId3 = Object.fromEntries(afterEight.panes.map(p => [p.id, p]));
+      expect(byId3[p5].width + byId3[p7].width + 1).toBe(eightRightBefore - 10);
+      expect(byId3[p6].width + byId3[p8].width + 1).toBe(eightRightBefore - 10);
+
+      lease.close();
+    } catch (err) { error = err; throw err; } finally { await f.cleanup(error); }
+  }, 25_000);
 });

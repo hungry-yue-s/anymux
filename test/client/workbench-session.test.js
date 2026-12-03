@@ -429,9 +429,26 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     expect(outerDivider).not.toBeNull();
     outerDivider.dispatchEvent(new f.win.MouseEvent('pointerdown', { button: 0, clientX: 500, bubbles: true }));
     f.win.dispatchEvent(new f.win.MouseEvent('pointerup', { button: 0, clientX: 580, bubbles: true }));
-    // delta = +10 cols -> targetPaneUnits = leaf width (40) + 10 = 50, NOT composite width (80) + 10 = 90
+    // Legacy fallback without resizeSplits targets direct right leaf %3 with inverted delta (39 - 10 = 29),
+    // because resizing %2 would hit inner row(%1,%2) instead of the outer divider.
     expect(socket.sent.filter((m) => m.type === 'resize-pane-size')).toEqual([
-      { type: 'resize-pane-size', paneId: '%2', cols: 50 },
+      { type: 'resize-pane-size', paneId: '%3', cols: 29 },
+    ]);
+
+    // When server advertises resizeSplits: true, dragging outerDivider sends exact split-tree adjustment
+    socket.sent.length = 0;
+    socket.onmessage({ data: JSON.stringify({
+      type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+      windowCols: 120, windowRows: 36, zoomed: false, sizeLease: 'owner', inputAllowed: true, foreignClient: false, resizeSplits: true,
+    }) });
+    outerDivider.dispatchEvent(new f.win.MouseEvent('pointerdown', { button: 0, clientX: 500, bubbles: true }));
+    f.win.dispatchEvent(new f.win.MouseEvent('pointerup', { button: 0, clientX: 580, bubbles: true }));
+    expect(socket.sent.filter((m) => m.type === 'resize-splits')).toEqual([
+      {
+        type: 'resize-splits',
+        layoutSig: 'row(row(pane(%1),pane(%2)),pane(%3))',
+        adjustments: [{ path: [], index: 0, dir: 'row', delta: 10 }],
+      },
     ]);
 
     session.dispose();
@@ -2413,6 +2430,157 @@ describe('SeamWindowSession multi-pane workbench session', () => {
       { type: 'input', paneId: '%1', data: '\x1b[O' },
       { type: 'input', paneId: '%1', data: '\x1b[?1;2c' },
     ]);
+
+    session.dispose();
+    f.close();
+  });
+
+  it('handles 6-pane nested outer divider and 2/5/4/6 cross-junction dragging, legacy fallback, rect stepPx, pointer lifecycle, and owner guard', async () => {
+    const f = fixture();
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    await session.ready;
+    const socket = f.sockets[0];
+    hydrateWindow(socket);
+
+    // Exact 6-pane layout from @0/@4 with pane-border-status top:
+    // row(col(row(%1,%81),row(%67,%75)), col(%45,%72))
+    const sixPanes = [
+      { id: '%1', index: 0, active: true, width: 60, height: 41, command: 'fish' },
+      { id: '%81', index: 1, active: false, width: 60, height: 41, command: 'fish' },
+      { id: '%67', index: 2, active: false, width: 50, height: 40, command: 'fish' },
+      { id: '%75', index: 3, active: false, width: 70, height: 40, command: 'fish' },
+      { id: '%45', index: 4, active: false, width: 115, height: 41, command: 'fish' },
+      { id: '%72', index: 5, active: false, width: 115, height: 40, command: 'fish' },
+    ];
+    const sixTree = {
+      type: 'split', dir: 'row', width: 237, height: 84, x: 0, y: 0,
+      children: [
+        {
+          type: 'split', dir: 'col', width: 121, height: 84, x: 0, y: 0,
+          children: [
+            {
+              type: 'split', dir: 'row', width: 121, height: 42, x: 0, y: 0,
+              children: [
+                { type: 'pane', paneId: '%1', width: 60, height: 42, x: 0, y: 0 },
+                { type: 'pane', paneId: '%81', width: 60, height: 42, x: 61, y: 0 },
+              ],
+            },
+            {
+              type: 'split', dir: 'row', width: 121, height: 41, x: 0, y: 43,
+              children: [
+                { type: 'pane', paneId: '%67', width: 50, height: 41, x: 0, y: 43 },
+                { type: 'pane', paneId: '%75', width: 70, height: 41, x: 51, y: 43 },
+              ],
+            },
+          ],
+        },
+        {
+          type: 'split', dir: 'col', width: 115, height: 84, x: 122, y: 0,
+          children: [
+            { type: 'pane', paneId: '%45', width: 115, height: 42, x: 122, y: 0 },
+            { type: 'pane', paneId: '%72', width: 115, height: 41, x: 122, y: 43 },
+          ],
+        },
+      ],
+    };
+    sendLayout(socket, { windowCols: 237, windowRows: 84, activePaneId: '%1', panes: sixPanes, tree: sixTree });
+
+    // 1. Legacy remote Node without resizeSplits: V_OUTER targets %45 (sign=-1), never %75
+    socket.sent.length = 0;
+    const outerV = f.host.querySelector('.seam-divider[data-left-pane="%75"][data-right-pane="%45"]');
+    expect(outerV).toBeTruthy();
+    outerV.dispatchEvent(new f.win.MouseEvent('pointerdown', { button: 0, clientX: 500, bubbles: true }));
+    f.win.dispatchEvent(new f.win.MouseEvent('pointerup', { button: 0, clientX: 580, bubbles: true }));
+    expect(socket.sent.filter((m) => m.type === 'resize-pane-size')).toEqual([
+      { type: 'resize-pane-size', paneId: '%45', cols: 105 },
+    ]);
+
+    // 2. With resizeSplits: true, V_OUTER sends exact root split adjustment and cross junction sends 3 adjustments
+    socket.onmessage({ data: JSON.stringify({
+      type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+      windowCols: 237, windowRows: 84, zoomed: false, sizeLease: 'owner', inputAllowed: true, foreignClient: false, resizeSplits: true,
+    }) });
+    socket.sent.length = 0;
+    outerV.dispatchEvent(new f.win.MouseEvent('pointerdown', { button: 0, clientX: 500, bubbles: true }));
+    f.win.dispatchEvent(new f.win.MouseEvent('pointerup', { button: 0, clientX: 580, bubbles: true }));
+    expect(socket.sent.filter((m) => m.type === 'resize-splits')).toEqual([
+      {
+        type: 'resize-splits',
+        layoutSig: 'row(col(row(pane(%1),pane(%81)),row(pane(%67),pane(%75))),col(pane(%45),pane(%72)))',
+        adjustments: [{ path: [], index: 0, dir: 'row', delta: 10 }],
+      },
+    ]);
+
+    const crossJunction = f.host.querySelector('.seam-junction[data-junction-x="121"][data-junction-y="42"]');
+    expect(crossJunction).toBeTruthy();
+    expect(crossJunction.dataset.junctionKind).toBe('cross');
+    socket.sent.length = 0;
+    crossJunction.dispatchEvent(new f.win.MouseEvent('pointerdown', { button: 0, clientX: 500, clientY: 500, bubbles: true }));
+    f.win.dispatchEvent(new f.win.MouseEvent('pointerup', { button: 0, clientX: 540, clientY: 446, bubbles: true })); // +5 cols, -3 rows
+    expect(socket.sent.filter((m) => m.type === 'resize-splits')).toEqual([
+      {
+        type: 'resize-splits',
+        layoutSig: 'row(col(row(pane(%1),pane(%81)),row(pane(%67),pane(%75))),col(pane(%45),pane(%72)))',
+        adjustments: [
+          { path: [], index: 0, dir: 'row', delta: 5 },
+          { path: [0], index: 0, dir: 'col', delta: -3 },
+          { path: [1], index: 0, dir: 'col', delta: -3 },
+        ],
+      },
+    ]);
+
+    // 3. Rendered getBoundingClientRect scales stepPx (12px/col instead of cell.width 8px)
+    const [leftOuterBranch, rightOuterBranch] = f.host.querySelectorAll('.seam-tree-host > .seam-split.is-row > .seam-branch');
+    // startLeftUnits=120, startRightUnits=115 => totalUnits=235; leftChrome=49, rightChrome=16 => freePx=235*12=2820
+    leftOuterBranch.getBoundingClientRect = () => ({ width: 120 * 12 + 49, height: 800, left: 0, top: 0, right: 0, bottom: 0 });
+    rightOuterBranch.getBoundingClientRect = () => ({ width: 115 * 12 + 16, height: 800, left: 0, top: 0, right: 0, bottom: 0 });
+    socket.sent.length = 0;
+    outerV.dispatchEvent(new f.win.MouseEvent('pointerdown', { button: 0, clientX: 500, bubbles: true }));
+    f.win.dispatchEvent(new f.win.MouseEvent('pointerup', { button: 0, clientX: 560, bubbles: true })); // 60px / 12px = +5 cols
+    expect(socket.sent.filter((m) => m.type === 'resize-splits')).toEqual([
+      {
+        type: 'resize-splits',
+        layoutSig: 'row(col(row(pane(%1),pane(%81)),row(pane(%67),pane(%75))),col(pane(%45),pane(%72)))',
+        adjustments: [{ path: [], index: 0, dir: 'row', delta: 5 }],
+      },
+    ]);
+    delete leftOuterBranch.getBoundingClientRect;
+    delete rightOuterBranch.getBoundingClientRect;
+
+    // 4. lostpointercapture while connected commits pending drag; Escape & pointercancel cancel and restore flex
+    socket.sent.length = 0;
+    outerV.dispatchEvent(new f.win.MouseEvent('pointerdown', { button: 0, clientX: 500, bubbles: true }));
+    f.win.dispatchEvent(new f.win.MouseEvent('pointermove', { clientX: 540, bubbles: true }));
+    outerV.dispatchEvent(new f.win.Event('lostpointercapture'));
+    expect(socket.sent.filter((m) => m.type === 'resize-splits')).toHaveLength(1);
+
+    // Cancel via Escape restores branch flex to layoutTree's dimensions
+    sendLayout(socket, { windowCols: 237, windowRows: 84, activePaneId: '%1', panes: sixPanes, tree: sixTree });
+    socket.sent.length = 0;
+    const beforeLeftFlex = leftOuterBranch.style.flex;
+    outerV.dispatchEvent(new f.win.MouseEvent('pointerdown', { button: 0, clientX: 500, bubbles: true }));
+    f.win.dispatchEvent(new f.win.MouseEvent('pointermove', { clientX: 580, bubbles: true }));
+    expect(leftOuterBranch.style.flex).not.toBe(beforeLeftFlex);
+    f.win.dispatchEvent(new f.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(socket.sent.filter((m) => m.type === 'resize-splits')).toHaveLength(0);
+    expect(leftOuterBranch.style.flex).toBe(beforeLeftFlex);
+
+    outerV.dispatchEvent(new f.win.MouseEvent('pointerdown', { button: 0, clientX: 500, bubbles: true }));
+    f.win.dispatchEvent(new f.win.MouseEvent('pointermove', { clientX: 580, bubbles: true }));
+    f.win.dispatchEvent(new f.win.Event('pointercancel'));
+    expect(socket.sent.filter((m) => m.type === 'resize-splits')).toHaveLength(0);
+    expect(leftOuterBranch.style.flex).toBe(beforeLeftFlex);
+
+    // 5. Non-owner lease ignores drag attempts completely
+    socket.onmessage({ data: JSON.stringify({
+      type: 'size-lease', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+      windowCols: 237, windowRows: 84, zoomed: false, sizeLease: 'follow-foreign', inputAllowed: true, foreignClient: true,
+    }) });
+    socket.sent.length = 0;
+    outerV.dispatchEvent(new f.win.MouseEvent('pointerdown', { button: 0, clientX: 500, bubbles: true }));
+    expect(session.stage.classList.contains('is-dragging-divider')).toBe(false);
+    f.win.dispatchEvent(new f.win.MouseEvent('pointerup', { button: 0, clientX: 580, bubbles: true }));
+    expect(socket.sent.filter((m) => m.type === 'resize-splits' || m.type === 'resize-pane-size')).toHaveLength(0);
 
     session.dispose();
     f.close();

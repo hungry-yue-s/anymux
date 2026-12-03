@@ -1,5 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
+  applySplitResizes,
+  collectTreeLeafPaneIds,
   extractLayoutRatios,
   layoutTopologySignature,
   parseLayoutRatios,
@@ -125,5 +127,72 @@ describe('tmux layout parser', () => {
     expect(scaled.children[1].width).toBe(59);
     expect(scaled.children[1].children[0].height).toBeGreaterThanOrEqual(5);
     expect(scaled.children[1].children[1].children.map((c) => c.width)).toEqual([29, 29]);
+  });
+
+  it('collects DFS leaf pane IDs and applies exact split resizes across nested 6-pane, 8-pane, and 3-column trees', () => {
+    // Exact 6-pane @0 layout: row(col(row(%1,%81),row(%67,%75)),col(%45,%72))
+    const sixPaneStr = withChecksum(
+      '237x84,0,0{121x84,0,0[121x42,0,0{60x42,0,0,1,60x42,61,0,81},121x41,0,43{50x41,0,43,67,70x41,51,43,75}],115x84,122,0[115x42,122,0,45,115x41,122,43,72]}',
+    );
+    const sixTree = parseTmuxLayout(sixPaneStr);
+    expect(collectTreeLeafPaneIds(sixTree)).toEqual(['%1', '%81', '%67', '%75', '%45', '%72']);
+
+    // 1. Drag outer vertical divider V_OUTER +10 cols: COL_LEFT 121->131, COL_RIGHT 115->105
+    const vOuterRes = applySplitResizes(sixTree, [{ path: [], index: 0, dir: 'row', delta: 10 }]);
+    expect(vOuterRes?.changed).toBe(true);
+    const vOuterTree = vOuterRes.tree;
+    expect(vOuterTree.children[0].width).toBe(131);
+    expect(vOuterTree.children[1].width).toBe(105);
+    expect(vOuterTree.children[1].x).toBe(132);
+    expect(vOuterTree.children[0].children[0].children.map((c) => c.width)).toEqual([65, 65]);
+    expect(vOuterTree.children[0].children[1].children.map((c) => c.width)).toEqual([54, 76]);
+
+    // 2. Cross-junction 3-adjustment simultaneous resize aligns H_LEFT and H_RIGHT while shifting V_OUTER
+    const crossRes = applySplitResizes(sixTree, [
+      { path: [], index: 0, dir: 'row', delta: 10 },
+      { path: [0], index: 0, dir: 'col', delta: -5 },
+      { path: [1], index: 0, dir: 'col', delta: -5 },
+    ]);
+    expect(crossRes?.changed).toBe(true);
+    expect(crossRes.tree.children[0].width).toBe(131);
+    expect(crossRes.tree.children[1].width).toBe(105);
+    expect(crossRes.tree.children[0].children.map((c) => c.height)).toEqual([37, 46]);
+    expect(crossRes.tree.children[1].children.map((c) => c.height)).toEqual([37, 46]);
+
+    // 3. 8-pane nested-both-sides layout: dragging V_OUTER scales both left and right nested splits
+    const eightPaneStr = withChecksum(
+      '161x41,0,0{80x41,0,0[80x20,0,0{40x20,0,0,1,39x20,41,0,2},80x20,0,21{20x20,0,21,3,59x20,21,21,4}],80x41,81,0[80x20,81,0{40x20,81,0,5,39x20,122,0,6},80x20,81,21{60x20,81,21,7,19x20,142,21,8}]}',
+    );
+    const eightRes = applySplitResizes(parseTmuxLayout(eightPaneStr), [{ path: [], index: 0, dir: 'row', delta: 20 }]);
+    expect(eightRes.tree.children[0].width).toBe(100);
+    expect(eightRes.tree.children[1].width).toBe(60);
+    expect(eightRes.tree.children[0].children[1].children[0].width).toBe(25);
+    expect(eightRes.tree.children[1].children[0].children[0].width).toBe(30);
+
+    // 4. 3-column split dragging middle divider leaves 1st sibling untouched
+    const threeCol = parseTmuxLayout(withChecksum('122x30,0,0{40x30,0,0,1,40x30,41,0,2,40x30,82,0,3}'));
+    const midRes = applySplitResizes(threeCol, [{ path: [], index: 1, dir: 'row', delta: 5 }]);
+    expect(midRes.tree.children.map((c) => c.width)).toEqual([40, 45, 35]);
+
+    // 5. Shrink composite branch to near-min then expand back preserves inner ratios via layoutIntent
+    const intentBefore = extractLayoutRatios(sixTree);
+    const shrunk = applySplitResizes(sixTree, [{ path: [], index: 0, dir: 'row', delta: -116 }], { savedRatios: intentBefore });
+    expect(shrunk.tree.children[0].width).toBe(5); // 2+1+2
+    const restored = applySplitResizes(shrunk.tree, [{ path: [], index: 0, dir: 'row', delta: 116 }], { savedRatios: shrunk.layoutIntent });
+    expect(restored.tree.children[0].width).toBe(121);
+    expect(restored.tree.children[0].children[1].children.map((c) => c.width)).toEqual([50, 70]);
+
+    // 6. Honors paneMinById (pane-border-status top) and rejects invalid adjustments
+    const paneMinById = new Map(['%1', '%81', '%67', '%75', '%45', '%72'].map((id) => [id, { w: 2, h: 3 }]));
+    const clampedTop = applySplitResizes(sixTree, [{ path: [0], index: 0, dir: 'col', delta: -999 }], { paneMinById });
+    expect(clampedTop.tree.children[0].children[0].height).toBe(3);
+
+    expect(applySplitResizes(sixTree, [])).toBeNull();
+    expect(applySplitResizes(sixTree, [{ path: [9], index: 0, dir: 'row', delta: 5 }])).toBeNull();
+    expect(applySplitResizes(sixTree, [{ path: [], index: 0, dir: 'col', delta: 5 }])).toBeNull();
+    expect(applySplitResizes(sixTree, [
+      { path: [], index: 0, dir: 'row', delta: 5 },
+      { path: [], index: 0, dir: 'row', delta: -5 },
+    ])).toBeNull();
   });
 });
