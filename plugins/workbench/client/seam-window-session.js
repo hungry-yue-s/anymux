@@ -36,6 +36,7 @@ import {
 import {
   createLinkPtyMouseSuppressor,
   createOsc52Coalescer,
+  isTerminalFocusReport,
   mode2031SequenceFor,
   scanAndReplyOscColorQueries,
   scanMode2031ReplyDecision,
@@ -328,8 +329,10 @@ const PANE_ICONS = {
   minimize: SVG_NS + '<path d="M6 12h12"/></svg>',
 };
 
-// xterm's public onData omits the input source. Track that bit so native tty
-// answers still flow while keyboard/IME input is disabled during hydration.
+// xterm's public onData omits the input source (`wasUserInput`). Track that
+// bit so callers can distinguish real user input from xterm.js parser replies;
+// in control-mode `/ws/window-stream`, tmux already answers pane queries locally
+// and must not receive duplicate xterm parser replies via `send-keys`.
 export function installInputHandler(term, send) {
   const core = term._core?.coreService;
   if (typeof core?.triggerDataEvent !== 'function') throw new Error('终端组件版本不兼容，请更新面板。');
@@ -795,7 +798,7 @@ export class SeamWindowSession {
           pane.term.options.allowTransparency = allowTransparency;
           pane.term.options.minimumContrastRatio = minContrast;
         }
-        if (pane.mode2031Subscribed && !pane.isRich && this.status === 'live' && pane.hydrated && !pane.restoring) {
+        if (pane.mode2031Subscribed && !pane.isRich && this.status === 'live' && this._isPaneInputAllowed(pane.paneId) && pane.hydrated && !pane.restoring) {
           this._sendInput(pane.paneId, mode2031SequenceFor(colorScheme), false);
         }
       }
@@ -1845,8 +1848,9 @@ export class SeamWindowSession {
     scanMobileTerminalModes(entry.mobileModes, text);
     observeTerminalBracketedPasteModeOutput(entry.term, text);
 
+    const canReply = this._isPaneInputAllowed(entry.paneId);
     const isFocused = entry.paneId === this.activePaneId;
-    if (isFocused) {
+    if (isFocused && canReply) {
       const opaqueColors = this.global.Theme?.getOpaqueTerminalTheme?.() || this.global.Theme?.getTerminalTheme?.();
       const colorScan = scanAndReplyOscColorQueries(
         text,
@@ -1861,8 +1865,10 @@ export class SeamWindowSession {
     entry.mode2031State = modeScan.state;
     if (modeScan.decision === 'subscribed') {
       entry.mode2031Subscribed = true;
-      const scheme = this.global.Theme?.getColorScheme?.() || 'dark';
-      this._sendInput(entry.paneId, mode2031SequenceFor(scheme), false);
+      if (canReply) {
+        const scheme = this.global.Theme?.getColorScheme?.() || 'dark';
+        this._sendInput(entry.paneId, mode2031SequenceFor(scheme), false);
+      }
     } else if (modeScan.decision === 'unsubscribed') {
       entry.mode2031Subscribed = false;
     }
@@ -1926,7 +1932,13 @@ export class SeamWindowSession {
         if (!entry.composing && !this._duplicateComposition(entry, data)) {
           this.send(data, !entry.pointerDispatch, paneId);
         }
-      } else {
+      } else if (
+        isTerminalFocusReport(data)
+        && this.status === 'live'
+        && this._isPaneInputAllowed(paneId)
+        && entry.hydrated
+        && !entry.restoring
+      ) {
         this._sendInput(paneId, data, false);
       }
     }));

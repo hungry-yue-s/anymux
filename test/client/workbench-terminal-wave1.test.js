@@ -40,6 +40,7 @@ import {
 } from '../../plugins/workbench/client/terminal/rendering.js';
 import {
   cssColorToOscRgb,
+  isTerminalFocusReport,
   mode2031SequenceFor,
   scanAndReplyOscColorQueries,
   scanMode2031ReplyDecision,
@@ -307,6 +308,12 @@ describe('Wave 1: OSC 10/11, Mode 2031 & extended link detection (Item 6)', () =
     expect(m1.decision).toBe('subscribed');
     expect(mode2031SequenceFor('dark')).toBe('\x1b[?997;1n');
     expect(mode2031SequenceFor('light')).toBe('\x1b[?997;2n');
+
+    expect(isTerminalFocusReport('\x1b[I')).toBe(true);
+    expect(isTerminalFocusReport('\x1b[O')).toBe(true);
+    for (const seq of ['\x1b[?1;2c', '\x1b[>0;276;0c', '\x1b[0n', '\x1b[1;1R', '\x1b]10;rgb:ffff/ffff/ffff\x1b\\', '']) {
+      expect(isTerminalFocusReport(seq)).toBe(false);
+    }
   });
 
   it('extracts Markdown [label](path) links and proposes spaced path candidates', () => {

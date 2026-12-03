@@ -189,6 +189,11 @@ export function isXtermMouseReport(data) {
   return /^\x1b\[M[\s\S]{3}$/.test(data) || /^\x1b\[<\d+;\d+;\d+[Mm]$/.test(data);
 }
 
+/** Check if non-user xterm data is a DEC mode 1004 focus-in/focus-out event (`CSI I` / `CSI O`). */
+export function isTerminalFocusReport(data) {
+  return data === '\x1b[I' || data === '\x1b[O';
+}
+
 /**
  * Defers mouse button press/release PTY forwarding briefly on link-modifier clicks (Meta/Ctrl+click)
  * or claims & drops mouse reports once a terminal link activation fires.

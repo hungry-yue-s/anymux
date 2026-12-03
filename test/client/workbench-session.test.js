@@ -2282,4 +2282,54 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     session.dispose();
     f.close();
   });
+
+  it('drops parser-generated terminal query replies while allowing live focus reports and real user input', async () => {
+    const f = fixture();
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    await session.ready;
+    const socket = f.sockets[0];
+    hydrateWindow(socket, { activePaneId: '%1' });
+    socket.sent.length = 0;
+
+    const entry = session.panes.get('%1');
+    const coreService = entry.term._core.coreService;
+    const parserReplies = [
+      '\x1b[?1;2c',
+      '\x1b[>0;276;0c',
+      '\x1b[0n',
+      '\x1b[1;1R',
+      '\x1b[?2026;2$y',
+      '\x1b[8;24;80t',
+      '\x1bP1$r\x1b\\',
+      '\x1b]10;rgb:ffff/ffff/ffff\x1b\\',
+    ];
+    for (const seq of parserReplies) {
+      coreService.triggerDataEvent(seq, false);
+    }
+    expect(socket.sent.filter((m) => m.type === 'input')).toEqual([]);
+
+    // Focus reports are blocked during snapshot restoration and when inputAllowed is false
+    entry.restoring = true;
+    coreService.triggerDataEvent('\x1b[I', false);
+    expect(socket.sent.filter((m) => m.type === 'input')).toEqual([]);
+    entry.restoring = false;
+
+    session.paneLeases = { '%1': { inputAllowed: false }, '%2': { inputAllowed: true } };
+    coreService.triggerDataEvent('\x1b[I', false);
+    expect(socket.sent.filter((m) => m.type === 'input')).toEqual([]);
+    session.paneLeases = null;
+
+    // Live, hydrated, input-allowed focus reports and real user paste of the same bytes still flow
+    coreService.triggerDataEvent('\x1b[I', false);
+    coreService.triggerDataEvent('\x1b[O', false);
+    coreService.triggerDataEvent('\x1b[?1;2c', true);
+    expect(socket.sent.filter((m) => m.type === 'input')).toEqual([
+      { type: 'input', paneId: '%1', data: '\x1b[I' },
+      { type: 'input', paneId: '%1', data: '\x1b[O' },
+      { type: 'input', paneId: '%1', data: '\x1b[?1;2c' },
+    ]);
+
+    session.dispose();
+    f.close();
+  });
 });
