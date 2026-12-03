@@ -36,6 +36,8 @@ swift build --package-path "$PACKAGE_DIR" --configuration "$CONFIGURATION" --tri
 BIN_DIR="$(swift build --package-path "$PACKAGE_DIR" --configuration "$CONFIGURATION" --triple "$MACHINE-apple-macosx$MINIMUM_MACOS" --show-bin-path)"
 mkdir -p "$APP_PATH/Contents/MacOS" "$APP_PATH/Contents/Resources"
 cp "$BIN_DIR/Anymux" "$APP_PATH/Contents/MacOS/Anymux"
+cp -R "$BIN_DIR/SwiftTerm_SwiftTerm.bundle" "$APP_PATH/Contents/Resources/"
+cp "$PACKAGE_DIR/.build/checkouts/SwiftTerm/LICENSE" "$APP_PATH/Contents/Resources/SwiftTerm-LICENSE.txt"
 /usr/bin/lipo "$APP_PATH/Contents/MacOS/Anymux" -verify_arch "$MACHINE"
 cp "$PACKAGE_DIR/Resources/Info.plist" "$APP_PATH/Contents/Info.plist"
 plutil -replace LSMinimumSystemVersion -string "$MINIMUM_MACOS" "$APP_PATH/Contents/Info.plist"

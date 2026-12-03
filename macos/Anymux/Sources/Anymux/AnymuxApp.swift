@@ -36,6 +36,8 @@ struct PanelRootView: View {
 }
 
 private struct PanelContentView: View {
+    private static let nativeTerminalTarget = NativeTerminalTarget(ProcessInfo.processInfo.environment["ANYMUX_NATIVE_TERMINAL"])
+
     @ObservedObject var model: AppModel
     @ObservedObject var setup: DesktopSetupManager
     @ObservedObject var permissions: MacPermissionsManager
@@ -48,8 +50,13 @@ private struct PanelContentView: View {
             } else if setup.needsSetup {
                 DesktopWelcomeView(setup: setup, permissions: permissions)
             } else {
-                PanelWebView(model: model)
-                    .id(model.webViewID).ignoresSafeArea()
+                if let target = Self.nativeTerminalTarget {
+                    NativeTerminalSplit(target: target) {
+                        PanelWebView(model: model).id(model.webViewID).ignoresSafeArea()
+                    }
+                } else {
+                    PanelWebView(model: model).id(model.webViewID).ignoresSafeArea()
+                }
                 if case let .failed(message) = model.webState {
                     ConnectionFailureView(message: message)
                         .environmentObject(model)

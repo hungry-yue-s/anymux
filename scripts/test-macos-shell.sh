@@ -26,6 +26,14 @@ swiftc \
 codesign --force --sign "$IDENTITY" "$TEST_BINARY" >/dev/null
 "$TEST_BINARY"
 
+TERMINAL_TEST_BINARY="$TEST_DIRECTORY/native-terminal-self-test"
+swiftc -parse-as-library \
+  "$PACKAGE_DIR/Sources/Anymux/NativeTerminalWire.swift" \
+  "$PACKAGE_DIR/Tests/NativeTerminalWireTests.swift" \
+  -o "$TERMINAL_TEST_BINARY"
+codesign --force --sign "$IDENTITY" "$TERMINAL_TEST_BINARY" >/dev/null
+"$TERMINAL_TEST_BINARY"
+
 SETUP_TEST_BINARY="$TEST_DIRECTORY/setup-self-test"
 swiftc -parse-as-library \
   "$PACKAGE_DIR/Sources/Anymux/PanelEndpoint.swift" \
