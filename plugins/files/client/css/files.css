@@ -615,7 +615,9 @@ body.fp-side-resizing { cursor: col-resize; user-select: none; }
 
 .fp-md-wrap .fp-embed { color: var(--text-muted); font-style: italic; }
 
-.fp-md-wrap .fp-embed-img { max-width: 100%; border-radius: 6px; }
+.fp-md-wrap img { max-width: 100%; height: auto; border-radius: 6px; }
+
+.fp-md-wrap .fp-embed-img { max-width: 100%; height: auto; border-radius: 6px; }
 
 .fp-md-wrap .fp-tag {
   display: inline-block; background: var(--bg-primary); color: var(--accent-blue);

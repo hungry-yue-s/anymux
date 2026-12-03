@@ -3851,9 +3851,25 @@ var FilePreview = (function () {
     root.querySelectorAll('.fp-md-wrap').forEach(function (wrap) {
       wrap.__fpMarkdownLive = false;
       if (typeof wrap.__fpMarkdownDispose === 'function') wrap.__fpMarkdownDispose();
+      if (Array.isArray(wrap.__fpSvgBlobUrls)) {
+        wrap.__fpSvgBlobUrls.forEach(function (blobUrl) {
+          if (window.URL && typeof window.URL.revokeObjectURL === 'function') {
+            try { window.URL.revokeObjectURL(blobUrl); } catch (_) { /* ignore */ }
+          }
+        });
+        wrap.__fpSvgBlobUrls = null;
+      }
     });
-    if (root.matches && root.matches('.fp-md-wrap') && typeof root.__fpMarkdownDispose === 'function') {
-      root.__fpMarkdownDispose();
+    if (root.matches && root.matches('.fp-md-wrap')) {
+      if (typeof root.__fpMarkdownDispose === 'function') root.__fpMarkdownDispose();
+      if (Array.isArray(root.__fpSvgBlobUrls)) {
+        root.__fpSvgBlobUrls.forEach(function (blobUrl) {
+          if (window.URL && typeof window.URL.revokeObjectURL === 'function') {
+            try { window.URL.revokeObjectURL(blobUrl); } catch (_) { /* ignore */ }
+          }
+        });
+        root.__fpSvgBlobUrls = null;
+      }
     }
     root.querySelectorAll('.fp-code-wrap').forEach(function (wrap) { wrap.__fpCodeLive = false; });
     root.querySelectorAll('.fp-image-wrap').forEach(function (wrap) {
@@ -3948,7 +3964,14 @@ var FilePreview = (function () {
       '.fp-md-wrap pre{background:var(--bg-primary);border-radius:6px;padding:12px;overflow-x:auto;}',
       ".fp-md-wrap code{font-family:'JetBrains Mono',monospace;font-size:0.82rem;}",
       '.fp-md-wrap :not(pre) > code{background:var(--bg-primary);padding:2px 5px;border-radius:3px;}',
-      '.fp-md-wrap img,.fp-md-wrap video{max-width:100%;border-radius:6px;}.fp-md-wrap video{display:block;margin:12px 0;}',
+      '.fp-md-wrap img,.fp-md-wrap video{max-width:100%;height:auto;border-radius:6px;}.fp-md-wrap video{display:block;margin:12px 0;}',
+      '.fp-standalone-image{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;box-sizing:border-box;}',
+      '.fp-standalone-image img{display:block;max-width:100%;max-height:calc(100vh - 48px);width:auto;height:auto;object-fit:contain;}',
+      '.fp-svg-embed{margin:1.2em 0;border:1px solid var(--fp-line);border-radius:10px;background:color-mix(in srgb,var(--fp-panel) 94%,var(--fp-bg));overflow:hidden;}',
+      '.fp-svg-embed-stage{display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto;}',
+      '.fp-svg-embed-stage.is-light-canvas{background:#ffffff;}',
+      '.fp-svg-embed-img{display:block;max-width:100%;height:auto;}',
+      '.fp-svg-inline{display:inline-block;vertical-align:middle;max-width:100%;height:auto;}',
       '.fp-md-wrap table{border-collapse:collapse;width:100%;margin:1em 0;}',
       '.fp-md-wrap th,.fp-md-wrap td{border:1px solid var(--border-subtle);padding:6px 10px;text-align:left;}',
       '.fp-md-wrap th{background:var(--bg-primary);}',
@@ -4078,9 +4101,22 @@ var FilePreview = (function () {
     var headers = typeof Auth !== 'undefined' ? Auth.headers() : {};
     var jobs = Array.prototype.map.call(imgs, function (img) {
       var src = img.getAttribute('src') || '';
-      if (src.indexOf('/api/files/raw') < 0 || src.indexOf('data:') === 0) return Promise.resolve();
-      return fetch(src, { headers: headers, credentials: 'same-origin' })
-        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); })
+      if (!src || src.indexOf('data:') === 0) return Promise.resolve();
+      var isRaw = src.indexOf('/api/files/raw') >= 0;
+      var isBlob = src.indexOf('blob:') === 0;
+      if (!isRaw && !isBlob) return Promise.resolve();
+      var fallbackSrc = img.getAttribute('data-fp-svg-src') || '';
+      var readBlob = function (targetUrl, fetchHeaders) {
+        return fetch(targetUrl, { headers: fetchHeaders, credentials: 'same-origin' })
+          .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.blob(); });
+      };
+      return readBlob(src, isRaw ? headers : {})
+        .catch(function (err) {
+          if (isBlob && fallbackSrc && fallbackSrc.indexOf('/api/files/raw') >= 0) {
+            return readBlob(fallbackSrc, headers);
+          }
+          throw err;
+        })
         .then(function (blob) {
           return new Promise(function (resolve) {
             var fr = new FileReader();
@@ -4116,7 +4152,35 @@ var FilePreview = (function () {
       });
     }
     var rendered = _overlay && _overlay.querySelector('.fp-md-wrap, .fp-code-wrap, .fp-xlsx-wrap');
-    if (!rendered) return Promise.resolve(null);
+    if (!rendered) {
+      if (_currentFile.isImage) {
+        var stageImg = _overlay && _overlay.querySelector('.fp-image-wrap .fp-panzoom-stage img');
+        if (!stageImg) return Promise.resolve(null);
+        var imgWrap = document.createElement('div');
+        imgWrap.className = 'fp-standalone-image';
+        var imgClone = stageImg.cloneNode(false);
+        imgClone.style.transform = '';
+        var inlineSvgData = imgClone.getAttribute('data-fp-svg-data');
+        if (inlineSvgData) {
+          imgClone.setAttribute('src', inlineSvgData);
+          imgClone.removeAttribute('data-fp-svg-data');
+        }
+        imgWrap.appendChild(imgClone);
+        var imgBase = (_currentFile.filename || 'preview').replace(/\.[^.]+$/, '');
+        return _inlineAssets(imgWrap).then(function () {
+          var imgTitle = _escapeHtml(_currentFile.filename || 'preview');
+          var imgDoc = '<!DOCTYPE html><html><head><meta charset="utf-8">'
+            + '<meta name="viewport" content="width=device-width, initial-scale=1">'
+            + '<title>' + imgTitle + '</title>'
+            + '<style>' + _standaloneCss() + '</style></head><body>'
+            + _fullscreenWidget()
+            + imgWrap.outerHTML
+            + '</body></html>';
+          return { html: imgDoc, filename: imgBase + '.html' };
+        });
+      }
+      return Promise.resolve(null);
+    }
     // Always clone: we strip interactive bits and inline images without
     // mutating what's on screen.
     var capture = rendered.cloneNode(true);
@@ -4137,7 +4201,7 @@ var FilePreview = (function () {
       target.classList.remove('is-pending');
       target.style.minHeight = '';
     });
-    capture.querySelectorAll('.fp-md-note-btn, .fp-md-note-editor, .fp-md-outline').forEach(function (node) {
+    capture.querySelectorAll('.fp-md-note-btn, .fp-md-note-editor, .fp-md-outline, .fp-svg-embed-bar, .fp-svg-embed-source').forEach(function (node) {
       node.remove();
     });
     capture.querySelectorAll('.fp-md-jump-highlight').forEach(function (node) {
@@ -4172,6 +4236,9 @@ var FilePreview = (function () {
     });
     var base = (_currentFile.filename || 'preview').replace(/\.[^.]+$/, '');
     return _inlineAssets(capture).then(function () {
+      capture.querySelectorAll('img[data-fp-svg-src]').forEach(function (img) {
+        img.removeAttribute('data-fp-svg-src');
+      });
       var title = _escapeHtml(_currentFile.filename || 'preview');
       var doc = '<!DOCTYPE html><html><head><meta charset="utf-8">'
         + '<meta name="viewport" content="width=device-width, initial-scale=1">'
@@ -4768,8 +4835,199 @@ var FilePreview = (function () {
     body.appendChild(wrap);
   }
 
-  function _renderImage(body, url, filename) {
+  function _parseSvgLength(value) {
+    if (value == null) return 0;
+    var str = String(value).trim();
+    if (!str || str.indexOf('%') >= 0) return 0;
+    var m = /^([+]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*(px|pt|pc|in|cm|mm)?$/i.exec(str);
+    if (!m) return 0;
+    var num = parseFloat(m[1]);
+    if (!isFinite(num) || num <= 0) return 0;
+    var unit = (m[2] || 'px').toLowerCase();
+    var factors = { px: 1, pt: 96 / 72, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4 };
+    return num * (factors[unit] || 1);
+  }
+
+  function _parseSvgViewBox(value) {
+    if (value == null) return null;
+    var parts = String(value).trim().split(/[\s,]+/);
+    if (parts.length !== 4) return null;
+    var nums = parts.map(Number);
+    if (nums.some(function (n) { return !isFinite(n); })) return null;
+    if (nums[2] <= 0 || nums[3] <= 0) return null;
+    return { x: nums[0], y: nums[1], width: nums[2], height: nums[3] };
+  }
+
+  function _svgToDataUri(svgText) {
+    return 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgText);
+  }
+
+  function _sanitizeAndNormalizeSvg(rawText, options) {
+    var text = String(rawText || '').replace(/^\uFEFF/, '');
+    while (text) {
+      var next = text
+        .replace(/^\s+/, '')
+        .replace(/^<\?xml\b[\s\S]*?\?>/i, '')
+        .replace(/^<!--[\s\S]*?-->/, '')
+        .replace(/^<!DOCTYPE\s+[^>\[]*(?:\[[\s\S]*?\])?\s*>/i, '');
+      if (next === text) break;
+      text = next;
+    }
+    if (!/^<svg(?=\s|>|\/)/i.test(text)) {
+      return { ok: false, error: '无效的 SVG XML' };
+    }
+    var openTagMatch = /^<svg(?=\s|>|\/)(?:"[^"]*"|'[^']*'|[^>"'])*>/i.exec(text);
+    if (!openTagMatch) {
+      return { ok: false, error: '无效的 SVG XML' };
+    }
+    var openTag = openTagMatch[0];
+    var hadXmlns = /\bxmlns\s*=/i.test(openTag);
+    var injectAttrs = '';
+    if (!hadXmlns) injectAttrs += ' xmlns="http://www.w3.org/2000/svg"';
+    if (/\bxlink:/i.test(text) && !/\bxmlns:xlink\s*=/i.test(openTag)) {
+      injectAttrs += ' xmlns:xlink="http://www.w3.org/1999/xlink"';
+    }
+    var prepared = text;
+    if (injectAttrs) {
+      var closeIdx = openTag.slice(-2) === '/>' ? openTag.length - 2 : openTag.length - 1;
+      prepared = openTag.slice(0, closeIdx) + injectAttrs + openTag.slice(closeIdx) + text.slice(openTag.length);
+    }
+    if (typeof window.DOMParser !== 'function' || typeof window.XMLSerializer !== 'function') {
+      return { ok: false, error: '当前环境不支持 SVG 解析' };
+    }
+    var doc;
+    try {
+      doc = new window.DOMParser().parseFromString(prepared, 'image/svg+xml');
+    } catch (_) {
+      return { ok: false, error: '无效的 SVG XML' };
+    }
+    var root = doc && doc.documentElement;
+    if (!root || !root.localName || root.localName.toLowerCase() !== 'svg'
+        || doc.getElementsByTagName('parsererror').length > 0) {
+      return { ok: false, error: '无效的 SVG XML' };
+    }
+
+    var strippedUnsafe = false;
+    var blockedTags = {
+      script: true, iframe: true, object: true, embed: true,
+      applet: true, base: true, meta: true, link: true,
+    };
+    var allNodes = Array.prototype.slice.call(root.getElementsByTagName('*'));
+    for (var i = 0; i < allNodes.length; i++) {
+      var node = allNodes[i];
+      var tag = node.localName ? node.localName.toLowerCase() : '';
+      if (blockedTags[tag] && node.parentNode) {
+        node.parentNode.removeChild(node);
+        strippedUnsafe = true;
+      }
+    }
+
+    var walkList = [root].concat(Array.prototype.slice.call(root.getElementsByTagName('*')));
+    for (var j = 0; j < walkList.length; j++) {
+      var el = walkList[j];
+      if (!el.attributes) continue;
+      var attrs = Array.prototype.slice.call(el.attributes);
+      for (var k = 0; k < attrs.length; k++) {
+        var attr = attrs[k];
+        var attrName = attr.name;
+        var lowerName = attrName.toLowerCase();
+        if (/^on/i.test(attrName)) {
+          el.removeAttribute(attrName);
+          strippedUnsafe = true;
+          continue;
+        }
+        if (lowerName === 'href' || lowerName === 'xlink:href' || lowerName === 'src'
+            || lowerName === 'action' || lowerName === 'formaction') {
+          var cleanUrl = String(attr.value || '').replace(/[\x00-\x20\x7f]+/g, '');
+          if (/^(?:javascript|vbscript):/i.test(cleanUrl) || /^data:\s*text\/html/i.test(cleanUrl)) {
+            el.removeAttribute(attrName);
+            strippedUnsafe = true;
+          }
+          continue;
+        }
+        if (lowerName === 'style' && /expression\s*\(|@import|javascript:/i.test(attr.value || '')) {
+          el.removeAttribute(attrName);
+          strippedUnsafe = true;
+        }
+      }
+      if (el.localName && el.localName.toLowerCase() === 'style' && el.textContent) {
+        var styleText = el.textContent;
+        var cleanedStyle = styleText
+          .replace(/@import[^;]*;?/gi, '')
+          .replace(/expression\s*\([^)]*\)/gi, '')
+          .replace(/url\(\s*['"]?\s*javascript:[^)]*\)/gi, 'none');
+        if (cleanedStyle !== styleText) {
+          el.textContent = cleanedStyle;
+          strippedUnsafe = true;
+        }
+      }
+    }
+
+    var attrW = _parseSvgLength(root.getAttribute('width'));
+    var attrH = _parseSvgLength(root.getAttribute('height'));
+    var vb = _parseSvgViewBox(root.getAttribute('viewBox'));
+    var hadConcreteBoth = attrW > 0 && attrH > 0;
+    var width, height, hasIntrinsicSize;
+    if (hadConcreteBoth) {
+      width = attrW;
+      height = attrH;
+      hasIntrinsicSize = true;
+      if (!vb) root.setAttribute('viewBox', '0 0 ' + attrW + ' ' + attrH);
+    } else if (attrW > 0 && vb) {
+      width = attrW;
+      height = attrW * (vb.height / vb.width);
+      hasIntrinsicSize = true;
+    } else if (attrH > 0 && vb) {
+      height = attrH;
+      width = attrH * (vb.width / vb.height);
+      hasIntrinsicSize = true;
+    } else if (vb) {
+      width = vb.width;
+      height = vb.height;
+      hasIntrinsicSize = true;
+    } else {
+      width = attrW || 300;
+      height = attrH || 150;
+      hasIntrinsicSize = !!(attrW || attrH);
+      root.setAttribute('viewBox', '0 0 ' + width + ' ' + height);
+    }
+    width = Math.max(1, Math.min(16384, width));
+    height = Math.max(1, Math.min(16384, height));
+
+    var renderW = Math.round(width);
+    var renderH = Math.round(height);
+    if (options && options.minRenderEdge > 0 && Math.max(width, height) < options.minRenderEdge) {
+      var mult = Math.ceil(options.minRenderEdge / Math.max(width, height));
+      renderW = Math.min(8192, Math.max(1, Math.round(width * mult)));
+      renderH = Math.min(8192, Math.max(1, Math.round(height * mult)));
+    }
+
+    root.setAttribute('xmlns', 'http://www.w3.org/2000/svg');
+    root.setAttribute('width', String(renderW));
+    root.setAttribute('height', String(renderH));
+
+    var serialized;
+    try {
+      serialized = new window.XMLSerializer().serializeToString(root);
+    } catch (_) {
+      return { ok: false, error: 'SVG 序列化失败' };
+    }
+    return {
+      ok: true,
+      svgText: serialized,
+      width: Math.round(width),
+      height: Math.round(height),
+      renderWidth: renderW,
+      renderHeight: renderH,
+      hasIntrinsicSize: hasIntrinsicSize,
+      neededNormalization: !hadXmlns || !hadConcreteBoth || strippedUnsafe,
+    };
+  }
+
+  function _renderImage(body, url, filename, options) {
+    _disposePreview(body);
     body.innerHTML = '';
+    options = options || {};
     var wrap = document.createElement('div');
     wrap.className = 'fp-image-wrap';
 
@@ -4791,11 +5049,14 @@ var FilePreview = (function () {
     var actualBtn = mkBtn('1:1', '实际尺寸');
     var fitBtn = mkBtn('适合', '适应窗口');
     var checkerBtn = mkBtn('棋盘格', '切换透明背景棋盘格');
+    var lightCanvasBtn = mkBtn('白底', '切换白色背景');
     var dimsSpan = document.createElement('span');
     dimsSpan.className = 'fp-panzoom-meta';
 
-    bar.append(zoomOutBtn, zoomPct, zoomInBtn, actualBtn, fitBtn, checkerBtn);
-    var isSvg = /\.svg(?:$|\?)/i.test(String(filename || url || ''));
+    bar.append(zoomOutBtn, zoomPct, zoomInBtn, actualBtn, fitBtn, checkerBtn, lightCanvasBtn);
+    var isSvg = /\.svg(?:$|[?#])/i.test(String(filename || url || ''))
+      || /^data:image\/svg\+xml/i.test(String(url || ''))
+      || typeof options.svgText === 'string';
     var svgSourceBtn = null;
     if (isSvg) {
       svgSourceBtn = mkBtn('源码', '查看 SVG 文本源码');
@@ -4806,9 +5067,12 @@ var FilePreview = (function () {
     var stage = document.createElement('div');
     stage.className = 'fp-panzoom-stage';
     var img = document.createElement('img');
-    img.src = url;
+    if (typeof options.svgText !== 'string') img.src = url;
     img.alt = filename || 'Preview';
-    stage.appendChild(img);
+    var errBox = document.createElement('div');
+    errBox.className = 'fp-image-error';
+    errBox.hidden = true;
+    stage.append(img, errBox);
 
     var sourceBox = document.createElement('div');
     sourceBox.className = 'fp-svg-source';
@@ -4819,16 +5083,31 @@ var FilePreview = (function () {
     var ty = 0;
     var fitted = true;
     var checker = false;
+    var lightCanvas = false;
     var dragging = false;
     var startX = 0;
     var startY = 0;
+    var disposed = false;
+    var svgMeta = null;
+    var svgBlobUrl = null;
+    var svgTextPromise = null;
+
+    function revokeSvgBlob() {
+      if (svgBlobUrl && window.URL && typeof window.URL.revokeObjectURL === 'function') {
+        try { window.URL.revokeObjectURL(svgBlobUrl); } catch (_) { /* ignore */ }
+      }
+      svgBlobUrl = null;
+    }
 
     function fitScale() {
-      var nw = img.naturalWidth || 0;
-      var nh = img.naturalHeight || 0;
+      var nw = (svgMeta && svgMeta.width) || img.naturalWidth || 0;
+      var nh = (svgMeta && svgMeta.height) || img.naturalHeight || 0;
       var sw = (stage.clientWidth || 320) - 24;
       var sh = (stage.clientHeight || 240) - 24;
       if (!nw || !nh || sw <= 0 || sh <= 0) return 1;
+      if (isSvg && Math.max(nw, nh) < 240) {
+        return Math.min(4, (sw * 0.65) / nw, (sh * 0.65) / nh);
+      }
       return Math.min(1, sw / nw, sh / nh);
     }
 
@@ -4838,16 +5117,86 @@ var FilePreview = (function () {
       img.style.transform = 'translate3d(' + tx.toFixed(1) + 'px, ' + ty.toFixed(1) + 'px, 0) scale(' + s.toFixed(4) + ')';
     }
 
+    function showImageError(message) {
+      img.hidden = true;
+      errBox.textContent = message;
+      errBox.hidden = false;
+    }
+
+    function loadSvgText() {
+      if (typeof options.svgText === 'string') return Promise.resolve(options.svgText);
+      if (svgTextPromise) return svgTextPromise;
+      if (typeof window.fetch !== 'function') {
+        return Promise.reject(new Error('当前环境不支持读取 SVG'));
+      }
+      var hdrs = (window.Auth && Auth.headers) ? Auth.headers() : {};
+      svgTextPromise = fetch(url, { headers: hdrs, cache: 'no-store' })
+        .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); });
+      return svgTextPromise;
+    }
+
     img.addEventListener('load', function () {
-      if (img.naturalWidth && img.naturalHeight) {
+      if (disposed) return;
+      errBox.hidden = true;
+      img.hidden = false;
+      if (svgMeta) {
+        if (svgMeta.hasIntrinsicSize || (!img.naturalWidth && !img.naturalHeight)) {
+          dimsSpan.textContent = svgMeta.width + ' × ' + svgMeta.height;
+        }
+      } else if (img.naturalWidth && img.naturalHeight) {
         dimsSpan.textContent = img.naturalWidth + ' × ' + img.naturalHeight;
       }
       applyTransform();
     });
 
+    img.addEventListener('error', function () {
+      if (disposed) return;
+      showImageError(isSvg
+        ? 'SVG 图像加载失败，可点击上方「源码」查看原始内容'
+        : '图片加载失败');
+    });
+
+    if (isSvg) {
+      loadSvgText().then(function (text) {
+        if (disposed) return;
+        var parsed = _sanitizeAndNormalizeSvg(text, { minRenderEdge: 512 });
+        if (!parsed.ok) {
+          showImageError('SVG 解析失败：' + parsed.error + '，可点击上方「源码」查看原始文件');
+          return;
+        }
+        svgMeta = parsed;
+        errBox.hidden = true;
+        img.hidden = false;
+        img.style.width = parsed.width + 'px';
+        img.style.height = parsed.height + 'px';
+        if (parsed.hasIntrinsicSize || (!img.naturalWidth && !img.naturalHeight)) {
+          dimsSpan.textContent = parsed.width + ' × ' + parsed.height;
+        }
+        var dataUri = _svgToDataUri(parsed.svgText);
+        if (parsed.svgText.length <= 2 * 1024 * 1024) {
+          img.setAttribute('data-fp-svg-data', dataUri);
+        }
+        var normalizedUrl = dataUri;
+        if (window.URL && typeof window.URL.createObjectURL === 'function' && typeof window.Blob === 'function') {
+          try {
+            revokeSvgBlob();
+            svgBlobUrl = window.URL.createObjectURL(new window.Blob([parsed.svgText], { type: 'image/svg+xml;charset=utf-8' }));
+            normalizedUrl = svgBlobUrl;
+          } catch (_) {
+            normalizedUrl = dataUri;
+          }
+        }
+        img.src = normalizedUrl;
+        applyTransform();
+      }).catch(function () {
+        /* Fallback to raw img.src or user clicking 源码 for detailed error */
+      });
+    }
+
     zoomOutBtn.addEventListener('click', function () {
+      var base = fitted ? fitScale() : scale;
       fitted = false;
-      scale = Math.max(0.1, (fitted ? fitScale() : scale) / 1.25);
+      scale = Math.max(0.1, base / 1.25);
       applyTransform();
     });
     zoomInBtn.addEventListener('click', function () {
@@ -4871,8 +5220,23 @@ var FilePreview = (function () {
     });
     checkerBtn.addEventListener('click', function () {
       checker = !checker;
+      if (checker && lightCanvas) {
+        lightCanvas = false;
+        lightCanvasBtn.classList.remove('is-active');
+        stage.classList.remove('is-light-canvas');
+      }
       checkerBtn.classList.toggle('is-active', checker);
       stage.classList.toggle('is-checkerboard', checker);
+    });
+    lightCanvasBtn.addEventListener('click', function () {
+      lightCanvas = !lightCanvas;
+      if (lightCanvas && checker) {
+        checker = false;
+        checkerBtn.classList.remove('is-active');
+        stage.classList.remove('is-checkerboard');
+      }
+      lightCanvasBtn.classList.toggle('is-active', lightCanvas);
+      stage.classList.toggle('is-light-canvas', lightCanvas);
     });
 
     stage.addEventListener('wheel', function (e) {
@@ -4903,9 +5267,24 @@ var FilePreview = (function () {
     };
     window.addEventListener('mousemove', onMove);
     window.addEventListener('mouseup', onUp);
+
+    var stageObserver = null;
+    if (typeof window.ResizeObserver === 'function') {
+      stageObserver = new window.ResizeObserver(function () {
+        if (!disposed && fitted) applyTransform();
+      });
+      stageObserver.observe(stage);
+    }
+
     wrap.__fpImageDispose = function () {
+      disposed = true;
       window.removeEventListener('mousemove', onMove);
       window.removeEventListener('mouseup', onUp);
+      if (stageObserver) {
+        stageObserver.disconnect();
+        stageObserver = null;
+      }
+      revokeSvgBlob();
     };
     stage.addEventListener('dblclick', function () {
       if (fitted) {
@@ -4930,11 +5309,17 @@ var FilePreview = (function () {
         if (showingSource && !loadedSource) {
           loadedSource = true;
           sourceBox.innerHTML = '<div class="fp-loading">读取 SVG 源码…</div>';
-          var hdrs = (window.Auth && Auth.headers) ? Auth.headers() : {};
-          fetch(url, { headers: hdrs, cache: 'no-store' })
-            .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
-            .then(function (text) { _renderCode(sourceBox, text, 'xml'); })
-            .catch(function (err) { sourceBox.textContent = '读取 SVG 源码失败：' + (err && err.message ? err.message : err); });
+          loadSvgText()
+            .then(function (text) {
+              if (!disposed) _renderCode(sourceBox, text, 'xml');
+            })
+            .catch(function (err) {
+              svgTextPromise = null;
+              loadedSource = false;
+              if (!disposed) {
+                sourceBox.textContent = '读取 SVG 源码失败：' + (err && err.message ? err.message : err);
+              }
+            });
         }
       });
     }
@@ -5577,6 +5962,7 @@ var FilePreview = (function () {
     var fenceChar = '';
     var fenceLen = 0;
     var inMath = false;
+    var svgDepth = 0;
 
     function pushSection(endLine) {
       if (endLine <= startLine) return;
@@ -5637,6 +6023,19 @@ var FilePreview = (function () {
       }
 
       if (!inMath) {
+        if (svgDepth > 0 || /^ {0,3}<svg(?=\s|>|\/|$)/i.test(line)) {
+          var svgOpens = (line.match(/<svg(?=\s|>|\/|$)/gi) || []).length;
+          var svgSelfCloses = (line.match(/<svg\b(?:"[^"]*"|'[^']*'|[^>"'])*\/>/gi) || []).length;
+          var svgCloses = (line.match(/<\/svg\s*>/gi) || []).length;
+          svgDepth = Math.max(0, svgDepth + svgOpens - svgSelfCloses - svgCloses);
+          if (svgDepth > 0) {
+            curChars += line.length + 1;
+            curLines++;
+            if (line.trim()) hasContent = true;
+            continue;
+          }
+        }
+
         var refMatch = /^ {0,3}\[([^\]]+)\]:[ \t]*<?(\S+?)>?(?:[ \t]+(?:"([^"]*)"|'([^']*)'|\(([^)]*)\)))?[ \t]*$/.exec(line);
         if (refMatch) {
           var refKey = refMatch[1].trim().replace(/\s+/g, ' ').toUpperCase();
@@ -5683,7 +6082,7 @@ var FilePreview = (function () {
       curLines++;
       if (line.trim()) hasContent = true;
 
-      if (!inMath && hasContent && !line.trim()
+      if (!inMath && svgDepth === 0 && hasContent && !line.trim()
           && (curChars >= MD_SECTION_SOFT_CHARS || curLines >= MD_SECTION_SOFT_LINES)
           && i + 1 < lines.length) {
         var nextLine = lines[i + 1];
@@ -6084,6 +6483,356 @@ var FilePreview = (function () {
     });
   }
 
+  function _scanTagEnd(src, pos, limit) {
+    var quote = '';
+    while (pos < limit) {
+      var ch = src.charAt(pos);
+      if (quote) {
+        if (ch === quote) quote = '';
+      } else {
+        if (ch === '"' || ch === "'") quote = ch;
+        else if (ch === '>') return pos + 1;
+      }
+      pos++;
+    }
+    return -1;
+  }
+
+  function _findSvgClose(src, startPos, maxPos, maxChars) {
+    var limit = maxChars > 0 ? Math.min(maxPos, startPos + maxChars) : maxPos;
+    if (!/^<svg(?=\s|>|\/)/i.test(src.slice(startPos, limit))) return -1;
+    var firstEnd = _scanTagEnd(src, startPos + 4, limit);
+    if (firstEnd < 0) return -1;
+    if (src.slice(startPos, firstEnd).slice(-2) === '/>') return firstEnd;
+    var depth = 1;
+    var pos = firstEnd;
+    while (pos < limit) {
+      var lt = src.indexOf('<', pos);
+      if (lt < 0 || lt >= limit) return -1;
+      if (src.slice(lt, lt + 4) === '<!--') {
+        var commentEnd = src.indexOf('-->', lt + 4);
+        if (commentEnd < 0 || commentEnd + 3 > limit) return -1;
+        pos = commentEnd + 3;
+        continue;
+      }
+      if (src.slice(lt, lt + 9) === '<![CDATA[') {
+        var cdataEnd = src.indexOf(']]>', lt + 9);
+        if (cdataEnd < 0 || cdataEnd + 3 > limit) return -1;
+        pos = cdataEnd + 3;
+        continue;
+      }
+      if (/^<svg(?=\s|>|\/)/i.test(src.slice(lt, limit))) {
+        var openEnd = _scanTagEnd(src, lt + 4, limit);
+        if (openEnd < 0) return -1;
+        if (src.slice(lt, openEnd).slice(-2) !== '/>') depth++;
+        pos = openEnd;
+        continue;
+      }
+      if (/^<\/svg\s*>/i.test(src.slice(lt, limit))) {
+        var closeEnd = src.indexOf('>', lt + 5);
+        if (closeEnd < 0 || closeEnd + 1 > limit) return -1;
+        depth--;
+        pos = closeEnd + 1;
+        if (depth === 0) return pos;
+        continue;
+      }
+      pos = lt + 1;
+    }
+    return -1;
+  }
+
+  function _buildMarkdownSvgEmbedHtml(rawSvg, parsed) {
+    var codeHtml = _escapeHtml(rawSvg);
+    if (window.hljs && typeof window.hljs.getLanguage === 'function'
+        && window.hljs.getLanguage('xml') && _canHighlightMarkdownCode(rawSvg)) {
+      try {
+        codeHtml = window.hljs.highlight(rawSvg, { language: 'xml', ignoreIllegals: true }).value;
+      } catch (_) {
+        codeHtml = _escapeHtml(rawSvg);
+      }
+    }
+    return '<div class="fp-svg-embed" data-fp-svg-embed="1">'
+      + '<div class="fp-svg-embed-bar">'
+      + '<span class="fp-svg-embed-label">SVG</span>'
+      + '<span class="fp-svg-embed-meta">' + parsed.width + ' × ' + parsed.height + '</span>'
+      + '<div class="fp-svg-embed-actions">'
+      + '<button type="button" class="fp-svg-embed-btn" data-fp-svg-action="bg" title="切换白色背景">白底</button>'
+      + '<button type="button" class="fp-svg-embed-btn" data-fp-svg-action="source" title="查看 SVG 源码">源码</button>'
+      + '<button type="button" class="fp-svg-embed-btn" data-fp-svg-action="zoom" title="放大查看">放大</button>'
+      + '</div></div>'
+      + '<div class="fp-svg-embed-stage">'
+      + '<img class="fp-svg-embed-img" src="' + _escapeHtml(_svgToDataUri(parsed.svgText)) + '" alt="SVG 图像" width="' + parsed.width + '" height="' + parsed.height + '">'
+      + '</div>'
+      + '<div class="fp-svg-embed-source" hidden><pre><code class="language-xml">' + codeHtml + '</code></pre></div>'
+      + '</div>';
+  }
+
+  function _createMarkdownSvgEmbed(parsed) {
+    var embed = document.createElement('div');
+    embed.className = 'fp-svg-embed';
+    embed.setAttribute('data-fp-svg-embed', '1');
+
+    var bar = document.createElement('div');
+    bar.className = 'fp-svg-embed-bar';
+    var label = document.createElement('span');
+    label.className = 'fp-svg-embed-label';
+    label.textContent = 'SVG';
+    var meta = document.createElement('span');
+    meta.className = 'fp-svg-embed-meta';
+    meta.textContent = parsed.width + ' × ' + parsed.height;
+    var actions = document.createElement('div');
+    actions.className = 'fp-svg-embed-actions';
+
+    var mkActionBtn = function (action, text, title) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'fp-svg-embed-btn';
+      b.setAttribute('data-fp-svg-action', action);
+      b.textContent = text;
+      b.title = title;
+      return b;
+    };
+    actions.append(
+      mkActionBtn('bg', '白底', '切换白色背景'),
+      mkActionBtn('source', '源码', '查看 SVG 源码'),
+      mkActionBtn('zoom', '放大', '放大查看')
+    );
+    bar.append(label, meta, actions);
+
+    var stage = document.createElement('div');
+    stage.className = 'fp-svg-embed-stage';
+    var img = document.createElement('img');
+    img.className = 'fp-svg-embed-img';
+    img.src = _svgToDataUri(parsed.svgText);
+    img.alt = 'SVG 图像';
+    img.setAttribute('width', String(parsed.width));
+    img.setAttribute('height', String(parsed.height));
+    stage.appendChild(img);
+
+    var sourceBox = document.createElement('div');
+    sourceBox.className = 'fp-svg-embed-source';
+    sourceBox.hidden = true;
+
+    embed.append(bar, stage, sourceBox);
+    return { embed: embed, sourceBox: sourceBox };
+  }
+
+  function _installMarkdownSvg(md) {
+    if (md && md.block && md.block.ruler && typeof md.block.ruler.before === 'function') {
+      md.block.ruler.before('html_block', 'fp_svg_block', function (state, startLine, endLine, silent) {
+        var pos = state.bMarks[startLine] + state.tShift[startLine];
+        var max = state.eMarks[startLine];
+        if (state.sCount[startLine] - state.blkIndent >= 4) return false;
+        if (!/^<svg(?=\s|>|\/)/i.test(state.src.slice(pos, max))) return false;
+        var maxPos = state.eMarks[endLine - 1];
+        var closePos = _findSvgClose(state.src, pos, maxPos, 512 * 1024);
+        if (closePos < 0) return false;
+        var nextLine = startLine;
+        while (nextLine + 1 < endLine && closePos > state.eMarks[nextLine]) {
+          nextLine++;
+        }
+        if (/\S/.test(state.src.slice(closePos, state.eMarks[nextLine]))) return false;
+        var rawSvg = state.src.slice(pos, closePos);
+        var parsed = _sanitizeAndNormalizeSvg(rawSvg);
+        if (!parsed.ok) return false;
+        if (silent) return true;
+        state.line = nextLine + 1;
+        var token = state.push('html_block', '', 0);
+        token.map = [startLine, state.line];
+        token.content = _buildMarkdownSvgEmbedHtml(rawSvg, parsed);
+        return true;
+      }, { alt: ['paragraph', 'reference', 'blockquote', 'list'] });
+    }
+
+    if (md && md.inline && md.inline.ruler && typeof md.inline.ruler.before === 'function') {
+      md.inline.ruler.before('html_inline', 'fp_svg_inline', function (state, silent) {
+        if (state.src.charAt(state.pos) !== '<') return false;
+        if (!/^<svg(?=\s|>|\/)/i.test(state.src.slice(state.pos, state.posMax))) return false;
+        var closePos = _findSvgClose(state.src, state.pos, state.posMax, 64 * 1024);
+        if (closePos < 0) return false;
+        var rawSvg = state.src.slice(state.pos, closePos);
+        var parsed = _sanitizeAndNormalizeSvg(rawSvg);
+        if (!parsed.ok) return false;
+        if (!silent) {
+          var token = state.push('html_inline', '', 0);
+          token.content = '<img class="fp-svg-inline" src="' + _escapeHtml(_svgToDataUri(parsed.svgText))
+            + '" alt="SVG" width="' + parsed.width + '" height="' + parsed.height + '">';
+        }
+        state.pos = closePos;
+        return true;
+      });
+    }
+  }
+
+  function _openSvgLightbox(srcUrl, titleText, rawSvg) {
+    if (typeof document === 'undefined' || !document.body) return;
+    if (typeof document.__fpActiveSvgDialogClose === 'function') {
+      document.__fpActiveSvgDialogClose();
+    }
+    var overlay = document.createElement('div');
+    overlay.className = 'fp-svg-dialog';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
+    overlay.setAttribute('aria-label', titleText || 'SVG 图像查看器');
+
+    var panel = document.createElement('div');
+    panel.className = 'fp-svg-dialog-panel';
+    var header = document.createElement('div');
+    header.className = 'fp-svg-dialog-header';
+    var title = document.createElement('strong');
+    title.className = 'fp-svg-dialog-title';
+    title.textContent = titleText || 'SVG 图像';
+    var closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'fp-svg-dialog-close';
+    closeBtn.setAttribute('aria-label', '关闭图像查看器');
+    closeBtn.textContent = '×';
+    header.append(title, closeBtn);
+
+    var dialogBody = document.createElement('div');
+    dialogBody.className = 'fp-svg-dialog-body';
+    panel.append(header, dialogBody);
+    overlay.appendChild(panel);
+    document.body.appendChild(overlay);
+
+    var closed = false;
+    function closeDialog() {
+      if (closed) return;
+      closed = true;
+      document.removeEventListener('keydown', onKeydown, true);
+      _disposePreview(dialogBody);
+      overlay.remove();
+      if (document.__fpActiveSvgDialogClose === closeDialog) {
+        document.__fpActiveSvgDialogClose = null;
+      }
+    }
+    function onKeydown(e) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeDialog();
+      }
+    }
+    document.__fpActiveSvgDialogClose = closeDialog;
+    document.addEventListener('keydown', onKeydown, true);
+    closeBtn.addEventListener('click', closeDialog);
+    overlay.addEventListener('click', function (e) {
+      if (e.target === overlay) closeDialog();
+    });
+
+    _renderImage(
+      dialogBody,
+      srcUrl,
+      titleText || 'diagram.svg',
+      typeof rawSvg === 'string' ? { svgText: rawSvg } : undefined
+    );
+  }
+
+  function _renderMarkdownSvgBlocks(root) {
+    if (!root || !root.querySelectorAll) return;
+    var blocks = root.querySelectorAll('pre > code.language-svg, pre > code.language-svg\\+xml');
+    for (var i = 0; i < blocks.length; i++) {
+      var codeEl = blocks[i];
+      if (codeEl.closest && codeEl.closest('.fp-svg-embed')) continue;
+      var pre = codeEl.parentElement;
+      if (!pre || !pre.parentNode) continue;
+      var rawSvg = codeEl.textContent || '';
+      if (rawSvg.length > 512 * 1024) continue;
+      var parsed = _sanitizeAndNormalizeSvg(rawSvg);
+      if (!parsed.ok) {
+        if (!pre.previousElementSibling || !pre.previousElementSibling.classList.contains('fp-svg-err')) {
+          var errEl = document.createElement('div');
+          errEl.className = 'fp-svg-err';
+          errEl.textContent = 'SVG 渲染失败：' + parsed.error;
+          pre.parentNode.insertBefore(errEl, pre);
+        }
+        continue;
+      }
+      var built = _createMarkdownSvgEmbed(parsed);
+      pre.replaceWith(built.embed);
+      built.sourceBox.appendChild(pre);
+    }
+  }
+
+  function _bindMarkdownSvgInteractions(wrap) {
+    if (!wrap) return function () {};
+    function onClick(e) {
+      var btn = e.target && e.target.closest ? e.target.closest('[data-fp-svg-action]') : null;
+      if (btn && wrap.contains(btn)) {
+        var embed = btn.closest('.fp-svg-embed');
+        if (!embed) return;
+        var action = btn.getAttribute('data-fp-svg-action');
+        var stage = embed.querySelector('.fp-svg-embed-stage');
+        var source = embed.querySelector('.fp-svg-embed-source');
+        if (action === 'bg' && stage) {
+          var nextLight = !stage.classList.contains('is-light-canvas');
+          stage.classList.toggle('is-light-canvas', nextLight);
+          btn.classList.toggle('is-active', nextLight);
+        } else if (action === 'source' && stage && source) {
+          var showSource = source.hidden;
+          source.hidden = !showSource;
+          stage.hidden = showSource;
+          btn.classList.toggle('is-active', showSource);
+        } else if (action === 'zoom') {
+          var imgEl = embed.querySelector('.fp-svg-embed-img');
+          var codeEl = embed.querySelector('.fp-svg-embed-source pre code');
+          if (imgEl) {
+            _openSvgLightbox(
+              imgEl.src,
+              imgEl.getAttribute('alt') || 'diagram.svg',
+              codeEl ? codeEl.textContent : undefined
+            );
+          }
+        }
+        return;
+      }
+      var img = e.target && e.target.closest ? e.target.closest('.fp-svg-embed-img') : null;
+      if (img && wrap.contains(img)) {
+        var parentEmbed = img.closest('.fp-svg-embed');
+        var parentCode = parentEmbed && parentEmbed.querySelector('.fp-svg-embed-source pre code');
+        _openSvgLightbox(
+          img.src,
+          img.getAttribute('alt') || 'diagram.svg',
+          parentCode ? parentCode.textContent : undefined
+        );
+      }
+    }
+    wrap.addEventListener('click', onClick);
+    return function () {
+      wrap.removeEventListener('click', onClick);
+    };
+  }
+
+  function _enhanceMarkdownSvgImg(rootEl, element, url) {
+    if (typeof window.fetch !== 'function' || typeof window.DOMParser !== 'function') return;
+    var mdWrap = (rootEl && rootEl.closest && rootEl.closest('.fp-md-wrap')) || rootEl;
+    var hdrs = (window.Auth && Auth.headers) ? Auth.headers() : {};
+    fetch(url, { headers: hdrs, cache: 'no-store' })
+      .then(function (r) { if (!r.ok) throw new Error('HTTP ' + r.status); return r.text(); })
+      .then(function (text) {
+        if (!mdWrap || mdWrap.__fpMarkdownLive === false) return;
+        var parsed = _sanitizeAndNormalizeSvg(text);
+        if (!parsed.ok) return;
+        if (!element.hasAttribute('width') && !element.hasAttribute('height')) {
+          element.setAttribute('width', String(parsed.width));
+          element.setAttribute('height', String(parsed.height));
+        }
+        if (parsed.neededNormalization) {
+          var nextUrl = _svgToDataUri(parsed.svgText);
+          if (window.URL && typeof window.URL.createObjectURL === 'function' && typeof window.Blob === 'function') {
+            try {
+              var blobUrl = window.URL.createObjectURL(new window.Blob([parsed.svgText], { type: 'image/svg+xml;charset=utf-8' }));
+              mdWrap.__fpSvgBlobUrls = mdWrap.__fpSvgBlobUrls || [];
+              mdWrap.__fpSvgBlobUrls.push(blobUrl);
+              nextUrl = blobUrl;
+            } catch (_) { /* keep data URI fallback */ }
+          }
+          element.setAttribute('src', nextUrl);
+        }
+      })
+      .catch(function () { /* keep original raw img src */ });
+  }
+
   // markdown-it plugin: Obsidian-flavored inline syntax.
   // We push our own html_inline tokens (rendered verbatim regardless of the
   // `html:false` option), so every bit of user text is escaped by hand first.
@@ -6415,6 +7164,11 @@ var FilePreview = (function () {
       if (target.kind === 'file' && hashAt >= 0) url += src.slice(hashAt);
       if (!isVideo) {
         element.setAttribute('src', url);
+        if (target.kind === 'file' && /\.svg(?:[?#]|$)/i.test(target.path)) {
+          element.classList.add('fp-md-svg-img');
+          element.setAttribute('data-fp-svg-src', url);
+          _enhanceMarkdownSvgImg(wrap, element, url);
+        }
         return;
       }
       var video = _createVideo(url, isLink ? element.textContent : element.alt);
@@ -6473,6 +7227,7 @@ var FilePreview = (function () {
   }
 
   function _postProcessMarkdownRoot(root, filePath, readOnly, headingSpecs, usedIds) {
+    _renderMarkdownSvgBlocks(root);
     _prepareMarkdownMedia(root, filePath);
     _replaceTaskMarkers(root);
     if (readOnly) {
@@ -7232,6 +7987,7 @@ var FilePreview = (function () {
 
         md.use(_installMarkdownImages);
         md.use(_installMarkdownLineBreaks);
+        md.use(_installMarkdownSvg);
         md.use(_obsidianMarkdown);
         _installMarkdownTasks(md);
 
@@ -7261,6 +8017,7 @@ var FilePreview = (function () {
         wrap.__fpMarkdownLive = true;
 
         var mermaidRunner = _createMarkdownMermaidRunner(wrap);
+        var svgDispose = _bindMarkdownSvgInteractions(wrap);
         var notesDispose = function () {};
         var sectionObserver = null;
         var scrollTimer = null;
@@ -7293,6 +8050,10 @@ var FilePreview = (function () {
           wrap.__fpMarkdownDispose = function () {
             _clearMarkdownJumpState(wrap);
             if (singleOutlineCtrl) singleOutlineCtrl.dispose();
+            if (typeof document !== 'undefined' && typeof document.__fpActiveSvgDialogClose === 'function') {
+              document.__fpActiveSvgDialogClose();
+            }
+            svgDispose();
             mermaidRunner.dispose();
             notesDispose();
           };
@@ -7567,6 +8328,10 @@ var FilePreview = (function () {
             clearTimeout(expandFrame);
             expandFrame = null;
           }
+          if (typeof document !== 'undefined' && typeof document.__fpActiveSvgDialogClose === 'function') {
+            document.__fpActiveSvgDialogClose();
+          }
+          svgDispose();
           mermaidRunner.dispose();
           notesDispose();
         };
@@ -9958,6 +10723,10 @@ var FilePreview = (function () {
       obsidianMarkdown: _obsidianMarkdown,
       installMarkdownImages: _installMarkdownImages,
       installMarkdownLineBreaks: _installMarkdownLineBreaks,
+      installMarkdownSvg: _installMarkdownSvg,
+      renderMarkdownSvgBlocks: _renderMarkdownSvgBlocks,
+      sanitizeAndNormalizeSvg: _sanitizeAndNormalizeSvg,
+      svgToDataUri: _svgToDataUri,
       renderImage: _renderImage,
       adaptMermaidPalette: _adaptMermaidPalette,
       canAutoRefresh: _canAutoRefresh,
