@@ -35,6 +35,7 @@ final class AppModel: ObservableObject {
     private var statusTimer: Timer?
     private var desktopObservation: AnyCancellable?
     private var pendingHandoffToken: String?
+    private var hasAttemptedExternalFallback = false
 
     init(endpoint: PanelEndpoint = PanelEndpointResolver.resolve()) {
         self.endpoint = endpoint
@@ -87,6 +88,7 @@ final class AppModel: ObservableObject {
         guard let next = desktop.endpoint else { return }
         let token = desktop.takeSessionToken()
         if next != endpoint || token != nil {
+            hasAttemptedExternalFallback = false
             endpoint = next
             pendingHandoffToken = token
             webState = .loading
@@ -102,6 +104,7 @@ final class AppModel: ObservableObject {
     }
 
     func markReady() {
+        hasAttemptedExternalFallback = false
         webState = .ready
         navigateIfNeeded()
     }
@@ -110,9 +113,53 @@ final class AppModel: ObservableObject {
         webState = .failed(message)
     }
 
+    func handleNavigationFailure(error: Error) {
+        let nsError = error as NSError
+        let isLocalHTTP = endpoint.url.scheme?.lowercased() == "http"
+            && endpoint.certificatePath != nil
+            && PanelEndpointResolver.isLoopback(endpoint.url.host ?? "")
+        let isConnectFailure = nsError.domain == NSURLErrorDomain
+            && (nsError.code == NSURLErrorCannotConnectToHost || nsError.code == NSURLErrorTimedOut)
+        if isLocalHTTP && isConnectFailure && !hasAttemptedExternalFallback && !desktop.isManaged {
+            let refreshed = PanelEndpointResolver.resolve()
+            if refreshed != endpoint {
+                hasAttemptedExternalFallback = true
+                endpoint = refreshed
+                webState = .loading
+                webView = nil
+                webViewID = UUID()
+                return
+            }
+            let fallback = PanelEndpointResolver.resolve(preferLocalLoopback: false)
+            if fallback != endpoint {
+                hasAttemptedExternalFallback = true
+                endpoint = fallback
+                webState = .loading
+                webView = nil
+                webViewID = UUID()
+                return
+            }
+        }
+        webState = .failed(error.localizedDescription)
+    }
+
     func reload() {
         webState = .loading
-        webView?.reload()
+        if !desktop.isManaged {
+            let refreshed = PanelEndpointResolver.resolve()
+            if refreshed != endpoint {
+                hasAttemptedExternalFallback = false
+                endpoint = refreshed
+                webView = nil
+                webViewID = UUID()
+                return
+            }
+        }
+        if let webView, webView.url != nil {
+            webView.reload()
+        } else {
+            webView?.load(URLRequest(url: endpoint.url, cachePolicy: .reloadIgnoringLocalCacheData))
+        }
     }
 
     func toggleFullScreen() {

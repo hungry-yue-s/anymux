@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { execFileSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -137,6 +138,32 @@ describe('node identity', () => {
     });
     expect(healed.preservedExisting).toBe(false);
     expect(JSON.parse(await fs.readFile(pairingFilePath(home), 'utf8')).port).toBe(18888);
+  });
+
+  it('refreshes the pairing tlsFingerprint in place when the leaf certificate is rotated', async () => {
+    const tlsDir = path.join(home, 'tls');
+    await fs.mkdir(tlsDir, { recursive: true });
+    const certPath = path.join(tlsDir, 'cert.pem');
+    const keyPath = path.join(tlsDir, 'key.pem');
+    execFileSync('openssl', [
+      'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-sha256', '-days', '2',
+      '-keyout', keyPath, '-out', certPath, '-subj', '/CN=first',
+    ], { stdio: 'ignore' });
+
+    const identity = await initNodeIdentity({ configDir, port: 7681, listenHost: '0.0.0.0', tlsCertPath: certPath, home });
+    const firstFingerprint = identity.pairing.tlsFingerprint;
+    expect(await identity.refreshPairing()).toBe(false);
+
+    execFileSync('openssl', [
+      'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-sha256', '-days', '2',
+      '-keyout', keyPath, '-out', certPath, '-subj', '/CN=second',
+    ], { stdio: 'ignore' });
+
+    expect(await identity.refreshPairing()).toBe(true);
+    const updated = JSON.parse(await fs.readFile(identity.pairingPath, 'utf8'));
+    expect(updated.tlsFingerprint).not.toBe(firstFingerprint);
+    expect(updated.token).toBe(identity.pairing.token);
+    expect(parsePairing(JSON.stringify(updated))).toEqual(updated);
   });
 });
 

@@ -39,6 +39,10 @@ enum SourceInstall {
         pick(home.appendingPathComponent(".config/anymux"), home.appendingPathComponent(".config/tmux-web-panel"))
     }
 
+    static func localEndpointURL(home: URL = FileManager.default.homeDirectoryForCurrentUser) -> URL {
+        configURL(home: home).appendingPathComponent("local-endpoint.json")
+    }
+
     /// ANYMUX_<name>, or the TMUX_PANEL_<name> that was set before the rename.
     static func environmentValue(_ name: String, in environment: [String: String]) -> String? {
         environment["ANYMUX_" + name] ?? environment["TMUX_PANEL_" + name]
@@ -50,9 +54,11 @@ enum PanelEndpointResolver {
 
     static func resolve(
         environment: [String: String] = ProcessInfo.processInfo.environment,
-        launchAgentURL: URL = SourceInstall.launchAgentURL()
+        launchAgentURL: URL = SourceInstall.launchAgentURL(),
+        localEndpointURL: URL = SourceInstall.localEndpointURL(),
+        preferLocalLoopback: Bool = true
     ) -> PanelEndpoint {
-        let launchAgent = readLaunchAgent(at: launchAgentURL)
+        let launchAgent = readLaunchAgentDetails(at: launchAgentURL)
         let certificate = launchAgent.certificatePath.flatMap(loadCertificateDER(at:))
 
         if let override = SourceInstall.environmentValue("URL", in: environment),
@@ -64,14 +70,59 @@ enum PanelEndpointResolver {
             )
         }
 
-        let scheme = launchAgent.certificatePath == nil ? "http" : "https"
+        let hasTLS = launchAgent.certificatePath != nil
+        let scheme = hasTLS ? "https" : "http"
         let port = launchAgent.port ?? 7681
-        let url = URL(string: "\(scheme)://127.0.0.1:\(port)/") ?? defaultURL
+        let externalURL = URL(string: "\(scheme)://127.0.0.1:\(port)/") ?? defaultURL
+
+        if preferLocalLoopback && hasTLS && !launchAgent.localPortDisabled {
+            if let local = readLocalEndpoint(at: localEndpointURL),
+               local.externalPort == nil || local.externalPort == port {
+                return PanelEndpoint(
+                    url: local.url,
+                    pinnedCertificateDER: certificate,
+                    certificatePath: launchAgent.certificatePath
+                )
+            }
+            if let localPort = launchAgent.localPort,
+               let localURL = URL(string: "http://127.0.0.1:\(localPort)/") {
+                return PanelEndpoint(
+                    url: localURL,
+                    pinnedCertificateDER: certificate,
+                    certificatePath: launchAgent.certificatePath
+                )
+            }
+        }
+
         return PanelEndpoint(
-            url: url,
+            url: externalURL,
             pinnedCertificateDER: certificate,
             certificatePath: launchAgent.certificatePath
         )
+    }
+
+    static func readLocalEndpoint(at url: URL) -> (url: URL, externalPort: Int?)? {
+        guard let data = try? Data(contentsOf: url),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let rawURL = json["url"] as? String,
+              let parsed = normalizedURL(rawURL),
+              parsed.scheme?.lowercased() == "http",
+              parsed.user == nil,
+              parsed.password == nil,
+              let host = parsed.host,
+              isLoopback(host) else {
+            return nil
+        }
+        var externalPort: Int?
+        if let number = json["externalPort"] as? NSNumber {
+            externalPort = number.intValue
+        } else if let text = json["externalPort"] as? String {
+            externalPort = Int(text)
+        }
+        if let port = externalPort, !(1...65535).contains(port) {
+            externalPort = nil
+        }
+        return (parsed, externalPort)
     }
 
     static func normalizedURL(_ rawValue: String) -> URL? {
@@ -108,11 +159,38 @@ enum PanelEndpointResolver {
     }
 
     static func readLaunchAgent(at url: URL) -> (port: Int?, certificatePath: String?) {
+        let details = readLaunchAgentDetails(at: url)
+        return (details.port, details.certificatePath)
+    }
+
+    private static func parseLocalPort(_ raw: Any?) -> (port: Int?, disabled: Bool) {
+        let text: String?
+        if let number = raw as? NSNumber {
+            text = String(number.intValue)
+        } else if let str = raw as? String {
+            text = str
+        } else {
+            text = nil
+        }
+        guard let normalized = text?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(),
+              !normalized.isEmpty else {
+            return (nil, false)
+        }
+        if normalized == "0" || normalized == "off" || normalized == "false" || normalized == "none" {
+            return (nil, true)
+        }
+        guard let value = Int(normalized), (1...65535).contains(value) else {
+            return (nil, false)
+        }
+        return (value, false)
+    }
+
+    static func readLaunchAgentDetails(at url: URL) -> (port: Int?, certificatePath: String?, localPort: Int?, localPortDisabled: Bool) {
         guard let data = try? Data(contentsOf: url),
               let plist = try? PropertyListSerialization.propertyList(from: data, format: nil),
               let root = plist as? [String: Any],
               let environment = root["EnvironmentVariables"] as? [String: Any] else {
-            return (nil, nil)
+            return (nil, nil, nil, false)
         }
 
         var port: Int?
@@ -125,7 +203,9 @@ enum PanelEndpointResolver {
         var certificatePath = (environment["TLS_CERT"] as? String)
             .flatMap { $0.isEmpty ? nil : $0 }
 
-        if (port == nil || certificatePath == nil),
+        var local = parseLocalPort(environment["LOCAL_PORT"])
+
+        if (port == nil || certificatePath == nil || (local.port == nil && !local.disabled)),
            let envFilePath = (environment["ANYMUX_ENV_FILE"] as? String).flatMap({ $0.isEmpty ? nil : $0 }) {
             let envValues = readEnvFile(at: URL(fileURLWithPath: envFilePath))
             if port == nil, let envPort = envValues["PORT"] {
@@ -134,8 +214,11 @@ enum PanelEndpointResolver {
             if certificatePath == nil, let envCert = envValues["TLS_CERT"], !envCert.isEmpty {
                 certificatePath = envCert
             }
+            if local.port == nil && !local.disabled, let envLocalPort = envValues["LOCAL_PORT"] {
+                local = parseLocalPort(envLocalPort)
+            }
         }
-        return (port, certificatePath)
+        return (port, certificatePath, local.port, local.disabled)
     }
 
     static func loadCertificateDER(at path: String) -> Data? {
