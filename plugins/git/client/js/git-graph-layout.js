@@ -681,7 +681,13 @@
    * Computes full-lineage ancestor & descendant hashes around `hash` within loaded commits.
    */
   function computeLineage(commits, hash) {
-    var empty = { hashes: new Set(), isTracedEdge: function () { return false; } };
+    var empty = {
+      hashes: new Set(),
+      ancestors: new Set(),
+      descendants: new Set(),
+      isTracedEdge: function () { return false; },
+      isAncestorEdge: function () { return false; },
+    };
     if (!hash) return empty;
     var maps = buildCommitMaps(commits);
     if (!maps.byHash.has(hash)) return empty;
@@ -719,12 +725,17 @@
 
     return {
       hashes: all,
+      ancestors: ancestors,
+      descendants: descendants,
       isTracedEdge: function (fromList, toHash) {
         if (toHash === hash) return true;
         if (Array.isArray(fromList) && fromList.indexOf(hash) !== -1) return true;
         if (descendants.has(toHash) && Array.isArray(fromList) && fromList.some(function (f) { return descendants.has(f); })) return true;
         if (ancestors.has(toHash) && Array.isArray(fromList) && fromList.some(function (f) { return ancestors.has(f); })) return true;
         return false;
+      },
+      isAncestorEdge: function (fromList, toHash) {
+        return ancestors.has(toHash) && Array.isArray(fromList) && fromList.some(function (f) { return ancestors.has(f); });
       },
     };
   }

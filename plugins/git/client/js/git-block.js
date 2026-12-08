@@ -2235,6 +2235,10 @@
       }
 
       var commitRows = [];
+      var foldRows = [];
+      var cachedEdges = null;
+      var lineageCache = new Map();
+      var lastTracedKey = null;
       var commits = data.rows.filter(function (row) { return row.commit; }).map(function (row) { return row.commit; });
       var graph = computeLayoutWithFallback(commits);
       if (!graph) log.classList.add('is-legacy-graph');
@@ -2250,16 +2254,58 @@
         log.appendChild(laneHead);
       }
 
-      function traceGraph(hash) {
-        log.classList.toggle('is-tracing', !!hash);
-        var lineage = hash && window.GitGraphLayout && GitGraphLayout.computeLineage
+      function getLineage(hash) {
+        if (!hash) return null;
+        if (lineageCache.has(hash)) return lineageCache.get(hash);
+        var lineage = window.GitGraphLayout && GitGraphLayout.computeLineage
           ? GitGraphLayout.computeLineage(commits, hash)
           : null;
-        log.querySelectorAll('.git-graph-edge').forEach(function (edge) {
+        if (lineage && graph && Array.isArray(graph.items)) {
+          graph.items.forEach(function (item) {
+            if (item.kind === 'collapsed' && Array.isArray(item.commits) && item.commits.some(function (c) { return lineage.ancestors.has(c.hash); })) {
+              lineage.ancestors.add(item.hash);
+            }
+          });
+        }
+        lineageCache.set(hash, lineage);
+        return lineage;
+      }
+
+      function traceGraph(hash) {
+        var key = hash || '';
+        if (key === lastTracedKey) return;
+        lastTracedKey = key;
+        log.classList.toggle('is-tracing', !!hash);
+        var lineage = getLineage(hash);
+        var tracedSet = lineage ? lineage.ancestors : (hash ? new Set([hash]) : null);
+        if (!cachedEdges) cachedEdges = Array.prototype.slice.call(log.querySelectorAll('.git-graph-edge'));
+        cachedEdges.forEach(function (edge) {
           var fromList = edge.getAttribute('data-from').split(' ');
           var toHash = edge.getAttribute('data-to');
-          var on = lineage ? lineage.isTracedEdge(fromList, toHash) : (fromList.indexOf(hash) !== -1 || toHash === hash);
-          edge.classList.toggle('is-traced', on);
+          var on = hash
+            ? (lineage && lineage.isAncestorEdge
+              ? lineage.isAncestorEdge(fromList, toHash)
+              : (fromList.indexOf(hash) !== -1 || toHash === hash))
+            : false;
+          edge.classList.toggle('is-traced', !!on);
+        });
+        commitRows.forEach(function (rowEl) {
+          if (!hash) {
+            rowEl.classList.remove('is-traced', 'is-dimmed');
+            return;
+          }
+          var on = tracedSet.has(rowEl.dataset.hash);
+          rowEl.classList.toggle('is-traced', on);
+          rowEl.classList.toggle('is-dimmed', !on);
+        });
+        foldRows.forEach(function (foldEl) {
+          if (!hash) {
+            foldEl.classList.remove('is-traced', 'is-dimmed');
+            return;
+          }
+          var on = tracedSet.has(foldEl.dataset.hash);
+          foldEl.classList.toggle('is-traced', on);
+          foldEl.classList.toggle('is-dimmed', !on);
         });
       }
 
@@ -2285,6 +2331,8 @@
           var layout = graph.rows[idx];
           if (item.kind === 'collapsed') {
             var foldLine = el('div', 'git-log-row is-collapsed-run');
+            foldLine.dataset.hash = item.hash;
+            foldRows.push(foldLine);
             foldLine.appendChild(graphNode('', layout, graph.width));
             foldLine.__graphWidth = layout && layout.width;
             var foldBtn = el('button', 'git-collapsed-btn', '展开 ' + item.count + ' 个线性提交');
@@ -2320,6 +2368,7 @@
       function buildCommitRowElement(commit, asciiGraph, layout, graphWidth, metaItem, rowIndex) {
         var isSub = metaItem && metaItem.kind === 'subcommit';
         var line = el('div', 'git-log-row has-commit' + (isSub ? ' is-subcommit' : ''));
+        line.dataset.hash = commit.hash;
         line.appendChild(graphNode(asciiGraph, layout, graphWidth));
         line.__graphWidth = layout && layout.width;
         commitRows.push(line);

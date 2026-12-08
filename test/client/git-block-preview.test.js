@@ -1562,4 +1562,55 @@ describe('Git workbench extensions (modes, filters, split diff, conflicts, stash
     expect(conflictBadge.classList.contains('is-conflict')).toBe(true);
     expect(conflictBadge.classList.contains('git-badge-u')).toBe(true);
   });
+
+  it('highlights full ancestor chain on commit hover while dimming unrelated branches without dimming pass-through SVG rails', async () => {
+    const context = setup({
+      '/api/git/log': () => ({ rows: [
+        mk('merge', ['feat', 'main'], ['HEAD -> main'], 'Merge feat into main'),
+        mk('feat', ['base'], [], 'Feature work'),
+        mk('main', ['base'], [], 'Mainline work'),
+        mk('base', [], [], 'Common ancestor'),
+      ] }),
+    });
+    const style = context.doc.createElement('style');
+    style.textContent = CSS;
+    context.doc.head.appendChild(style);
+    await settled();
+    context.press('历史');
+    await settled();
+
+    const frame = context.frame();
+    const log = frame.querySelector('.git-log');
+    const rows = [...frame.querySelectorAll('.git-log-row.has-commit')];
+    const [mergeRow, featRow, mainRow, baseRow] = rows;
+
+    featRow.dispatchEvent(new context.win.MouseEvent('mouseenter'));
+    expect(log.classList.contains('is-tracing')).toBe(true);
+    expect(featRow.classList.contains('is-traced')).toBe(true);
+    expect(featRow.classList.contains('is-dimmed')).toBe(false);
+    expect(baseRow.classList.contains('is-traced')).toBe(true);
+    expect(baseRow.classList.contains('is-dimmed')).toBe(false);
+
+    expect(mergeRow.classList.contains('is-dimmed')).toBe(true);
+    expect(mergeRow.classList.contains('is-traced')).toBe(false);
+    expect(mainRow.classList.contains('is-dimmed')).toBe(true);
+    expect(mainRow.classList.contains('is-traced')).toBe(false);
+
+    // Dimming targets child content rather than row wrapper opacity
+    expect(context.win.getComputedStyle(mergeRow.querySelector('.git-subject')).opacity).toBe('0.36');
+    expect(context.win.getComputedStyle(mergeRow).opacity).not.toBe('0.36');
+
+    // Downward ancestor edge feat -> base is traced; upward descendant edge merge -> feat is not
+    const featToBase = [...frame.querySelectorAll('.git-graph-edge')].find((e) => e.dataset.from.split(' ').includes('feat') && e.dataset.to === 'base');
+    const mergeToFeat = [...frame.querySelectorAll('.git-graph-edge')].find((e) => e.dataset.from.split(' ').includes('merge') && e.dataset.to === 'feat');
+    expect(featToBase.classList.contains('is-traced')).toBe(true);
+    expect(mergeToFeat.classList.contains('is-traced')).toBe(false);
+
+    log.dispatchEvent(new context.win.MouseEvent('mouseleave'));
+    expect(log.classList.contains('is-tracing')).toBe(false);
+    rows.forEach((r) => {
+      expect(r.classList.contains('is-traced')).toBe(false);
+      expect(r.classList.contains('is-dimmed')).toBe(false);
+    });
+  });
 });

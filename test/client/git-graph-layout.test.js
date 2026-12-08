@@ -112,8 +112,12 @@ describe('GitGraphLayout', () => {
     ];
     const lineage = GitGraphLayout.computeLineage(commits, 'mid');
     expect([...lineage.hashes].sort()).toEqual(['base', 'mid', 'tip']);
+    expect([...lineage.ancestors].sort()).toEqual(['base', 'mid']);
     expect(lineage.isTracedEdge(['tip'], 'mid')).toBe(true);
     expect(lineage.isTracedEdge(['side'], 'base')).toBe(false);
+    expect(lineage.isAncestorEdge(['mid'], 'base')).toBe(true);
+    expect(lineage.isAncestorEdge(['tip'], 'mid')).toBe(false);
+    expect(lineage.isAncestorEdge(['side'], 'base')).toBe(false);
 
     const contain = GitGraphLayout.computeContainment(commits, 'base');
     expect(contain.core).toEqual(['main']);
