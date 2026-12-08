@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 
 export const WORKSPACE_BLOCK_SCRIPTS = [
   'plugins/ui/client/js/slots.js',
+  'plugins/git/client/js/git-graph-layout.js',
   'plugins/git/client/js/git-block.js',
   'plugins/browser/client/js/browser-block.js',
   'plugins/files/client/js/files-commands.js',

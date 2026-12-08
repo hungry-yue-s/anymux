@@ -1328,3 +1328,152 @@ describe('Git history anchoring and persisted commits', () => {
     expect(context.win.BlockHost._test.instances()[0].params.commit).toBeNull();
   });
 });
+
+describe('Git workbench extensions (modes, filters, split diff, conflicts, stashes, branches)', () => {
+  const mk = (hash, parents, refs = [], subject = 'Commit ' + hash) => ({
+    graph: '* ',
+    commit: { hash, short: hash.slice(0, 7), parents, refs, subject, author: 'T', date: 'now' },
+  });
+
+  it('keeps a single topbar row, switches 4 history graph modes, and toggles filter & search lazily', async () => {
+    const context = setup({
+      '/api/git/log': () => ({ rows: [
+        mk('aaaaaaaa', ['bbbbbbbb'], ['HEAD -> main'], 'merge work'),
+        mk('bbbbbbbb', ['cccccccc'], [], 'linear 1'),
+        mk('cccccccc', ['dddddddd'], [], 'linear 2'),
+        mk('dddddddd', [], ['origin/releases/r1'], 'base release'),
+      ] }),
+    });
+    await settled();
+    const frame = context.frame();
+    expect(frame.querySelectorAll('.git-bar')).toHaveLength(1);
+    expect(frame.querySelector('.git-history-tools').hidden).toBe(true);
+
+    context.press('历史');
+    await settled();
+    expect(frame.querySelector('.git-history-tools').hidden).toBe(false);
+    expect(frame.querySelectorAll('.git-history .blk-toolbar')).toHaveLength(0);
+
+    // Default compact mode passes order=topo and excludeReleases=1
+    const firstLogQuery = context.get.mock.calls.filter(([p]) => p === '/api/git/log').at(-1)[1];
+    expect(firstLogQuery).toMatchObject({ order: 'topo', excludeReleases: '1' });
+
+    // Switch to smartlog and expand collapsed linear commits
+    frame.querySelector('[aria-label="切换历史视图模式"]').click();
+    context.doc.querySelector('.git-mode-menu .blk-menu-item:nth-child(2)').click();
+    expect(frame.querySelector('.git-log-row.is-collapsed-run')).not.toBeNull();
+    frame.querySelector('.git-collapsed-btn').click();
+    expect(frame.querySelector('.git-log-row.is-collapsed-run')).toBeNull();
+    expect(frame.querySelectorAll('.git-log-row.has-commit')).toHaveLength(4);
+
+    // Switch to semantic lanes and verify sticky lane headers
+    frame.querySelector('[aria-label="切换历史视图模式"]').click();
+    context.doc.querySelector('.git-mode-menu .blk-menu-item:nth-child(4)').click();
+    expect(frame.querySelector('.git-lane-headers')).not.toBeNull();
+
+    // Filter popover toggles excludeReleases off -> re-queries log
+    frame.querySelector('[aria-label="筛选与排序"]').click();
+    const switchInput = context.doc.querySelector('.git-filter-menu input[type="checkbox"]');
+    switchInput.click();
+    await settled();
+    const nextLogQuery = context.get.mock.calls.filter(([p]) => p === '/api/git/log').at(-1)[1];
+    expect(nextLogQuery.excludeReleases).toBeUndefined();
+
+    // Inline search filters commit rows and Escape closes search bar
+    frame.querySelector('[aria-label="搜索提交"]').click();
+    const searchIn = frame.querySelector('.git-log-search-input');
+    searchIn.value = 'merge';
+    searchIn.dispatchEvent(new context.win.Event('input'));
+    const visibleSubjects = [...frame.querySelectorAll('.git-log-row.has-commit')]
+      .filter((r) => !r.hidden).map((r) => r.querySelector('.git-subject').textContent);
+    expect(visibleSubjects).toEqual(['merge work']);
+    searchIn.dispatchEvent(new context.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(frame.querySelector('.git-log-search')).toBeNull();
+  });
+
+  it('supports A..B range compare and built-in Split Diff toggling', async () => {
+    const context = setup({
+      '/api/git/log': () => ({ rows: [
+        mk('22222222', ['11111111'], ['HEAD -> main'], 'second'),
+        mk('11111111', [], [], 'first'),
+      ] }),
+      '/api/git/compare': (q) => ({
+        base: q.base, head: q.head,
+        files: [{ path: 'notes.md', status: 'M', added: 1, removed: 1, binary: false }],
+        diff: NOTES_DIFF,
+      }),
+    });
+    await settled();
+    // Toggle Split Diff in Changes view
+    context.frame().querySelector('.git-file[data-path="notes.md"]').click();
+    await settled();
+    context.frame().querySelector('[aria-label="分栏对比视图"]').click();
+    await settled();
+    const splitRows = context.frame().querySelectorAll('.blk-hunk-lines.is-split .blk-split-row');
+    expect(splitRows.length).toBeGreaterThan(0);
+    expect(context.frame().querySelector('.blk-split-half.is-del .blk-wd').textContent).toBe('One');
+    expect(context.frame().querySelector('.blk-split-half.is-add .blk-wd').textContent).toBe('Two');
+
+    // Switch to History and compare A..B
+    context.press('历史');
+    await settled();
+    context.frame().querySelector('[aria-label="对比提交 A..B"]').click();
+    const rows = context.frame().querySelectorAll('.git-log-row.has-commit');
+    rows[1].click();
+    rows[0].click();
+    await settled();
+    expect(context.get).toHaveBeenCalledWith('/api/git/compare', expect.objectContaining({ base: '11111111', head: '22222222' }));
+    expect(context.frame().querySelector('.git-compare-card')).not.toBeNull();
+    expect(context.frame().querySelectorAll('.blk-split-row').length).toBeGreaterThan(0);
+  });
+
+  it('renders merge conflict banner, 3-way conflict resolver, lazy stash drawer and branches tab', async () => {
+    const context = setup({
+      '/api/git/status': () => ({
+        root: '/repo', branch: 'main', upstream: null, ahead: 0, behind: 0, detached: false,
+        mergeState: { kind: 'merge' }, stashCount: 1,
+        files: [{ path: 'conflict.txt', staged: false, unstaged: true, conflicted: true, index: 'U', worktree: 'U' }],
+      }),
+      '/api/git/conflicts': () => ({
+        file: 'conflict.txt', hasConflicts: true,
+        blocks: [{ id: 0, oursLabel: 'HEAD', theirsLabel: 'feat', ours: 'a', theirs: 'b' }],
+      }),
+      '/api/git/stashes': () => ({
+        stashes: [{ ref: 'stash@{0}', hash: 'abc1234', date: '1m', message: 'WIP on main' }],
+      }),
+      '/api/git/branches': () => ({
+        branches: [
+          { name: 'main', remote: false, current: true, ahead: 1, behind: 0, date: 'now', subject: 'local head', short: 'aaaaaaa' },
+          { name: 'origin/main', remote: true, current: false, date: 'now', subject: 'remote main', short: 'aaaaaaa' },
+          { name: 'origin/releases/20260101', remote: true, current: false, date: 'old', subject: 'release', short: 'bbbbbbb' },
+        ],
+      }),
+    });
+    await settled();
+    const frame = context.frame();
+    // Stashes & Branches were NOT called on initial load
+    expect(context.get.mock.calls.some(([p]) => p === '/api/git/stashes' || p === '/api/git/branches')).toBe(false);
+    // Conflict banner and resolver rendered
+    expect(frame.querySelector('.git-conflict-banner').hidden).toBe(false);
+    expect(frame.querySelector('.git-conflict-block')).not.toBeNull();
+    context.press('采用传入', frame.querySelector('.git-conflict-block'));
+    context.press('保存并标记已解决', frame.querySelector('.git-conflict-bar'));
+    await settled();
+    expect(context.send).toHaveBeenCalledWith('POST', '/api/git/resolve-conflict', expect.objectContaining({
+      file: 'conflict.txt', choices: { 0: 'theirs' }, markResolved: true,
+    }));
+
+    // Lazy-expand Stash drawer
+    frame.querySelector('.git-stash-toggle').click();
+    await settled();
+    expect(context.get).toHaveBeenCalledWith('/api/git/stashes', expect.objectContaining({ path: '/repo' }));
+    expect(frame.querySelector('.git-stash-row').textContent).toContain('WIP on main');
+
+    // Branches tab groups local, core remote and collapsed releases/*
+    context.press('分支');
+    await settled();
+    expect(frame.querySelector('.git-branches').hidden).toBe(false);
+    expect(frame.querySelector('.git-branch-releases').open).toBe(false);
+    expect(frame.querySelector('.git-branch-releases summary').textContent).toContain('origin/releases/* (1)');
+  });
+});

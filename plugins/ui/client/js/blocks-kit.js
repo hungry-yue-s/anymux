@@ -112,6 +112,21 @@ var Blocks = (function () {
     dot: '<circle cx="12" cy="12" r="4"/>',
     float: '<rect x="3" y="4" width="18" height="16" rx="2"/><rect x="11" y="11" width="8" height="6" rx="1"/>',
     max: '<path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/>',
+    merge: '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><circle cx="6" cy="18" r="2.5"/><path d="M6 8.5v7"/><path d="M6 8.5c0 4 6 3 10.5 7.2"/>',
+    rebase: '<circle cx="6" cy="18" r="2.5"/><circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="10" r="2.5"/><path d="M6 8.5v7"/><path d="M15.5 10H10l2.5-2.5M10 10l2.5 2.5"/>',
+    cherryPick: '<circle cx="12" cy="16" r="4"/><path d="M12 12V6c0-1.5 1.5-2.5 3.5-2.5"/><path d="M12 7c-2 0-4-1.5-4-3.5"/>',
+    revert: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H13"/>',
+    tag: '<path d="M12.6 3.5H5.5A2 2 0 0 0 3.5 5.5v7.1a2 2 0 0 0 .6 1.4l6.5 6.5a2 2 0 0 0 2.8 0l7.1-7.1a2 2 0 0 0 0-2.8L14 4.1a2 2 0 0 0-1.4-.6Z"/><circle cx="8" cy="8" r="1.2"/>',
+    stash: '<rect x="3" y="4" width="18" height="5" rx="1.5"/><path d="M5 9v9.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V9"/><path d="M12 12v5m-2.5-2.5L12 17l2.5-2.5"/>',
+    filter: '<path d="M4 5h16l-6.2 7.2V18l-3.6 2v-7.8z"/>',
+    compare: '<path d="M7 7h13m0 0-3-3m3 3-3 3"/><path d="M17 17H4m0 0 3-3m-3 3 3 3"/>',
+    more: '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
+    lanes: '<path d="M6 4v16M12 4v16M18 4v16"/><circle cx="6" cy="8" r="2"/><circle cx="12" cy="15" r="2"/><circle cx="18" cy="10" r="2"/>',
+    smartlog: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="17" cy="12" r="2"/><path d="M6 7v3m0 4v3m0-7c4 0 5 2 9 2m-9 2c4 0 5-2 9-2"/>',
+    firstParent: '<circle cx="8" cy="5" r="2.2"/><circle cx="8" cy="12" r="2.2"/><circle cx="8" cy="19" r="2.2"/><path d="M8 7.2v2.6m0 4.4v2.6M13 12h7"/>',
+    diffUnified: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 9h10M7 13h6M7 17h10"/>',
+    diffSplit: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M6 9h3M6 13h3M15 9h3M15 13h3"/>',
+    conflict: '<path d="m12 3.5 9 16H3z"/><path d="M12 9.5v4.5M12 17h.01"/>',
   };
 
   function icon(name) {
@@ -272,6 +287,13 @@ var Blocks = (function () {
       no_parent_commit: '这是第一个提交，无法撤销',
       empty_commit_message: '请填写提交说明',
       invalid_branch: '分支名不合法',
+      invalid_revision: '引用或提交不合法',
+      invalid_tag: '标签名不合法',
+      invalid_stash: '贮藏引用不合法',
+      invalid_operation: '当前没有进行中的合并或变基操作',
+      no_active_operation: '当前没有可继续或中止的操作',
+      merge_conflict: '存在未解决的合并冲突',
+      dirty_worktree: '工作区存在未提交改动',
       detached_head: '当前不在任何分支上',
       sqlite_unavailable: '这台机器的 Node 不支持 node:sqlite（需要 22.5 以上）',
     };
@@ -637,6 +659,47 @@ var Blocks = (function () {
     return code;
   }
 
+  /** Pairs hunk lines side-by-side for Split Diff mode while keeping exact line indices. */
+  function buildSplitRows(lines, oldStart, newStart, pairs) {
+    var rows = [];
+    var i = 0;
+    var oldNo = oldStart;
+    var newNo = newStart;
+    pairs = pairs || {};
+    while (i < lines.length) {
+      var line = lines[i];
+      var kind = line.charAt(0);
+      if (kind === '\\') {
+        rows.push({ meta: true, idx: i, text: line });
+        i++;
+        continue;
+      }
+      if (kind === ' ') {
+        rows.push({
+          left: { idx: i, kind: ' ', no: oldNo++, text: line, span: null },
+          right: { idx: i, kind: ' ', no: newNo++, text: line, span: null },
+        });
+        i++;
+        continue;
+      }
+      var dels = [];
+      var adds = [];
+      while (i < lines.length && lines[i].charAt(0) === '-') {
+        dels.push({ idx: i, kind: '-', no: oldNo++, text: lines[i], span: pairs[i] || null });
+        i++;
+      }
+      while (i < lines.length && lines[i].charAt(0) === '+') {
+        adds.push({ idx: i, kind: '+', no: newNo++, text: lines[i], span: pairs[i] || null });
+        i++;
+      }
+      var count = Math.max(dels.length, adds.length);
+      for (var k = 0; k < count; k++) {
+        rows.push({ left: dels[k] || null, right: adds[k] || null });
+      }
+    }
+    return rows;
+  }
+
   // Lines drawn at once. A diff of tens of thousands of lines would hold the page for
   // seconds; the rest is drawn when asked for, from where it stopped.
   var DIFF_RENDER_LINES = 1000;
@@ -659,10 +722,8 @@ var Blocks = (function () {
       container.appendChild(empty);
       return files;
     }
+    var isSplit = options.layout === 'split';
     var budget = options.maxLines || DIFF_RENDER_LINES;
-    var total = files.reduce(function (n, f) {
-      return n + f.hunks.reduce(function (m, h) { return m + h.lines.length; }, 0);
-    }, 0);
     var drawn = 0;
 
     function openFile(file) {
@@ -702,7 +763,7 @@ var Blocks = (function () {
         bar.appendChild(actionsBox);
       }
       box.appendChild(bar);
-      var rows = el('div', 'blk-hunk-lines');
+      var rows = el('div', 'blk-hunk-lines' + (isSplit ? ' is-split' : ''));
       box.appendChild(rows);
       var notesBar = el('div', 'blk-diff-notes-bar');
       box.appendChild(notesBar);
@@ -713,14 +774,25 @@ var Blocks = (function () {
         chars += line.length;
         return chars > DIFF_RENDER_CHARS;
       });
+      var pairs = large ? {} : pairChanges(hunk.lines);
+      var oldNo = m ? Number(m[1]) : 0;
+      var newNo = m ? Number(m[2]) : 0;
+      var splitRows = isSplit ? buildSplitRows(hunk.lines, oldNo, newNo, pairs) : null;
       var hunkCtx = {
         file: file, hunk: hunk, box: box, rows: rows, notesBar: notesBar, selected: selected,
-        pairs: large ? {} : pairChanges(hunk.lines),
-        oldNo: m ? Number(m[1]) : 0, newNo: m ? Number(m[2]) : 0,
+        pairs: pairs, oldNo: oldNo, newNo: newNo, splitRows: splitRows,
       };
       renderHunkNotes(hunkCtx);
       return hunkCtx;
     }
+
+    var total = files.reduce(function (n, f) {
+      return n + f.hunks.reduce(function (m, h) {
+        if (!isSplit) return m + h.lines.length;
+        var parsedRange = /^@@ -(\d+)(?:,\d+)? \+(\d+)/.exec(h.header);
+        return m + buildSplitRows(h.lines, parsedRange ? Number(parsedRange[1]) : 0, parsedRange ? Number(parsedRange[2]) : 0, null).length;
+      }, 0);
+    }, 0);
 
     var reviewScopeKey = options.reviewScope || (files.map(function (f) { return f.name; }).join('|') || 'diff');
     var dragState = null;
@@ -893,6 +965,40 @@ var Blocks = (function () {
       h.rows.appendChild(row);
     }
 
+    function addSplitRow(h, i) {
+      var sr = h.splitRows[i];
+      if (sr.meta) {
+        var metaRow = el('div', 'blk-line blk-split-meta is-meta');
+        metaRow.append(el('span', 'blk-ln', ''), el('span', 'blk-ln', ''), codeWithSpan(sr.text, null));
+        h.rows.appendChild(metaRow);
+        return;
+      }
+      var row = el('div', 'blk-split-row');
+      function renderHalf(cell, side) {
+        var half = el('div', 'blk-split-half is-' + side + (!cell ? ' is-empty' : cell.kind === '-' ? ' is-del' : cell.kind === '+' ? ' is-add' : ''));
+        var ln = el('span', 'blk-ln', cell ? String(cell.no) : '');
+        var code = cell ? codeWithSpan(cell.text, cell.span) : el('span', 'blk-code', '');
+        if (cell) {
+          half.dataset.diffFile = h.file.name;
+          half.dataset.diffSide = side;
+          half.dataset.diffLineOld = side === 'old' ? String(cell.no) : '';
+          half.dataset.diffLineNew = side === 'new' ? String(cell.no) : '';
+          if (options.actions && (cell.kind === '+' || cell.kind === '-')) {
+            half.classList.add('is-selectable');
+            half.addEventListener('click', function () {
+              h.selected[cell.idx] = !h.selected[cell.idx];
+              half.classList.toggle('is-selected', h.selected[cell.idx]);
+              h.box.classList.toggle('has-selection', Object.keys(h.selected).some(function (k) { return h.selected[k]; }));
+            });
+          }
+        }
+        half.append(ln, code);
+        return half;
+      }
+      row.append(renderHalf(sr.left, 'old'), renderHalf(sr.right, 'new'));
+      h.rows.appendChild(row);
+    }
+
     // Where drawing stopped: which file, which hunk, which line.
     var fileIndex = 0, hunkIndex = 0, lineIndex = 0;
     var fileBox = null, current = null, more = null;
@@ -913,19 +1019,29 @@ var Blocks = (function () {
           current = openHunk(fileBox, file, file.hunks[hunkIndex]);
           blocks++;
         }
-        if (lineIndex >= current.hunk.lines.length) {
+        var itemsLen = isSplit ? current.splitRows.length : current.hunk.lines.length;
+        if (lineIndex >= itemsLen) {
           hunkIndex++;
           lineIndex = 0;
           current = null;
           continue;
         }
-        var cost = Math.min(current.hunk.lines[lineIndex].length, DIFF_LINE_CHARS + 1);
+        var cost = 0;
+        if (isSplit) {
+          var srItem = current.splitRows[lineIndex];
+          cost = srItem.meta ? srItem.text.length
+            : ((srItem.left ? Math.min(srItem.left.text.length, DIFF_LINE_CHARS + 1) : 0)
+              + (srItem.right ? Math.min(srItem.right.text.length, DIFF_LINE_CHARS + 1) : 0));
+        } else {
+          cost = Math.min(current.hunk.lines[lineIndex].length, DIFF_LINE_CHARS + 1);
+        }
         if (used && chars + cost > DIFF_RENDER_CHARS) break;
-        addRow(current, lineIndex++);
+        if (isSplit) addSplitRow(current, lineIndex++);
+        else addRow(current, lineIndex++);
         used++;
         drawn++;
         chars += cost;
-        if (lineIndex >= current.hunk.lines.length) {
+        if (lineIndex >= itemsLen) {
           hunkIndex++;
           lineIndex = 0;
           current = null;
@@ -1041,6 +1157,7 @@ var Blocks = (function () {
     _test: {
       parseUnifiedDiff: parseUnifiedDiff,
       buildPatch: buildPatch,
+      buildSplitRows: buildSplitRows,
       wordSpan: wordSpan,
       pairChanges: pairChanges,
       keyParts: keyParts,

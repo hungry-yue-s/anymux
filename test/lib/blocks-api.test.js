@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { createFilesRouter, createPathGuard } from '../../lib/api/files.js';
 import {
   createGitRouter, parseStatus, parseLineChanges, parseLog, fallbackCommitMessage, parseCommitFiles, blobSpec,
+  parseConflictBlocks, applyConflictResolutions,
 } from '../../lib/api/git.js';
 import { createSqliteRouter, quoteIdent } from '../../lib/api/sqlite.js';
 import { createOpenRouter, createNotebookRouter } from '../../lib/api/open.js';
@@ -104,6 +105,24 @@ describe('git parsers', () => {
   it('summarises staged files when no agent writes the message', () => {
     expect(fallbackCommitMessage('A\tsrc/a.js\nA\tsrc/b.js\n')).toBe('chore: add a.js, b.js');
     expect(fallbackCommitMessage('M\ta\nD\tb\nM\tc\nM\td\n')).toBe('chore: update a, b, c and 1 more');
+  });
+
+  it('parses and resolves conflict blocks across ours, theirs and both strategies', () => {
+    const raw = 'top\n<<<<<<< HEAD\nours line\n=======\ntheirs line\n>>>>>>> feat\nmid\n<<<<<<< HEAD\na\n||||||| base\nb\n=======\nc\n>>>>>>> feat\nend\n';
+    const parsed = parseConflictBlocks(raw);
+    expect(parsed.hasConflicts).toBe(true);
+    expect(parsed.blocks).toHaveLength(2);
+    expect(parsed.blocks[0]).toMatchObject({ oursLabel: 'HEAD', theirsLabel: 'feat', ours: 'ours line', theirs: 'theirs line' });
+    expect(parsed.blocks[1].base).toBe('b');
+
+    const partial = applyConflictResolutions(raw, { 0: 'both' });
+    expect(partial.remaining).toBe(1);
+    expect(partial.content).toContain('ours line\ntheirs line');
+    expect(partial.content).toContain('<<<<<<< HEAD');
+
+    const full = applyConflictResolutions(partial.content, { 0: 'theirs' });
+    expect(full.remaining).toBe(0);
+    expect(full.content).toBe('top\nours line\ntheirs line\nmid\nc\nend\n');
   });
 });
 
@@ -347,6 +366,133 @@ describe('git block API', () => {
     res = await request(app).get('/api/git/status').query({ path: apiPath(dir) });
     expect(res.status).toBe(404);
     expect(res.body.error).toBe('not_a_git_repository');
+  });
+
+  describe('extended history filtering, compare, stash, branches, tags and conflict workflows', () => {
+    let work;
+    let workPath;
+    beforeAll(async () => {
+      work = join(dir, 'workflow-repo');
+      workPath = apiPath(work);
+      execFileSync('git', ['init', '-q', '-b', 'main', work]);
+      const git = (...args) => execFileSync('git', ['-C', work, '-c', 'user.name=T', '-c', 'user.email=t@e', ...args], { encoding: 'utf8' });
+      await writeFile(join(work, 'app.txt'), 'v1\nline2\n');
+      git('add', '.');
+      git('commit', '-q', '-m', 'init v1');
+      await writeFile(join(work, 'app.txt'), 'v2\nline2\n');
+      git('add', '.');
+      git('commit', '-q', '-m', 'main v2');
+
+      // Create an origin/releases/* ref pointing to an isolated release-only commit.
+      git('checkout', '-q', '--orphan', 'tmp-rel');
+      git('rm', '-rf', '-q', '.');
+      await writeFile(join(work, 'rel.txt'), 'release artifact\n');
+      git('add', '.');
+      git('commit', '-q', '-m', 'ci release bump');
+      const relHash = git('rev-parse', 'HEAD').trim();
+      git('update-ref', 'refs/remotes/origin/releases/20260101', relHash);
+      git('checkout', '-q', 'main');
+      git('branch', '-D', '-q', 'tmp-rel');
+    });
+
+    it('filters releases/* branches, supports search/topo-order/first-parent log, and compares ranges', async () => {
+      let res = await request(app).get('/api/git/log').query({ path: workPath, order: 'topo', excludeReleases: '1' });
+      expect(res.status).toBe(200);
+      expect(res.body.data.rows.filter((r) => r.commit).map((r) => r.commit.subject)).toEqual(['main v2', 'init v1']);
+
+      res = await request(app).get('/api/git/log').query({ path: workPath, excludeReleases: '0', search: 'ci release' });
+      expect(res.body.data.rows.filter((r) => r.commit).map((r) => r.commit.subject)).toEqual(['ci release bump']);
+
+      const commits = execFileSync('git', ['-C', work, 'log', '--format=%H'], { encoding: 'utf8' }).trim().split('\n');
+      res = await request(app).get('/api/git/compare').query({ path: workPath, base: commits[1], head: commits[0] });
+      expect(res.status).toBe(200);
+      expect(res.body.data.files.map((f) => f.path)).toEqual(['app.txt']);
+      expect(res.body.data.diff).toContain('+v2');
+
+      const cf = await request(app).get('/api/git/compare-file').query({ path: workPath, base: commits[1], head: commits[0], file: 'app.txt' });
+      expect(cf.body.data.diff).toContain('-v1');
+      expect((await request(app).get('/api/git/compare').query({ path: workPath, base: '--all', head: 'HEAD' })).status).toBe(400);
+    });
+
+    it('handles merge conflicts cleanly: detect, read conflict blocks, resolve, continue and abort', async () => {
+      const git = (...args) => execFileSync('git', ['-C', work, '-c', 'user.name=T', '-c', 'user.email=t@e', ...args], { encoding: 'utf8' });
+      git('checkout', '-q', '-b', 'conflict-feat', 'HEAD~1');
+      await writeFile(join(work, 'app.txt'), 'feat version\nline2\n');
+      git('add', 'app.txt');
+      git('commit', '-q', '-m', 'feat change');
+      git('checkout', '-q', 'main');
+
+      let res = await request(app).post('/api/git/merge').send({ path: workPath, source: 'conflict-feat', strategy: 'no-ff' });
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ status: 'conflict', conflicts: ['app.txt'] });
+
+      res = await request(app).get('/api/git/status').query({ path: workPath });
+      expect(res.body.data.mergeState).toMatchObject({ kind: 'merge' });
+      expect(res.body.data.files[0]).toMatchObject({ path: 'app.txt', conflicted: true });
+
+      res = await request(app).get('/api/git/conflicts').query({ path: workPath, file: 'app.txt' });
+      expect(res.body.data.hasConflicts).toBe(true);
+      expect(res.body.data.blocks[0]).toMatchObject({ ours: 'v2', theirs: 'feat version' });
+
+      // Test abort path
+      res = await request(app).post('/api/git/operation').send({ path: workPath, action: 'abort' });
+      expect(res.body.data).toMatchObject({ status: 'aborted', kind: 'merge' });
+      expect(await readFile(join(work, 'app.txt'), 'utf8')).toBe('v2\nline2\n');
+
+      // Re-trigger and resolve with 'theirs' then continue
+      await request(app).post('/api/git/merge').send({ path: workPath, source: 'conflict-feat', strategy: 'no-ff' });
+      res = await request(app).post('/api/git/resolve-conflict').send({ path: workPath, file: 'app.txt', choices: { 0: 'theirs' } });
+      expect(res.body.data).toEqual({ file: 'app.txt', remaining: 0, resolved: true });
+      res = await request(app).post('/api/git/operation').send({ path: workPath, action: 'continue' });
+      expect(res.body.data).toMatchObject({ status: 'ok', kind: 'merge' });
+      expect(await readFile(join(work, 'app.txt'), 'utf8')).toBe('feat version\nline2\n');
+
+      expect((await request(app).get('/api/git/conflicts').query({ path: workPath, file: '../etc/passwd' })).status).toBe(400);
+      git('branch', '-D', '-q', 'conflict-feat');
+    });
+
+    it('manages tags, stashes, cherry-pick, revert, reset and branch rename/delete', async () => {
+      await writeFile(join(work, 'temp.txt'), 'wip stash\n');
+      let res = await request(app).post('/api/git/stash').send({ path: workPath, action: 'push', message: 'my-wip', includeUntracked: true });
+      expect(res.body.data.status).toBe('ok');
+
+      res = await request(app).get('/api/git/status').query({ path: workPath });
+      expect(res.body.data.stashCount).toBe(1);
+
+      res = await request(app).get('/api/git/stashes').query({ path: workPath });
+      expect(res.body.data.stashes[0].message).toContain('my-wip');
+
+      res = await request(app).get('/api/git/stash-show').query({ path: workPath, ref: 'stash@{0}' });
+      expect(res.status).toBe(200);
+      expect((await request(app).get('/api/git/stash-show').query({ path: workPath, ref: 'HEAD' })).status).toBe(400);
+
+      res = await request(app).post('/api/git/stash').send({ path: workPath, action: 'pop', ref: 'stash@{0}' });
+      expect(res.body.data.status).toBe('ok');
+      expect(await readFile(join(work, 'temp.txt'), 'utf8')).toBe('wip stash\n');
+      await request(app).post('/api/git/discard').send({ path: workPath, files: ['temp.txt'], untracked: ['temp.txt'] });
+
+      res = await request(app).post('/api/git/tag').send({ path: workPath, name: 'v1.0.0', commit: 'HEAD' });
+      expect(res.body.data.tag).toBe('v1.0.0');
+      res = await request(app).post('/api/git/tag').send({ path: workPath, name: 'v1.0.0', delete: true });
+      expect(res.body.data.deleted).toBe('v1.0.0');
+
+      const headBefore = execFileSync('git', ['-C', work, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+      await writeFile(join(work, 'revert-me.txt'), 'bad\n');
+      execFileSync('git', ['-C', work, '-c', 'user.name=T', '-c', 'user.email=t@e', 'add', 'revert-me.txt']);
+      execFileSync('git', ['-C', work, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'to revert']);
+      const revTarget = execFileSync('git', ['-C', work, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
+      res = await request(app).post('/api/git/revert').send({ path: workPath, commit: revTarget });
+      expect(res.body.data.status).toBe('ok');
+      res = await request(app).post('/api/git/reset').send({ path: workPath, commit: headBefore, mode: 'hard' });
+      expect(res.body.data).toMatchObject({ status: 'ok', commit: headBefore, mode: 'hard' });
+
+      await request(app).post('/api/git/checkout').send({ path: workPath, branch: 'side-tmp', create: true });
+      res = await request(app).post('/api/git/branch-rename').send({ path: workPath, oldName: 'side-tmp', newName: 'side-renamed' });
+      expect(res.body.data).toEqual({ oldName: 'side-tmp', newName: 'side-renamed' });
+      await request(app).post('/api/git/checkout').send({ path: workPath, branch: 'main' });
+      res = await request(app).post('/api/git/branch-delete').send({ path: workPath, branch: 'side-renamed' });
+      expect(res.body.data.deleted).toBe('side-renamed');
+    });
   });
 });
 
