@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, mkdirSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -107,6 +107,82 @@ printf '%s\\n' "\${SIGN_FLAGS[@]}"
       expect(result.status).toBe(1);
       expect(result.stderr).toContain('Public distribution requires');
       expect(existsSync(join(temp, 'output'))).toBe(false);
+    } finally { rmSync(temp, { recursive: true, force: true }); }
+  });
+
+  it.skipIf(process.platform !== 'darwin')('rejects invalid install targets and missing source bundles without modifying target', () => {
+    const temp = mkdtempSync(join(tmpdir(), 'tmux-install-guard-'));
+    try {
+      const missing = spawnSync('bash', [
+        'scripts/install-macos-app.sh',
+        '--source', join(temp, 'Missing.app'),
+        '--target', join(temp, 'Apps/Anymux.app'),
+      ], { encoding: 'utf8', timeout: 5000 });
+      expect(missing.status).toBe(1);
+      expect(missing.stderr).toContain('Built Anymux.app not found');
+      expect(existsSync(join(temp, 'Apps/Anymux.app'))).toBe(false);
+
+      const badTarget = spawnSync('bash', [
+        'scripts/install-macos-app.sh',
+        '--source', join(temp, 'Missing.app'),
+        '--target', join(temp, 'Apps/Anymux'),
+      ], { encoding: 'utf8', timeout: 5000 });
+      expect(badTarget.status).toBe(1);
+      expect(badTarget.stderr).toContain('Invalid target .app path');
+    } finally { rmSync(temp, { recursive: true, force: true }); }
+  });
+
+  it.skipIf(process.platform !== 'darwin')('atomically installs and replaces signed .app bundles and refuses unsigned sources', () => {
+    const temp = mkdtempSync(join(tmpdir(), 'tmux-install-app-'));
+    const makeFixtureApp = (name, versionText, { sign = true } = {}) => {
+      const app = join(temp, name);
+      mkdirSync(join(app, 'Contents/MacOS'), { recursive: true });
+      mkdirSync(join(app, 'Contents/Resources'), { recursive: true });
+      writeFileSync(join(app, 'Contents/Info.plist'), `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.anymux.test</string>
+<key>CFBundleExecutable</key><string>Anymux</string>
+<key>CFBundleShortVersionString</key><string>${versionText}</string>
+</dict></plist>\n`);
+      writeFileSync(join(app, 'Contents/MacOS/Anymux'), `#!/bin/sh\necho "${versionText}"\n`, { mode: 0o755 });
+      writeFileSync(join(app, 'Contents/Resources/version.txt'), versionText);
+      if (sign) {
+        const signed = spawnSync('codesign', ['--force', '--deep', '--sign', '-', app], { encoding: 'utf8', timeout: 5000 });
+        expect(signed.status, signed.stderr).toBe(0);
+      }
+      return app;
+    };
+
+    try {
+      const appsDir = join(temp, 'Applications');
+      const targetApp = join(appsDir, 'Anymux.app');
+      const v1 = makeFixtureApp('v1.app', '1.0.0');
+      const v2 = makeFixtureApp('v2.app', '2.0.0');
+      const bad = makeFixtureApp('bad.app', '9.9.9', { sign: false });
+
+      const first = spawnSync('bash', ['scripts/install-macos-app.sh', '--source', v1, '--target', targetApp], {
+        encoding: 'utf8', timeout: 10000,
+      });
+      expect(first.status, first.stderr).toBe(0);
+      expect(first.stdout).toContain(`Installed: ${targetApp}`);
+      expect(readFileSync(join(targetApp, 'Contents/Resources/version.txt'), 'utf8')).toBe('1.0.0');
+
+      const upgrade = spawnSync('bash', ['scripts/install-macos-app.sh', '--source', v2, '--target', targetApp], {
+        encoding: 'utf8', timeout: 10000,
+      });
+      expect(upgrade.status, upgrade.stderr).toBe(0);
+      expect(readFileSync(join(targetApp, 'Contents/Resources/version.txt'), 'utf8')).toBe('2.0.0');
+      const verified = spawnSync('codesign', ['--verify', '--deep', '--strict', targetApp], { encoding: 'utf8', timeout: 5000 });
+      expect(verified.status, verified.stderr).toBe(0);
+      expect(readdirSync(appsDir).filter(name => name.startsWith('.Anymux.install.'))).toEqual([]);
+
+      const rejected = spawnSync('bash', ['scripts/install-macos-app.sh', '--source', bad, '--target', targetApp], {
+        encoding: 'utf8', timeout: 10000,
+      });
+      expect(rejected.status).not.toBe(0);
+      expect(readFileSync(join(targetApp, 'Contents/Resources/version.txt'), 'utf8')).toBe('2.0.0');
+      expect(readdirSync(appsDir).filter(name => name.startsWith('.Anymux.install.'))).toEqual([]);
     } finally { rmSync(temp, { recursive: true, force: true }); }
   });
 });

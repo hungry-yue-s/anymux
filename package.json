@@ -11,6 +11,7 @@
     "test": "vitest run",
     "test:macos": "bash scripts/test-macos-shell.sh",
     "build:macos": "bash scripts/build-macos-app.sh",
+    "install:macos": "bash scripts/install-macos-app.sh",
     "build:android": "bash scripts/build-android-app.sh"
   },
   "keywords": [],
