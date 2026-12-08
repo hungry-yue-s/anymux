@@ -103,3 +103,23 @@ describe('anymux events', () => {
     expect(controlEvents('%output %1 hi', panes)).toEqual([]);
   });
 });
+
+describe('diff syntax helpers', () => {
+  it('maps extensions and special filenames to highlight.js languages', () => {
+    expect(B.languageFromPath('src/index.mjs')).toBe('javascript');
+    expect(B.languageFromPath('Sources/App.swift')).toBe('swift');
+    expect(B.languageFromPath('styles/blocks.css')).toBe('css');
+    expect(B.languageFromPath('README.md')).toBe('markdown');
+    expect(B.languageFromPath('deploy/Dockerfile')).toBe('dockerfile');
+    expect(B.languageFromPath('notes.unknownext')).toBeNull();
+  });
+
+  it('splits multi-line highlighted HTML while keeping open span tags balanced per line', () => {
+    const html = '<span class="hljs-comment">/* start\n   middle\n   end */</span> <span class="hljs-keyword">return</span> 1;';
+    expect(B.splitHighlightedLines(html)).toEqual([
+      '<span class="hljs-comment">/* start</span>',
+      '<span class="hljs-comment">   middle</span>',
+      '<span class="hljs-comment">   end */</span> <span class="hljs-keyword">return</span> 1;',
+    ]);
+  });
+});

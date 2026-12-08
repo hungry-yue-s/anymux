@@ -542,12 +542,36 @@ var BlockHost = (function () {
 
   function dockMenu(instance) {
     if (instance.dockMenu) return instance.dockMenu;
+    var extraItems = instance.impl && typeof instance.impl.dockMenuItems === 'function' ? instance.impl.dockMenuItems() : null;
+    var hasExtra = Array.isArray(extraItems) && extraItems.length > 0;
     var menu = el('details', 'blk-window-menu');
     var more = el('summary', 'blk-btn blk-icon-btn');
     more.innerHTML = iconMarkup('more');
-    more.setAttribute('aria-label', '更多窗口操作');
-    more.title = '更多窗口操作';
+    more.setAttribute('aria-label', hasExtra ? '更多操作' : '更多窗口操作');
+    more.title = hasExtra ? '更多操作' : '更多窗口操作';
     var actions = el('div', 'blk-menu');
+    if (hasExtra) {
+      actions.appendChild(el('div', 'blk-menu-section', (instance.impl && instance.impl.dockMenuTitle) || '操作'));
+      extraItems.forEach(function (item) {
+        if (!item) return;
+        var button = el('button', 'blk-menu-item');
+        button.type = 'button';
+        button.setAttribute('role', 'menuitem');
+        if (item.icon) {
+          var ico = document.createElement('span');
+          ico.innerHTML = iconMarkup(item.icon);
+          if (ico.firstChild) button.appendChild(ico.firstChild);
+        }
+        button.appendChild(el('span', 'blk-menu-label', item.label || ''));
+        button.addEventListener('click', function () {
+          menu.open = false;
+          more.focus();
+          if (typeof item.run === 'function') item.run();
+        });
+        actions.appendChild(button);
+      });
+      actions.appendChild(el('div', 'blk-menu-section', '窗口'));
+    }
     [
       ['浮动窗口', function () { setMode(instance.id, 'float'); }],
       ['最大化', function () { setMode(instance.id, 'max'); }],

@@ -169,8 +169,9 @@
 .blk-window-menu { position: relative; flex: none; }
 .blk-window-menu > summary { list-style: none; }
 .blk-window-menu > summary::-webkit-details-marker { display: none; }
-.blk-window-menu > .blk-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 10; min-width: 180px; }
+.blk-window-menu > .blk-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 30; min-width: 210px; }
 .blk-frame:not(.blk-mode-dock) .blk-window-menu { display: none; }
+.blk-frame.blk-mode-dock .git-more-btn { display: none; }
 .blk-mode-float { position: absolute; z-index: 30; border: 1px solid var(--b-line-strong); border-radius: 12px; overflow: hidden; box-shadow: var(--b-shadow); }
 .blk-mode-float > .blk-frame-head { cursor: grab; }
 body.blk-dragging .blk-mode-float > .blk-frame-head { cursor: grabbing; }
@@ -333,7 +334,6 @@ body.blk-dragging iframe, body.blk-resizing iframe, body.fp-side-resizing iframe
 .git-stash-meta { font-size: 10.5px; }
 .git-stash-actions { display: flex; gap: 2px; flex: none; opacity: .75; }
 .git-stash-row:hover .git-stash-actions { opacity: 1; }
-.git-badge-u { color: var(--b-red); background: color-mix(in srgb, var(--b-red) 16%, transparent); }
 .blk-pill.is-conflict { color: var(--b-red); background: color-mix(in srgb, var(--b-red) 15%, transparent); }
 .git-conflict-view { flex: 1; min-height: 0; overflow: auto; padding: 12px; display: flex; flex-direction: column; gap: 12px; }
 .git-conflict-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--b-line); border-radius: 8px; background: var(--b-panel); }
@@ -370,6 +370,7 @@ body.blk-dragging iframe, body.blk-resizing iframe, body.fp-side-resizing iframe
 .git-badge-a, .git-badge-u { color: var(--b-green); background: color-mix(in srgb, var(--b-green) 14%, transparent); }
 .git-badge-d { color: var(--b-red); background: color-mix(in srgb, var(--b-red) 14%, transparent); }
 .git-badge-r, .git-badge-c { color: var(--b-purple); background: color-mix(in srgb, var(--b-purple) 14%, transparent); }
+.git-badge.is-conflict { color: var(--b-red); background: color-mix(in srgb, var(--b-red) 16%, transparent); }
 .git-commit { display: grid; gap: 8px; padding: 10px 12px 12px; border-top: 1px solid var(--b-line); background: var(--b-sunken); }
 .git-message-wrap { position: relative; }
 .git-message { display: block; width: 100%; min-height: 66px; max-height: 40vh; resize: vertical; padding-right: 34px; }
@@ -513,6 +514,7 @@ body.blk-dragging iframe, body.blk-resizing iframe, body.fp-side-resizing iframe
 .git-view-switch { display: inline-flex; align-items: center; gap: 6px; flex: none; }
 .git-view-switch .blk-segmented .blk-btn { height: 22px; padding: 0 8px; font-size: 12px; }
 .git-view-switch .blk-segmented .blk-btn:disabled { opacity: .4; cursor: default; }
+.git-layout-switch .blk-btn.blk-icon-btn { width: 26px; height: 22px; padding: 0; }
 .git-preview { flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; background: var(--b-bg); }
 .git-commit-files { padding: 4px 0 6px; border-bottom: 1px solid var(--b-line); }
 .git-commit-file-list .git-file { height: 28px; }
@@ -818,6 +820,16 @@ body.blk-dragging iframe, body.blk-resizing iframe, body.fp-side-resizing iframe
 .fp-git-added { --fp-git-color: var(--accent-green); }
 .fp-git-modified { --fp-git-color: var(--accent-blue); }
 .fp-git-deleted { --fp-git-color: var(--accent-red); }
+
+/* diff & conflict syntax highlighting + search/selection highlight */
+:is(.blk-code, .git-conflict-code) :is(.hljs-comment, .hljs-quote) { color: var(--b-muted); font-style: italic; }
+:is(.blk-code, .git-conflict-code) :is(.hljs-keyword, .hljs-selector-tag, .hljs-doctag, .hljs-template-tag) { color: var(--b-purple); }
+:is(.blk-code, .git-conflict-code) :is(.hljs-string, .hljs-regexp, .hljs-bullet, .hljs-addition) { color: var(--b-green); }
+:is(.blk-code, .git-conflict-code) :is(.hljs-number, .hljs-literal, .hljs-built_in, .hljs-type, .hljs-symbol, .hljs-attr, .hljs-attribute, .hljs-template-variable, .hljs-variable) { color: var(--b-yellow); }
+:is(.blk-code, .git-conflict-code) :is(.hljs-title, .hljs-section, .hljs-selector-id, .hljs-selector-class, .hljs-selector-pseudo, .hljs-name, .hljs-meta, .hljs-link) { color: var(--b-accent); }
+:is(.blk-code, .git-conflict-code) :is(.hljs-deletion, .hljs-subst) { color: var(--b-red); }
+.git-search-mark { padding: 0 2px; border-radius: 3px; background: color-mix(in srgb, var(--b-yellow) 34%, transparent); color: var(--b-text); font-weight: 600; }
+.blk-frame ::selection { background: color-mix(in srgb, var(--b-accent) 34%, transparent); color: var(--b-text); }
 
 /* --- native glass ----------------------------------------------------------------------------- */
 

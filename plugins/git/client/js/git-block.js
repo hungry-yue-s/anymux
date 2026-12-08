@@ -19,6 +19,38 @@
     return at === -1 ? { dir: '', name: path } : { dir: path.slice(0, at + 1), name: path.slice(at + 1) };
   }
 
+  function setHighlightedText(node, query) {
+    if (!node) return;
+    var text = node.dataset.rawText != null ? node.dataset.rawText : (node.textContent || '');
+    node.dataset.rawText = text;
+    var q = String(query || '').trim();
+    if (!q) {
+      if (node.firstChild && node.childNodes.length === 1 && node.firstChild.nodeType === 3) return;
+      node.textContent = text;
+      return;
+    }
+    var lowerText = text.toLowerCase();
+    var lowerQ = q.toLowerCase();
+    var idx = lowerText.indexOf(lowerQ);
+    if (idx === -1) {
+      node.textContent = text;
+      return;
+    }
+    var frag = document.createDocumentFragment();
+    var pos = 0;
+    while (idx !== -1) {
+      if (idx > pos) frag.appendChild(document.createTextNode(text.slice(pos, idx)));
+      var mark = document.createElement('mark');
+      mark.className = 'git-search-mark';
+      mark.textContent = text.slice(idx, idx + lowerQ.length);
+      frag.appendChild(mark);
+      pos = idx + lowerQ.length;
+      idx = lowerText.indexOf(lowerQ, pos);
+    }
+    if (pos < text.length) frag.appendChild(document.createTextNode(text.slice(pos)));
+    node.replaceChildren(frag);
+  }
+
   function queryString(params) {
     return Object.keys(params).filter(function (k) { return params[k] != null && params[k] !== ''; })
       .map(function (k) { return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]); }).join('&');
@@ -1066,7 +1098,7 @@
       row.dataset.path = file.path;
       row.dataset.staged = staged ? '1' : '0';
       var code = file.conflicted ? 'U' : staged ? file.index : (file.untracked ? '?' : file.worktree);
-      var badge = el('span', 'git-badge git-badge-' + (code === '?' ? 'u' : code.toLowerCase()), code === '?' ? 'U' : code);
+      var badge = el('span', 'git-badge git-badge-' + (code === '?' ? 'u' : code.toLowerCase()) + (file.conflicted ? ' is-conflict' : ''), code === '?' ? 'U' : code);
       badge.title = file.conflicted ? '冲突' : (STATUS_LABEL[code] || code);
       var parts = splitPath(file.path);
       var name = el('span', 'git-file-name');
@@ -1210,12 +1242,18 @@
           chead.append(oursBtn, theirsBtn, bothBtn);
           var panes = el('div', 'git-conflict-panes');
           var leftPane = el('div', 'git-conflict-side is-ours');
-          leftPane.append(el('div', 'git-conflict-side-label', '当前 (' + block.oursLabel + ')'), el('pre', 'git-conflict-code', block.ours));
+          var leftCode = el('pre', 'git-conflict-code', block.ours);
+          leftPane.append(el('div', 'git-conflict-side-label', '当前 (' + block.oursLabel + ')'), leftCode);
           var rightPane = el('div', 'git-conflict-side is-theirs');
-          rightPane.append(el('div', 'git-conflict-side-label', '传入 (' + block.theirsLabel + ')'), el('pre', 'git-conflict-code', block.theirs));
+          var rightCode = el('pre', 'git-conflict-code', block.theirs);
+          rightPane.append(el('div', 'git-conflict-side-label', '传入 (' + block.theirsLabel + ')'), rightCode);
           panes.append(leftPane, rightPane);
           card.append(chead, panes);
           box.appendChild(card);
+          if (ui.highlightCodeElement) {
+            ui.highlightCodeElement(leftCode, block.ours, file.path);
+            ui.highlightCodeElement(rightCode, block.theirs, file.path);
+          }
           cards.push({ block: block, card: card, oursBtn: oursBtn, theirsBtn: theirsBtn, bothBtn: bothBtn });
         });
         syncChoiceCards();
@@ -1292,6 +1330,7 @@
         var box = el('div', 'git-diff-scroll');
         var files = ui.renderDiffInto(box, data.diff, {
           fileHeaders: false,
+          fileName: file.path,
           layout: diffLayout,
           reviewScope: 'git:' + (status && status.root || target.path || ''),
           paneId: (ui.selectedContext() || {}).paneId,
@@ -1887,18 +1926,21 @@
       }).catch(function (err) { toast(errorText(err), { error: true }); });
     }
 
-    function toggleMoreMenu() {
-      var menu = el('div', 'blk-menu git-tool-menu git-more-menu');
-      menu.setAttribute('role', 'menu');
-      var entries = [
-        { icon: 'fetch', label: '获取远程更新 (Fetch)', run: function () { sync('fetch', moreBtn); } },
+    function gitMoreEntries() {
+      return [
+        { icon: 'fetch', label: '获取远程更新 (Fetch)', run: function () { sync('fetch', refreshBtn); } },
         { icon: 'merge', label: '合并分支 (Merge)…', run: function () { pickRefAndRun('merge'); } },
         { icon: 'rebase', label: '变基到分支 (Rebase)…', run: function () { pickRefAndRun('rebase'); } },
         { icon: 'stash', label: '贮藏工作区改动 (Stash)…', run: function () { promptStashPush(); } },
         { icon: 'tag', label: '创建标签 (Tag)…', run: function () { promptCreateTag('HEAD'); } },
         { icon: 'terminal', label: '在终端打开 Lazygit', run: function () { openLazygitInTerminal(); } },
       ];
-      entries.forEach(function (item) {
+    }
+
+    function toggleMoreMenu() {
+      var menu = el('div', 'blk-menu git-tool-menu git-more-menu');
+      menu.setAttribute('role', 'menu');
+      gitMoreEntries().forEach(function (item) {
         var row = el('button', 'blk-menu-item');
         row.type = 'button';
         row.setAttribute('role', 'menuitem');
@@ -2223,10 +2265,18 @@
 
       function applyClientSearchFilter() {
         var q = String(historyFilterText || '').trim().toLowerCase();
+        var markQ = String(historyFilterText || historyServerSearch || '').trim();
         commitRows.forEach(function (rowEl) {
-          if (!q) { rowEl.hidden = false; return; }
-          var hay = (rowEl.dataset.searchText || '').toLowerCase();
-          rowEl.hidden = hay.indexOf(q) === -1;
+          if (!q) {
+            rowEl.hidden = false;
+          } else {
+            var hay = (rowEl.dataset.searchText || '').toLowerCase();
+            rowEl.hidden = hay.indexOf(q) === -1;
+          }
+          if (!rowEl.hidden) {
+            setHighlightedText(rowEl.querySelector('.git-subject'), markQ);
+            setHighlightedText(rowEl.querySelector('.git-hash'), markQ);
+          }
         });
       }
 
@@ -2503,7 +2553,7 @@
                 if (!active || !diffIsCurrent(body)) return;
                 body.style.minHeight = '';
                 ui.renderDiffInto(body, text, {
-                  fileHeaders: false, maxLines: LAZY_DIFF_LINES, layout: diffLayout,
+                  fileHeaders: false, fileName: file.path, maxLines: LAZY_DIFF_LINES, layout: diffLayout,
                   emptyTitle: '没有文本差异', emptyText: '只改了文件名或权限。',
                 });
               }, function (err) {
@@ -2570,6 +2620,7 @@
           var draw = function (text) {
             ui.renderDiffInto(one, text, {
               fileHeaders: false,
+              fileName: file.path,
               layout: diffLayout,
               emptyTitle: '没有文本差异',
               emptyText: file.binary ? '这是二进制文件，切到“预览”查看。' : '只改了文件名或权限。',
@@ -2900,12 +2951,17 @@
             var row = el('div', 'git-branch-row' + (b.current ? ' is-current' : ''));
             var mainInfo = el('div', 'git-branch-main');
             var nameRow = el('div', 'git-branch-name-row');
-            nameRow.appendChild(el('span', 'git-branch-name', b.name));
+            var bNameEl = el('span', 'git-branch-name', b.name);
+            nameRow.appendChild(bNameEl);
             if (b.current) nameRow.appendChild(el('span', 'blk-pill is-ahead', '当前'));
             if (b.ahead) nameRow.appendChild(el('span', 'blk-pill is-ahead', '↑' + b.ahead));
             if (b.behind) nameRow.appendChild(el('span', 'blk-pill is-behind', '↓' + b.behind));
             if (b.gone) nameRow.appendChild(el('span', 'blk-pill', '上游已删'));
             var subRow = el('div', 'git-branch-sub blk-muted', [b.short || '', b.date || '', b.subject || ''].filter(Boolean).join(' · '));
+            if (q) {
+              setHighlightedText(bNameEl, filterQ.trim());
+              setHighlightedText(subRow, filterQ.trim());
+            }
             mainInfo.append(nameRow, subRow);
             var ops = el('div', 'git-branch-ops');
             if (!b.current) {
@@ -3079,6 +3135,8 @@
     return {
       el: root,
       toolbar: right,
+      dockMenuTitle: 'Git 操作',
+      dockMenuItems: gitMoreEntries,
       onShow: function () { acknowledgeWorktree(); acknowledgeCommit(); if (!firstLoad) load(false); },
       update: function (params) {
         if (params && params.commit) {

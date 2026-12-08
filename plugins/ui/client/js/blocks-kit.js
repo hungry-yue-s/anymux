@@ -644,6 +644,117 @@ var Blocks = (function () {
     return pairs;
   }
 
+  var EXT_LANG = {
+    js: 'javascript', mjs: 'javascript', cjs: 'javascript', jsx: 'javascript',
+    ts: 'typescript', tsx: 'typescript', mts: 'typescript', cts: 'typescript',
+    py: 'python', java: 'java', kt: 'kotlin', kts: 'kotlin', swift: 'swift',
+    go: 'go', rs: 'rust', rb: 'ruby', php: 'php', c: 'c', h: 'c',
+    cc: 'cpp', cpp: 'cpp', cxx: 'cpp', hpp: 'cpp', hh: 'cpp', cs: 'csharp',
+    m: 'objectivec', mm: 'objectivec', css: 'css', scss: 'scss', less: 'less',
+    html: 'xml', htm: 'xml', xml: 'xml', svg: 'xml', plist: 'xml', vue: 'xml', xaml: 'xml',
+    json: 'json', jsonc: 'json', yml: 'yaml', yaml: 'yaml',
+    md: 'markdown', markdown: 'markdown', sh: 'bash', bash: 'bash', zsh: 'bash',
+    ps1: 'powershell', sql: 'sql', toml: 'ini', ini: 'ini', conf: 'ini', cfg: 'ini',
+    lua: 'lua', r: 'r', pl: 'perl', pm: 'perl', gradle: 'groovy', groovy: 'groovy',
+    graphql: 'graphql', gql: 'graphql', diff: 'diff', patch: 'diff', dart: 'dart', proto: 'protobuf',
+  };
+
+  function languageFromPath(path) {
+    var name = String(path || '').split(/[\\/]/).pop().toLowerCase();
+    if (!name) return null;
+    if (name === 'dockerfile') return 'dockerfile';
+    if (name === 'makefile' || name === 'gnumakefile') return 'makefile';
+    if (name === 'cmakelists.txt') return 'cmake';
+    var dot = name.lastIndexOf('.');
+    if (dot === -1 || dot === name.length - 1) return null;
+    return EXT_LANG[name.slice(dot + 1)] || null;
+  }
+
+  function ensureHljs() {
+    if (typeof window !== 'undefined' && window.hljs) return Promise.resolve(window.hljs);
+    if (typeof document === 'undefined' || !document.head) return Promise.resolve(null);
+    return loadScript(CDN.hljs).then(function () {
+      return (typeof window !== 'undefined' && window.hljs) || null;
+    }, function () { return null; });
+  }
+
+  /** Splits highlight.js HTML across newlines while keeping open <span> tags balanced on each line. */
+  function splitHighlightedLines(html) {
+    var openTags = [];
+    var lines = [];
+    var current = '';
+    var re = /<[^>]+>|\n/g;
+    var last = 0;
+    var m;
+    while ((m = re.exec(html))) {
+      if (m.index > last) current += html.slice(last, m.index);
+      var tok = m[0];
+      if (tok === '\n') {
+        lines.push(current + openTags.map(function () { return '</span>'; }).join(''));
+        current = openTags.join('');
+      } else if (/^<span\b/i.test(tok) && !/\/>$/.test(tok)) {
+        openTags.push(tok);
+        current += tok;
+      } else if (/^<\/span>/i.test(tok)) {
+        if (openTags.length) openTags.pop();
+        current += tok;
+      } else {
+        current += tok;
+      }
+      last = m.index + tok.length;
+    }
+    if (last < html.length) current += html.slice(last);
+    lines.push(current + openTags.map(function () { return '</span>'; }).join(''));
+    return lines;
+  }
+
+  /** Overlays <span class="blk-wd"> for [start, end) across existing highlighted text nodes. */
+  function applyWordDiffRange(containerEl, start, end) {
+    if (!containerEl || start == null || end == null || end <= start) return;
+    var doc = containerEl.ownerDocument || document;
+    var nodes = [];
+    function collect(node) {
+      if (node.nodeType === 3) { nodes.push(node); return; }
+      for (var i = 0; i < node.childNodes.length; i++) collect(node.childNodes[i]);
+    }
+    collect(containerEl);
+    var pos = 0;
+    nodes.forEach(function (tn) {
+      var text = tn.nodeValue || '';
+      var nStart = pos;
+      var nEnd = pos + text.length;
+      pos = nEnd;
+      var ovStart = Math.max(start, nStart);
+      var ovEnd = Math.min(end, nEnd);
+      if (ovStart >= ovEnd) return;
+      var s = ovStart - nStart;
+      var e = ovEnd - nStart;
+      var frag = doc.createDocumentFragment();
+      if (s > 0) frag.appendChild(doc.createTextNode(text.slice(0, s)));
+      var wd = doc.createElement('span');
+      wd.className = 'blk-wd';
+      wd.textContent = text.slice(s, e);
+      frag.appendChild(wd);
+      if (e < text.length) frag.appendChild(doc.createTextNode(text.slice(e)));
+      if (tn.parentNode) tn.parentNode.replaceChild(frag, tn);
+    });
+  }
+
+  /** Syntax-highlights a code element synchronously if hljs is loaded, else lazily after CDN load. */
+  function highlightCodeElement(node, text, pathOrLang) {
+    if (!node || !text || text.length > DIFF_RENDER_CHARS) return;
+    var lang = languageFromPath(pathOrLang) || (typeof pathOrLang === 'string' && pathOrLang.indexOf('.') === -1 && pathOrLang.indexOf('/') === -1 ? pathOrLang : null);
+    if (!lang) return;
+    function apply(hljs, requireConnected) {
+      if (!hljs || (requireConnected && !node.isConnected) || typeof hljs.getLanguage !== 'function' || !hljs.getLanguage(lang)) return;
+      try {
+        node.innerHTML = hljs.highlight(text, { language: lang, ignoreIllegals: true }).value;
+      } catch (_) { /* keep plain text */ }
+    }
+    if (typeof window !== 'undefined' && window.hljs) apply(window.hljs, false);
+    else ensureHljs().then(function (hljs) { apply(hljs, true); });
+  }
+
   function codeWithSpan(text, span) {
     var code = el('span', 'blk-code');
     code.appendChild(document.createTextNode(text.charAt(0)));
@@ -748,6 +859,27 @@ var Blocks = (function () {
       return fileBox;
     }
 
+    function buildSplitSideIndices(hunk) {
+      var oldIdxMap = {};
+      var newIdxMap = {};
+      var oldCode = [];
+      var newCode = [];
+      hunk.lines.forEach(function (line, i) {
+        var k = line.charAt(0);
+        if (k === '\\') return;
+        var body = line.slice(1);
+        if (k === ' ' || k === '-') {
+          oldIdxMap[i] = oldCode.length;
+          oldCode.push(body);
+        }
+        if (k === ' ' || k === '+') {
+          newIdxMap[i] = newCode.length;
+          newCode.push(body);
+        }
+      });
+      return { oldIdxMap: oldIdxMap, newIdxMap: newIdxMap, oldCode: oldCode, newCode: newCode };
+    }
+
     function openHunk(fileBox, file, hunk) {
       var box = el('div', 'blk-hunk');
       var bar = el('div', 'blk-hunk-head');
@@ -778,12 +910,47 @@ var Blocks = (function () {
       var oldNo = m ? Number(m[1]) : 0;
       var newNo = m ? Number(m[2]) : 0;
       var splitRows = isSplit ? buildSplitRows(hunk.lines, oldNo, newNo, pairs) : null;
+      var lang = large || options.syntaxHighlight === false ? null : languageFromPath(file.name || options.fileName || '');
+      var sideData = lang ? buildSplitSideIndices(hunk) : null;
       var hunkCtx = {
         file: file, hunk: hunk, box: box, rows: rows, notesBar: notesBar, selected: selected,
         pairs: pairs, oldNo: oldNo, newNo: newNo, splitRows: splitRows,
+        lang: lang, sideData: sideData, hlTargets: [], hlOldLines: null, hlNewLines: null,
       };
       renderHunkNotes(hunkCtx);
       return hunkCtx;
+    }
+
+    function applyHunkSyntax(h, hljs, requireConnected) {
+      if (!h || !h.lang || !h.hlTargets.length || !container.contains(h.box) || (requireConnected && !h.box.isConnected)) return;
+      if (!hljs || typeof hljs.getLanguage !== 'function' || !hljs.getLanguage(h.lang)) return;
+      var targets = h.hlTargets.splice(0, h.hlTargets.length);
+      var needsOld = targets.some(function (t) { return t.side === 'old'; });
+      var needsNew = targets.some(function (t) { return t.side === 'new'; });
+      try {
+        if (needsOld && !h.hlOldLines) {
+          h.hlOldLines = splitHighlightedLines(hljs.highlight(h.sideData.oldCode.join('\n'), { language: h.lang, ignoreIllegals: true }).value);
+        }
+        if (needsNew && !h.hlNewLines) {
+          h.hlNewLines = splitHighlightedLines(hljs.highlight(h.sideData.newCode.join('\n'), { language: h.lang, ignoreIllegals: true }).value);
+        }
+      } catch (_) {
+        return;
+      }
+      var doc = h.box.ownerDocument || document;
+      targets.forEach(function (t) {
+        if (!t.codeEl || !h.box.contains(t.codeEl) || (requireConnected && !t.codeEl.isConnected)) return;
+        var htmlLines = t.side === 'old' ? h.hlOldLines : h.hlNewLines;
+        var lineHtml = htmlLines && htmlLines[t.sideIdx];
+        if (typeof lineHtml !== 'string') return;
+        var tmp = doc.createElement('span');
+        tmp.innerHTML = lineHtml;
+        if (t.span) applyWordDiffRange(tmp, t.span.start, t.span.end);
+        var frag = doc.createDocumentFragment();
+        frag.appendChild(doc.createTextNode(t.kind));
+        while (tmp.firstChild) frag.appendChild(tmp.firstChild);
+        t.codeEl.replaceChildren(frag);
+      });
     }
 
     var total = files.reduce(function (n, f) {
@@ -930,6 +1097,11 @@ var Blocks = (function () {
       row.appendChild(lnB);
       var code = codeWithSpan(line, h.pairs[i]);
       row.appendChild(code);
+      if (h.lang && h.sideData && kind !== '\\' && line.length - 1 <= DIFF_LINE_CHARS) {
+        var side = kind === '-' ? 'old' : 'new';
+        var sideIdx = side === 'old' ? h.sideData.oldIdxMap[i] : h.sideData.newIdxMap[i];
+        if (sideIdx != null) h.hlTargets.push({ codeEl: code, kind: kind, side: side, sideIdx: sideIdx, span: h.pairs[i] });
+      }
       if (line.length - 1 > DIFF_LINE_CHARS) {
         var body = line.slice(1), offsets = [0], page = 0;
         while (offsets[offsets.length - 1] < body.length) {
@@ -978,6 +1150,10 @@ var Blocks = (function () {
         var half = el('div', 'blk-split-half is-' + side + (!cell ? ' is-empty' : cell.kind === '-' ? ' is-del' : cell.kind === '+' ? ' is-add' : ''));
         var ln = el('span', 'blk-ln', cell ? String(cell.no) : '');
         var code = cell ? codeWithSpan(cell.text, cell.span) : el('span', 'blk-code', '');
+        if (cell && h.lang && h.sideData && cell.text.length - 1 <= DIFF_LINE_CHARS) {
+          var sIdx = side === 'old' ? h.sideData.oldIdxMap[cell.idx] : h.sideData.newIdxMap[cell.idx];
+          if (sIdx != null) h.hlTargets.push({ codeEl: code, kind: cell.kind, side: side, sideIdx: sIdx, span: cell.span });
+        }
         if (cell) {
           half.dataset.diffFile = h.file.name;
           half.dataset.diffSide = side;
@@ -1005,6 +1181,10 @@ var Blocks = (function () {
     function draw(limit) {
       if (more) { more.remove(); more = null; }
       var used = 0, chars = 0, blocks = 0;
+      var touchedHunks = [];
+      function noteTouched(h) {
+        if (h && h.lang && h.hlTargets.length && touchedHunks.indexOf(h) === -1) touchedHunks.push(h);
+      }
       while (fileIndex < files.length && used < limit && chars < DIFF_RENDER_CHARS && blocks < 100) {
         var file = files[fileIndex];
         if (!fileBox) { fileBox = openFile(file); blocks++; }
@@ -1036,8 +1216,10 @@ var Blocks = (function () {
           cost = Math.min(current.hunk.lines[lineIndex].length, DIFF_LINE_CHARS + 1);
         }
         if (used && chars + cost > DIFF_RENDER_CHARS) break;
+        noteTouched(current);
         if (isSplit) addSplitRow(current, lineIndex++);
         else addRow(current, lineIndex++);
+        noteTouched(current);
         used++;
         drawn++;
         chars += cost;
@@ -1055,6 +1237,15 @@ var Blocks = (function () {
       if (fileIndex < files.length) {
         more = button(total > drawn ? '显示剩余 ' + (total - drawn) + ' 行' : '显示更多文件', function () { draw(budget); }, { className: 'blk-btn-ghost blk-btn-small blk-diff-more' });
         container.appendChild(more);
+      }
+      if (touchedHunks.length && options.syntaxHighlight !== false) {
+        if (typeof window !== 'undefined' && window.hljs) {
+          touchedHunks.forEach(function (h) { applyHunkSyntax(h, window.hljs, false); });
+        } else {
+          ensureHljs().then(function (hljs) {
+            if (hljs) touchedHunks.forEach(function (h) { applyHunkSyntax(h, hljs, true); });
+          });
+        }
       }
     }
     draw(budget);
@@ -1151,13 +1342,17 @@ var Blocks = (function () {
       toast: toast, errorText: errorText, errorBox: errorBox, confirmAction: confirmAction, promptText: promptText,
       emptyState: emptyState, isDark: isDark, client: client, currentContext: currentContext,
       selectedContext: selectedContext, focusedContext: focusedContext, windowTarget: windowTarget, revealWindow: revealWindow,
-      renderDiffInto: renderDiffInto, buildPatch: buildPatch, parseUnifiedDiff: parseUnifiedDiff, downloadText: downloadText,
+      renderDiffInto: renderDiffInto, highlightCodeElement: highlightCodeElement,
+      buildPatch: buildPatch, parseUnifiedDiff: parseUnifiedDiff, downloadText: downloadText,
       iconPaths: function (name) { return ICONS[name]; },
     },
     _test: {
       parseUnifiedDiff: parseUnifiedDiff,
       buildPatch: buildPatch,
       buildSplitRows: buildSplitRows,
+      languageFromPath: languageFromPath,
+      splitHighlightedLines: splitHighlightedLines,
+      applyWordDiffRange: applyWordDiffRange,
       wordSpan: wordSpan,
       pairChanges: pairChanges,
       keyParts: keyParts,

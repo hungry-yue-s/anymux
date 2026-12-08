@@ -1476,4 +1476,90 @@ describe('Git workbench extensions (modes, filters, split diff, conflicts, stash
     expect(frame.querySelector('.git-branch-releases').open).toBe(false);
     expect(frame.querySelector('.git-branch-releases summary').textContent).toContain('origin/releases/* (1)');
   });
+
+  it('applies syntax highlighting in unified & split diffs while preserving word-diff spans, and marks search hits', async () => {
+    const jsDiff = 'diff --git a/app.js b/app.js\nindex 1..2 100644\n--- a/app.js\n+++ b/app.js\n@@ -1,2 +1,2 @@\n-const value = One;\n+const value = Two;\n return value;\n';
+    const context = setup({
+      '/api/git/status': () => ({
+        root: '/repo', branch: 'main', upstream: null, ahead: 0, behind: 0, detached: false,
+        files: [{ path: 'app.js', staged: false, unstaged: true, index: ' ', worktree: 'M' }],
+      }),
+      '/api/git/diff': () => ({ diff: jsDiff }),
+      '/api/git/log': () => ({ rows: [
+        mk('aaaaaaaa', ['bbbbbbbb'], ['HEAD -> main'], 'highlight search hit'),
+        mk('bbbbbbbb', [], [], 'other commit'),
+      ] }),
+    });
+    context.win.hljs = {
+      getLanguage: (lang) => lang === 'javascript',
+      highlight: (code) => ({
+        value: code.replace(/\b(const|return)\b/g, '<span class="hljs-keyword">$1</span>'),
+      }),
+    };
+    await settled();
+    const frame = context.frame();
+    // Unified mode preserves prefix & word-diff on top of .hljs-keyword spans
+    const uDel = frame.querySelector('.blk-line.is-del .blk-code');
+    expect(uDel.textContent).toBe('-const value = One;');
+    expect(uDel.querySelector('.hljs-keyword').textContent).toBe('const');
+    expect(uDel.querySelector('.blk-wd').textContent).toBe('One');
+
+    // Split mode preserves syntax tokens & .blk-wd
+    frame.querySelector('[aria-label="分栏对比视图"]').click();
+    await settled();
+    const sAdd = frame.querySelector('.blk-split-half.is-add .blk-code');
+    expect(sAdd.textContent).toBe('+const value = Two;');
+    expect(sAdd.querySelector('.hljs-keyword').textContent).toBe('const');
+    expect(sAdd.querySelector('.blk-wd').textContent).toBe('Two');
+
+    // Commit search marks matching text with <mark class="git-search-mark"> and restores on Escape
+    context.press('历史');
+    await settled();
+    frame.querySelector('[aria-label="搜索提交"]').click();
+    const searchIn = frame.querySelector('.git-log-search-input');
+    searchIn.value = 'search';
+    searchIn.dispatchEvent(new context.win.Event('input'));
+    expect(frame.querySelector('.git-subject .git-search-mark').textContent).toBe('search');
+    searchIn.dispatchEvent(new context.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(frame.querySelector('.git-subject .git-search-mark')).toBeNull();
+  });
+
+  it('merges Git and window actions into a single More menu when docked and toggles cleanly in float mode, plus marks conflict badges', async () => {
+    const context = setup({
+      '/api/git/status': () => ({
+        root: '/repo', branch: 'main', upstream: null, ahead: 0, behind: 0, detached: false,
+        files: [{ path: 'conflict.js', staged: false, unstaged: true, conflicted: true, index: 'U', worktree: 'U' }],
+      }),
+    });
+    const style = context.doc.createElement('style');
+    style.textContent = CSS;
+    context.doc.head.appendChild(style);
+    await settled();
+
+    const frame = context.frame();
+    const gitMoreBtn = frame.querySelector('.git-more-btn');
+    const winMenu = frame.querySelector('.git-bar .blk-window-menu');
+    expect(context.win.getComputedStyle(gitMoreBtn).display).toBe('none');
+    expect(context.win.getComputedStyle(winMenu).display).not.toBe('none');
+
+    const sections = [...winMenu.querySelectorAll('.blk-menu-section')].map((s) => s.textContent);
+    expect(sections).toEqual(['Git 操作', '窗口']);
+
+    const fetchBtn = [...winMenu.querySelectorAll('button')].find((b) => b.textContent.includes('Fetch'));
+    expect(fetchBtn).toBeDefined();
+    fetchBtn.click();
+    await settled();
+    expect(context.send.mock.calls.some(([method, path, body]) => method === 'POST' && path === '/api/git/sync' && body && body.action === 'fetch')).toBe(true);
+
+    // Switching to float hides .blk-window-menu and shows .git-more-btn
+    const floatBtn = [...winMenu.querySelectorAll('button')].find((b) => b.textContent === '浮动窗口');
+    floatBtn.click();
+    expect(context.win.getComputedStyle(winMenu).display).toBe('none');
+    expect(context.win.getComputedStyle(gitMoreBtn).display).not.toBe('none');
+
+    // Conflict file row has .git-badge.is-conflict
+    const conflictBadge = frame.querySelector('.git-file .git-badge');
+    expect(conflictBadge.classList.contains('is-conflict')).toBe(true);
+    expect(conflictBadge.classList.contains('git-badge-u')).toBe(true);
+  });
 });
