@@ -556,6 +556,90 @@ describe('Git history presentation', () => {
     expect(grip.getAttribute('aria-valuenow')).toBe('38');
   });
 
+  it('keeps git-ref-menu hidden by default without Popover API support and manages open/close lifecycle via hidden', async () => {
+    expect(CSS).toContain('.git-ref-menu[hidden] { display: none; }');
+    expect(CSS).not.toContain(':not(:popover-open)');
+
+    const context = setup({ '/api/git/log': () => ({ rows: [
+      commit('first', [], ['HEAD -> main', 'origin/main', 'origin/HEAD']),
+      commit('second', ['first'], ['origin/feat/x', 'feat/x']),
+    ] }) });
+    await settled(); context.press('历史'); await settled();
+    const frame = context.frame();
+    const rows = frame.querySelectorAll('.git-log-row');
+    const btn1 = rows[0].querySelector('.git-ref-more');
+    const menu1 = rows[0].querySelector('.git-ref-menu');
+    const btn2 = rows[1].querySelector('.git-ref-more');
+    const menu2 = rows[1].querySelector('.git-ref-menu');
+
+    expect(menu1.hidden).toBe(true);
+    expect(menu2.hidden).toBe(true);
+    expect(btn1.getAttribute('aria-expanded')).toBe('false');
+    expect(menu1.hasAttribute('popover')).toBe(false);
+
+    // Click to open first menu even without showPopover/togglePopover
+    btn1.getBoundingClientRect = () => ({ left: 400, bottom: 120, top: 96, right: 430, width: 30, height: 24 });
+    btn1.click();
+    expect(menu1.hidden).toBe(false);
+    expect(btn1.getAttribute('aria-expanded')).toBe('true');
+    expect(menu1.style.left).toBe('400px');
+    expect(menu1.style.top).toBe('124px');
+
+    // Click same button toggles it closed
+    btn1.click();
+    expect(menu1.hidden).toBe(true);
+    expect(btn1.getAttribute('aria-expanded')).toBe('false');
+
+    // Reopen first, then opening second closes first
+    btn1.click();
+    expect(menu1.hidden).toBe(false);
+    btn2.getBoundingClientRect = () => ({ left: 300, bottom: 200, top: 176, right: 330, width: 30, height: 24 });
+    btn2.click();
+    expect(menu1.hidden).toBe(true);
+    expect(btn1.getAttribute('aria-expanded')).toBe('false');
+    expect(menu2.hidden).toBe(false);
+    expect(btn2.getAttribute('aria-expanded')).toBe('true');
+
+    // Outside mousedown closes open menu
+    context.doc.body.dispatchEvent(new context.win.MouseEvent('mousedown', { bubbles: true }));
+    expect(menu2.hidden).toBe(true);
+    expect(btn2.getAttribute('aria-expanded')).toBe('false');
+
+    // Escape closes open menu and returns focus to trigger
+    btn1.click();
+    expect(menu1.hidden).toBe(false);
+    context.doc.dispatchEvent(new context.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(menu1.hidden).toBe(true);
+    expect(btn1.getAttribute('aria-expanded')).toBe('false');
+
+    // Scrolling .git-log closes open menu
+    context.win.requestAnimationFrame = () => 1;
+    btn1.click();
+    expect(menu1.hidden).toBe(false);
+    frame.querySelector('.git-log').dispatchEvent(new context.win.Event('scroll'));
+    expect(menu1.hidden).toBe(true);
+    expect(btn1.getAttribute('aria-expanded')).toBe('false');
+
+    // When showPopover/hidePopover exist on HTMLElement, uses popover="manual" alongside hidden
+    const popCtx = setup({ '/api/git/log': () => ({ rows: [commit('tip', [], ['HEAD -> main', 'origin/main'])] }) });
+    const showPopover = vi.fn();
+    const hidePopover = vi.fn();
+    popCtx.win.HTMLElement.prototype.showPopover = showPopover;
+    popCtx.win.HTMLElement.prototype.hidePopover = hidePopover;
+    await settled(); popCtx.press('历史'); await settled();
+    const popRow = popCtx.frame().querySelector('.git-log-row');
+    const popBtn = popRow.querySelector('.git-ref-more');
+    const popMenu = popRow.querySelector('.git-ref-menu');
+    expect(popMenu.getAttribute('popover')).toBe('manual');
+    expect(popMenu.hidden).toBe(true);
+    popBtn.click();
+    expect(popMenu.hidden).toBe(false);
+    expect(showPopover).toHaveBeenCalledTimes(1);
+    popBtn.click();
+    expect(popMenu.hidden).toBe(true);
+    expect(hidePopover).toHaveBeenCalledTimes(1);
+  });
+
   it('folds long messages and changes wrapping without recreating the diff', async () => {
     const body = 'A long explanation.\n'.repeat(10) + '\nCo-Authored-By: Contributor <c@example.test>';
     const context = setup({ '/api/git/show': () => ({ diff: COMMIT + '\nT\nnow\n\nSubject\n\n' + body + '\n\n' + NOTES_DIFF,

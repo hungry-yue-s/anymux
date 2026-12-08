@@ -365,8 +365,8 @@ body.blk-dragging iframe, body.blk-resizing iframe, body.fp-side-resizing iframe
 .git-log-meta { display: flex; align-items: baseline; gap: 8px; color: var(--b-muted); font-size: 11.5px; }
 .git-log-author { max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
 .git-ref-more.blk-btn { padding: 0 4px; height: 22px; font: 11px var(--b-font-mono); }
-.git-ref-menu { position: fixed; inset: auto; margin: 0; width: min(320px, calc(100vw - 24px)); max-height: 160px; overflow: auto; padding: 8px; background: var(--workspace-panel, var(--bg-card)); color: var(--b-text); }
-.git-ref-menu:not(:popover-open) { display: none; }
+.git-ref-menu { position: fixed; inset: auto; z-index: 12000; margin: 0; width: min(320px, calc(100vw - 24px)); max-height: 160px; overflow: auto; padding: 8px; background: var(--workspace-panel, var(--bg-card)); color: var(--b-text); }
+.git-ref-menu[hidden] { display: none; }
 .git-ref-menu .git-ref { display: block; max-width: none; white-space: normal; overflow-wrap: anywhere; margin: 3px 0; }
 @container git-log (max-width: 620px) {
   .git-log-row.has-commit { grid-template-columns: auto minmax(0, 1fr) auto; grid-template-rows: 24px 22px; }

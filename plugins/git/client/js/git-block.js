@@ -646,6 +646,7 @@
     function toggleWorktreeMenu() {
       if (wtMenu) { closeWorktreeMenu(); return; }
       if (!status || !status.root) return;
+      closeRefMenu();
       closeBranchMenu();
       wtMenu = el('div', 'blk-menu git-wt-menu');
       wtMenu.setAttribute('role', 'dialog');
@@ -1067,6 +1068,7 @@
     function toggleBranchMenu() {
       if (branchMenu) { closeBranchMenu(); return; }
       if (!status) return;
+      closeRefMenu();
       closeWorktreeMenu();
       branchMenu = el('div', 'blk-menu git-branch-menu');
       branchBtn.setAttribute('aria-expanded', 'true');
@@ -1164,6 +1166,53 @@
         else if (e.key === 'Enter' && items[activeIndex]) { e.preventDefault(); choose(items[activeIndex]); }
         else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeBranchMenu(); branchBtn.focus(); }
       });
+    }
+
+    var openRefMenu = null;
+    var openRefButton = null;
+    function closeRefMenu() {
+      if (!openRefMenu) return;
+      var menu = openRefMenu;
+      var trigger = openRefButton;
+      openRefMenu = null;
+      openRefButton = null;
+      if (typeof menu.hidePopover === 'function') {
+        try { menu.hidePopover(); } catch (_) {}
+      }
+      menu.hidden = true;
+      if (trigger) trigger.setAttribute('aria-expanded', 'false');
+      document.removeEventListener('mousedown', onRefMenuOutside, true);
+      document.removeEventListener('keydown', onRefMenuKeydown, true);
+    }
+    function onRefMenuOutside(e) {
+      if (openRefMenu && !openRefMenu.contains(e.target) && (!openRefButton || !openRefButton.contains(e.target))) {
+        closeRefMenu();
+      }
+    }
+    function onRefMenuKeydown(e) {
+      if (!openRefMenu || e.key !== 'Escape') return;
+      var trigger = openRefButton;
+      e.preventDefault();
+      e.stopPropagation();
+      closeRefMenu();
+      if (trigger && trigger.focus) trigger.focus();
+    }
+    function openRefMenuFor(menu, trigger) {
+      closeRefMenu();
+      closeBranchMenu();
+      closeWorktreeMenu();
+      var rect = trigger.getBoundingClientRect();
+      menu.style.left = Math.max(12, Math.min(rect.left, window.innerWidth - 332)) + 'px';
+      menu.style.top = Math.max(12, Math.min(rect.bottom + 4, window.innerHeight - 180)) + 'px';
+      menu.hidden = false;
+      if (typeof menu.showPopover === 'function') {
+        try { menu.showPopover(); } catch (_) {}
+      }
+      trigger.setAttribute('aria-expanded', 'true');
+      openRefMenu = menu;
+      openRefButton = trigger;
+      document.addEventListener('mousedown', onRefMenuOutside, true);
+      document.addEventListener('keydown', onRefMenuKeydown, true);
     }
 
     // --- history ---
@@ -1317,19 +1366,19 @@
             if (refs.length > 1) {
               var refMenu = el('div', 'blk-menu git-ref-menu');
               refMenu.id = api.id + '-refs-' + rowIndex;
-              refMenu.setAttribute('popover', 'auto');
+              refMenu.hidden = true;
+              if (typeof refMenu.showPopover === 'function') refMenu.setAttribute('popover', 'manual');
               refMenu.addEventListener('click', function (e) { e.stopPropagation(); });
               refs.forEach(function (ref) { refMenu.appendChild(refBadge(ref)); });
               var moreRefs = button('+' + (refs.length - 1), function (e) {
                 e.stopPropagation();
-                var rect = moreRefs.getBoundingClientRect();
-                refMenu.style.left = Math.max(12, Math.min(rect.left, window.innerWidth - 332)) + 'px';
-                refMenu.style.top = Math.max(12, Math.min(rect.bottom + 4, window.innerHeight - 180)) + 'px';
-                refMenu.togglePopover();
+                if (openRefMenu === refMenu) { closeRefMenu(); return; }
+                openRefMenuFor(refMenu, moreRefs);
               }, { className: 'blk-btn-ghost blk-btn-small git-ref-more', title: refs.join('\n') });
               moreRefs.setAttribute('aria-label', '查看全部 ' + refs.length + ' 个引用');
               moreRefs.setAttribute('aria-controls', refMenu.id);
               moreRefs.setAttribute('aria-haspopup', 'true');
+              moreRefs.setAttribute('aria-expanded', 'false');
               labels.append(moreRefs, refMenu);
             }
             var meta = el('span', 'git-log-meta');
@@ -1353,6 +1402,7 @@
         });
         log.addEventListener('mouseleave', function () { traceGraph(detail.__openCommit); });
         log.addEventListener('focus', function () { traceGraph(detail.__openCommit); });
+        closeRefMenu();
         historyView.replaceChildren(log, historyGrip, detail);
         traceGraph(openHash);
         if (openHash) log.setAttribute('aria-activedescendant', api.id + '-commit-' + openHash);
@@ -1371,6 +1421,7 @@
           log.style.setProperty('--git-graph-width', width + 'px');
         };
         log.addEventListener('scroll', function () {
+          closeRefMenu();
           if (graphFrame !== null) return;
           graphFrame = requestAnimationFrame(function () { graphFrame = null; fitGraphGutter(); });
         }, { passive: true });
@@ -1716,6 +1767,7 @@
       if (!status) return;
       changesView.hidden = which !== 'changes';
       historyView.hidden = which !== 'history';
+      if (which !== 'history') closeRefMenu();
       if (which === 'changes') acknowledgeWorktree();
       if (which === 'history') {
         if (!pendingCommit) {
@@ -1782,6 +1834,7 @@
         if (graphFrame !== null) cancelAnimationFrame(graphFrame);
         if (historyResize) historyResize.disconnect();
         window.removeEventListener('focus', onFocus);
+        closeRefMenu();
         closeBranchMenu();
         closeWorktreeMenu();
         stopLazyDiffs();

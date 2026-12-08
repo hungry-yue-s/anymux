@@ -26,13 +26,45 @@ if [[ "$DISTRIBUTION" == 1 ]]; then
 fi
 MINIMUM_MACOS="${ANYMUX_MINIMUM_MACOS:-13.5}"
 export MACOSX_DEPLOYMENT_TARGET="$MINIMUM_MACOS"
+SDK_VERSION="${ANYMUX_MACOS_SDK_VERSION:-$(xcrun --sdk macosx --show-sdk-version)}"
+[[ -n "$SDK_VERSION" ]] || { echo 'Unable to determine macOS SDK version.' >&2; exit 1; }
 mkdir -p "$DIST_DIR"
 DIST_DIR="$(cd "$DIST_DIR" && pwd)"
 WORK="$(mktemp -d "$DIST_DIR/.app-build.XXXXXX")"
 APP_PATH="$WORK/Anymux.app"
 trap 'rm -rf "$WORK"' EXIT
 
-SWIFT_BUILD_FLAGS=(--package-path "$PACKAGE_DIR" --configuration "$CONFIGURATION" --triple "$MACHINE-apple-macosx$MINIMUM_MACOS")
+verify_macos_build_version() {
+  local binary="$1" expected_minos="$2" expected_sdk="$3"
+  local vtool_bin="${VTOOL_BIN:-/usr/bin/vtool}"
+  local build_info minos sdk
+  build_info="$("$vtool_bin" -show-build "$binary")"
+  minos="$(printf '%s\n' "$build_info" | awk '$1 == "minos" { print $2; exit }')"
+  sdk="$(printf '%s\n' "$build_info" | awk '$1 == "sdk" { print $2; exit }')"
+  normalize_ver() { local v="$1"; while [[ "$v" == *.*.* && "$v" == *.0 ]]; do v="${v%.0}"; done; printf '%s' "$v"; }
+  expected_minos="$(normalize_ver "$expected_minos")"
+  expected_sdk="$(normalize_ver "$expected_sdk")"
+  minos="$(normalize_ver "$minos")"
+  sdk="$(normalize_ver "$sdk")"
+  [[ "$minos" == "$expected_minos" ]] || {
+    echo "Unexpected macOS minos on $binary: got '${minos:-missing}', expected '$expected_minos'" >&2
+    return 1
+  }
+  [[ "$sdk" == "$expected_sdk" ]] || {
+    echo "Unexpected macOS SDK version on $binary: got '${sdk:-missing}', expected '$expected_sdk'" >&2
+    return 1
+  }
+}
+
+SWIFT_BUILD_FLAGS=(
+  --package-path "$PACKAGE_DIR"
+  --configuration "$CONFIGURATION"
+  --triple "$MACHINE-apple-macosx$MINIMUM_MACOS"
+  -Xlinker -platform_version
+  -Xlinker macos
+  -Xlinker "$MINIMUM_MACOS"
+  -Xlinker "$SDK_VERSION"
+)
 if [[ "${ANYMUX_SWIFTPM_DISABLE_SANDBOX:-0}" == 1 ]]; then
   SWIFT_BUILD_FLAGS+=(--disable-sandbox)
 fi
@@ -43,6 +75,7 @@ cp "$BIN_DIR/Anymux" "$APP_PATH/Contents/MacOS/Anymux"
 cp -R "$BIN_DIR/SwiftTerm_SwiftTerm.bundle" "$APP_PATH/Contents/Resources/"
 cp "$PACKAGE_DIR/.build/checkouts/SwiftTerm/LICENSE" "$APP_PATH/Contents/Resources/SwiftTerm-LICENSE.txt"
 /usr/bin/lipo "$APP_PATH/Contents/MacOS/Anymux" -verify_arch "$MACHINE"
+verify_macos_build_version "$APP_PATH/Contents/MacOS/Anymux" "$MINIMUM_MACOS" "$SDK_VERSION"
 cp "$PACKAGE_DIR/Resources/Info.plist" "$APP_PATH/Contents/Info.plist"
 plutil -replace LSMinimumSystemVersion -string "$MINIMUM_MACOS" "$APP_PATH/Contents/Info.plist"
 if [[ -n "${ANYMUX_APP_VERSION:-}" ]]; then plutil -replace CFBundleShortVersionString -string "$ANYMUX_APP_VERSION" "$APP_PATH/Contents/Info.plist"; fi

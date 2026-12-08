@@ -4,12 +4,24 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PACKAGE="$ROOT/macos/Anymux"
 SOURCE="$PACKAGE/Sources/Anymux"
-TARGET="$(uname -m)-apple-macosx${ANYMUX_MINIMUM_MACOS:-13.5}"
+MINIMUM_MACOS="${ANYMUX_MINIMUM_MACOS:-13.5}"
+TARGET="$(uname -m)-apple-macosx$MINIMUM_MACOS"
+SDK_VERSION="${ANYMUX_MACOS_SDK_VERSION:-$(xcrun --sdk macosx --show-sdk-version)}"
+[[ -n "$SDK_VERSION" ]] || { echo 'Unable to determine macOS SDK version.' >&2; exit 1; }
 mkdir -p "$ROOT/.anymux"
 PROBE_DIR="$(mktemp -d "$ROOT/.anymux/native-surface-test.XXXXXX")"
 trap 'rm -rf "$PROBE_DIR"' EXIT
 
-SWIFT_BUILD=(swift build --package-path "$PACKAGE" --configuration release --triple "$TARGET")
+SWIFT_BUILD=(
+  swift build
+  --package-path "$PACKAGE"
+  --configuration release
+  --triple "$TARGET"
+  -Xlinker -platform_version
+  -Xlinker macos
+  -Xlinker "$MINIMUM_MACOS"
+  -Xlinker "$SDK_VERSION"
+)
 if [[ "${ANYMUX_SWIFTPM_DISABLE_SANDBOX:-0}" == 1 ]]; then
   SWIFT_BUILD+=(--disable-sandbox)
 fi

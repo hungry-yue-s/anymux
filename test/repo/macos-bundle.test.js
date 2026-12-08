@@ -185,4 +185,50 @@ printf '%s\\n' "\${SIGN_FLAGS[@]}"
       expect(readdirSync(appsDir).filter(name => name.startsWith('.Anymux.install.'))).toEqual([]);
     } finally { rmSync(temp, { recursive: true, force: true }); }
   });
+
+  it.skipIf(process.platform !== 'darwin')('passes macOS SDK version via -platform_version and rejects SDK-downgraded binaries', () => {
+    const source = readFileSync('scripts/build-macos-app.sh', 'utf8');
+    expect(source).toContain('-Xlinker -platform_version');
+    expect(source).toContain('-Xlinker "$MINIMUM_MACOS"');
+    expect(source).toContain('-Xlinker "$SDK_VERSION"');
+
+    const helper = source.match(/^verify_macos_build_version\(\) \{[\s\S]*?^\}/m);
+    expect(helper, 'The builder must define verify_macos_build_version').not.toBeNull();
+    const temp = mkdtempSync(join(tmpdir(), 'tmux-sdk-guard-'));
+    try {
+      const fakeVtool = join(temp, 'vtool');
+      writeFileSync(fakeVtool, `#!/usr/bin/env bash
+printf '%s\\n' "$FAKE_VTOOL_OUTPUT"
+`, { mode: 0o755 });
+
+      const ok = spawnSync('bash', ['-c', `set -euo pipefail
+${helper[0]}
+verify_macos_build_version /tmp/Anymux 13.5 27.2
+`], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          VTOOL_BIN: fakeVtool,
+          FAKE_VTOOL_OUTPUT: '/tmp/Anymux:\nLoad command 11\n      cmd LC_BUILD_VERSION\n platform MACOS\n    minos 13.5\n      sdk 27.2',
+        },
+        timeout: 5000,
+      });
+      expect(ok.status, ok.stderr).toBe(0);
+
+      const downgraded = spawnSync('bash', ['-c', `set -euo pipefail
+${helper[0]}
+verify_macos_build_version /tmp/Anymux 13.5 27.2
+`], {
+        encoding: 'utf8',
+        env: {
+          ...process.env,
+          VTOOL_BIN: fakeVtool,
+          FAKE_VTOOL_OUTPUT: '/tmp/Anymux:\nLoad command 11\n      cmd LC_BUILD_VERSION\n platform MACOS\n    minos 13.5\n      sdk 13.5',
+        },
+        timeout: 5000,
+      });
+      expect(downgraded.status).not.toBe(0);
+      expect(downgraded.stderr).toContain('Unexpected macOS SDK version');
+    } finally { rmSync(temp, { recursive: true, force: true }); }
+  });
 });
