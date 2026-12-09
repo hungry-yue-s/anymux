@@ -63,6 +63,7 @@ export async function apply(ctx, config) {
       moshClient: capabilities.get('moshClient') ?? null,
       controlTerminal: capabilities.get('controlTerminal') ?? null,
       windowStream: capabilities.get('windowStream') ?? null,
+      stageViews: capabilities.get('stageViews') ?? null,
     }),
     plugins: plugins(),
   });

@@ -19,6 +19,7 @@ describe('workbench capability across a Hub', () => {
     const info = await collectNodeInfo({ tmuxVersion: async () => '3.4' });
     expect(info.capabilities).not.toHaveProperty('controlTerminal');
     expect(info.capabilities).not.toHaveProperty('windowStream');
+    expect(info.capabilities).not.toHaveProperty('stageViews');
   });
   it('relays authenticated pane and window streams through the machine boundary', () => {
     expect(isRelayable('/ws/pane-stream/%251', { upgrade: true })).toBe(true);
@@ -30,5 +31,16 @@ describe('workbench capability across a Hub', () => {
     const windowStream = { available: true, protocol: 1, binary: true, reason: null };
     const info = await collectNodeInfo({ tmuxVersion: async () => 'next', windowStream: async () => windowStream });
     expect(statusFromNodeInfo('remote', info, { transport: 'ssh', latencyMs: 5, now: 0 }).capabilities.windowStream).toEqual(windowStream);
+  });
+  it('forwards sync and async stageViews capability through collectNodeInfo and statusFromNodeInfo', async () => {
+    for (const probe of [
+      () => ({ available: true, version: 1 }),
+      async () => ({ available: true, version: 1 }),
+    ]) {
+      const info = await collectNodeInfo({ tmuxVersion: async () => 'next', stageViews: probe });
+      expect(info.capabilities.stageViews).toEqual({ available: true, version: 1 });
+      expect(statusFromNodeInfo('local', info, { transport: 'local', latencyMs: 1, now: 0 }).capabilities.stageViews)
+        .toEqual({ available: true, version: 1 });
+    }
   });
 });
