@@ -28,7 +28,8 @@ describe('isRelayable', () => {
       expect(isRelayable(path)).toBe(true);
     }
     for (const path of ['/api/auth/login', '/api/servers', '/api/servers/x/probe', '/api/plugins/a/mcp',
-      '/api/managed-resources', '/api/appearance', '/api/appearance/wallpapers/wp-1234567890abcdef.png', '/login.html', '/s/abc']) {
+      '/api/managed-resources', '/api/appearance', '/api/appearance/wallpapers/wp-1234567890abcdef.png',
+      '/api/preview-sites', '/login.html', '/s/abc', '/p/grant/index.html']) {
       expect(isRelayable(path)).toBe(false);
     }
   });

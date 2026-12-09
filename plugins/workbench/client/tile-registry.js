@@ -19,14 +19,59 @@ export function parseTilePayload(payload) {
   return { path: text, raw: text };
 }
 
-export function sanitizeHttpUrl(raw) {
+export function sanitizeHttpUrl(raw, global = globalThis) {
   const value = String(raw || '').trim();
   if (!value) return null;
+  if (value.startsWith('/p/')) {
+    const base = global?.location?.href && global.location.href !== 'about:blank'
+      ? global.location.href
+      : 'http://localhost/';
+    try {
+      const parsed = new URL(value, base);
+      return parsed.pathname.startsWith('/p/') ? value : null;
+    } catch {
+      return null;
+    }
+  }
+  const portOnly = /^:?(\d{2,5})(?:([/?#].*))?$/.exec(value);
+  if (portOnly) {
+    const port = Number(portOnly[1]);
+    if (port >= 1 && port <= 65535) {
+      return `http://localhost:${port}${portOnly[2] || ''}`;
+    }
+  }
+  if (/^(localhost|127\.|0\.0\.0\.0|\[::1\])(?::\d{1,5})?(?:[/?#].*)?$/i.test(value)) {
+    return `http://${value}`;
+  }
   try {
     const parsed = new URL(value);
     if (parsed.protocol === 'http:' || parsed.protocol === 'https:') return parsed.href;
   } catch { /* invalid URL */ }
   return null;
+}
+
+function isSelfPanelUrl(safeUrl, global) {
+  const origin = global?.location?.origin;
+  if (!origin || origin === 'null') return false;
+  try {
+    const parsed = new URL(safeUrl, global.location.href);
+    return parsed.origin === origin && !parsed.pathname.startsWith('/p/');
+  } catch {
+    return false;
+  }
+}
+
+function isCapabilityPreviewUrl(safeUrl, global) {
+  try {
+    const base = global?.location?.href && global.location.href !== 'about:blank'
+      ? global.location.href
+      : 'http://localhost/';
+    const parsed = new URL(safeUrl, base);
+    const origin = global?.location?.origin;
+    return parsed.pathname.startsWith('/p/') && (!origin || origin === 'null' || parsed.origin === origin);
+  } catch {
+    return false;
+  }
 }
 
 function el(doc, tag, className, text) {
@@ -80,9 +125,22 @@ function createBrowserTile(host, ctx) {
   input.placeholder = '输入 https:// 或 http:// 地址…';
   const goBtn = el(doc, 'button', 'seam-tile-btn is-primary', '前往');
   goBtn.type = 'submit';
-  const refreshBtn = btn(doc, '刷新', () => loadUrl(currentUrl, false));
+  const refreshBtn = btn(doc, '刷新', () => {
+    if (!currentUrl || !iframe) return;
+    try {
+      if (iframe.contentWindow?.location) {
+        iframe.contentWindow.location.reload();
+        return;
+      }
+    } catch { /* cross-origin iframe */ }
+    const target = currentUrl;
+    iframe.src = 'about:blank';
+    setTimeout(() => {
+      if (!disposed && iframe && currentUrl === target) iframe.src = target;
+    }, 0);
+  });
   const extBtn = btn(doc, '新窗口', () => {
-    const safe = sanitizeHttpUrl(input.value);
+    const safe = sanitizeHttpUrl(input.value, ctx.global);
     if (safe) ctx.global.open?.(safe, '_blank', 'noopener,noreferrer');
   });
   bar.append(input, goBtn, refreshBtn, extBtn);
@@ -96,7 +154,7 @@ function createBrowserTile(host, ctx) {
 
   function loadUrl(raw, persist = false) {
     if (disposed) return;
-    const safe = sanitizeHttpUrl(raw);
+    const safe = sanitizeHttpUrl(raw, ctx.global);
     input.value = raw || '';
     if (!safe) {
       iframe = null;
@@ -104,13 +162,24 @@ function createBrowserTile(host, ctx) {
       body.replaceChildren(el(doc, 'div', 'seam-tile-empty', msg));
       return;
     }
+    if (isSelfPanelUrl(safe, ctx.global)) {
+      iframe = null;
+      body.replaceChildren(el(doc, 'div', 'seam-tile-empty', '不能在富窗格中嵌套面板自身页面'));
+      return;
+    }
     currentUrl = safe;
+    input.value = safe;
     if (!iframe || !iframe.isConnected) {
       iframe = el(doc, 'iframe', 'seam-tile-frame');
-      iframe.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-forms allow-popups');
       iframe.setAttribute('referrerpolicy', 'no-referrer');
       body.replaceChildren(iframe);
     }
+    iframe.setAttribute(
+      'sandbox',
+      isCapabilityPreviewUrl(safe, ctx.global)
+        ? 'allow-scripts allow-forms'
+        : 'allow-scripts allow-same-origin allow-forms allow-popups',
+    );
     iframe.src = safe;
     if (persist) ctx.onUpdatePayload?.({ ...(ctx.payloadData || {}), url: safe });
   }

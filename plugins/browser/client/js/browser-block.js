@@ -12,19 +12,90 @@
   var el = ui.el, button = ui.button, iconButton = ui.iconButton, icon = Blocks.icon;
   var toast = ui.toast, errorText = ui.errorText;
 
-  // ===========================================================================
-  // Browser block
-  // ===========================================================================
+  var LOOPBACK_HOSTS = { localhost: true, '127.0.0.1': true, '::1': true, '[::1]': true, '0.0.0.0': true };
+  var VIEWPORTS = [
+    { id: 'auto', label: '自适应', title: '自适应宽度', width: 0, height: 0 },
+    { id: 'mobile', label: '390', title: '手机视口 390×844', width: 390, height: 844 },
+    { id: 'tablet', label: '768', title: '平板视口 768×1024', width: 768, height: 1024 },
+  ];
+  var SANDBOX_DEV = 'allow-scripts allow-forms allow-same-origin allow-popups allow-modals allow-downloads';
+  var SANDBOX_PREVIEW = 'allow-scripts allow-forms';
 
-  function detectedPorts() {
+  function currentContext() {
+    var ctx = ui.currentContext ? ui.currentContext() : {};
+    var serverId = (ctx && ctx.serverId) || (window.Api && Api.activeServerId && Api.activeServerId()) || 'local';
+    return { paneId: (ctx && ctx.paneId) || '', serverId: serverId };
+  }
+
+  function ownPanelPort() {
+    var port = Number(window.location && window.location.port);
+    return Number.isInteger(port) && port > 0 ? port : 0;
+  }
+
+  function isLoopbackAddress(address) {
+    var raw = String(address || '').trim().toLowerCase();
+    if (!raw || raw.startsWith('127.') || raw === '::1' || raw === '[::1]' || raw === 'localhost') return true;
+    return raw.startsWith('127.0.0.1:') || raw.startsWith('[::1]:');
+  }
+
+  function normalizeUrl(value) {
+    value = String(value || '').trim();
+    if (!value) return '';
+    if (value.startsWith('/p/')) return value;
+    var portOnly = /^:?(\d{2,5})(?:([/?#].*))?$/.exec(value);
+    if (portOnly) {
+      var port = Number(portOnly[1]);
+      if (port >= 1 && port <= 65535) {
+        return 'http://localhost:' + port + (portOnly[2] || '');
+      }
+    }
+    if (/^(javascript|data|vbscript|file):/i.test(value)) return '';
+    if (/^https?:\/\//i.test(value)) return value;
+    if (/^(localhost|127\.|0\.0\.0\.0|\[::1\])/i.test(value)) return 'http://' + value;
+    return 'https://' + value;
+  }
+
+  function parseTargetUrl(target) {
+    try {
+      return new URL(target, window.location ? window.location.href : 'http://localhost');
+    } catch (_) {
+      return null;
+    }
+  }
+
+  function isPanelSelfUrl(target) {
+    var origin = window.location && window.location.origin;
+    if (!origin || origin === 'null') return false;
+    var parsed = parseTargetUrl(target);
+    if (!parsed) return false;
+    if (parsed.origin !== origin) return false;
+    return !parsed.pathname.startsWith('/p/');
+  }
+
+  function isCapabilityPreviewUrl(target) {
+    var parsed = parseTargetUrl(target);
+    if (!parsed) return false;
+    var origin = window.location && window.location.origin;
+    return parsed.pathname.startsWith('/p/') && (!origin || origin === 'null' || parsed.origin === origin);
+  }
+
+  function isMixedContentBlocked(target) {
+    if (!window.location || window.location.protocol !== 'https:') return false;
+    var parsed = parseTargetUrl(target);
+    if (!parsed || parsed.protocol !== 'http:') return false;
+    return !LOOPBACK_HOSTS[String(parsed.hostname || '').toLowerCase()];
+  }
+
+  function detectedPorts(serverId) {
     var data = window.__anymuxStatus;
     var seen = {};
     var out = [];
+    var skipPort = serverId === 'local' ? ownPanelPort() : 0;
     ((data && data.sessions) || []).forEach(function (session) {
       (session.windowDetails || []).forEach(function (win) {
         (win.panes || []).forEach(function (pane) {
           (pane.ports || []).forEach(function (port) {
-            if (seen[port]) return;
+            if (!port || port === skipPort || seen[port]) return;
             seen[port] = true;
             out.push({ port: port, command: pane.command || '', window: win.name || '', session: session.name || '' });
           });
@@ -34,12 +105,54 @@
     return out.sort(function (a, b) { return a.port - b.port; });
   }
 
+  function mergePortSources(statusPorts, apiData, serverId) {
+    var skipPort = serverId === 'local' ? ownPanelPort() : 0;
+    var byPort = {};
+    (statusPorts || []).forEach(function (p) {
+      if (!p || !p.port || p.port === skipPort) return;
+      byPort[p.port] = Object.assign({}, p);
+    });
+    if (apiData && apiData.byPane) {
+      Object.values(apiData.byPane).forEach(function (paneInfo) {
+        (paneInfo.ports || []).forEach(function (port) {
+          if (!port || port === skipPort) return;
+          var prev = byPort[port] || { port: port };
+          byPort[port] = {
+            port: port,
+            command: prev.command || paneInfo.command || '',
+            window: prev.window || paneInfo.windowName || '',
+            session: prev.session || paneInfo.sessionName || '',
+            address: prev.address || '',
+          };
+        });
+      });
+    }
+    ((apiData && apiData.listeners) || []).forEach(function (listener) {
+      var port = listener && listener.port;
+      if (!port || port === skipPort) return;
+      var prev = byPort[port] || { port: port };
+      byPort[port] = {
+        port: port,
+        command: prev.command || listener.command || '',
+        window: prev.window || '',
+        session: prev.session || '',
+        address: listener.address || prev.address || '',
+      };
+    });
+    return Object.values(byPort).sort(function (a, b) { return a.port - b.port; });
+  }
+
+  // ===========================================================================
+  // Browser block
+  // ===========================================================================
+
   function browserBlock(api) {
     var root = el('div', 'browser-block');
     var bar = el('form', 'blk-toolbar browser-bar');
     var back = iconButton('chevronLeft', '后退', function () { go(index - 1); });
     var forward = iconButton('chevronRight', '前进', function () { go(index + 1); });
-    var reload = iconButton('refresh', '重新加载', function () { if (frame.src) frame.src = frame.src; });
+    var reload = iconButton('refresh', '重新加载', function () { reloadFrame(); });
+    var homeBtn = iconButton('plug', '本机服务与首页', function () { toggleStartView(); });
     var field = el('div', 'browser-url');
     field.innerHTML = icon('browser');
     var input = el('input', 'browser-input');
@@ -50,86 +163,270 @@
     input.autocomplete = 'off';
     input.setAttribute('data-autofocus', '');
     field.appendChild(input);
-    var external = iconButton('external', '在新标签页打开', function () { if (frame.src) window.open(frame.src, '_blank', 'noopener'); });
+
+    var viewportIndex = 0;
+    var viewportBtn = button(VIEWPORTS[0].label, function () { cycleViewport(); }, { className: 'blk-btn browser-viewport-btn' });
+    viewportBtn.title = VIEWPORTS[0].title;
+    viewportBtn.setAttribute('aria-label', VIEWPORTS[0].title);
+
+    var external = iconButton('external', '在新标签页打开', function () {
+      var target = history[index];
+      if (target) window.open(target, '_blank', 'noopener');
+    });
     var grabBtn = iconButton('code', '抓取元素上下文到终端 (Zero-Enter)', function () { grabElementToTerminal(); });
-    bar.append(back, forward, reload, field, grabBtn, external);
+    bar.append(back, forward, reload, homeBtn, field, viewportBtn, grabBtn, external);
+
     var stage = el('div', 'browser-stage');
+    var banner = el('div', 'browser-banner');
+    banner.hidden = true;
+    var frameWrap = el('div', 'browser-frame-wrap');
     var frame = el('iframe', 'browser-frame');
-    frame.setAttribute('sandbox', 'allow-scripts allow-forms allow-same-origin allow-popups allow-modals allow-downloads');
+    frame.setAttribute('sandbox', SANDBOX_DEV);
     frame.setAttribute('referrerpolicy', 'no-referrer');
     frame.title = '网页';
+    frameWrap.appendChild(frame);
     var start = el('div', 'browser-start');
-    stage.append(start, frame);
+    stage.append(banner, start, frameWrap);
     root.append(bar, stage);
 
     var history = [];
     var index = -1;
+    var showingStart = true;
+    var loadTimer = null;
+    var portsSeq = 0;
+    var livePortsData = null;
 
-    function normalize(value) {
-      value = value.trim();
-      if (!value) return '';
-      if (/^\d{2,5}$/.test(value)) return 'http://localhost:' + value;
-      if (/^https?:\/\//i.test(value)) return value;
-      if (/^(localhost|127\.|0\.0\.0\.0|\[::1\])/.test(value)) return 'http://' + value;
-      return 'https://' + value;
+    function setLoading(active) {
+      if (loadTimer) {
+        clearTimeout(loadTimer);
+        loadTimer = null;
+      }
+      stage.classList.toggle('is-loading', !!active);
+      if (active) {
+        loadTimer = setTimeout(function () {
+          loadTimer = null;
+          stage.classList.remove('is-loading');
+        }, 15000);
+      }
     }
+
+    frame.addEventListener('load', function () { setLoading(false); });
+    frame.addEventListener('error', function () { setLoading(false); });
+
+    function showBanner(message, actionLabel, onAction) {
+      banner.replaceChildren();
+      if (!message) {
+        banner.hidden = true;
+        return;
+      }
+      banner.appendChild(el('span', 'browser-banner-text', message));
+      if (actionLabel && onAction) {
+        banner.appendChild(button(actionLabel, onAction, { className: 'blk-btn browser-banner-btn' }));
+      }
+      banner.hidden = false;
+    }
+
+    function applyViewportScale() {
+      var preset = VIEWPORTS[viewportIndex];
+      var framed = preset.width > 0 && !showingStart;
+      stage.classList.toggle('is-framed', framed);
+      if (!framed) {
+        frameWrap.style.width = '';
+        frameWrap.style.height = '';
+        frameWrap.style.transform = '';
+        return;
+      }
+      var availW = Math.max(240, (stage.clientWidth || preset.width) - 24);
+      var availH = Math.max(240, (stage.clientHeight || preset.height) - 24);
+      var scale = Math.min(1, availW / preset.width, availH / preset.height);
+      frameWrap.style.width = preset.width + 'px';
+      frameWrap.style.height = preset.height + 'px';
+      frameWrap.style.transform = scale < 0.999 ? 'scale(' + scale.toFixed(4) + ')' : '';
+    }
+
+    if (typeof window.ResizeObserver === 'function') {
+      new window.ResizeObserver(applyViewportScale).observe(stage);
+    }
+
+    function cycleViewport() {
+      viewportIndex = (viewportIndex + 1) % VIEWPORTS.length;
+      var preset = VIEWPORTS[viewportIndex];
+      viewportBtn.textContent = preset.label;
+      viewportBtn.title = preset.title;
+      viewportBtn.setAttribute('aria-label', preset.title);
+      applyViewportScale();
+    }
+
+    function loadFrameUrl(target) {
+      if (!target) return;
+      if (isPanelSelfUrl(target)) {
+        setLoading(false);
+        showBanner('不能在浏览器块中嵌套面板自身页面。', '在新标签页打开', function () {
+          window.open(target, '_blank', 'noopener');
+        });
+        return;
+      }
+      frame.setAttribute('sandbox', isCapabilityPreviewUrl(target) ? SANDBOX_PREVIEW : SANDBOX_DEV);
+      if (isMixedContentBlocked(target)) {
+        showBanner('当前面板为 HTTPS，浏览器会拦截非本机 HTTP 内嵌。', '在新标签页打开', function () {
+          window.open(target, '_blank', 'noopener');
+        });
+      } else {
+        showBanner(null);
+      }
+      setLoading(true);
+      frame.src = target;
+    }
+
+    function reloadFrame() {
+      var current = history[index];
+      if (!current) return;
+      setLoading(true);
+      try {
+        if (frame.contentWindow && frame.contentWindow.location) {
+          frame.contentWindow.location.reload();
+          return;
+        }
+      } catch (_) { /* cross-origin iframe */ }
+      frame.src = 'about:blank';
+      setTimeout(function () {
+        if (history[index] === current) frame.src = current;
+      }, 0);
+    }
+
     function render() {
       back.disabled = index <= 0;
       forward.disabled = index >= history.length - 1;
       reload.disabled = external.disabled = index < 0;
       var current = history[index];
-      start.hidden = !!current;
-      frame.hidden = !current;
-      if (current) {
+      var showHome = showingStart || !current;
+      start.hidden = !showHome;
+      frameWrap.hidden = showHome;
+      homeBtn.classList.toggle('is-active', showHome);
+      if (current && !showHome) {
         input.value = current;
         var host = current.replace(/^https?:\/\//, '').split('/')[0];
-        api.setTitle(host);
+        api.setTitle(host || '浏览器');
         api.setSubtitle('');
       } else {
+        if (!current) input.value = '';
+        showBanner(null);
         api.setTitle('浏览器');
         renderStart();
       }
+      applyViewportScale();
     }
+
+    function toggleStartView() {
+      if (!history[index]) {
+        showingStart = true;
+        renderStart({ refresh: true });
+        return;
+      }
+      showingStart = !showingStart;
+      render();
+    }
+
     function go(next) {
       if (next < 0 || next >= history.length) return;
       index = next;
-      frame.src = history[index];
+      showingStart = false;
+      loadFrameUrl(history[index]);
       render();
     }
+
     function navigate(value) {
-      var target = normalize(value);
-      if (!target) return;
+      var target = normalizeUrl(value);
+      if (!target) {
+        if (String(value || '').trim()) {
+          showBanner('仅支持 http://、https:// 或端口号（如 3000）。');
+        }
+        return;
+      }
+      if (isPanelSelfUrl(target)) {
+        showBanner('不能在浏览器块中嵌套面板自身页面。', '在新标签页打开', function () {
+          window.open(target, '_blank', 'noopener');
+        });
+        return;
+      }
       history = history.slice(0, index + 1);
       history.push(target);
       index = history.length - 1;
-      frame.src = target;
+      showingStart = false;
+      loadFrameUrl(target);
       api.setParams({ url: target });
       render();
     }
-    function renderStart() {
-      start.replaceChildren();
-      var head = ui.emptyState('browser', '在终端旁边预览网页', '输入网址或端口号。适合看本地开发服务、文档和仪表盘。');
-      start.appendChild(head);
-      var ports = detectedPorts();
-      if (ports.length) {
-        var box = el('div', 'browser-ports');
-        box.appendChild(el('div', 'blk-menu-section', '检测到的本地服务'));
-        ports.forEach(function (p) {
-          var chip = button('localhost:' + p.port, function () { navigate(String(p.port)); }, { icon: 'plug', className: 'browser-port' });
-          chip.appendChild(el('span', 'blk-muted', p.command + (p.window ? ' · ' + p.window : '')));
-          box.appendChild(chip);
-        });
-        start.appendChild(box);
+
+    function renderPortList(box, ports, serverId) {
+      box.replaceChildren();
+      var head = el('div', 'browser-ports-head');
+      head.appendChild(el('span', 'blk-menu-section', serverId === 'local' ? '本机监听服务' : '远端监听端口 (' + serverId + ')'));
+      var refreshPorts = iconButton('refresh', '刷新端口', function () { renderStart({ refresh: true }); });
+      head.appendChild(refreshPorts);
+      box.appendChild(head);
+
+      if (!ports.length) {
+        box.appendChild(el('div', 'browser-ports-empty blk-muted', '暂未检测到用户空间监听端口，可直接在上方输入端口号。'));
+        return;
       }
-      start.appendChild(el('p', 'browser-hint', '提示：设置了 X-Frame-Options 的网站不能内嵌，用右上角“在新标签页打开”。地址在你这台电脑的浏览器里解析。'));
+
+      ports.forEach(function (p) {
+        var row = el('div', 'browser-port-row');
+        var chip = button('localhost:' + p.port, function () { navigate(String(p.port)); }, { icon: 'plug', className: 'browser-port' });
+        var meta = [p.command, p.window].filter(Boolean).join(' · ');
+        if (meta) chip.appendChild(el('span', 'blk-muted', meta));
+        row.appendChild(chip);
+        if (serverId !== 'local' && isLoopbackAddress(p.address)) {
+          var forwardCmd = 'ssh -N -L ' + p.port + ':127.0.0.1:' + p.port + ' ' + serverId;
+          var copyBtn = button('转发', function () {
+            if (window._copyToClipboard) window._copyToClipboard(forwardCmd);
+            else if (navigator.clipboard?.writeText) navigator.clipboard.writeText(forwardCmd).catch(function () {});
+            toast('已复制端口转发命令：' + forwardCmd);
+          }, { className: 'blk-btn browser-port-ssh' });
+          copyBtn.title = forwardCmd;
+          row.appendChild(copyBtn);
+        }
+        box.appendChild(row);
+      });
     }
+
+    function refreshLivePorts(box, serverId) {
+      if (!ui.client) return;
+      var seq = ++portsSeq;
+      var client = ui.client(serverId);
+      if (!client || typeof client.get !== 'function') return;
+      client.get('/api/ports').then(function (data) {
+        if (seq !== portsSeq || !start.isConnected) return;
+        livePortsData = { serverId: serverId, data: data };
+        var merged = mergePortSources(detectedPorts(serverId), data, serverId);
+        renderPortList(box, merged, serverId);
+      }).catch(function () { /* keep status-based port list */ });
+    }
+
+    function renderStart(opts) {
+      var ctx = currentContext();
+      var serverId = ctx.serverId;
+      start.replaceChildren();
+      var head = ui.emptyState('browser', '在终端旁边预览网页', '输入网址或端口号（如 3000），或点击下方监听服务。');
+      start.appendChild(head);
+      var box = el('div', 'browser-ports');
+      var cached = livePortsData && livePortsData.serverId === serverId ? livePortsData.data : null;
+      var initialPorts = mergePortSources(detectedPorts(serverId), cached, serverId);
+      renderPortList(box, initialPorts, serverId);
+      start.appendChild(box);
+      if (opts?.refresh || !cached) {
+        refreshLivePorts(box, serverId);
+      }
+    }
+
     bar.addEventListener('submit', function (e) { e.preventDefault(); navigate(input.value); });
     input.addEventListener('focus', function () { input.select(); });
 
     function grabElementToTerminal() {
-      var ctx = ui.currentContext ? ui.currentContext() : {};
-      var paneId = ctx.paneId || '';
-      var serverId = ctx.serverId || (window.Api && Api.activeServerId && Api.activeServerId()) || 'local';
+      var ctx = currentContext();
+      var paneId = ctx.paneId;
+      var serverId = ctx.serverId;
       var client = ui.client(serverId);
       var payload = { url: history[index] || input.value || '', selector: '', tag: '', role: '', text: '' };
       try {
@@ -172,7 +469,7 @@
       el: root,
       toolbar: bar,
       update: function (params) { if (params && params.url) navigate(params.url); },
-      onShow: function () { if (index < 0) renderStart(); },
+      onShow: function () { if (showingStart || index < 0) renderStart({ refresh: true }); },
     };
   }
 

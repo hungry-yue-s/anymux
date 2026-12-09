@@ -644,14 +644,27 @@ body.blk-dragging iframe, body.blk-resizing iframe, body.fp-side-resizing iframe
 .browser-url { display: flex; align-items: center; gap: 7px; flex: 1; min-width: 0; height: 30px; margin: 0 6px; padding: 0 10px; border: 1px solid var(--b-line-strong); border-radius: 15px; background: var(--b-bg); color: var(--b-muted); transition: border-color .12s, box-shadow .12s; }
 .browser-url:focus-within { border-color: var(--b-accent); box-shadow: 0 0 0 3px var(--b-accent-soft); }
 .browser-input { flex: 1; min-width: 0; border: 0; outline: none; background: none; color: var(--b-text); font: 13px var(--b-font-ui); }
-.browser-stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--b-bg); }
-.browser-frame { flex: 1; width: 100%; border: 0; background: #fff; }
-.browser-frame[hidden], .browser-start[hidden] { display: none; }
+.browser-viewport-btn { height: 28px; padding: 0 8px; font: 600 11.5px var(--b-font-mono); color: var(--b-muted); }
+.browser-stage { position: relative; flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--b-bg); overflow: hidden; }
+.browser-stage.is-loading::after { content: ""; position: absolute; left: 0; right: 0; top: 0; height: 2px; background: linear-gradient(90deg, transparent, var(--b-accent), transparent); animation: browser-load 1.1s linear infinite; pointer-events: none; z-index: 3; }
+@keyframes browser-load { 0% { transform: translateX(-100%); } 100% { transform: translateX(100%); } }
+.browser-banner { display: flex; align-items: center; gap: 10px; padding: 7px 12px; border-bottom: 1px solid var(--b-line); background: var(--b-accent-soft); color: var(--b-text); font-size: 12px; }
+.browser-banner-text { flex: 1; min-width: 0; }
+.browser-banner-btn { flex: none; height: 26px; padding: 0 10px; font-size: 11.5px; }
+.browser-frame-wrap { flex: 1; min-height: 0; display: flex; width: 100%; }
+.browser-stage.is-framed { align-items: center; justify-content: center; overflow: auto; padding: 12px; background: color-mix(in srgb, var(--b-bg) 88%, #000); }
+.browser-stage.is-framed .browser-frame-wrap { flex: none; border: 1px solid var(--b-line-strong); border-radius: 12px; overflow: hidden; box-shadow: var(--b-shadow); transform-origin: center center; }
+.browser-frame { flex: 1; width: 100%; height: 100%; border: 0; background: #fff; }
+.browser-frame-wrap[hidden], .browser-frame[hidden], .browser-start[hidden], .browser-banner[hidden] { display: none; }
 .browser-start { flex: 1; overflow: auto; display: flex; flex-direction: column; align-items: center; padding: 24px 16px; }
-.browser-ports { display: grid; gap: 6px; width: min(420px, 100%); }
-.browser-port.blk-btn { justify-content: flex-start; height: 40px; padding: 0 12px; font-family: var(--b-font-mono); }
-.browser-port .blk-muted { margin-left: auto; font-family: var(--b-font-ui); }
-.browser-hint { max-width: 420px; margin: 18px 0 0; color: var(--b-muted); font-size: 12px; line-height: 1.6; text-align: center; }
+.browser-ports { display: grid; gap: 6px; width: min(440px, 100%); }
+.browser-ports-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.browser-ports-empty { padding: 8px 4px; font-size: 12px; }
+.browser-port-row { display: flex; align-items: center; gap: 6px; }
+.browser-port.blk-btn { flex: 1; min-width: 0; justify-content: flex-start; height: 40px; padding: 0 12px; font-family: var(--b-font-mono); }
+.browser-port .blk-muted { margin-left: auto; font-family: var(--b-font-ui); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.browser-port-ssh { flex: none; height: 40px; padding: 0 10px; font-size: 12px; }
+.ports-actions { display: flex; align-items: center; gap: 6px; flex: none; }
 
 /* --- pickers: theme, hosts, shortcuts ------------------------------------------------------------ */
 

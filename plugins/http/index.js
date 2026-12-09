@@ -108,6 +108,7 @@ export default class HttpService extends Service {
           && !req.path.startsWith('/api/files/raw')
           && !req.path.startsWith('/api/upload')
           && !req.path.startsWith('/api/appearance/wallpapers/')
+          && !req.path.startsWith('/p/')
           && compression.filter(req, res),
       }));
     }

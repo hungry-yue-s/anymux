@@ -27,8 +27,11 @@
 
     function load() {
       var listEl = modal.querySelector('[data-ports-list]');
+      var ownPort = serverId === 'local' ? Number(window.location && window.location.port) : 0;
       client.get('/api/ports').then(function (data) {
-        var listeners = data.listeners || [];
+        var listeners = (data.listeners || []).filter(function (entry) {
+          return entry && entry.port && entry.port !== ownPort;
+        });
         listEl.replaceChildren();
         if (!listeners.length) {
           listEl.textContent = '未检测到用户空间监听端口 (>1024)。';
@@ -44,6 +47,24 @@
           var sub = document.createElement('small');
           sub.textContent = 'PID ' + entry.pid + ' · ' + (entry.address || 'localhost');
           meta.append(title, sub);
+          var actions = document.createElement('div');
+          actions.className = 'ports-actions';
+          var addr = String(entry.address || '').toLowerCase();
+          var isLoopback = !addr || addr.startsWith('127.') || addr === '::1' || addr === '[::1]' || addr === 'localhost' || addr.startsWith('127.0.0.1:') || addr.startsWith('[::1]:');
+          if (serverId !== 'local' && isLoopback) {
+            var forwardCmd = 'ssh -N -L ' + entry.port + ':127.0.0.1:' + entry.port + ' ' + serverId;
+            var copyBtn = document.createElement('button');
+            copyBtn.type = 'button';
+            copyBtn.className = 'ms-btn';
+            copyBtn.textContent = '复制转发';
+            copyBtn.title = forwardCmd;
+            copyBtn.addEventListener('click', function () {
+              if (window._copyToClipboard) window._copyToClipboard(forwardCmd);
+              else if (navigator.clipboard?.writeText) navigator.clipboard.writeText(forwardCmd).catch(function () {});
+              window.Blocks?.ui?.toast?.('已复制端口转发命令：' + forwardCmd);
+            });
+            actions.appendChild(copyBtn);
+          }
           var openBtn = document.createElement('button');
           openBtn.type = 'button';
           openBtn.className = 'ms-btn';
@@ -52,7 +73,8 @@
             backdrop.remove();
             window.Blocks.openBrowser?.('http://localhost:' + entry.port);
           });
-          row.append(meta, openBtn);
+          actions.appendChild(openBtn);
+          row.append(meta, actions);
           listEl.appendChild(row);
         });
       }).catch(function (err) {

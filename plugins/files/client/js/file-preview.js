@@ -2,6 +2,48 @@
 var FilePreview = (function () {
   'use strict';
 
+  function _activeServerId(source) {
+    var origin = source || _currentSource;
+    if (origin && typeof origin.serverId === 'string' && origin.serverId) return origin.serverId;
+    var api = typeof window !== 'undefined' ? window.Api : null;
+    if (api && typeof api.activeServerId === 'function') return api.activeServerId() || 'local';
+    return 'local';
+  }
+
+  function _serverIdFromMachine(machine) {
+    var m = typeof machine === 'string' ? /^\/n\/([^/?#]+)/.exec(machine) : null;
+    if (!m) return null;
+    try { return decodeURIComponent(m[1]); } catch (_) { return m[1]; }
+  }
+
+  function _createHtmlPreviewSite(absPath, serverId, headers) {
+    if (!absPath) return Promise.resolve(null);
+    var payload = { path: absPath, serverId: serverId || 'local' };
+    if (window.PanelPresentation && typeof window.PanelPresentation.getTheme === 'function') {
+      try {
+        payload.presentation = {
+          theme: window.PanelPresentation.getTheme(null),
+          parentOrigin: window.location.origin,
+        };
+      } catch (_) { /* ignore */ }
+    }
+    try {
+      return fetch('/api/preview-sites', {
+        method: 'POST',
+        headers: Object.assign({ 'Content-Type': 'application/json' }, headers || {}),
+        body: JSON.stringify(payload),
+        cache: 'no-store',
+      })
+        .then(function (r) { return r && r.ok ? r.json() : null; })
+        .then(function (res) {
+          return res && res.success && res.data && res.data.url ? res.data : null;
+        })
+        .catch(function () { return null; });
+    } catch (_) {
+      return Promise.resolve(null);
+    }
+  }
+
   /**
    * '' for the panel's own machine, '/n/:serverId' for another server: files
    * are always read on the machine whose pane printed the path.
@@ -1367,9 +1409,9 @@ var FilePreview = (function () {
     var panels = _dockOverlay.querySelector('.fp-dock-panels');
     if (panels) {
       _pauseVideos(panels);
-      // A file preview leaves the DOM unless it hosts an iframe (e.g. PDF); blocks stay attached and hidden.
+      // A file preview leaves the DOM unless it hosts an iframe (e.g. PDF or capability HTML site); blocks stay attached and hidden.
       Array.prototype.slice.call(panels.children).forEach(function (child) {
-        if (child.hasAttribute('data-dock-block') || child.querySelector('.fp-pdf-wrap iframe')) {
+        if (child.hasAttribute('data-dock-block') || child.querySelector('.fp-pdf-wrap iframe, .fp-html-wrap iframe[data-fp-preview-url]')) {
           child.hidden = true;
         } else {
           child.remove();
@@ -4139,17 +4181,48 @@ var FilePreview = (function () {
       // Keep scripts isolated in exports and shares as well as in the panel.
       var frame = _overlay && _overlay.querySelector('.fp-html-wrap iframe');
       if (!frame) return Promise.resolve(null);
-      var snapshot = window.PanelPresentation ? window.PanelPresentation.snapshot(frame) : frame.srcdoc;
-      frame = frame.cloneNode(true);
-      frame.srcdoc = snapshot;
-      frame.hidden = false;
-      return Promise.resolve({
-        html: '<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
-          + '<title>' + _escapeHtml(_currentFile.filename || 'preview') + '</title>'
-          + '<style>html,body{margin:0;height:100%}iframe{display:block;width:100%;height:100%;border:0}</style>'
-          + frame.outerHTML,
-        filename: _currentFile.filename,
-      });
+      var buildFromHtml = function (rawHtml) {
+        var snapshot = window.PanelPresentation && typeof window.PanelPresentation.prepare === 'function'
+          ? window.PanelPresentation.prepare(rawHtml, frame)
+          : rawHtml;
+        var clone = frame.cloneNode(true);
+        clone.removeAttribute('src');
+        clone.removeAttribute('data-fp-preview-url');
+        clone.setAttribute('sandbox', 'allow-scripts');
+        clone.srcdoc = snapshot;
+        clone.hidden = false;
+        return {
+          html: '<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            + '<title>' + _escapeHtml(_currentFile.filename || 'preview') + '</title>'
+            + '<style>html,body{margin:0;height:100%}iframe{display:block;width:100%;height:100%;border:0}</style>'
+            + clone.outerHTML,
+          filename: _currentFile.filename,
+        };
+      };
+      if (frame.srcdoc) {
+        var snapshot = window.PanelPresentation ? window.PanelPresentation.snapshot(frame) : frame.srcdoc;
+        var clone = frame.cloneNode(true);
+        clone.srcdoc = snapshot;
+        clone.hidden = false;
+        return Promise.resolve({
+          html: '<!DOCTYPE html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+            + '<title>' + _escapeHtml(_currentFile.filename || 'preview') + '</title>'
+            + '<style>html,body{margin:0;height:100%}iframe{display:block;width:100%;height:100%;border:0}</style>'
+            + clone.outerHTML,
+          filename: _currentFile.filename,
+        });
+      }
+      if (_currentFile.rawContent != null) {
+        return Promise.resolve(buildFromHtml(_currentFile.rawContent));
+      }
+      if (_currentFile.rawUrl) {
+        var authHeaders = typeof Auth !== 'undefined' ? Auth.headers() : {};
+        return _loadWorkingRawText(_currentFile.rawUrl, authHeaders, 'html').then(function (data) {
+          _currentFile.rawContent = data.content;
+          return buildFromHtml(data.content);
+        });
+      }
+      return Promise.resolve(null);
     }
     var rendered = _overlay && _overlay.querySelector('.fp-md-wrap, .fp-code-wrap, .fp-xlsx-wrap');
     if (!rendered) {
@@ -4300,6 +4373,9 @@ var FilePreview = (function () {
         .then(function (dataBase64) {
           browserHandler.postMessage({ dataBase64: dataBase64, filename: filename });
         });
+    } else if (_currentFile.isHtml && _currentFile.previewUrl) {
+      browserHandler.postMessage({ url: _currentFile.previewUrl });
+      job = Promise.resolve();
     } else if (_currentFile.isText || _currentFile.isMarkdown || _currentFile.isXlsx) {
       var rendered = _overlay && _overlay.querySelector('.fp-html-wrap, .fp-md-wrap, .fp-code-wrap, .fp-xlsx-wrap');
       if (rendered) {
@@ -4364,6 +4440,16 @@ var FilePreview = (function () {
       var handlers = window.webkit && window.webkit.messageHandlers;
       nativeWindow = handlers && (handlers.anymuxOpenWindow || handlers.tmuxPanelOpenWindow);
     } catch (_) { /* browser path below */ }
+    if (_currentFile.isHtml && _currentFile.previewUrl) {
+      if (nativeWindow && typeof nativeWindow.postMessage === 'function') {
+        nativeWindow.postMessage({
+          url: _currentFile.previewUrl, title: _currentFile.filename || 'Preview', width: 1100, height: 760,
+        });
+        return;
+      }
+      window.open(_currentFile.previewUrl, '_blank', 'noopener');
+      return;
+    }
     if (_currentFile.isText || _currentFile.isMarkdown || _currentFile.isXlsx) {
       // Open the tab synchronously (popup blockers require a user-gesture-time
       // window.open), then fill it once the self-contained doc is built.
@@ -5328,24 +5414,55 @@ var FilePreview = (function () {
     body.appendChild(wrap);
   }
 
-  function _renderHtml(body, content, targetLine, showSource) {
+  function _renderHtml(body, content, targetLine, showSource, htmlOptions) {
+    htmlOptions = htmlOptions || {};
+    var previewSite = htmlOptions.previewSite || null;
     var wrap = document.createElement('div');
     wrap.className = 'fp-html-wrap';
     var frame = document.createElement('iframe');
     frame.title = 'HTML 预览';
-    // Scripts can render interactive reports, but cannot access the panel's
-    // origin, credentials, native bridge, top-level navigation or popups.
-    frame.setAttribute('sandbox', 'allow-scripts');
     frame.referrerPolicy = 'no-referrer';
-    if (window.PanelPresentation) window.PanelPresentation.mount(frame, content);
-    else frame.srcdoc = content;
+    if (previewSite && previewSite.url) {
+      // Same-directory resources load under /p/:grantId/* with HTTP CSP: sandbox.
+      // Never grant allow-same-origin, allow-top-navigation, or allow-popups-to-escape-sandbox.
+      frame.setAttribute('sandbox', 'allow-scripts allow-forms');
+      frame.setAttribute('data-fp-preview-url', previewSite.url);
+      if (previewSite.grantId) frame.setAttribute('data-fp-preview-grant', previewSite.grantId);
+      if (previewSite.isPresentation && window.PanelPresentation && typeof window.PanelPresentation.attach === 'function') {
+        window.PanelPresentation.attach(frame);
+      }
+      frame.src = previewSite.url;
+    } else {
+      // Scripts can render interactive reports, but cannot access the panel's
+      // origin, credentials, native bridge, top-level navigation or popups.
+      frame.setAttribute('sandbox', 'allow-scripts');
+      if (window.PanelPresentation) window.PanelPresentation.mount(frame, content);
+      else frame.srcdoc = content;
+    }
     var source = document.createElement('div');
     source.className = 'fp-html-source';
     var sourceRendered = false;
+    var sourceLoading = false;
     function update() {
-      if (showSource && !sourceRendered) {
-        _renderCode(source, content, 'html', targetLine);
-        sourceRendered = true;
+      if (showSource && !sourceRendered && !sourceLoading) {
+        if (content != null) {
+          _renderCode(source, content, 'html', targetLine);
+          sourceRendered = true;
+        } else if (typeof htmlOptions.loadSource === 'function') {
+          sourceLoading = true;
+          source.innerHTML = '<div class="fp-loading" role="status">正在读取源码…</div>';
+          Promise.resolve(htmlOptions.loadSource()).then(function (loaded) {
+            sourceLoading = false;
+            content = typeof loaded === 'string' ? loaded : (loaded && loaded.content != null ? loaded.content : '');
+            if (typeof htmlOptions.onContent === 'function') htmlOptions.onContent(content);
+            source.innerHTML = '';
+            _renderCode(source, content, 'html', targetLine);
+            sourceRendered = true;
+          }).catch(function (err) {
+            sourceLoading = false;
+            _showError(source, (err && err.message) || '读取源码失败');
+          });
+        }
       }
       frame.hidden = !!showSource;
       source.hidden = !showSource;
@@ -9692,6 +9809,39 @@ var FilePreview = (function () {
       _renderUnavailable(body, 'SQLite 预览没有启用。', source.rawUrl, filename);
       return Promise.resolve();
     }
+    var htmlFile = !!(info.isHtml || info.language === 'html' || /\.html?$/i.test(filename));
+    if (htmlFile && !source.versioned && typeof source.createHtmlPreviewSite === 'function') {
+      return Promise.resolve(source.createHtmlPreviewSite()).then(function (previewSite) {
+        if (!isCurrent()) return false;
+        if (previewSite && previewSite.url) {
+          if (options.onPreviewSite) options.onPreviewSite(previewSite);
+          if (options.htmlSource) {
+            return source.loadContent().then(function (data) {
+              if (!isCurrent()) return false;
+              if (options.onContent) options.onContent(data.content);
+              _renderHtml(body, data.content, options.targetLine, true, {
+                previewSite: previewSite,
+                loadSource: source.loadContent,
+                onContent: options.onContent,
+              });
+              return true;
+            });
+          }
+          _renderHtml(body, null, options.targetLine, false, {
+            previewSite: previewSite,
+            loadSource: source.loadContent,
+            onContent: options.onContent,
+          });
+          return true;
+        }
+        return source.loadContent().then(function (data) {
+          if (!isCurrent()) return false;
+          if (options.onContent) options.onContent(data.content);
+          _renderHtml(body, data.content, options.targetLine, options.htmlSource);
+          return true;
+        });
+      });
+    }
     return source.loadContent().then(function (data) {
       if (!isCurrent()) return false;
       if (options.onContent) options.onContent(data.content);
@@ -9753,10 +9903,14 @@ var FilePreview = (function () {
         var rawUrl = _workingRawUrl(machine, res.data);
         var filename = res.data.absPath.split('/').pop();
         var isHtml = !!(res.data.isHtml || res.data.language === 'html' || /\.html?$/i.test(filename));
+        var resolvedServerId = source.serverId || _serverIdFromMachine(machine) || _activeServerId(source);
         return {
           info: res.data,
           name: res.data.absPath,
           rawUrl: rawUrl,
+          createHtmlPreviewSite: isHtml ? function () {
+            return _createHtmlPreviewSite(res.data.absPath, resolvedServerId, headers);
+          } : null,
           loadContent: function () {
             return isHtml
               ? _loadWorkingRawText(rawUrl, headers, res.data.language || 'html')
@@ -9770,7 +9924,11 @@ var FilePreview = (function () {
         return Promise.resolve({ content: described.content, language: described.language || described.info.language });
       };
       return _renderFileBody(body, described.info, {
-        name: described.name, rawUrl: described.rawUrl, loadContent: loadContent, versioned: !!described.versioned,
+        name: described.name,
+        rawUrl: described.rawUrl,
+        createHtmlPreviewSite: described.createHtmlPreviewSite || null,
+        loadContent: loadContent,
+        versioned: !!described.versioned,
       }, { isCurrent: isCurrent, readOnly: true });
     }).then(function (rendered) {
       return rendered !== false && isCurrent();
@@ -9846,6 +10004,8 @@ var FilePreview = (function () {
       isXlsx: info.isXlsx,
       isMarkdown: info.isMarkdown,
       isArchive: info.isArchive,
+      previewUrl: null,
+      previewGrantId: null,
       rawContent: null,
       size: info.size,
       mtimeMs: info.mtimeMs,
@@ -9854,6 +10014,9 @@ var FilePreview = (function () {
     var renderPromise = _renderFileBody(renderedBody, info, {
       name: info.absPath,
       rawUrl: rawUrl,
+      createHtmlPreviewSite: isHtml ? function () {
+        return _createHtmlPreviewSite(info.absPath, _activeServerId(options.source), headers);
+      } : null,
       loadContent: function () {
         return isHtml
           ? _loadWorkingRawText(rawUrl, headers, info.language || 'html')
@@ -9866,6 +10029,10 @@ var FilePreview = (function () {
       htmlSource: targetLine != null || !!(previousHtml && previousHtml.getAttribute('data-source-visible') === 'true'),
       gitGutter: true,
       onContent: function (content) { current.rawContent = content; },
+      onPreviewSite: function (site) {
+        current.previewUrl = site.url;
+        current.previewGrantId = site.grantId;
+      },
     });
 
     return Promise.resolve(renderPromise).then(function (rendered) {

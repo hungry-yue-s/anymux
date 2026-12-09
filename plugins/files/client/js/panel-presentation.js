@@ -138,12 +138,20 @@
     if (frame.contentWindow) frame.contentWindow.postMessage(getTheme(frame), '*'); // opaque sandbox origin
   }
 
+  function attach(frame) {
+    if (!frame) return;
+    frame.setAttribute('data-panel-presentation', '1');
+    if (!frame.__panelPresentationBound) {
+      frame.__panelPresentationBound = true;
+      frame.addEventListener('load', function () { send(frame); });
+    }
+  }
+
   function mount(frame, content) {
     var html = prepare(content, frame);
     if (html !== content) {
-      frame.setAttribute('data-panel-presentation', '1');
       frame.__panelPresentationSource = content;
-      frame.addEventListener('load', function () { send(frame); });
+      attach(frame);
     }
     frame.srcdoc = html;
   }
@@ -152,7 +160,7 @@
     if (root) root.querySelectorAll('iframe[data-panel-presentation="1"]').forEach(send);
   }
 
-  global.PanelPresentation = { getTheme: getTheme, mount: mount, sync: sync,
+  global.PanelPresentation = { getTheme: getTheme, prepare: prepare, attach: attach, mount: mount, sync: sync,
     snapshot: function (frame) {
       return frame.__panelPresentationSource !== undefined ? prepare(frame.__panelPresentationSource) : frame.srcdoc;
     } };
