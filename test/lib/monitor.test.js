@@ -837,4 +837,120 @@ describe('StatusMonitor', () => {
       expect(tmux.ensureHyperlinkEnvironment).toHaveBeenCalledTimes(2);
     });
   });
+
+  describe('passive permission detection & asyncAttention screen clear', () => {
+    it('emits onAgentState once without feedback loop and clears asyncAttention when screen clears', async () => {
+      let nowMs = 1_700_000_100_000;
+      vi.setSystemTime(nowMs);
+      const onAgentState = vi.fn();
+      const eventsSvc = new AgentEventService({ now: () => nowMs });
+      const notifications = [];
+      const notificationStore = {
+        add(entry) {
+          const item = { id: `n_${notifications.length + 1}`, ...entry };
+          notifications.push(item);
+          return item;
+        },
+        markReadByPane: vi.fn(),
+        invalidateForServer: vi.fn(),
+      };
+      eventsSvc.notificationStore = notificationStore;
+
+      let currentScreen = '• Working\n\n• Queued follow-up inputs\n  ? 1 question\n    ⇧← to answer\n› Ask Codex';
+      let currentTitle = '[ . ] Action Required | reimage';
+
+      const m = new StatusMonitor({
+        agentEvents: eventsSvc,
+        notificationStore,
+        onAgentState,
+        scanProcesses: async () => new Map([
+          [501, { pid: 501, ppid: 500, stat: 'S+', foreground: true, command: 'codex -C /repo/reimage', basename: 'codex' }],
+        ]),
+        capturePaneTails: async () => new Map([['%118', currentScreen]]),
+        snapshotServerState: async () => ({
+          serverInstance: '100:1700000000',
+          sessions: [{
+            id: '$0',
+            name: 'DataAnt',
+            windows: 1,
+            attached: true,
+            lastActivity: '1',
+          }],
+          windowsBySession: new Map([['$0', [{
+            id: '@38',
+            index: 3,
+            name: 'codex-reimage',
+            active: true,
+            width: 337,
+            height: 74,
+            bell: false,
+            activity: 1,
+          }]]]),
+          paneCommandsBySession: new Map([['$0', [{
+            windowIndex: 3,
+            paneId: '%118',
+            command: 'codex',
+            title: currentTitle,
+            path: '/Users/me',
+            pid: 500,
+          }]]]),
+        }),
+      });
+
+      // Seed prior working status on %118, then screen/title transitions to Action Required
+      eventsSvc.ingest({ agent: 'codex', event: 'PreToolUse', tool_name: 'Bash', paneId: '%118', windowId: '@38' });
+      let firstTitle = 'Implement Windows VM reimage';
+      let savedTitle = currentTitle;
+      currentTitle = firstTitle;
+      const savedScreen = currentScreen;
+      currentScreen = '• Working (10s • esc to interrupt)\n› Ask Codex';
+      await m.poll();
+
+      // Now title/screen show Action Required + queued question; hook event was missed or stale working
+      currentTitle = savedTitle;
+      currentScreen = savedScreen;
+      await m.poll();
+      expect(m.getAgentStatus().panes['%118']).toMatchObject({ status: 'permission', agentType: 'codex' });
+      expect(notifications.some((n) => n.state === 'waiting_attention' && n.paneId === '%118')).toBe(true);
+      expect(onAgentState).toHaveBeenCalledTimes(1);
+      const emitted = onAgentState.mock.calls[0][0];
+      expect(emitted).toMatchObject({ paneId: '%118', state: 'waiting_attention', _fromMonitor: true });
+
+      // Calling handleAgentEvent with _fromMonitor is a no-op (prevents loop)
+      m.handleAgentEvent(emitted);
+      expect(onAgentState).toHaveBeenCalledTimes(1);
+
+      // Expose live pane descriptor with processCommandLine
+      expect(m.getLivePaneDescriptors()).toEqual([
+        expect.objectContaining({
+          paneId: '%118',
+          sessionName: 'DataAnt',
+          windowName: 'codex-reimage',
+          agentType: 'codex',
+          processCommandLine: 'codex -C /repo/reimage',
+        }),
+      ]);
+
+      // Async question ingested cleanly, then user answers -> screen clears after >5s
+      eventsSvc.ingest({
+        agent: 'codex',
+        hook_event_name: 'PreToolUse',
+        tool_name: 'request_user_input_async',
+        tool_input: { questions: [{ title: 'Confirm reimage?' }] },
+        paneId: '%118',
+        windowId: '@38',
+      });
+      expect(eventsSvc.getPaneState('%118').asyncAttention).toBe(true);
+
+      nowMs += 6000;
+      vi.setSystemTime(nowMs);
+      currentTitle = 'Implement Windows VM reimage';
+      currentScreen = '• Working (12m 15s • esc to interrupt)\n› Ask Codex to do anything';
+      await m.poll();
+      expect(eventsSvc.getPaneState('%118').asyncAttention).toBe(false);
+      expect(m.getAgentStatus().panes['%118'].status).toBe('working');
+      expect(notificationStore.markReadByPane).toHaveBeenCalledWith('%118');
+      m.stop();
+    });
+  });
 });

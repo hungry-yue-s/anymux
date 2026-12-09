@@ -10,6 +10,7 @@ import { promisify } from 'node:util';
 import { AgentEventService, extractTmuxServerPid } from '../../lib/agent-events.js';
 import { createAgentEventsRouter } from '../../lib/api/agent-events.js';
 import { drainSpoolFile } from '../../lib/agent-hooks/spool.js';
+import { resolveHookPaneAttribution } from '../../lib/agent-hooks/pane-resolver.js';
 import { canonicalAgentType, isSafeAgentSessionId } from '../../lib/session-protection/catalog.js';
 
 const execFileAsync = promisify(execFile);
@@ -102,13 +103,32 @@ export function apply(ctx, options = {}) {
   let activeTmux = options.tmux || null;
   let dockStore = null;
   let workspaceService = null;
+  let statusMonitor = null;
   const boundPaneAgents = new Map();
+  const sessionPaneMap = new Map();
   const validator = createTmuxEventValidator({ getTmux: () => activeTmux });
+  const validateWithPaneAttribution = async (body) => {
+    const check = await validator.validate(body);
+    if (check?.ignore) return check;
+    const livePanes = statusMonitor?.getLivePaneDescriptors?.() || [];
+    const attrPatch = livePanes.length ? resolveHookPaneAttribution(body, livePanes, sessionPaneMap) : null;
+    if (!attrPatch) return check;
+    return {
+      ignore: false,
+      patch: { ...(check?.patch || {}), ...attrPatch },
+    };
+  };
   ctx.inject(['dock'], (innerCtx) => {
     dockStore = innerCtx.dock;
     innerCtx.effect(() => () => {
       if (dockStore === innerCtx.dock) dockStore = null;
     }, 'agent-events.dock');
+  });
+  ctx.inject(['status'], (innerCtx) => {
+    statusMonitor = innerCtx.status;
+    innerCtx.effect(() => () => {
+      if (statusMonitor === innerCtx.status) statusMonitor = null;
+    }, 'agent-events.status');
   });
   ctx.inject(['workspace'], (innerCtx) => {
     workspaceService = innerCtx.workspace;
@@ -138,7 +158,7 @@ export function apply(ctx, options = {}) {
     innerCtx.effect(() => () => { disposed = true; }, 'agent-events.spool');
     void drainSpoolFile(spoolPath, async (record) => {
       if (disposed) return;
-      const check = await validator.validate(record).catch(() => ({ ignore: false, patch: null }));
+      const check = await validateWithPaneAttribution(record).catch(() => ({ ignore: false, patch: null }));
       if (disposed || check?.ignore) return;
       const merged = check?.patch ? { ...record, ...check.patch } : record;
       const result = service.ingest(merged, { notify: false, isReplay: true });
@@ -150,11 +170,12 @@ export function apply(ctx, options = {}) {
   });
   ctx.on?.('status/tmux-restarted', () => {
     boundPaneAgents.clear();
+    sessionPaneMap.clear();
     validator.invalidate();
   });
   ctx.http.mount('/api/agent-events', createAgentEventsRouter(service, {
     onNotifications: (notifications) => ctx.emit('status/notifications', notifications),
-    validateEvent: (body) => validator.validate(body),
+    validateEvent: (body) => validateWithPaneAttribution(body),
     onEvent: async (result, rawPayload) => {
       const ev = result?.event;
       if (!ev) return;

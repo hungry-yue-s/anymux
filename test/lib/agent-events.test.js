@@ -433,4 +433,90 @@ describe('agent events API', () => {
       await new Promise((resolve) => server.close(resolve));
     }
   });
+
+  it('extracts Codex request_user_input_async question title and preserves permission across async tool hooks', () => {
+    let now = 10_000;
+    const markReadByPane = vi.fn();
+    const store = { ...makeStore(), markReadByPane };
+    const service = new AgentEventService({ notificationStore: store, now: () => now });
+
+    const pre = service.ingest({
+      agent: 'codex',
+      hook_event_name: 'PreToolUse',
+      tool_name: 'request_user_input_async',
+      tool_input: {
+        questions: [{
+          title: '三个 worktree 的 Git 元数据都指向共享仓库，能否授权更新？',
+        }],
+      },
+      paneId: '%118',
+      windowId: '@38',
+    });
+    expect(pre.ignored).toBeFalsy();
+    expect(pre.event.state).toBe('waiting_attention');
+    expect(pre.event.reason).toBe('三个 worktree 的 Git 元数据都指向共享仓库，能否授权更新？');
+    expect(pre.notification).toMatchObject({
+      state: 'waiting_attention',
+      paneId: '%118',
+      reason: '三个 worktree 的 Git 元数据都指向共享仓库，能否授权更新？',
+    });
+    expect(service.getPaneState('%118')).toMatchObject({
+      status: 'permission',
+      asyncAttention: true,
+    });
+
+    // Immediate non-error PostToolUse for request_user_input_async must be ignored (no 7ms wipe-out)
+    now += 7;
+    const postAsync = service.ingest({
+      agent: 'codex',
+      hook_event_name: 'PostToolUse',
+      tool_name: 'request_user_input_async',
+      paneId: '%118',
+    });
+    expect(postAsync.ignored).toBe(true);
+    expect(service.getPaneState('%118').status).toBe('permission');
+    expect(markReadByPane).not.toHaveBeenCalled();
+
+    // Background PreToolUse/PostToolUse keeps async permission active until user answers
+    now += 2000;
+    service.ingest({
+      agent: 'codex',
+      hook_event_name: 'PreToolUse',
+      tool_name: 'Bash',
+      paneId: '%118',
+    });
+    expect(service.getPaneState('%118')).toMatchObject({
+      status: 'permission',
+      asyncAttention: true,
+    });
+    expect(markReadByPane).not.toHaveBeenCalled();
+
+    // Explicit clearAsyncAttention clears permission and marks pane notifications read
+    now += 6000;
+    expect(service.clearAsyncAttention('%118', 'working')).toBe(true);
+    expect(service.getPaneState('%118')).toMatchObject({
+      status: 'working',
+      asyncAttention: false,
+    });
+    expect(markReadByPane).toHaveBeenCalledWith('%118');
+
+    // Also verify UserPromptSubmit clears asyncAttention directly
+    service.ingest({
+      agent: 'codex',
+      hook_event_name: 'PreToolUse',
+      tool_name: 'request_user_input_async',
+      tool_input: { questions: [{ title: 'Confirm?' }] },
+      paneId: '%118',
+    });
+    expect(service.getPaneState('%118').asyncAttention).toBe(true);
+    service.ingest({
+      agent: 'codex',
+      hook_event_name: 'UserPromptSubmit',
+      paneId: '%118',
+    });
+    expect(service.getPaneState('%118')).toMatchObject({
+      status: 'working',
+      asyncAttention: false,
+    });
+  });
 });

@@ -20,6 +20,7 @@ export function apply(ctx) {
   const monitor = new StatusMonitor({
     onServerRestart: (info) => ctx.emit('status/tmux-restarted', info),
     onServerInstance: (instanceId) => ctx.emit('status/tmux-instance', instanceId),
+    onAgentState: (ev) => ctx.emit('status/agent-state', ev),
   });
   ctx.inject(['notifications'], (ctx) => {
     ctx.effect(() => monitor.useNotificationStore(ctx.notifications), 'status.notifications');

@@ -90,6 +90,9 @@ Use `ANYMUX skills get anymux-cli --references` to see which references are acti
 <!-- plugin-capability: session-vault -->
 - **Archived agent transcripts (`sessions`)**: load `references/sessions.md`
 <!-- /plugin-capability -->
+<!-- plugin-capability: orchestration -->
+- **Subagent & Team Orchestration (`worker start|list|join|approve|stop`, `mail send|check|ask`, `gate create|resolve`)**: When launching a subagent (`codex`, `claude`, `agy`, etc.), ALWAYS use `ANYMUX worker start --agent <type> --name <name> --pane %N` instead of bare `ANYMUX workspace new` + `tmux send-keys` (which does not link `parent_pane_id`, hides the Team Pill / Footer Slot, and cannot escalate confirmations or failures back to the main coordinator session). Load the full orchestration workflow with `ANYMUX skills get anymux-orchestration`.
+<!-- /plugin-capability -->
 <!-- plugin-capability: servers -->
 - **Multi-server routing (`server list`, `--server <id>`, `ANYMUX_AUTH_TOKEN`)**: load `references/remote-servers.md`
 <!-- /plugin-capability -->

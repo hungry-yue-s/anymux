@@ -494,4 +494,73 @@ describe('agent-status core detection and fusion', () => {
       shortModel: 'gemini-4',
     });
   });
+
+  it('detects Codex Action Required titles, queued follow-up question screens, and escalates working -> permission', () => {
+    expect(detectAgentFromTitle('[ ! ] Action Required | Implement Windows VM reimage | windows-instance-reim...', 'codex'))
+      .toMatchObject({ status: 'permission', agentType: 'codex' });
+    expect(detectAgentFromTitle('[ . ] Action Required | Implement Windows VM reimage | windows-instance-reim...', 'codex'))
+      .toMatchObject({ status: 'permission', agentType: 'codex' });
+
+    const queuedScreen = [
+      '• Working (12m 08s • esc to interrupt)',
+      '',
+      '• Queued follow-up inputs',
+      '  ? 1 question',
+      '    ⇧← to answer',
+      '',
+      '› Ask Codex to do anything',
+      '  GPT-6.2-Sol xhigh · Context 39% used · ~/worktrees/windows-instance-reimage-20261209',
+      '  ← for agents · ? for shortcuts',
+    ].join('\n');
+    expect(detectAgentFromScreen(queuedScreen, 'codex')).toEqual({
+      status: 'permission',
+      model: '',
+      source: 'screen',
+    });
+
+    const queuedEnterScreen = [
+      '• Working (2m 00s • esc to interrupt)',
+      '? 1 question',
+      '  ⇧↵ to answer',
+      '› Ask Codex to do anything',
+    ].join('\n');
+    expect(detectAgentFromScreen(queuedEnterScreen, 'codex')).toEqual({
+      status: 'permission',
+      model: '',
+      source: 'screen',
+    });
+
+    // Multi-line working block without queued questions keeps status=working within 10 lines
+    const workingScreen = [
+      '• Working (12m 08s • esc to interrupt)',
+      '  line 2',
+      '  line 3',
+      '  line 4',
+      '  line 5',
+      '› Ask Codex to do anything',
+      '  GPT-6.2-Sol xhigh · Context 39% used',
+    ].join('\n');
+    expect(detectAgentFromScreen(workingScreen, 'codex')).toEqual({
+      status: 'working',
+      model: '',
+      source: 'screen',
+    });
+
+    const now = 50_000;
+    const escalated = fusePaneAgentStatus({
+      pane: {
+        id: '%118',
+        command: 'codex',
+        title: '[ . ] Action Required | Implement Windows VM reimage',
+        path: '/Users/me',
+        windowId: '@38',
+      },
+      processMatch: { agentType: 'codex', pid: 44301, command: 'codex' },
+      hookState: { status: 'working', agentType: 'codex', updatedAt: now - 100 },
+      screenMatch: { status: 'permission', model: '', source: 'screen' },
+      prevStatus: { status: 'working', agentType: 'codex', updatedAt: now - 100 },
+      now,
+    });
+    expect(escalated).toMatchObject({ status: 'permission', unread: true, agentType: 'codex' });
+  });
 });

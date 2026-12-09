@@ -203,5 +203,51 @@ describe('WorkerOrchestrator & HTTP Worker API', () => {
       w2.dispatch.pane_id,
       expect.stringContaining('claude --resume sess_claude_99'),
     );
+
+    // Escalate worker attention/failure to coordinator mailbox & dispatch unread_attention
+    const attnEvents = [];
+    let fakeNow = 100_000;
+    const escalLauncher = new WorkerOrchestrator({
+      service: svc,
+      tmux,
+      workspace: { getWorkspace: async () => tree, invalidate: vi.fn() },
+      notifier: { notifyMessageArrived: vi.fn() },
+      onEvent: (ev) => attnEvents.push(ev),
+      now: () => fakeNow,
+    });
+
+    escalLauncher.observePaneState(w2.dispatch.pane_id, {
+      paneId: w2.dispatch.pane_id,
+      state: 'waiting_attention',
+      reason: 'Need confirmation on shared git metadata',
+    });
+
+    const updatedW2 = svc.getDispatch(w2.dispatch.id);
+    expect(updatedW2.unread_attention).toBe(1);
+    expect(updatedW2.checkpoint_text).toBe('Need confirmation on shared git metadata');
+    expect(attnEvents.some((e) => e.type === 'team-updated' && e.action === 'attention')).toBe(true);
+
+    const parentInbox = svc.mailbox.listInbox({ addr: 'pane:%10', includeRead: true });
+    const attentionMsg = parentInbox.find((m) => m.type === 'attention' && m.from_addr === `pane:${w2.dispatch.pane_id}`);
+    expect(attentionMsg).toBeTruthy();
+    expect(attentionMsg.priority).toBe('high');
+    expect(attentionMsg.body).toContain('Need confirmation on shared git metadata');
+    expect(escalLauncher.notifier.notifyMessageArrived).toHaveBeenCalledWith('pane:%10', 'attention', { replyTo: '' });
+
+    // Repeat within 60s is deduped (does not spam coordinator inbox)
+    fakeNow += 5_000;
+    escalLauncher.observePaneState(w2.dispatch.pane_id, {
+      paneId: w2.dispatch.pane_id,
+      state: 'waiting_attention',
+      reason: 'Need confirmation on shared git metadata',
+    });
+    expect(svc.mailbox.listInbox({ addr: 'pane:%10', includeRead: true }).filter((m) => m.type === 'attention')).toHaveLength(1);
+
+    // Resuming working without asyncAttention clears unread_attention
+    escalLauncher.observePaneState(w2.dispatch.pane_id, {
+      paneId: w2.dispatch.pane_id,
+      state: 'agent_running',
+    });
+    expect(svc.getDispatch(w2.dispatch.id).unread_attention).toBe(0);
   });
 });

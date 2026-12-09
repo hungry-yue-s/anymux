@@ -7,7 +7,9 @@ description: >-
   `anymux` CLI. Use when the user mentions `$anymux-cli`, asks to inspect or
   manage AnyMux workspaces/panes/worktrees/automations/sessions, route commands
   to a paired server, or discover AnyMux CLI commands (`agent-context`, `status`).
-  For writing and docking long Agent documents, also follow `agent-docs`; for
+  For launching or coordinating subagent panes (`codex`, `claude`, `agy`), use
+  `anymux worker start` and load `anymux-orchestration`. For writing and
+  docking long Agent documents, also follow `agent-docs`; for
   installing or maintaining the AnyMux panel itself, use `anymux`; for MCP
   interactive pane jobs when available, use `tmux-agent`.
 ---
