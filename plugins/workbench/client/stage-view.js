@@ -103,28 +103,52 @@ export function captureFlipRects(root, { reducedMotion = false } = {}) {
   return map;
 }
 
-export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId = null } = {}) {
+export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId = null, nativeMode = false } = {}) {
   if (!root || !beforeMap || !beforeMap.size || reducedMotion) return;
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const win = root.ownerDocument?.defaultView;
   root.querySelectorAll('[data-flip-id]').forEach((el) => {
     if (typeof el.animate !== 'function') return;
     el.getAnimations?.().forEach((a) => a.cancel());
+    const role = el.dataset.flipRole || '';
+    if (nativeMode && (role === 'main' || role === 'tile' || role === 'ribbon' || el.querySelector?.('.seam-native-terminal'))) {
+      return;
+    }
     const next = el.getBoundingClientRect?.();
     if (!next || next.width <= 0 || next.height <= 0) return;
     const prev = beforeMap.get(el.dataset.flipId);
-    const role = el.dataset.flipRole || '';
     const computedT = win?.getComputedStyle?.(el)?.transform;
     const hasEndT = Boolean(computedT && computedT !== 'none');
 
     if (!prev) {
       el.animate(
         [
-          { opacity: 0, transform: (hasEndT ? computedT + ' ' : '') + 'scale(0.94) translateY(8px)' },
+          { opacity: 0, transform: (hasEndT ? computedT + ' ' : '') + 'scale(0.96) translateY(8px)' },
           { opacity: 1, transform: hasEndT ? computedT : 'none' },
         ],
-        { duration: 240, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+        { duration: 210, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
       );
+      return;
+    }
+
+    if (prev.role !== role) {
+      if (role === 'main') {
+        el.animate(
+          [
+            { opacity: 0.84, transform: 'translate3d(0, 6px, 0) scale(0.992)' },
+            { opacity: 1, transform: 'none' },
+          ],
+          { duration: 190, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+        );
+      } else {
+        el.animate(
+          [
+            { opacity: 0, transform: (hasEndT ? computedT + ' ' : '') + 'translateY(8px) scale(0.96)' },
+            { opacity: 1, transform: hasEndT ? computedT : 'none' },
+          ],
+          { duration: 210, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+        );
+      }
       return;
     }
 
@@ -141,19 +165,19 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
     let keyframes;
     if (!hasEndT) {
       keyframes = [
-        { transformOrigin: '0 0', transform: `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`, opacity: prev.role !== role ? 0.88 : 1 },
+        { transformOrigin: '0 0', transform: `translate(${dx.toFixed(1)}px, ${dy.toFixed(1)}px) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`, opacity: 1 },
         { transformOrigin: '0 0', transform: 'translate(0px, 0px) scale(1, 1)', opacity: 1 },
       ];
     } else {
       const cx = (prev.left + prev.width / 2) - (next.left + next.width / 2);
       const cy = (prev.top + prev.height / 2) - (next.top + next.height / 2);
       keyframes = [
-        { transformOrigin: 'center center', transform: `translate(${cx.toFixed(1)}px, ${cy.toFixed(1)}px) scale(${sx.toFixed(4)}, ${sy.toFixed(4)})`, opacity: prev.role !== role ? 0.88 : 1 },
+        { transformOrigin: 'center center', transform: `translate(${cx.toFixed(1)}px, ${cy.toFixed(1)}px)`, opacity: 1 },
         { transformOrigin: 'center center', transform: computedT, opacity: 1 },
       ];
     }
 
-    const anim = el.animate(keyframes, { duration: 320, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+    const anim = el.animate(keyframes, { duration: 240, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
     const cleanup = () => { if (isPromoted) el.style.zIndex = prevZ; };
     anim.onfinish = cleanup;
     anim.oncancel = cleanup;

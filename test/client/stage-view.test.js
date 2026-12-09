@@ -8,6 +8,7 @@ import {
   renderRibbonView,
   renderWorkplaneView,
   createRatioBubble,
+  playFlip,
 } from '../../plugins/workbench/client/stage-view.js';
 import { SeamWindowSession } from '../../plugins/workbench/client/seam-window-session.js';
 import { createWorkbench } from '../../plugins/workbench/client/index.js';
@@ -605,15 +606,123 @@ describe('SeamWindowSession spatial stage integration', () => {
 
       // Simulate sidebar .tree-agent-btn click switching from %1 to %2
       session.selectPane('%2');
-      expect(socket.sent).toContainEqual({ type: 'select-pane', paneId: '%2' });
-      expect(socket.sent).toContainEqual({ type: 'zoom-pane', paneId: '%2', zoomed: true });
+      const focusIdx = socket.sent.findIndex((m) => m.type === 'pane-focus' && m.paneId === '%2');
+      const zoomIdx = socket.sent.findIndex((m) => m.type === 'zoom-pane' && m.paneId === '%2' && m.zoomed === true);
+      expect(focusIdx).toBeGreaterThanOrEqual(0);
+      expect(zoomIdx).toBeGreaterThan(focusIdx);
+      expect(socket.sent.some((m) => m.type === 'select-pane')).toBe(false);
 
-      // Tmux intermediate unzoomed layout during select-pane must keep cockpit mode
+      // Tmux intermediate unzoomed layout during zoom switch must keep cockpit mode
       emitLayout(socket, { zoomed: false, activePaneId: '%2' });
       expect(session.stageMode).toBe('cockpit');
       expect(session.zoomed).toBe(true);
       expect(session.activePaneId).toBe('%2');
       expect(f.host.querySelector('.seam-pane')?.dataset.paneId).toBe('%2');
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('reuses cockpit DOM in place on same-key layout updates without detaching active pane', async () => {
+    const f = createSessionFixture();
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    try {
+      await session.ready;
+      hydrateThreePanes(f.sockets[0], { zoomed: false, activePaneId: '%1' });
+      session.setStageMode('cockpit');
+      const layoutBefore = f.host.querySelector('.seam-cockpit-layout');
+      const activePaneEl = session.panes.get('%1')?.el;
+      expect(layoutBefore).not.toBeNull();
+
+      emitLayout(f.sockets[0], { zoomed: true, activePaneId: '%1' });
+      expect(f.host.querySelector('.seam-cockpit-layout')).toBe(layoutBefore);
+      expect(f.host.querySelector('.seam-cockpit-stage')?.contains(activePaneEl)).toBe(true);
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('skips main pane WAAPI transforms in nativeMode and syncs native geometry synchronously on selectPane', async () => {
+    const dom = new JSDOM('<div id="stage"></div>');
+    const win = dom.window;
+    const mainEl = win.document.createElement('div');
+    mainEl.className = 'seam-pane';
+    mainEl.dataset.flipId = 'seam-pane-%1';
+    mainEl.dataset.flipRole = 'main';
+    const placeholder = win.document.createElement('div');
+    placeholder.className = 'seam-native-terminal';
+    mainEl.append(placeholder);
+    const wingEl = win.document.createElement('button');
+    wingEl.className = 'seam-wing-card';
+    wingEl.dataset.flipId = 'seam-pane-%2';
+    wingEl.dataset.flipRole = 'wing';
+    mainEl.animate = vi.fn();
+    wingEl.animate = vi.fn(() => ({ onfinish: null, oncancel: null }));
+    mainEl.getAnimations = () => [];
+    wingEl.getAnimations = () => [];
+    mainEl.getBoundingClientRect = () => ({ left: 10, top: 10, width: 700, height: 600 });
+    wingEl.getBoundingClientRect = () => ({ left: 720, top: 10, width: 220, height: 100 });
+    const stage = win.document.getElementById('stage');
+    stage.append(mainEl, wingEl);
+
+    const beforeMap = new Map([
+      ['seam-pane-%1', { left: 720, top: 10, width: 220, height: 100, role: 'wing' }],
+      ['seam-pane-%2', { left: 10, top: 10, width: 700, height: 600, role: 'main' }],
+    ]);
+    playFlip(stage, beforeMap, { nativeMode: true, activePaneId: '%1' });
+    expect(mainEl.animate).not.toHaveBeenCalled();
+    expect(wingEl.animate).toHaveBeenCalledTimes(1);
+    dom.window.close();
+
+    // Verify SeamWindowSession.selectPane calls native geometry+focus synchronously in nativeMode
+    const f = createSessionFixture();
+    const posted = [];
+    f.win.__anymuxNativeTerminal = true;
+    f.win.webkit = {
+      messageHandlers: {
+        anymuxNativeTerminal: { postMessage: (msg) => posted.push(msg) },
+      },
+    };
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    try {
+      await session.ready;
+      const openMsg = posted.find((m) => m.action === 'open');
+      expect(openMsg).toBeDefined();
+      f.win.__anymuxNativeTerminalEvent({ id: openMsg.id, type: 'open' });
+      const ws = session.ws;
+      ws.onmessage({ data: JSON.stringify({
+        type: 'ready',
+        protocol: 1,
+        instanceId: '42:123',
+        sessionId: '$1',
+        windowId: '@1',
+        windowCols: 120,
+        windowRows: 36,
+        zoomed: false,
+        sizeLease: 'owner',
+        inputAllowed: true,
+        foreignClient: false,
+      }) });
+      emitLayout(ws, { zoomed: false, activePaneId: '%1' });
+      session.setStageMode('cockpit');
+      emitLayout(ws, { zoomed: true, activePaneId: '%1' });
+      for (const pane of session.panes.values()) {
+        if (pane.nativePlaceholder) {
+          pane.nativePlaceholder.getBoundingClientRect = () => ({ x: 8, y: 38, left: 8, top: 38, width: 700, height: 620 });
+        }
+      }
+      f.host.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, width: 1000, height: 680 });
+      session.viewport.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, width: 1000, height: 680 });
+      posted.length = 0;
+
+      session.selectPane('%2');
+      const geoMsg = posted.find((m) => m.action === 'geometry');
+      expect(geoMsg).toBeDefined();
+      expect(geoMsg.focusedPaneId).toBe('%2');
+      expect(geoMsg.panes.some((p) => p.paneId === '%2' && p.visible)).toBe(true);
+      expect(posted.some((m) => m.action === 'focus' && m.paneId === '%2')).toBe(true);
     } finally {
       session.dispose();
       f.close();
@@ -796,6 +905,14 @@ describe('SeamWindowSession spatial stage integration', () => {
     s2.opts.onStageViewChange(s2.getStageViewState(), { persist: true });
     await wb.render('local', v1.id, { container: host });
     expect(s1.appliedPrefs.at(-1)).toMatchObject({ mode: 'deck', cockpitLayout: 'left' });
+
+    // Non-persisted spatial state on v1 (e.g. from zoomed startup / internal sync) stays intact across v1 -> v2 -> v1
+    s1.appliedPrefs.length = 0;
+    s1.mode = 'cockpit';
+    await wb.render('local', v2.id, { container: host });
+    await wb.render('local', v1.id, { container: host });
+    expect(s1.appliedPrefs).toHaveLength(0);
+    expect(s1.mode).toBe('cockpit');
 
     wb.unmount();
     dom.window.close();

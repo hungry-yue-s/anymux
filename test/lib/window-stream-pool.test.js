@@ -976,4 +976,39 @@ describe('ControlPool multi-pane window-stream', () => {
     lease.close();
     pool.dispose();
   });
+
+  it('defers intermediate %layout-change notifications during zoomed pane switches and snapshots the newly focused pane cleanly', async () => {
+    const { pool, controls, target, setWindowSpec } = makeFixture();
+    setWindowSpec({ cols: 160, rows: 48, zoomed: true, activePaneId: '%3' });
+    const frames = [];
+    const lease = await pool.subscribeWindow(target, f => frames.push(Buffer.isBuffer(f) ? decodeBinaryFrame(f) : f));
+    await lease.setPaneFocus({ paneId: '%3', visiblePaneIds: ['%3'] });
+    frames.length = 0;
+
+    // Simulate tmux control sequence inside zoomPane:
+    // `select-pane -t %4` triggers an intermediate `%layout-change` where zoomed=0 before `resize-pane -Z -t %4` restores zoomed=1.
+    const origCmd = controls[0].command.bind(controls[0]);
+    controls[0].command = async (text, opts) => {
+      if (text === 'select-pane -t %4') {
+        setWindowSpec({ cols: 160, rows: 48, zoomed: false, activePaneId: '%4' });
+        controls[0].emit('notification', '%layout-change @2');
+      } else if (text === 'resize-pane -Z -t %4') {
+        setWindowSpec({ cols: 160, rows: 48, zoomed: true, activePaneId: '%4' });
+        controls[0].emit('notification', '%layout-change @2');
+      }
+      return origCmd(text, opts);
+    };
+
+    expect(await lease.zoomPane('%4', true)).toBe(true);
+    await new Promise(r => setTimeout(r, 20));
+
+    const layouts = frames.filter(f => f.type === 'layout');
+    expect(layouts.length).toBeGreaterThanOrEqual(1);
+    expect(layouts.some(f => f.zoomed === false)).toBe(false);
+    expect(layouts.at(-1)).toMatchObject({ type: 'layout', zoomed: true, activePaneId: '%4' });
+    expect(frames.some(f => f.kind === 'snapshot' && f.paneId === '%4')).toBe(true);
+
+    lease.close();
+    pool.dispose();
+  });
 });

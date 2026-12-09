@@ -107,6 +107,7 @@ export function createWorkbench(global, options = {}) {
   }
   const mobile = () => global.MobileUI?.isMobile() ?? global.innerWidth < 768;
   let stageViewPrefs = loadStageViewPrefs(global);
+  let stageViewPrefsVersion = 0;
   function syncLayoutBtn(owner, st) {
     if (mounted !== owner || !owner?.layoutBtn) return;
     const mode = st?.mode || 'tile';
@@ -439,6 +440,7 @@ export function createWorkbench(global, options = {}) {
   function mountSession(owner, view, tabId) {
     if (!view?.windowId || mounted !== owner || owner.session) return;
     const target = validateWindowTarget({ ...view, clientId: view.clientId + '-' + tabId });
+    owner.appliedPrefsVersion = stageViewPrefsVersion;
     owner.session = new Session(global, { container: owner.terminal, target,
       stageMode: stageViewPrefs.mode,
       cockpitLayout: stageViewPrefs.cockpitLayout,
@@ -468,6 +470,8 @@ export function createWorkbench(global, options = {}) {
             cockpitLayout: ['right', 'left', 'both', 'edge'].includes(st.cockpitLayout) ? st.cockpitLayout : 'right',
             ribbonWidthPct: [55, 68, 82].includes(Number(st.ribbonWidthPct)) ? Number(st.ribbonWidthPct) : 68,
           };
+          stageViewPrefsVersion += 1;
+          owner.appliedPrefsVersion = stageViewPrefsVersion;
           saveStageViewPrefs(global, stageViewPrefs);
         }
         syncLayoutBtn(owner, st);
@@ -739,7 +743,10 @@ export function createWorkbench(global, options = {}) {
           placeToolbar(cached);
           bindOwnerEvents(cached);
           cached.session.setParked?.(false);
-          cached.session.applyStageViewPrefs?.(stageViewPrefs);
+          if (cached.appliedPrefsVersion !== stageViewPrefsVersion) {
+            cached.appliedPrefsVersion = stageViewPrefsVersion;
+            cached.session.applyStageViewPrefs?.(stageViewPrefs);
+          }
           if (pendingFocusPane && cached.session.selectPane?.(pendingFocusPane)) {
             pendingFocusPane = null;
           }
