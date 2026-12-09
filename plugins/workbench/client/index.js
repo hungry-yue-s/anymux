@@ -75,6 +75,7 @@ export function createWorkbench(global, options = {}) {
   const maxWarmViews = Number.isInteger(options.maxWarmViews) && options.maxWarmViews >= 0 ? options.maxWarmViews : 12;
   const PARK_IDLE_MS = Number.isInteger(options.parkIdleMs) && options.parkIdleMs >= 0 ? options.parkIdleMs : 5 * 60 * 1000;
   const tab = tabIdentity(global), pending = new Map(), warmCache = new Map(), supportedCache = new Map();
+  const serverStageViews = new Map(), stageViewFetchPromises = new Map(), stageViewsUnsupported = new Set(), pendingStageViewSaves = new Map();
   let mounted = null, generation = 0, pendingFocusPane = null, pendingOpenViewId = null, parkIdleTimer = null;
   function clearParkIdleTimer() {
     if (parkIdleTimer != null) {
@@ -97,6 +98,124 @@ export function createWorkbench(global, options = {}) {
   const nodeUrl = (serverId, path) => global.Api.nodeUrl(serverId, path);
   const hasPlugin = (id, serverId) => global.PanelSlots?.hasPlugin(id, serverId) ?? true;
   const viewNow = () => mounted && store.get(mounted.viewId);
+  function normalizeStageViewSnapshot(st) {
+    if (!st || typeof st !== 'object') return null;
+    const mode = ['tile', 'cockpit', 'deck', 'ribbon', 'workplane'].includes(st.mode) ? st.mode : null;
+    if (!mode) return null;
+    return {
+      mode,
+      cockpitLayout: ['right', 'left', 'both', 'edge'].includes(st.cockpitLayout) ? st.cockpitLayout : 'right',
+      ribbonWidthPct: [55, 68, 82].includes(Number(st.ribbonWidthPct)) ? Number(st.ribbonWidthPct) : 68,
+      ...(st.stageGroup ? { stageGroup: st.stageGroup } : {}),
+    };
+  }
+  function isStageViewsUnsupportedError(error) {
+    return error?.status === 404 || error?.status === 405 || error?.status === 501 || error?.code === 'UNSUPPORTED';
+  }
+  function stageViewsSupported(serverId) {
+    if (!serverId || !hasPlugin('control-terminal', serverId) || stageViewsUnsupported.has(serverId)) return false;
+    if (typeof global.Api?.get !== 'function' || typeof global.Api?.put !== 'function') return false;
+    if (typeof global.AppShell?.health === 'function') {
+      const caps = global.AppShell.health(serverId)?.capabilities;
+      if (caps && caps.stageViews?.available !== true) return false;
+    }
+    return true;
+  }
+  function windowMetaFor(serverId, sessionId, windowId) {
+    const ws = global.AppShell?.workspace?.(serverId);
+    const session = ws?.sessions?.find((s) => s.id === sessionId);
+    const win = session?.windows?.find((w) => w.id === windowId);
+    if (!session && !win) return {};
+    return {
+      ...(session?.name ? { sessionName: session.name } : {}),
+      ...(win?.index != null ? { windowIndex: win.index } : {}),
+      ...(win?.name ? { windowName: win.name } : {}),
+    };
+  }
+  function ensureServerStageViews(serverId) {
+    if (!stageViewsSupported(serverId)) return Promise.resolve(null);
+    if (serverStageViews.has(serverId)) return Promise.resolve(serverStageViews.get(serverId));
+    if (stageViewFetchPromises.has(serverId)) return stageViewFetchPromises.get(serverId);
+    const req = Promise.resolve(global.Api.get(nodeUrl(serverId, '/api/workbench/stage-views'))).then((res) => {
+      if (!res || res.version !== 1 || !res.windows || typeof res.windows !== 'object') return null;
+      const snap = { instanceId: res.instanceId || null, windows: { ...res.windows } };
+      serverStageViews.set(serverId, snap);
+      return snap;
+    }).catch((error) => {
+      if (isStageViewsUnsupportedError(error)) stageViewsUnsupported.add(serverId);
+      return null;
+    }).finally(() => {
+      stageViewFetchPromises.delete(serverId);
+    });
+    stageViewFetchPromises.set(serverId, req);
+    return req;
+  }
+  function scheduleSaveStageView(view, stageView) {
+    if (!view?.serverId || !view?.windowId || !stageViewsSupported(view.serverId)) return;
+    const clean = normalizeStageViewSnapshot(stageView);
+    if (!clean) return;
+    const key = view.serverId + '\u0000' + view.windowId;
+    const existingPending = pendingStageViewSaves.get(key);
+    if (existingPending) global.clearTimeout(existingPending.timer);
+    const body = {
+      instanceId: view.instanceId,
+      ...clean,
+      ...windowMetaFor(view.serverId, view.sessionId, view.windowId),
+    };
+    const cached = serverStageViews.get(view.serverId);
+    if (cached) {
+      cached.instanceId = view.instanceId || cached.instanceId;
+      cached.windows[view.windowId] = body;
+    } else {
+      serverStageViews.set(view.serverId, { instanceId: view.instanceId || null, windows: { [view.windowId]: body } });
+    }
+    const timer = global.setTimeout(() => {
+      pendingStageViewSaves.delete(key);
+      Promise.resolve(global.Api.put(nodeUrl(view.serverId, '/api/workbench/stage-views/' + encodeURIComponent(view.windowId)), body))
+        .catch((error) => {
+          if (isStageViewsUnsupportedError(error)) stageViewsUnsupported.add(view.serverId);
+        });
+    }, 150);
+    pendingStageViewSaves.set(key, { timer, serverId: view.serverId, windowId: view.windowId, body });
+  }
+  function flushPendingStageViewSaves({ keepalive = false } = {}) {
+    if (!pendingStageViewSaves.size) return;
+    for (const [key, item] of [...pendingStageViewSaves.entries()]) {
+      global.clearTimeout(item.timer);
+      pendingStageViewSaves.delete(key);
+      if (!stageViewsSupported(item.serverId)) continue;
+      const url = nodeUrl(item.serverId, '/api/workbench/stage-views/' + encodeURIComponent(item.windowId));
+      if (keepalive && typeof global.fetch === 'function') {
+        global.fetch(url, {
+          method: 'PUT',
+          keepalive: true,
+          headers: { 'Content-Type': 'application/json', ...(global.Auth?.headers?.() || {}) },
+          body: JSON.stringify(item.body),
+        }).catch(() => {});
+      } else {
+        Promise.resolve(global.Api.put(url, item.body)).catch(() => {});
+      }
+    }
+  }
+  async function hydrateStageViewFromServer(owner, view) {
+    if (!view?.windowId || !stageViewsSupported(view.serverId)) return;
+    const snap = await ensureServerStageViews(view.serverId);
+    if (!snap || (snap.instanceId && snap.instanceId !== view.instanceId)) return;
+    const remoteRaw = snap.windows?.[view.windowId];
+    const currentView = store.get(view.id);
+    if (!currentView) return;
+    const localStage = currentView.stageView || null;
+    if (!localStage && remoteRaw) {
+      const restored = normalizeStageViewSnapshot(remoteRaw);
+      if (!restored || mounted !== owner || !owner.session || owner.session.disposed || owner.stageViewDirty) return;
+      store.update(view.id, (saved) => { saved.stageView = restored; });
+      owner.session.applyStageViewPrefs?.(restored);
+      syncLayoutBtn(owner, owner.session.getStageViewState?.());
+    } else if (localStage && !remoteRaw) {
+      scheduleSaveStageView(currentView, localStage);
+    }
+  }
+  global.addEventListener?.('pagehide', () => flushPendingStageViewSaves({ keepalive: true }));
   function element(tag, className, text) {
     const node = doc.createElement(tag); if (className) node.className = className; if (text != null) node.textContent = text; return node;
   }
@@ -416,11 +535,13 @@ export function createWorkbench(global, options = {}) {
     if (!view?.windowId || mounted !== owner || owner.session) return;
     const target = validateWindowTarget({ ...view, clientId: view.clientId + '-' + tabId });
     const savedStageView = view.stageView || null;
+    owner.stageViewDirty = false;
     owner.session = new Session(global, { container: owner.terminal, target,
       stageMode: savedStageView?.mode || 'tile',
       cockpitLayout: savedStageView?.cockpitLayout || 'right',
       ribbonWidthPct: savedStageView?.ribbonWidthPct || 68,
       stageGroup: savedStageView?.stageGroup || null,
+      hasSavedStageView: Boolean(savedStageView),
       fontDelta: Number.isFinite(view.fontDelta) ? view.fontDelta : 0,
       fontSize: Number.isFinite(view.fontDelta) ? undefined : view.fontSize,
       onFontDelta: (fontDelta) => {
@@ -441,14 +562,17 @@ export function createWorkbench(global, options = {}) {
       },
       onStageViewChange: (st, meta) => {
         if (meta?.persist && st && store.get(view.id)) {
+          owner.stageViewDirty = true;
+          const nextStageView = {
+            mode: ['tile', 'cockpit', 'deck', 'ribbon', 'workplane'].includes(st.mode) ? st.mode : 'tile',
+            cockpitLayout: ['right', 'left', 'both', 'edge'].includes(st.cockpitLayout) ? st.cockpitLayout : 'right',
+            ribbonWidthPct: [55, 68, 82].includes(Number(st.ribbonWidthPct)) ? Number(st.ribbonWidthPct) : 68,
+            ...(st.stageGroup ? { stageGroup: st.stageGroup } : {}),
+          };
           store.update(view.id, (saved) => {
-            saved.stageView = {
-              mode: ['tile', 'cockpit', 'deck', 'ribbon', 'workplane'].includes(st.mode) ? st.mode : 'tile',
-              cockpitLayout: ['right', 'left', 'both', 'edge'].includes(st.cockpitLayout) ? st.cockpitLayout : 'right',
-              ribbonWidthPct: [55, 68, 82].includes(Number(st.ribbonWidthPct)) ? Number(st.ribbonWidthPct) : 68,
-              ...(st.stageGroup ? { stageGroup: st.stageGroup } : {}),
-            };
+            saved.stageView = nextStageView;
           });
+          scheduleSaveStageView(store.get(view.id) || view, nextStageView);
         }
         syncLayoutBtn(owner, st);
       },
@@ -569,6 +693,7 @@ export function createWorkbench(global, options = {}) {
     // A pasted image (or a dropped file) goes to this window's machine; its path is pasted.
     const session = owner.session;
     syncLayoutBtn(owner, session.getStageViewState?.());
+    hydrateStageViewFromServer(owner, view).catch(() => {});
     owner.uploadCleanup = global.TerminalUpload?.install(owner.terminal, {
       serverId: () => (hasPlugin('upload', owner.serverId) ? owner.serverId : null),
       resolvePaneId: (event) => event.target?.closest?.('.seam-pane')?.dataset.paneId || session.activePaneId,
@@ -861,6 +986,7 @@ export function createWorkbench(global, options = {}) {
       }
     },
     unmount() {
+      flushPendingStageViewSaves({ keepalive: false });
       clearParkIdleTimer();
       generation++; const owner = mounted; mounted = null;
       pendingOpenViewId = null;

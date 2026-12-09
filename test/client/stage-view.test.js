@@ -516,7 +516,8 @@ describe('SeamWindowSession spatial stage integration', () => {
       expect(f.host.querySelectorAll('.seam-deck-back')).toHaveLength(1);
       expect(socket.sent).toContainEqual({ type: 'zoom-pane', paneId: '%2', zoomed: true });
 
-      // Settle zoom on 2 panes, then explicitly unzoom with same panes -> returns to tile
+      // External unzoom on 2 panes must keep deck mode (and re-zoom once per 2s) without reverting to tile
+      socket.sent.length = 0;
       socket.onmessage({ data: JSON.stringify({
         type: 'layout',
         windowId: '@1',
@@ -540,6 +541,7 @@ describe('SeamWindowSession spatial stage integration', () => {
           { id: '%3', index: 1, active: false, width: 59, height: 36, cwd: '/app', command: 'npm' },
         ],
       }) });
+      socket.sent.length = 0;
       socket.onmessage({ data: JSON.stringify({
         type: 'layout',
         windowId: '@1',
@@ -563,6 +565,12 @@ describe('SeamWindowSession spatial stage integration', () => {
           { id: '%3', index: 1, active: false, width: 59, height: 36, cwd: '/app', command: 'npm' },
         ],
       }) });
+      expect(session.stageMode).toBe('deck');
+      expect(session.zoomed).toBe(true);
+      expect(socket.sent).toContainEqual({ type: 'zoom-pane', paneId: '%2', zoomed: true });
+
+      // Explicit exit to tile via _togglePaneZoom restores tile mode
+      expect(session._togglePaneZoom('%2')).toBe(true);
       expect(session.stageMode).toBe('tile');
       expect(session.zoomed).toBe(false);
 
@@ -1589,5 +1597,199 @@ describe('StageGroup unlimited spatial splits & multi-scene cards', () => {
       session.dispose();
       f.close();
     }
+  });
+
+  it('preserves spatial stageMode across parked unzoom, reconnects, and soloClient re-acquisition without reverting to tile', async () => {
+    const f = createSessionFixture();
+    const persisted = [];
+    const session = new SeamWindowSession(f.win, {
+      container: f.host,
+      target,
+      stageMode: 'cockpit',
+      hasSavedStageView: true,
+      onStageViewChange: (st, meta) => { if (meta?.persist) persisted.push(st.mode); },
+    });
+    try {
+      await session.ready;
+      const socket = f.sockets[0];
+      socket.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 120, windowRows: 36, zoomed: false, sizeLease: 'owner', inputAllowed: true, soloClient: true, stageLayout: true,
+      }) });
+      hydrateThreePanes(socket, { zoomed: false, activePaneId: '%1' });
+      expect(session.stageMode).toBe('cockpit');
+      expect(session.zoomed).toBe(true);
+
+      // Parked background session receives external zoomed:false -> keeps cockpit, no zoom-pane sent, no 'tile' persisted
+      session.setParked(true);
+      socket.sent.length = 0;
+      emitLayout(socket, { zoomed: false, activePaneId: '%1' });
+      expect(session.stageMode).toBe('cockpit');
+      expect(session.zoomed).toBe(false);
+      expect(persisted).not.toContain('tile');
+      expect(socket.sent.some((m) => m.type === 'zoom-pane')).toBe(false);
+
+      // Returning to foreground re-zooms cleanly in cockpit
+      session.setParked(false);
+      expect(session.zoomed).toBe(true);
+      expect(socket.sent).toContainEqual({ type: 'zoom-pane', paneId: '%1', zoomed: true });
+
+      // Simulate reconnect (ws dropped -> new socket connects with zoomed:false): resets zoomed state & re-zooms without reverting to tile
+      session._connect();
+      const socket2 = f.sockets.at(-1);
+      expect(session.zoomed).toBe(false);
+      socket2.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 120, windowRows: 36, zoomed: false, sizeLease: 'owner', inputAllowed: true, soloClient: true, stageLayout: true,
+      }) });
+      hydrateThreePanes(socket2, { zoomed: false, activePaneId: '%1' });
+      expect(session.stageMode).toBe('cockpit');
+      expect(session.zoomed).toBe(true);
+      expect(socket2.sent).toContainEqual({ type: 'zoom-pane', paneId: '%1', zoomed: true });
+
+      // soloClient: false -> true when in stage split immediately triggers sync-stage-panes
+      for (const pid of ['%1', '%2']) {
+        const body = session.panes.get(pid).body;
+        Object.defineProperties(body, {
+          clientWidth: { configurable: true, get: () => 500 },
+          clientHeight: { configurable: true, get: () => 660 },
+        });
+      }
+      session._hasMeasuredCellMetrics = () => true;
+      session._cellMetrics = () => ({ width: 8, height: 16 });
+      session.splitPaneIntoStage('%2', 'right');
+      await new Promise((r) => setTimeout(r, 60));
+      emitLayout(socket2, { zoomed: false, activePaneId: '%2' });
+      socket2.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 120, windowRows: 36, zoomed: false, sizeLease: 'observer', inputAllowed: false, soloClient: false, stageLayout: true,
+      }) });
+      emitLayout(socket2, { zoomed: false, activePaneId: '%2' });
+      socket2.sent.length = 0;
+      socket2.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 120, windowRows: 36, zoomed: false, sizeLease: 'owner', inputAllowed: true, soloClient: true, stageLayout: true,
+      }) });
+      expect(socket2.sent.some((m) => m.type === 'sync-stage-panes' && Array.isArray(m.panes))).toBe(true);
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('hydrates missing local stageView from server disk, persists updates via PUT, cold-migrates local stageView, and isolates concurrent overrides', async () => {
+    const dom = new JSDOM('<main id="host"></main><header id="ms-topbar"><div id="ms-top-actions"></div></header>', { url: 'https://panel.test/' });
+    const win = dom.window;
+    const remoteWindows = {
+      '@1': {
+        mode: 'cockpit',
+        cockpitLayout: 'left',
+        ribbonWidthPct: 82,
+        stageGroup: { type: 'pane', paneId: '%2' },
+      },
+    };
+    const putCalls = [];
+    win.PanelSlots = { hasPlugin: () => true };
+    win.AppShell = {
+      health: () => ({ capabilities: { windowStream: { available: true, protocol: 1 }, stageViews: { available: true, version: 1 } } }),
+      workspace: () => ({
+        instanceId: '42:123',
+        sessions: [{
+          id: '$1',
+          name: 'Work',
+          windows: [
+            { id: '@1', index: 0, name: 'W1' },
+            { id: '@2', index: 1, name: 'W2' },
+            { id: '@3', index: 2, name: 'W3' },
+          ],
+        }],
+      }),
+    };
+    win.Api = {
+      nodeUrl: (s, p) => '/n/' + s + p,
+      workspaceUrl: (s, p) => '/n/' + s + '/api/workspace' + p,
+      get: vi.fn(async (url) => {
+        if (url.includes('/api/workbench/stage-views')) return { version: 1, instanceId: '42:123', windows: { ...remoteWindows } };
+        return { available: true, protocol: 1 };
+      }),
+      put: vi.fn(async (url, body) => {
+        putCalls.push({ url, body });
+        const match = /\/stage-views\/([^/?]+)/.exec(url);
+        if (match) remoteWindows[decodeURIComponent(match[1])] = body;
+        return { changed: true, window: body };
+      }),
+      post: vi.fn(),
+    };
+    win.MobileUI = { isMobile: () => false };
+
+    const constructed = [];
+    class FakeSession {
+      constructor(_global, opts) {
+        this.opts = opts;
+        this.target = opts.target;
+        this.status = 'live';
+        this.disposed = false;
+        this.mode = opts.stageMode || 'tile';
+        this.cockpitLayout = opts.cockpitLayout || 'right';
+        this.ribbonWidthPct = opts.ribbonWidthPct || 68;
+        this.stageGroup = opts.stageGroup || null;
+        this.appliedPrefs = [];
+        this.ready = Promise.resolve();
+        constructed.push(this);
+      }
+      getStageViewState() {
+        return { mode: this.mode, cockpitLayout: this.cockpitLayout, ribbonWidthPct: this.ribbonWidthPct, stageGroup: this.stageGroup, paneCount: 2, activePaneId: '%1', panes: [] };
+      }
+      applyStageViewPrefs(prefs) {
+        this.appliedPrefs.push(prefs);
+        if (prefs?.mode) this.mode = prefs.mode;
+        if (prefs?.cockpitLayout) this.cockpitLayout = prefs.cockpitLayout;
+        if (prefs?.ribbonWidthPct) this.ribbonWidthPct = prefs.ribbonWidthPct;
+        if (prefs?.stageGroup) this.stageGroup = prefs.stageGroup;
+      }
+      fit() {}
+      focus() {}
+      setParked() {}
+      dispose() { this.disposed = true; }
+    }
+
+    const wb1 = createWorkbench(win, { Session: FakeSession, storageScope: 'server-sync-a' });
+    const host = win.document.getElementById('host');
+    const v1 = await wb1.create({ serverId: 'dev', instanceId: '42:123', sessionId: '$1', windowId: '@1', title: 'W1' });
+    await wb1.render('dev', v1.id, { container: host });
+    await new Promise((r) => setTimeout(r, 20));
+
+    // Hydrates missing local stageView from server
+    expect(constructed[0].appliedPrefs).toHaveLength(1);
+    expect(constructed[0].mode).toBe('cockpit');
+    expect(constructed[0].cockpitLayout).toBe('left');
+    expect(wb1.get(v1.id).stageView).toMatchObject({ mode: 'cockpit', cockpitLayout: 'left', ribbonWidthPct: 82 });
+
+    // Local change persists via debounced PUT
+    constructed[0].mode = 'deck';
+    constructed[0].opts.onStageViewChange(constructed[0].getStageViewState(), { persist: true });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(putCalls.some((c) => c.url.includes('/api/workbench/stage-views/%401') && c.body.mode === 'deck')).toBe(true);
+
+    // Local has stageView while server lacks @2 -> cold-migrates to server
+    const store2 = createViewStore(win.localStorage, 'server-sync-b');
+    const v2 = store2.create({ serverId: 'dev', instanceId: '42:123', sessionId: '$1', windowId: '@2', title: 'W2' });
+    store2.update(v2.id, (saved) => { saved.stageView = { mode: 'ribbon', cockpitLayout: 'right', ribbonWidthPct: 55 }; });
+    const wb2 = createWorkbench(win, { Session: FakeSession, storageScope: 'server-sync-b' });
+    await wb2.render('dev', v2.id, { container: host });
+    await new Promise((r) => setTimeout(r, 200));
+    expect(putCalls.some((c) => c.url.includes('/api/workbench/stage-views/%402') && c.body.mode === 'ribbon')).toBe(true);
+
+    // Local already has stageView AND server has different entry for @1 -> keep local (per-client isolation)
+    const v1Local = store2.create({ serverId: 'dev', instanceId: '42:123', sessionId: '$1', windowId: '@1', title: 'W1' });
+    store2.update(v1Local.id, (saved) => { saved.stageView = { mode: 'workplane', cockpitLayout: 'right', ribbonWidthPct: 68 }; });
+    await wb2.render('dev', v1Local.id, { container: host });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(constructed.at(-1).appliedPrefs).toHaveLength(0);
+    expect(constructed.at(-1).mode).toBe('workplane');
+
+    wb1.unmount();
+    wb2.unmount();
+    dom.window.close();
   });
 });

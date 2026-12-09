@@ -1,10 +1,12 @@
 // Multi-pane binary window streams and raw pane streams own their control clients independently.
 // Legacy terminals and Mosh keep ctx.terminals and their established lifecycle.
+import { join } from 'node:path';
 import express from 'express';
 import { ControlPool } from '../../lib/terminal/control-pool.js';
 import { ControlGateway } from '../../lib/terminal/control-gateway.js';
 import { WindowStreamGateway } from '../../lib/terminal/window-gateway.js';
 import { WorkbenchService } from '../../lib/terminal/control-service.js';
+import { StageViewStore } from '../../lib/terminal/stage-view-store.js';
 import { handle } from '../../lib/servers/errors.js';
 import { requireSameOrigin } from '../../lib/api/same-origin.js';
 
@@ -18,6 +20,34 @@ export function apply(ctx) {
     getOwnedClientPids: () => [],
   });
   const service = new WorkbenchService({ pool, tmux: ctx.tmux, workspace: ctx.workspace, configDir: ctx.launch.configDir });
+  const stageViewStore = new StageViewStore(join(ctx.launch.configDir, 'stage-views.json'));
+  stageViewStore.load().catch(() => {});
+  if (typeof ctx.tmux?.getServerInstance === 'function') {
+    ctx.tmux.getServerInstance()
+      .then((instanceId) => (instanceId ? stageViewStore.setServerInstance(instanceId) : null))
+      .catch(() => {});
+  }
+  if (typeof ctx.on === 'function') {
+    ctx.on('status/tmux-instance', (instanceId) => {
+      if (instanceId) stageViewStore.setServerInstance(instanceId).catch(() => {});
+    });
+    ctx.on('status/tmux-restarted', (info) => {
+      if (info?.nextInstance) stageViewStore.setServerInstance(info.nextInstance).catch(() => {});
+    });
+    ctx.on('workspace/window-closed', ({ windowId } = {}) => {
+      if (windowId) stageViewStore.forgetWindow(windowId).catch(() => {});
+    });
+    ctx.on('workspace/session-closed', ({ windowIds } = {}) => {
+      if (Array.isArray(windowIds) && windowIds.length) {
+        stageViewStore.forgetSessionWindows(windowIds).catch(() => {});
+      }
+    });
+    ctx.on('session-protection/restored', ({ instanceId, mappings } = {}) => {
+      if (instanceId && Array.isArray(mappings) && mappings.length) {
+        stageViewStore.migrateRestoredWindows(instanceId, mappings).catch(() => {});
+      }
+    });
+  }
   const gateway = new ControlGateway({ pool });
   const windowGateway = new WindowStreamGateway({ pool });
   ctx.http.websocket('/ws/pane-stream/*', ({ ws, url }) => gateway.handle(ws, url.pathname, url.searchParams));
@@ -26,6 +56,45 @@ export function apply(ctx) {
   router.use(requireSameOrigin);
   router.get('/capability', handle(() => service.capability()));
   router.get('/window-capability', handle(() => pool.windowStreamCapability()));
+  router.get('/stage-views', handle(async (req) => {
+    await stageViewStore.load();
+    const instanceId = typeof ctx.tmux?.getServerInstance === 'function'
+      ? await ctx.tmux.getServerInstance().catch(() => null)
+      : null;
+    if (instanceId) await stageViewStore.setServerInstance(instanceId);
+    const ws = typeof ctx.workspace?.getWorkspace === 'function'
+      ? await ctx.workspace.getWorkspace().catch(() => null)
+      : null;
+    if (ws && ws.complete === true && typeof ws.instanceId === 'string' && ws.instanceId) {
+      const live = new Set();
+      const metaById = new Map();
+      for (const session of ws.sessions || []) {
+        for (const win of session.windows || []) {
+          if (!win || typeof win.id !== 'string') continue;
+          live.add(win.id);
+          metaById.set(win.id, {
+            sessionName: session.name || '',
+            windowIndex: win.index ?? null,
+            windowName: win.name || '',
+          });
+        }
+      }
+      await stageViewStore.sweepLiveWindows(ws.instanceId, live, metaById);
+    }
+    const windowId = typeof req.query?.windowId === 'string' ? req.query.windowId : null;
+    return stageViewStore.getSnapshot({ windowId });
+  }));
+  router.put('/stage-views/:windowId', handle(async (req) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const payload = body.stageView && typeof body.stageView === 'object' ? body.stageView : body;
+    return stageViewStore.setWindowStageView(req.params.windowId, payload, {
+      instanceId: typeof body.instanceId === 'string' ? body.instanceId : undefined,
+      sessionName: typeof body.sessionName === 'string' ? body.sessionName : undefined,
+      windowIndex: body.windowIndex,
+      windowName: typeof body.windowName === 'string' ? body.windowName : undefined,
+    });
+  }));
+  router.delete('/stage-views/:windowId', handle(async (req) => stageViewStore.deleteWindowStageView(req.params.windowId)));
   router.post('/windows', handle(async (req, res) => { const window = await service.createWindow(req.body); res.status(201); return window; }));
   router.get('/panes', handle(() => service.listPanes()));
   router.get('/panes/:paneId/history', handle(req => service.history({
@@ -40,6 +109,7 @@ export function apply(ctx) {
   ctx.effect(() => ctx.node.setCapability('controlTerminal', () => pool.capability()), 'control-terminal.capability');
   ctx.effect(() => ctx.node.setCapability('windowStream', () => pool.windowStreamCapability()), 'control-terminal.window-capability');
   ctx.effect(() => ctx.node.setCapability('richPane', () => pool.richPaneCapability()), 'control-terminal.rich-pane-capability');
+  ctx.effect(() => ctx.node.setCapability('stageViews', () => ({ available: true, version: 1 })), 'control-terminal.stage-views-capability');
   ctx.inject(['agentEvents'], (innerCtx) => {
     innerCtx.effect(() => pool.onProgramStatus((ev) => {
       if (!ev || (ev.source !== 'osc7501' && ev.source !== 'osc133' && ev.source !== 'bel')) return;
@@ -50,5 +120,5 @@ export function apply(ctx) {
     }), 'control-terminal.program-status');
   });
   ctx.effect(() => () => { service.dispose(); pool.dispose(); }, 'control-terminal.sessions');
-  ctx.provide('controlTerminals', Object.freeze({ pool, gateway, windowGateway, service }));
+  ctx.provide('controlTerminals', Object.freeze({ pool, gateway, windowGateway, service, stageViewStore }));
 }
