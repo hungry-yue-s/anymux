@@ -420,6 +420,7 @@ export function createWorkbench(global, options = {}) {
       stageMode: savedStageView?.mode || 'tile',
       cockpitLayout: savedStageView?.cockpitLayout || 'right',
       ribbonWidthPct: savedStageView?.ribbonWidthPct || 68,
+      stageGroup: savedStageView?.stageGroup || null,
       fontDelta: Number.isFinite(view.fontDelta) ? view.fontDelta : 0,
       fontSize: Number.isFinite(view.fontDelta) ? undefined : view.fontSize,
       onFontDelta: (fontDelta) => {
@@ -445,6 +446,7 @@ export function createWorkbench(global, options = {}) {
               mode: ['tile', 'cockpit', 'deck', 'ribbon', 'workplane'].includes(st.mode) ? st.mode : 'tile',
               cockpitLayout: ['right', 'left', 'both', 'edge'].includes(st.cockpitLayout) ? st.cockpitLayout : 'right',
               ribbonWidthPct: [55, 68, 82].includes(Number(st.ribbonWidthPct)) ? Number(st.ribbonWidthPct) : 68,
+              ...(st.stageGroup ? { stageGroup: st.stageGroup } : {}),
             };
           });
         }
@@ -465,15 +467,26 @@ export function createWorkbench(global, options = {}) {
       onAction: (action, detail = {}) => {
         if (mounted !== owner) return;
         const run = async () => {
-          if (action === 'split') return api.split(detail.direction || 'horizontal', detail.paneId);
-          if (action === 'split-rich') return api.splitRich(detail);
+          if (action === 'split') {
+            owner.session?.recordStageSplitIntent?.(detail.direction === 'vertical' ? 'bottom' : 'right', detail.paneId);
+            return api.split(detail.direction || 'horizontal', detail.paneId);
+          }
+          if (action === 'split-rich') {
+            owner.session?.recordStageSplitIntent?.(detail.direction === 'vertical' ? 'bottom' : 'right', detail.paneId);
+            return api.splitRich(detail);
+          }
           if (action === 'set-pane-kind') return api.setPaneKind(detail);
           if (action === 'set-pane-payload') return api.setPaneKind({ paneId: detail.paneId, payload: detail.payload });
           if (action === 'close-pane') return api.closePane(detail.paneId);
           if (action === 'break-pane') return api.breakPane(detail.paneId);
           if (action === 'clear-pane') return api.clearPane(detail.paneId);
           if (action === 'respawn-pane') return api.respawnPane(detail.paneId);
-          if (action === 'open-git-preview') return api.openGitPreview(detail);
+          if (action === 'open-git-preview') {
+            if (detail.split === 'split-right' || detail.split === 'split-down') {
+              owner.session?.recordStageSplitIntent?.(detail.split === 'split-down' ? 'bottom' : 'right', detail.paneId);
+            }
+            return api.openGitPreview(detail);
+          }
           if (action === 'rename-pane') return api.renamePane(detail.paneId, detail.label);
           if (action === 'equalize') return api.equalizeLayout(detail.layout || 'tiled');
           if (action === 'swap-panes') return api.swapPanes(detail.paneId, detail.targetPaneId);

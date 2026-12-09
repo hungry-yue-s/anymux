@@ -1,3 +1,5 @@
+import { deserializeStageGroup, serializeStageGroup } from './stage-group.js';
+
 // The browser remembers a native tmux client, never a second pane layout.
 const VERSION = 2;
 const MAX_VIEWS = 64;
@@ -20,7 +22,8 @@ function cleanStageView(raw) {
   if (!mode) return null;
   const cockpitLayout = ['right', 'left', 'both', 'edge'].includes(raw.cockpitLayout) ? raw.cockpitLayout : 'right';
   const ribbonWidthPct = [55, 68, 82].includes(Number(raw.ribbonWidthPct)) ? Number(raw.ribbonWidthPct) : 68;
-  return { mode, cockpitLayout, ribbonWidthPct };
+  const stageGroup = raw.stageGroup ? serializeStageGroup(deserializeStageGroup(raw.stageGroup)) : null;
+  return { mode, cockpitLayout, ribbonWidthPct, ...(stageGroup ? { stageGroup } : {}) };
 }
 function cleanView(raw) {
   if (!plain(raw) || !validId(raw.id) || !text(raw.serverId) || !text(raw.instanceId) || !/^\$\d+$/.test(raw.sessionId) || !validId(raw.clientId) || !validId(raw.requestId)) return null;

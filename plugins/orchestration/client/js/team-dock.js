@@ -113,8 +113,19 @@
     if (action === 'join') {
       var worker = payload.worker;
       if (!worker) return p;
+      var joinDirection = payload.direction === 'bottom' ? 'bottom' : 'right';
+      try {
+        global.dispatchEvent(new global.CustomEvent('anymux:team-split-intent', {
+          detail: {
+            workerId: worker.id,
+            paneId: worker.pane_id || '',
+            direction: joinDirection,
+            targetPaneId: payload.targetPaneId || '',
+          },
+        }));
+      } catch {}
       return requestJson('POST', '/api/orchestration/workers/' + encodeURIComponent(worker.id) + '/join', {
-        direction: payload.direction || 'right',
+        direction: joinDirection,
         ...(payload.targetPaneId ? { targetPaneId: payload.targetPaneId } : {}),
       }).then(function () { return refresh(); });
     }
