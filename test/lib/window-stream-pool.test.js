@@ -1167,4 +1167,73 @@ describe('ControlPool multi-pane window-stream', () => {
     clientA.close();
     pool.dispose();
   });
+
+  it('resizes staged panes atomically via syncStagePanes, guards @anymux_layout_ratios, and restores saved tile layout', async () => {
+    const { pool, controls, target, setWindowSpec } = makeFixture();
+    setWindowSpec({
+      cols: 121,
+      rows: 40,
+      zoomed: true,
+      activePaneId: '%3',
+      panes: [
+        { id: '%3', index: 0, x: 0, y: 0, width: 30, height: 40, command: 'zsh', label: 'left', cwd: '/a' },
+        { id: '%4', index: 1, x: 31, y: 0, width: 90, height: 40, command: 'codex', label: 'right', cwd: '/b' },
+      ],
+    });
+    const frames = [];
+    const lease = await pool.subscribeWindow(target, f => frames.push(Buffer.isBuffer(f) ? decodeBinaryFrame(f) : f));
+    expect(frames.find(f => f.type === 'ready')?.stageLayout).toBe(true);
+
+    const origCmd = controls[0].command.bind(controls[0]);
+    controls[0].command = async (text, opts) => {
+      if (text.includes('resize-pane -Z')) {
+        setWindowSpec({ cols: 121, rows: 40, zoomed: false, activePaneId: '%3' });
+      }
+      if (text.includes('resize-window -t @2 -x 131 -y 58')) {
+        setWindowSpec({
+          cols: 131,
+          rows: 58,
+          zoomed: false,
+          activePaneId: '%4',
+          panes: [
+            { id: '%3', index: 0, x: 0, y: 0, width: 65, height: 58, command: 'zsh', label: 'left', cwd: '/a' },
+            { id: '%4', index: 1, x: 66, y: 0, width: 65, height: 58, command: 'codex', label: 'right', cwd: '/b' },
+          ],
+        });
+      }
+      if (text.includes('resize-window -t @2 -x 121 -y 40')) {
+        setWindowSpec({
+          cols: 121,
+          rows: 40,
+          zoomed: false,
+          activePaneId: '%4',
+          panes: [
+            { id: '%3', index: 0, x: 0, y: 0, width: 30, height: 40, command: 'zsh', label: 'left', cwd: '/a' },
+            { id: '%4', index: 1, x: 31, y: 0, width: 90, height: 40, command: 'codex', label: 'right', cwd: '/b' },
+          ],
+        });
+      }
+      return origCmd(text, opts);
+    };
+
+    const ratioWritesBefore = controls[0].commands.filter(c => c.includes('@anymux_layout_ratios')).length;
+    expect(await lease.syncStagePanes({
+      panes: [{ paneId: '%3', cols: 65, rows: 58 }, { paneId: '%4', cols: 65, rows: 58 }],
+      activePaneId: '%4',
+    })).toBe(true);
+    const stageCmd = controls[0].commands.find(c => c.includes('resize-window -t @2 -x 131 -y 58'));
+    expect(stageCmd).toContain('resize-pane -Z');
+    expect(stageCmd).toContain('select-pane -t %4');
+    expect(stageCmd).toContain("select-layout -t @2 '");
+    // Stage override never overwrites tile @anymux_layout_ratios
+    expect(controls[0].commands.filter(c => c.includes('@anymux_layout_ratios'))).toHaveLength(ratioWritesBefore);
+
+    // Restoring with panes:null returns to saved 30:90 ratio
+    expect(await lease.syncStagePanes({ panes: null, restoreTile: { cols: 121, rows: 40 } })).toBe(true);
+    const restoreCmd = controls[0].commands.find(c => c.includes('resize-window -t @2 -x 121 -y 40'));
+    expect(restoreCmd).toContain('121x40,0,0{30x40,0,0,3,90x40,31,0,4}');
+
+    lease.close();
+    pool.dispose();
+  });
 });

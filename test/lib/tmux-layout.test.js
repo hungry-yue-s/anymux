@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   applySplitResizes,
+  buildStageTmuxLayout,
   collectTreeLeafPaneIds,
   extractLayoutRatios,
   layoutTopologySignature,
@@ -194,5 +195,54 @@ describe('tmux layout parser', () => {
       { path: [], index: 0, dir: 'row', delta: 5 },
       { path: [], index: 0, dir: 'row', delta: -5 },
     ])).toBeNull();
+  });
+
+  it('builds exact-size stage tmux layouts across horizontal, vertical, and mixed 2D topologies with border insets', () => {
+    const panes = ['%1', '%81', '%67', '%75', '%45', '%72'].map((id, index) => ({ id, index }));
+
+    // 1. Horizontal side-by-side split on non-contiguous panes %1 and %72 with pane-border-status top
+    const horiz = buildStageTmuxLayout(panes, [
+      { paneId: '%1', cols: 68, rows: 58 },
+      { paneId: '%72', cols: 70, rows: 58 },
+    ], { borderTop: 1, borderBottom: 0, maxDimension: 2000 });
+    expect(horiz).not.toBeNull();
+    expect(horiz.windowRows).toBe(59);
+    expect(collectTreeLeafPaneIds(horiz.tree)).toEqual(panes.map(p => p.id));
+    expect(parseTmuxLayout(horiz.layoutString)).not.toBeNull();
+    const hLeaves = Object.fromEntries(horiz.tree.children.map(c => [c.paneId, c]));
+    expect(hLeaves['%1']).toMatchObject({ width: 68, height: 59 });
+    expect(hLeaves['%72']).toMatchObject({ width: 70, height: 59 });
+    expect(hLeaves['%81'].width).toBeGreaterThanOrEqual(20);
+
+    // 2. Vertical stacked split on non-contiguous %81 and %45 with borderTop=1
+    const vert = buildStageTmuxLayout(panes, [
+      { paneId: '%81', cols: 136, rows: 28 },
+      { paneId: '%45', cols: 136, rows: 29 },
+    ], { borderTop: 1, borderBottom: 0, maxDimension: 2000 });
+    expect(vert).not.toBeNull();
+    expect(vert.windowCols).toBe(136);
+    expect(collectTreeLeafPaneIds(vert.tree)).toEqual(panes.map(p => p.id));
+    const vLeaves = Object.fromEntries(vert.tree.children.map(c => [c.paneId, c]));
+    expect(vLeaves['%81']).toMatchObject({ width: 136, height: 28 }); // non-top interior row shares separator above it
+    expect(vLeaves['%45']).toMatchObject({ width: 136, height: 29 });
+
+    // 3. Mixed 2D split: full-height %1 + adjacent stacked %67/%75
+    const mixed = buildStageTmuxLayout(panes, [
+      { paneId: '%1', cols: 72, rows: 58 },
+      { paneId: '%67', cols: 64, rows: 28 },
+      { paneId: '%75', cols: 64, rows: 29 },
+    ], { borderTop: 1, borderBottom: 0, maxDimension: 2000 });
+    expect(mixed).not.toBeNull();
+    expect(mixed.windowRows).toBe(59);
+    expect(mixed.windowCols).toBeLessThanOrEqual(2000);
+    expect(collectTreeLeafPaneIds(mixed.tree)).toEqual(panes.map(p => p.id));
+    expect(parseTmuxLayout(mixed.layoutString)).not.toBeNull();
+
+    // 4. Rejects single pane or overflow above maxDimension on both axes
+    expect(buildStageTmuxLayout(panes, [{ paneId: '%1', cols: 68, rows: 58 }])).toBeNull();
+    expect(buildStageTmuxLayout(panes.slice(0, 2), [
+      { paneId: '%1', cols: 1200, rows: 1200 },
+      { paneId: '%81', cols: 1201, rows: 1201 },
+    ], { maxDimension: 2000 })).toBeNull();
   });
 });

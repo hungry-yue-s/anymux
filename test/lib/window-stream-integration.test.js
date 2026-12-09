@@ -428,4 +428,60 @@ describe.skipIf(!binary || !existsSync(binary) || process.platform === 'win32')(
       lease.close();
     } catch (err) { error = err; throw err; } finally { await f.cleanup(error); }
   }, 25_000);
+
+  it('sizes non-contiguous staged panes 1:1 with pane-border-status top and restores original multi-pane tile layout via syncStagePanes', async () => {
+    const prog = 'setInterval(()=>{},1000);';
+    const f = await fixture(prog, { border: 'top', cols: 160, rows: 48 });
+    let error = null;
+    try {
+      const split = async (paneId, flag) => {
+        const res = await f.run(['split-window', flag, '-t', paneId, '-P', '-F', '#{pane_id}', process.execPath, '-e', prog]);
+        return res.trim();
+      };
+      const p1 = f.paneId;
+      const p4 = await split(p1, '-h');
+      const p2 = await split(p1, '-v');
+      const p3 = await split(p2, '-h');
+      const p5 = await split(p4, '-v');
+
+      const frames = [];
+      const lease = await f.pool.subscribeWindow(f.target, frame => frames.push(Buffer.isBuffer(frame) ? decodeBinaryFrame(frame) : frame));
+      expect(frames.find(m => m.type === 'ready')?.stageLayout).toBe(true);
+      const initialLayout = await until(
+        () => frames.filter(m => m.type === 'layout').at(-1),
+        l => l?.panes?.length === 5,
+      );
+      const initialWidths = Object.fromEntries(initialLayout.panes.map(p => [p.id, { w: p.width, h: p.height }]));
+
+      // Pull non-contiguous p1 and p5 into Cockpit Z=0 at exact 72x52 and 68x52
+      await lease.setPaneFocus({ paneId: p5, visiblePaneIds: [p1, p5] });
+      expect(await lease.syncStagePanes({
+        panes: [
+          { paneId: p1, cols: 72, rows: 52 },
+          { paneId: p5, cols: 68, rows: 52 },
+        ],
+        activePaneId: p5,
+      })).toBe(true);
+
+      const stagedLayout = await until(
+        () => frames.filter(m => m.type === 'layout').at(-1),
+        l => {
+          const map = Object.fromEntries((l?.panes || []).map(p => [p.id, p]));
+          return map[p1]?.width === 72 && map[p1]?.height === 52 && map[p5]?.width === 68 && map[p5]?.height === 52;
+        },
+      );
+      expect(stagedLayout.activePaneId).toBe(p5);
+      expect(stagedLayout.zoomed).toBe(false);
+
+      // Exiting back to Tile restores exact original 5-pane dimensions at 160x48
+      expect(await lease.syncStagePanes({ panes: null, restoreTile: { cols: 160, rows: 48 } })).toBe(true);
+      const restored = await until(
+        () => frames.filter(m => m.type === 'layout').at(-1),
+        l => l?.windowCols === 160 && l?.windowRows === 48 && l?.panes?.every(p => p.width === initialWidths[p.id].w && p.height === initialWidths[p.id].h),
+      );
+      expect(restored.panes).toHaveLength(5);
+
+      lease.close();
+    } catch (err) { error = err; throw err; } finally { await f.cleanup(error); }
+  }, 25_000);
 });

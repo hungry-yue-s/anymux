@@ -1499,4 +1499,95 @@ describe('StageGroup unlimited spatial splits & multi-scene cards', () => {
       f.close();
     }
   });
+
+  it('sends sync-stage-panes after pane-focus on stage splits, updates on divider drag, never sends tile resize-window, and restores tile on exit', async () => {
+    const f = createSessionFixture({ width: 1200, height: 760 });
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    try {
+      await session.ready;
+      const socket = f.sockets[0];
+      socket.readyState = 1;
+      socket.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 120, windowRows: 36, zoomed: false, sizeLease: 'owner', inputAllowed: true, soloClient: true, stageLayout: true,
+      }) });
+      socket.onmessage({ data: JSON.stringify({
+        type: 'layout',
+        windowCols: 120,
+        windowRows: 36,
+        zoomed: false,
+        activePaneId: '%1',
+        panes: [
+          { id: '%1', index: 0, active: true, width: 59, height: 17, title: 'Agy 1', command: 'agy', cwd: '/repo' },
+          { id: '%2', index: 1, active: false, width: 60, height: 17, title: 'Agy 2', command: 'agy', cwd: '/repo' },
+          { id: '%3', index: 2, active: false, width: 120, height: 18, title: 'Logs', command: 'zsh', cwd: '/repo' },
+        ],
+        tree: {
+          type: 'split', dir: 'col', width: 120, height: 36, x: 0, y: 0,
+          children: [
+            { type: 'split', dir: 'row', width: 120, height: 17, x: 0, y: 0, children: [{ type: 'pane', paneId: '%1', width: 59, height: 17, x: 0, y: 0 }, { type: 'pane', paneId: '%2', width: 60, height: 17, x: 60, y: 0 }] },
+            { type: 'pane', paneId: '%3', width: 120, height: 18, x: 0, y: 18 },
+          ],
+        },
+      }) });
+      for (const id of ['%1', '%2', '%3']) {
+        socket.onmessage({ data: encodeSnapshotBinary({ paneId: id, seq: 0, cols: 59, rows: 17, text: id }) });
+      }
+      // Provide realistic CSS box dimensions for pane bodies + measured cell metrics
+      const paneBoxes = {
+        '%1': { w: 500, h: 660 },
+        '%2': { w: 500, h: 660 },
+        '%3': { w: 1180, h: 360 },
+      };
+      for (const [pid, box] of Object.entries(paneBoxes)) {
+        const body = session.panes.get(pid).body;
+        Object.defineProperties(body, {
+          clientWidth: { configurable: true, get: () => box.w },
+          clientHeight: { configurable: true, get: () => box.h },
+        });
+      }
+      session._hasMeasuredCellMetrics = () => true;
+      session._cellMetrics = () => ({ width: 8, height: 16 });
+
+      session.setStageMode('cockpit');
+      socket.sent.length = 0;
+
+      // Split %2 into cockpit right -> pane-focus arrives BEFORE sync-stage-panes (no resize-window, no premature zoom-pane)
+      expect(session.splitPaneIntoStage('%2', 'right')).toBe(true);
+      await new Promise(r => setTimeout(r, 60));
+
+      const focusIdx = socket.sent.findIndex(m => m.type === 'pane-focus' && Array.isArray(m.visiblePaneIds) && m.visiblePaneIds.includes('%2'));
+      const stageSyncIdx = socket.sent.findIndex(m => m.type === 'sync-stage-panes');
+      expect(focusIdx).toBeGreaterThanOrEqual(0);
+      expect(stageSyncIdx).toBeGreaterThan(focusIdx);
+      expect(socket.sent.some(m => m.type === 'resize-window')).toBe(false);
+      expect(socket.sent.some(m => m.type === 'zoom-pane' && m.zoomed === false)).toBe(false);
+      expect(socket.sent[stageSyncIdx].panes).toHaveLength(2);
+      expect(socket.sent[stageSyncIdx].panes[0].rows).toBeGreaterThan(30);
+
+      // Update divider boxes & drag divider -> sends updated sync-stage-panes targets
+      paneBoxes['%1'].w = 640;
+      paneBoxes['%2'].w = 360;
+      const div = f.host.querySelector('.seam-stage-divider.is-v');
+      div.previousElementSibling.getBoundingClientRect = () => ({ left: 0, top: 0, width: 500, height: 660 });
+      div.nextElementSibling.getBoundingClientRect = () => ({ left: 508, top: 0, width: 500, height: 660 });
+      socket.sent.length = 0;
+      div.dispatchEvent(new f.win.MouseEvent('pointerdown', { button: 0, clientX: 500, clientY: 100, bubbles: true }));
+      f.win.dispatchEvent(new f.win.MouseEvent('pointermove', { clientX: 640, clientY: 100, bubbles: true }));
+      f.win.dispatchEvent(new f.win.MouseEvent('pointerup', { clientX: 640, clientY: 100, bubbles: true }));
+      await new Promise(r => setTimeout(r, 60));
+      const resizedSync = socket.sent.filter(m => m.type === 'sync-stage-panes').at(-1);
+      expect(resizedSync?.panes?.[0]?.cols).toBeGreaterThan(resizedSync?.panes?.[1]?.cols);
+
+      // Exiting back to tile sends sync-stage-panes { panes: null, restoreTile }
+      socket.sent.length = 0;
+      session.setStageMode('tile');
+      const restoreMsg = socket.sent.find(m => m.type === 'sync-stage-panes' && m.panes === null);
+      expect(restoreMsg).toBeTruthy();
+      expect(restoreMsg.restoreTile).toEqual({ cols: 120, rows: 36 });
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
 });

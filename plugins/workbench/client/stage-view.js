@@ -124,7 +124,7 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
     if (typeof el.animate !== 'function') return;
     el.getAnimations?.().forEach((a) => a.cancel());
     const role = el.dataset.flipRole || '';
-    if (nativeMode && (role === 'main' || role === 'tile' || role === 'ribbon' || el.querySelector?.('.seam-native-terminal'))) {
+    if (nativeMode && (role === 'main' || role === 'stage' || role === 'tile' || role === 'ribbon' || el.querySelector?.('.seam-native-terminal'))) {
       return;
     }
     const next = el.getBoundingClientRect?.();
@@ -145,7 +145,7 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
     }
 
     if (prev.role !== role) {
-      if (role === 'main') {
+      if (role === 'main' || role === 'stage') {
         el.animate(
           [
             { opacity: 0.84, transform: 'translate3d(0, 6px, 0) scale(0.992)' },
@@ -171,7 +171,7 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
     const sy = clamp(prev.height / Math.max(1, next.height), 0.2, 4);
     if (Math.abs(dx) < 1.5 && Math.abs(dy) < 1.5 && Math.abs(sx - 1) < 0.015 && Math.abs(sy - 1) < 0.015) return;
 
-    const isPromoted = role === 'main' || (activePaneId && el.dataset.paneId === activePaneId);
+    const isPromoted = role === 'main' || role === 'stage' || (activePaneId && el.dataset.paneId === activePaneId);
     const prevZ = el.style.zIndex;
     if (isPromoted) el.style.zIndex = '40';
 
