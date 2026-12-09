@@ -952,5 +952,61 @@ describe('StatusMonitor', () => {
       expect(notificationStore.markReadByPane).toHaveBeenCalledWith('%118');
       m.stop();
     });
+
+    it('recovers stale Sign in required permission on agy pane when READY footer is visible', async () => {
+      let nowMs = 1_700_000_200_000;
+      vi.setSystemTime(nowMs);
+      const onAgentState = vi.fn();
+      const eventsSvc = new AgentEventService({ now: () => nowMs });
+      const notificationStore = {
+        add: vi.fn((entry) => ({ id: 'n_1', ...entry })),
+        markReadByPane: vi.fn(),
+        invalidateForServer: vi.fn(),
+      };
+      eventsSvc.notificationStore = notificationStore;
+
+      eventsSvc.ingest({
+        agent: 'antigravity',
+        event: 'waiting_attention',
+        reason: 'Sign in required',
+        paneId: '%126',
+        windowId: '@0',
+      });
+      expect(eventsSvc.getPaneState('%126').status).toBe('permission');
+
+      // 20s later, live agy pane shows READY footer (no sign-in prompt)
+      nowMs += 20_000;
+      vi.setSystemTime(nowMs);
+
+      const m = new StatusMonitor({
+        agentEvents: eventsSvc,
+        notificationStore,
+        onAgentState,
+        scanProcesses: async () => new Map([
+          [601, { pid: 601, ppid: 600, stat: 'S+', foreground: true, command: 'agy ~/w/d/windows', basename: 'agy' }],
+        ]),
+        capturePaneTails: async () => new Map([
+          ['%126', 'Summary ready.\n>\n● READY [AUTO] ╱ Orchestrator (Neon) ╱ windows'],
+        ]),
+        snapshotServerState: async () => ({
+          serverInstance: '100:1700000000',
+          sessions: [{ id: '$0', name: 'DataAnt', windows: 1, attached: true, lastActivity: '1' }],
+          windowsBySession: new Map([['$0', [{ id: '@0', index: 0, name: 'Windows', active: true, width: 120, height: 40, bell: false, activity: 1 }]]]),
+          paneCommandsBySession: new Map([['$0', [{ windowIndex: 0, paneId: '%126', command: 'agy', title: 'agy ~/w/d/windows', path: '/Users/me', pid: 600 }]]]),
+        }),
+      });
+
+      await m.poll();
+      expect(m.getAgentStatus().panes['%126']).toMatchObject({ status: 'idle', unread: false, source: 'screen' });
+      expect(eventsSvc.getPaneState('%126').status).toBe('idle');
+      expect(notificationStore.markReadByPane).toHaveBeenCalledWith('%126');
+      expect(onAgentState).toHaveBeenCalledWith(expect.objectContaining({
+        paneId: '%126',
+        status: 'idle',
+        state: 'session_started',
+        _fromMonitor: true,
+      }));
+      m.stop();
+    });
   });
 });

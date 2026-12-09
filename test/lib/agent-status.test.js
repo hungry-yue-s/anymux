@@ -563,4 +563,43 @@ describe('agent-status core detection and fusion', () => {
     });
     expect(escalated).toMatchObject({ status: 'permission', unread: true, agentType: 'codex' });
   });
+
+  it('recognizes modern agy READY/WORK status bars and recovers stale permission when screen is idle', () => {
+    expect(detectAgentFromScreen('>\n● READY [AUTO] ╱ Orchestrator (Neon) ╱ windows  │  ctx 27%', 'antigravity'))
+      .toEqual({ status: 'idle', model: '', source: 'screen' });
+    expect(detectAgentFromScreen('⠹ Working\n>\n◆ WORK [AUTO] ╱ Orchestrator (Neon) ╱ windows  │  ctx 35%', 'antigravity'))
+      .toEqual({ status: 'working', model: '', source: 'screen' });
+    expect(detectAgentFromScreen('Sign in required\nPress Enter to continue\n● READY [AUTO] ╱ Orchestrator (Neon) ╱ windows', 'antigravity'))
+      .toBeNull();
+
+    const now = 100_000;
+    const base = {
+      pane: { id: '%126', command: 'agy', title: 'agy ~/w/d/windows', path: '/Users/me', windowId: '@0' },
+      processMatch: { agentType: 'antigravity', pid: 49360, command: 'agy' },
+      screenMatch: { status: 'idle', model: '', source: 'screen' },
+      prevStatus: { status: 'permission', agentType: 'antigravity', updatedAt: now - 20_000 },
+    };
+
+    // Stale permission (> 15s) recovers to idle when live screen shows READY
+    expect(fusePaneAgentStatus({
+      ...base,
+      hookState: { status: 'permission', agentType: 'antigravity', updatedAt: now - 20_000 },
+      now,
+    })).toMatchObject({ status: 'idle', unread: false, source: 'screen' });
+
+    // Fresh permission (<= 15s) stays permission
+    expect(fusePaneAgentStatus({
+      ...base,
+      hookState: { status: 'permission', agentType: 'antigravity', updatedAt: now - 5_000 },
+      now,
+    })).toMatchObject({ status: 'permission', unread: true, source: 'hook' });
+
+    // Stale permission whose title itself still demands attention stays permission
+    expect(fusePaneAgentStatus({
+      ...base,
+      pane: { ...base.pane, title: '⏸ Antigravity needs confirmation' },
+      hookState: { status: 'permission', agentType: 'antigravity', updatedAt: now - 20_000 },
+      now,
+    })).toMatchObject({ status: 'permission', unread: true, source: 'hook' });
+  });
 });
