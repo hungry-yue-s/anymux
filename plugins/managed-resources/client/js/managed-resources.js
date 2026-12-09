@@ -11,9 +11,17 @@
   const api = '/api/managed-resources';
   const button = (label, action, extra = '') => '<button class="ms-btn" data-managed="' + action + '" ' + extra + '>' + esc(label) + '</button>';
   const statusNames = { running: '构建中', completed: '构建完成', failed: '构建失败', interrupted: '结果待核对' };
-  const skillRows = (skills) => skills.map((skill) => '<div class="managed-skill"><div><strong>' + esc(skill.name) + ' · ' + esc(skill.target) + '</strong><small class="mono">'
-    + esc(skill.path) + '</small><small>' + ({ managed: '本项目管理', conflict: '同名路径由其他来源管理', not_installed: '未安装' })[skill.status] + '</small></div>'
-    + button(skill.status === 'managed' ? '移除' : '安装', 'skill-' + (skill.status === 'managed' ? 'uninstall' : 'install'), 'data-name="' + esc(skill.name) + '" data-target="' + esc(skill.target) + '"' + (skill.status === 'conflict' ? ' disabled' : '')) + '</div>').join('');
+  const skillStates = {
+    managed: '本项目管理',
+    outdated: '需要更新链接',
+    conflict: '同名路径由其他来源管理',
+    not_installed: '未安装',
+  };
+  const skillActionLabel = (status) => (status === 'managed' ? '移除' : (status === 'outdated' ? '更新' : '安装'));
+  const skillActionName = (status) => (status === 'managed' ? 'skill-uninstall' : 'skill-install');
+  const skillRows = (skills) => skills.map((skill) => '<div class="managed-skill"><div><strong>' + esc(agentName(skill.target)) + ' · ' + esc(skill.name) + '</strong><small class="mono">'
+    + esc(skill.path) + '</small><small>' + esc(skillStates[skill.status] || skill.status) + '</small></div>'
+    + button(skillActionLabel(skill.status), skillActionName(skill.status), 'data-name="' + esc(skill.name) + '" data-target="' + esc(skill.target) + '"' + (skill.status === 'conflict' ? ' disabled' : '')) + '</div>').join('');
 
   function buildHtml(build) {
     return build ? '<p>' + esc(statusNames[build.status] || build.status) + (build.exitCode != null ? ' · exit ' + build.exitCode : '')
@@ -108,42 +116,90 @@
     }
   }
 
-  const AGENT_NAMES = { claude: 'Claude', codex: 'Codex', qoder: 'Qoder', dsh: 'DeepSeek Harness' };
+  const AGENT_NAMES = {
+    universal: 'Universal (~/.agents)',
+    codex: 'Codex',
+    claude: 'Claude',
+    qoder: 'Qoder',
+    dsh: 'DeepSeek Harness',
+    gemini: 'Gemini CLI',
+  };
   const agentName = (target) => AGENT_NAMES[target] || target;
   const ruleStates = { managed: '已安装', outdated: '有新版本', conflict: '标记损坏，请手动检查', not_installed: '未安装' };
 
   /**
-   * The agent-docs skill and its rule (a marked block in each agent's global
-   * CLAUDE.md / AGENTS.md) go in and out together, per agent or for all.
+   * The agent-docs skill (across 6 targets) and its marked global instructions
+   * rule (across 4 supported instruction files: Codex, Claude, Qoder, DSH).
    */
   function docsSection(resources) {
     const skills = resources.skills.filter((skill) => skill.name === 'agent-docs');
     const rules = resources.instructions || [];
-    if (!skills.length || !rules.length) return '';
-    const targets = rules.map((rule) => rule.target);
-    const skillOf = (target) => skills.find((skill) => skill.target === target) || { status: 'not_installed', path: '' };
-    const installed = (target) => skillOf(target).status === 'managed' && rules.find((rule) => rule.target === target).status === 'managed';
-    const blocked = (target) => skillOf(target).status === 'conflict' || rules.find((rule) => rule.target === target).status === 'conflict';
-    const all = targets.every(installed);
-    const rows = rules.map((rule) => {
-      const skill = skillOf(rule.target);
-      const done = installed(rule.target);
-      const label = done ? '移除' : (skill.status === 'managed' || rule.status !== 'not_installed') ? '更新' : '安装';
+    if (!skills.length && !rules.length) return '';
+    const ruleByTarget = Object.fromEntries(rules.map((r) => [r.target, r]));
+    const pairedTargets = rules.map((r) => r.target);
+    const skillOnlyTargets = skills.map((s) => s.target).filter((t) => !ruleByTarget[t]);
+
+    const pairedInstalled = (target) => {
+      const sk = skills.find((s) => s.target === target);
+      const rl = ruleByTarget[target];
+      return Boolean(sk?.status === 'managed' && rl?.status === 'managed');
+    };
+    const pairedBlocked = (target) => {
+      const sk = skills.find((s) => s.target === target);
+      const rl = ruleByTarget[target];
+      return sk?.status === 'conflict' || rl?.status === 'conflict';
+    };
+
+    const allSkillsManaged = skills.length > 0 && skills.every((s) => s.status === 'managed');
+    const allRulesManaged = rules.length === 0 || rules.every((r) => r.status === 'managed');
+    const allInstalled = allSkillsManaged && allRulesManaged;
+    const anyBlocked = skills.some((s) => s.status === 'conflict') || rules.some((r) => r.status === 'conflict');
+
+    const pairedRows = rules.map((rule) => {
+      const skill = skills.find((s) => s.target === rule.target) || { status: 'not_installed', path: '' };
+      const done = pairedInstalled(rule.target);
+      const needsUpdate = !done && (skill.status === 'outdated' || rule.status === 'outdated' || skill.status === 'managed' || rule.status !== 'not_installed');
+      const label = done ? '移除' : (needsUpdate ? '更新' : '安装');
       return '<div class="managed-skill"><div><strong>' + esc(agentName(rule.target)) + '</strong>'
-        + '<small class="mono">' + esc(skill.path) + '</small><small>Skill：' + esc(({ managed: '已安装', conflict: '同名路径由其他来源管理', not_installed: '未安装' })[skill.status] || skill.status) + '</small>'
+        + '<small class="mono">' + esc(skill.path) + '</small><small>Skill：' + esc(skillStates[skill.status] || skill.status) + '</small>'
         + '<small class="mono">' + esc(rule.path) + '</small><small>常驻规则：' + esc(ruleStates[rule.status] || rule.status) + '</small></div>'
-        + button(label, done ? 'docs-uninstall' : 'docs-install', 'data-target="' + esc(rule.target) + '"' + (blocked(rule.target) ? ' disabled' : '')) + '</div>';
+        + button(label, done ? 'docs-uninstall' : 'docs-install', 'data-name="agent-docs" data-target="' + esc(rule.target) + '"' + (pairedBlocked(rule.target) ? ' disabled' : '')) + '</div>';
     }).join('');
-    return '<div class="section"><div class="section-head"><h3>Agent 文档分窗</h3></div><div class="ms-card managed-card">'
-      + '<p>Agent 在终端里写方案、设计、调研、计划这类长内容时，写成文档并在右侧分窗打开，你可以一边看一边和它对话。'
-      + '没有指定位置的先写成项目内的草稿（<span class="mono">.anymux/docs/</span>，不进 git），放进项目前按约定决定或先问你；'
-      + 'superpowers 等 skill 自己的文档目录保持不变，面板发现新文件后自动打开。</p>'
-      + '<p>安装 skill，并在该 Agent 的全局指令（' + rules.map((rule) => esc(agentName(rule.target))).join('、')
-      + '）里写入一段带标记的常驻规则，修改前备份；移除只删这一段。开启新会话后生效。</p>'
+
+    const extraRows = skillOnlyTargets.map((target) => {
+      const skill = skills.find((s) => s.target === target);
+      if (!skill) return '';
+      return '<div class="managed-skill"><div><strong>' + esc(agentName(target)) + '</strong>'
+        + '<small class="mono">' + esc(skill.path) + '</small><small>Skill：' + esc(skillStates[skill.status] || skill.status) + '（仅安装 Skill）</small></div>'
+        + button(skillActionLabel(skill.status), skillActionName(skill.status), 'data-name="agent-docs" data-target="' + esc(target) + '"' + (skill.status === 'conflict' ? ' disabled' : '')) + '</div>';
+    }).join('');
+
+    return '<div class="section"><div class="section-head"><h3>Agent 文档分窗与主题适配</h3></div><div class="ms-card managed-card">'
+      + '<p>涵盖长文档右侧分窗、草稿与项目文档放置、<code>git show --background</code> 交付，以及个人报告/可视化 HTML 的 <code>--pp-*</code> 主题配色接入。'
+      + '没有指定位置的草稿写入项目内 <span class="mono">.anymux/docs/</span>（不进 git），面板发现文件变更后自动刷新；HTML 主题按需加载 <code>agent-docs --reference html-theme</code>。</p>'
+      + '<p>同时为 ' + esc(pairedTargets.map(agentName).join('、')) + ' 的全局指令写入带标记的常驻规则（修改前备份；移除只删标记段），并为 '
+      + esc(skillOnlyTargets.map(agentName).join('、')) + ' 安装对应 Skill 链接。开启新会话后生效。</p>'
       + '<p>规则里的命令：<span class="mono">' + esc(resources.cli || '') + '</span></p>'
-      + '<div class="managed-actions">' + button(all ? '从全部 Agent 移除' : '为全部 Agent 安装', all ? 'docs-uninstall' : 'docs-install',
-        'data-target="all"' + (targets.some(blocked) ? ' disabled' : '')) + '</div>'
-      + rows + '</div></div>';
+      + '<div class="managed-actions">' + button(allInstalled ? '从全部 Agent 移除' : '为全部 Agent 安装 / 更新', allInstalled ? 'docs-uninstall' : 'docs-install',
+        'data-name="agent-docs" data-target="all"' + (anyBlocked ? ' disabled' : '')) + '</div>'
+      + pairedRows + extraRows + '</div></div>';
+  }
+
+  function anymuxSkillsSection(resources) {
+    const anymuxSkills = resources.skills.filter((skill) => skill.name === 'anymux');
+    if (!anymuxSkills.length) return '';
+    const allInstalled = anymuxSkills.every((skill) => skill.status === 'managed');
+    const anyBlocked = anymuxSkills.some((skill) => skill.status === 'conflict');
+    const needsUpdate = !allInstalled && anymuxSkills.some((skill) => skill.status === 'outdated');
+    const bulkLabel = allInstalled ? '从全部 Agent 移除' : (needsUpdate ? '为全部 Agent 更新' : '为全部 Agent 安装');
+    return '<div class="section"><div class="section-head"><h3>AnyMux 技能</h3></div><div class="ms-card managed-card">'
+      + '<p>统一覆盖 Anymux CLI、tmux 工作区操作、多 Agent 编排（<code>worker</code> / <code>mail</code> / <code>gate</code>）、Git Worktree、定时任务、富窗格与宿主机维护。'
+      + '采用主指南 + 按需 reference 分层加载，已有同名个人目录不会被覆盖。</p>'
+      + '<div class="managed-actions">' + button(bulkLabel,
+        allInstalled ? 'skill-uninstall' : 'skill-install',
+        'data-name="anymux" data-target="all"' + (anyBlocked ? ' disabled' : '')) + '</div>'
+      + skillRows(anymuxSkills)
+      + '</div></div>';
   }
 
   function hooksSection(resources) {
@@ -196,23 +252,9 @@
     const remount = () => mountSkills(host, page);
     const resources = await load(host, remount);
     if (!resources) return;
-    const presentationSkills = resources.skills.filter((skill) => skill.name === 'anymux-presentation');
-    const presentationInstalled = presentationSkills.length > 0 && presentationSkills.every((skill) => skill.status === 'managed');
-    const agents = [...new Set(resources.skills.map((skill) => skill.target))].map(agentName).join('、');
     host.innerHTML = hooksSection(resources)
       + docsSection(resources)
-      + '<div class="section"><div class="section-head"><h3>信息呈现网页</h3></div><div class="ms-card managed-card">'
-      + '<p>让 Agent 生成的个人报告、说明和可视化网页跟随面板配色，切换主题时即时更新。</p>'
-      + '<p>Skill 只提供主题接入约定，布局、字体、组件和交互由 Agent 自由设计；专门的视觉作品可保留自己的风格。</p>'
-      + '<p>选择 Agent 全局安装，或安装到全部受支持的 Agent（当前为 ' + esc(agents) + '）。安装位置为面板所在机器，开启新会话后生效。</p>'
-      + (presentationSkills.length ? '<div class="managed-actions">' + button(presentationInstalled ? '从全部 Agent 移除' : '为全部 Agent 安装',
-        'skill-' + (presentationInstalled ? 'uninstall' : 'install'), 'data-name="anymux-presentation" data-target="all"'
-        + (presentationSkills.some((skill) => skill.status === 'conflict') ? ' disabled' : '')) + '</div>' + skillRows(presentationSkills) : '')
-      + '</div></div>'
-      + '<div class="section"><div class="section-head"><h3>Agent Skills</h3></div><div class="ms-card managed-card">'
-      + '<p>安装为指向本仓库的链接，项目更新后同步生效。已有的同名个人 skill 不会被覆盖；安装后在 agent 中开启新会话。</p>'
-      + skillRows(resources.skills.filter((skill) => skill.name !== 'anymux-presentation' && skill.name !== 'agent-docs'))
-      + '</div></div>';
+      + anymuxSkillsSection(resources);
 
     host.onchange = async (event) => {
       const box = event.target.closest('input[data-managed="hooks-auto"]');

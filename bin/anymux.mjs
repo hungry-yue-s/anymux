@@ -350,7 +350,7 @@ async function cmdServer({ args, client, json, writeOut }) {
   writeOut(formatCliSuccess(data, { json, formatText: formatServerListText }));
 }
 
-async function cmdSkills({ args, client, json, writeOut, projectDir, userHome, env }) {
+async function cmdSkills({ args, client, json, writeOut, writeErr = () => {}, projectDir, userHome, env }) {
   const sub = args.shift();
   if (!sub) usageError(['skills']);
 
@@ -376,6 +376,9 @@ async function cmdSkills({ args, client, json, writeOut, projectDir, userHome, e
       enabledCapabilities: caps.enabled,
       verified: caps.verified,
     });
+    if (!json && result.warnings?.length) {
+      for (const warning of result.warnings) writeErr(`[anymux] warning: ${warning}\n`);
+    }
     writeOut(formatCliSuccess(result.data, {
       json,
       warnings: result.warnings,
@@ -1425,6 +1428,7 @@ export async function runCli(argv, deps = {}) {
           client,
           json: jsonFlag,
           writeOut,
+          writeErr,
           projectDir: deps.projectDir,
           userHome: deps.userHome,
           env,

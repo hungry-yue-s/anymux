@@ -49,7 +49,34 @@ for (const name of binaryFiles) {
 }
 const tmuxImports = execFileSync('/usr/bin/nm', ['-u', path.join(root, 'bin/tmux')], { encoding: 'utf8' });
 assert(!/\b_tiparm(?:_s)?\b/.test(tmuxImports), 'tmux must use tparm for minimum macOS compatibility');
-for (const relative of ['bin/node', 'bin/tmux', 'app/bin/panel.js', 'app/profiles/panel.yml', 'app/vendor/cordis/lib/index.js', 'app/vendor/tmux/tmux.c', 'app/vendor/tmux-plugins/tmux-resurrect/scripts/save.sh','app/scripts/remote/install-node.sh', 'app/plugins/ui/client/index.html', 'app/plugins/terminal/client/fonts/LICENSE-SymbolsNerdFont.txt', 'licenses/THIRD-PARTY-NOTICES.md', 'app/scripts/desktop-runtime.mjs', 'app/scripts/desktop-certificates.mjs', 'app/relay/index.template.html', 'app/catalog/tmux-agent/panel-plugin.json', 'app/skills/anymux/SKILL.md']) {
+for (const relative of [
+  'bin/node',
+  'bin/tmux',
+  'app/bin/panel.js',
+  'app/bin/anymux.mjs',
+  'app/profiles/panel.yml',
+  'app/vendor/cordis/lib/index.js',
+  'app/vendor/tmux/tmux.c',
+  'app/vendor/tmux-plugins/tmux-resurrect/scripts/save.sh',
+  'app/scripts/remote/install-node.sh',
+  'app/plugins/ui/client/index.html',
+  'app/plugins/terminal/client/fonts/LICENSE-SymbolsNerdFont.txt',
+  'licenses/THIRD-PARTY-NOTICES.md',
+  'app/scripts/desktop-runtime.mjs',
+  'app/scripts/desktop-certificates.mjs',
+  'app/relay/index.template.html',
+  'app/catalog/tmux-agent/panel-plugin.json',
+  'app/catalog/tmux-agent/skills/tmux-agent/SKILL.md',
+  'app/skills/anymux/SKILL.md',
+  'app/skills/anymux/guide.md',
+  'app/skills/anymux/references/orchestration.md',
+  'app/skills/anymux/references/panel-admin.md',
+  'app/skills/anymux/references/tmux-mcp.md',
+  'app/skills/agent-docs/SKILL.md',
+  'app/skills/agent-docs/instructions.md',
+  'app/skills/agent-docs/references/html-theme.md',
+  'app/skills/agent-docs/assets/example.html',
+]) {
   assert(fs.existsSync(path.join(root, relative)), `Missing bundled component: ${relative}`);
 }
 assert(!fs.existsSync(path.join(root, 'app/plugins/ui/client/js/relay-config.js')), 'Personal generated relay config must not be distributed');
@@ -58,6 +85,18 @@ const actualArch = execFileSync(path.join(root, 'bin/node'), ['-p', 'process.arc
 assert.equal(actualArch, arch);
 const tmuxVersion = execFileSync(path.join(root, 'bin/tmux'), ['-V'], { encoding: 'utf8' }).trim();
 execFileSync(path.join(root, 'bin/node'), ['--check', path.join(root, 'app/bin/panel.js')]);
+const anymuxGuideOut = execFileSync(
+  path.join(root, 'bin/node'),
+  [path.join(root, 'app/bin/anymux.mjs'), 'skills', 'get', 'anymux'],
+  { encoding: 'utf8', env: { ...process.env, ANYMUX_CONFIG_DIR: path.join(root, '.missing-config') } },
+);
+assert(anymuxGuideOut.includes('AnyMux Guide'), 'Bundled CLI failed to read anymux skill guide');
+const htmlThemeOut = execFileSync(
+  path.join(root, 'bin/node'),
+  [path.join(root, 'app/bin/anymux.mjs'), 'skills', 'get', 'agent-docs', '--reference', 'html-theme'],
+  { encoding: 'utf8', env: { ...process.env, ANYMUX_CONFIG_DIR: path.join(root, '.missing-config') } },
+);
+assert(htmlThemeOut.includes('anymux-presentation'), 'Bundled CLI failed to read agent-docs html-theme reference');
 const require = createRequire(path.join(root, 'app/package.json'));
 const pty = require('node-pty');
 await new Promise((resolve, reject) => {

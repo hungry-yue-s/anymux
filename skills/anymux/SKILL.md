@@ -1,45 +1,43 @@
 ---
 name: anymux
-description: Manage Anymux's own plugins, project-built tmux, managed tmux configuration, and related agent skills. Use for installation, enablement, configuration, and maintenance of this panel, not general terminal commands.
+description: >-
+  Operate AnyMux workspaces, tmux sessions/windows/panes, subagent orchestration
+  (`worker start`, `mail`, `gate`, `team`), rich panes, Git worktrees, session
+  vault search, scheduled automations, browser bridge, multi-server routing,
+  tmux-agent HTTP MCP, and host panel/plugin maintenance. Use whenever the user
+  mentions AnyMux, `$anymux`, `$anymux-cli`, `$anymux-orchestration`,
+  `$tmux-agent`, asks to spawn or coordinate tmux subagents, manage panes or
+  worktrees, route via `--server <id>`, or maintain the panel installation.
+  For writing long documents or themed HTML reports in the side panel, use
+  `agent-docs`.
 ---
 
-# Anymux Management
+# AnyMux
 
-The panel's Settings → 管理中心 is the source of truth for installations.
-It manages the bundled plugin catalog, the pinned `vendor/tmux` build, a
-managed tmux configuration fragment, and links to this repository's agent skills.
+This discovery stub loads the version-matched operational guide and on-demand capability references from your `anymux` CLI.
 
-For scripted management use the existing panel URL and Bearer authentication.
-Do not guess a different server or print credentials. The API returns
-`{success, data, error}`; report errors rather than treating HTTP 200 as proof
-of completion. Read `GET /api/plugins` and `GET /api/managed-resources` first.
+## Resolve the CLI for this session
 
-- Plugin lifecycle: `POST /api/plugins/tmux-agent/install|enable|disable|uninstall`.
-  Connection information and skill text: `GET /api/plugins/tmux-agent/connection`.
-  The plugin MCP endpoint is `/api/plugins/tmux-agent/mcp` (Streamable HTTP).
-- tmux build: `POST /api/managed-resources/tmux/build`, then inspect the resource
-  status until the build completes. It uses `scripts/build-tmux.sh`; never
-  substitute a system package for the project's pinned build. Rollback:
-  `POST /api/managed-resources/tmux/rollback`. Neither restarts the running server.
-- Config: `PUT /api/managed-resources/tmux/config` with `content` and the exact
-  previously read `expectedContent`; then explicitly `POST .../tmux/config/apply`
-  when the requested change should affect the running tmux server. `link` and
-  `unlink` manage only the marked source-file block in `~/.tmux.conf`.
-  Config saves return the backup path. Preserve `set -g exit-empty off`.
-- Skill links: `POST /api/managed-resources/skills/{name}/{codex|claude|qoder|dsh|all}/install`
-  or `/uninstall`. Only catalogued repository skills are accepted. Foreign
-  directories and modified links are reported as conflicts, never overwritten.
-- The agent-docs rule (a marked block in each agent's global CLAUDE.md /
-  AGENTS.md): `POST /api/managed-resources/instructions/{codex|claude|qoder|dsh|all}/install`
-  or `/uninstall`. Status is in `instructions` of `GET /api/managed-resources`;
-  malformed markers are reported, never overwritten.
+Choose the executable once and reuse it for every later command:
 
-Use existing service management for service restarts; do not manually kill and
-relaunch the panel or tmux. Installing a binary is not proof that the live
-server now runs that binary. Reading status should never create a tmux session.
+1. If `ANYMUX_CLI_COMMAND` is set, use its value.
+2. Otherwise, if global instructions (`AGENTS.md` / `CLAUDE.md`) name the panel CLI (such as `node ".../bin/anymux.mjs"`), use that exact command.
+3. Otherwise, use `anymux`.
 
-- Daily workspace, pane, worktree, session archive, automation, browser, and multi-server CLI operations: use the `anymux-cli` skill (run `anymux skills get anymux-cli` or `anymux agent-context --json`). Keep this `anymux` skill focused on panel installation, plugin lifecycle, tmux builds, and managed resources.
+Substitute `ANYMUX` below with the resolved command; do not silently switch to a different checkout or release build.
 
-Management scope is the panel host. Remote tmux workspaces remain accessible
-through the existing server registry; this management API does not install
-software or skills onto those remote hosts.
+## Load the operational guide first
+
+```text
+ANYMUX skills get anymux
+```
+
+Load specialized workflows on demand with:
+
+```text
+ANYMUX skills get anymux --references
+ANYMUX skills get anymux --reference <name>
+```
+
+Available references: `orchestration`, `worktrees`, `rich-panes`, `browser`, `automations`, `sessions`, `remote-servers`, `tmux-mcp`, `panel-admin`.
+For writing Markdown documents, HTML reports (`--pp-*` theme integration), or `git show` delivery cards, use the `agent-docs` skill.

@@ -74,15 +74,13 @@ Agent 任务发送到已有窗格，通过唯一标记从最多 2000 行、64 Ki
 
 ## Agent Skills
 
-目录由项目维护：
+由 `lib/skills/catalog.js` 统一注册与校验，仅维护两个规范顶层 Skill（`tmux-agent` 仍随插件包提供 `/api/plugins/tmux-agent/connection` 下载，不占独立 Agent Skill 槽位）：
 
-- `tmux-agent`：使用插件管理 tmux 和 worker。
-- `anymux`：管理当前项目的运行时、配置、插件和 skill。
+- **`anymux`**：统一覆盖 CLI 操作、多 Agent 编排（`orchestration`）、Worktree、富窗格、自动化、浏览器桥、多机路由、`tmux-agent` MCP 边界与宿主机维护。
+- **`agent-docs`**：覆盖长文档右侧分窗、草稿/项目放置策略与自包含 HTML 主题配色协议（`--reference html-theme`）。
 
-安装到面板所在机器的 `~/.codex/skills/` 或 `~/.claude/skills/`，以符号链接指向仓库的 skill 源目录。
-项目更新后内容同步生效；移除只删除指向本项目目录的链接。
-同名目录或其他来源的链接显示冲突，不能被安装/卸载覆盖。仓库移动后需要重新接入。
-远程 agent 可以从插件页下载 SKILL.md，但面板不会代写远程客户端配置。
+支持六个 Agent 目录：`universal`（`~/.agents/skills`）、`codex`、`claude`、`qoder`、`dsh`、`gemini`。在活跃 `releases/*` 安装下自动指向稳定的 `current/skills/*` 链接；启动或执行 `anymux skills install|update` 时以“先写入可用后继、再清理本安装归属旧链接”的顺序迁移 `anymux-cli` / `anymux-orchestration` / `anymux-presentation` / `tmux-agent` / `tmux-panel` / `panel-presentation`。同名个人目录或指向其他仓库的链接始终判为冲突，不会被覆盖。
+远程 agent 可以从插件页下载 `tmux-agent` 的 `SKILL.md`，但面板不会代写远程客户端配置。
 
 ## 开发和验证
 

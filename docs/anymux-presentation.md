@@ -4,7 +4,7 @@ Agent 决定如何表达内容；面板在阅读时提供主题。生成物仍�
 
 ```mermaid
 flowchart LR
-  Settings[设置：选择 Agent 安装 skill] --> Skill[anymux-presentation：语义颜色协议]
+  Settings[设置：选择 Agent 安装 agent-docs] --> Skill[agent-docs html-theme：语义颜色协议]
   Skill --> HTML[Agent 自由设计的静态 HTML]
   HTML --> Preview[文件预览：识别接入标记]
   Theme[Theme：当前面板主题] --> Engine[PanelPresentation 引擎]
@@ -19,7 +19,7 @@ flowchart LR
 网页在 head 声明 `<meta name="anymux-presentation" content="1">` 即表示愿意接收主题。
 未声明的 HTML 按原样预览，不尝试猜测或替换其颜色。
 
-引擎 `plugins/files/client/js/panel-presentation.js` 将现有 `--workspace-*` 和状态颜色映射为稳定的 `--pp-*` 语义变量；映射详见源码和 [skill](../skills/panel-presentation/SKILL.md)。这复用主题模块已有的对比度处理，不维护第二份调色板。引擎只设置变量、`color-scheme`、`data-panel-theme` 和 `data-panel-material`，不注入布局、组件、字体、reset CSS 或动画。
+引擎 `plugins/files/client/js/panel-presentation.js` 将现有 `--workspace-*` 和状态颜色映射为稳定的 `--pp-*` 语义变量；映射详见源码和 [html-theme 参考](../skills/agent-docs/references/html-theme.md)。这复用主题模块已有的对比度处理，不维护第二份调色板。引擎只设置变量、`color-scheme`、`data-panel-theme` 和 `data-panel-material`，不注入布局、组件、字体、reset CSS 或动画。
 
 文件预览载入时，将当前主题及一个接收桥放入 srcdoc 的首个脚本，在网页自身脚本运行前建立 `window.PanelPresentation.getTheme()`。CSS 声明和 SVG 直接引用变量；Canvas、WebGL 或第三方图表通过 `document` 上的 `panel-theme-change` 获取变化通知，事件 detail 为 `{version: 1, themeId, colorScheme, tokens, appearance}`。初次绘制应读取当前值；后续只更新需要重绘的颜色。
 
@@ -37,7 +37,7 @@ flowchart LR
 
 ## Skill 与设置
 
-设置 → 管理中心 → 信息呈现网页，可以为单个 Agent 或全部受支持的 Agent 全局安装。当前沿用已有安装目标：`~/.codex/skills/anymux-presentation`、`~/.claude/skills/anymux-presentation`。目标为**面板所在机器的用户目录**；不在远程机器隐式安装。安装为指向本仓库的链接，更新项目即更新 skill；新 Agent 会话负责重新发现 skill。远程 Node 安装包与 macOS 客户端运行时都携带该 skill。
+设置 → 管理中心 → **Agent 文档分窗与主题适配**，可以为单个 Agent 或全部受支持的 Agent 全局安装 **`agent-docs`**（主题协议位于其 `references/html-theme.md`，兼容保留 `<meta name="anymux-presentation" content="1">` 与 `--pp-*` 接口）。当前覆盖 `~/.agents/skills/agent-docs`、`~/.codex/skills/agent-docs`、`~/.claude/skills/agent-docs`、`~/.qoder/skills/agent-docs`、`~/.dsh/skills/agent-docs`、`~/.gemini/skills/agent-docs`。目标为**面板所在机器的用户目录**；不在远程机器隐式安装。安装为指向活跃发行 `current/` 或本仓库的稳定链接，更新项目即更新 skill；新 Agent 会话负责重新发现 skill。远程 Node 安装包与 macOS 客户端运行时都携带该 skill。
 
 安装状态直接取自文件系统。逐个安装、移除和全部操作都只修改本项目拥有的链接；所有目标先检查冲突，再执行全部操作。文件系统异常仍可能导致部分完成，界面会重读实际状态并显示错误。同名个人 skill 始终不覆盖。未来若要支持其它 Agent，先确认其技能发现目录，再扩展受支持目标。
 
@@ -53,4 +53,4 @@ Skill 的作用限于选择合适的个人信息网页并接入配色。它不�
 
 自动测试覆盖：未接入网页保持原样、首屏与每种主题的变量映射、消息来源和输入校验、主题切换不改 srcdoc、隐藏 Tab 同步、源码和快照、全局安装与冲突保护。
 
-[可选演示](../skills/anymux-presentation/assets/example.html) 同时包含 CSS、SVG、Canvas、笔记输入和折叠区域，可在文件预览中验证换色与交互状态保留。
+[可选演示](../skills/agent-docs/assets/example.html) 同时包含 CSS、SVG、Canvas、笔记输入和折叠区域，可在文件预览中验证换色与交互状态保留。

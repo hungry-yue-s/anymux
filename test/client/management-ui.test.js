@@ -2,33 +2,73 @@ import { it, expect, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
 import { loadSlots } from '../helpers/slots.js';
 
-it('offers individual and all-agent presentation skill installation and refreshes actual state after errors', async () => {
+it('offers unified agent-docs card (4 paired + 2 skill-only) and anymux card with outdated/conflict handling', async () => {
   const dom = new JSDOM('<div id="root"></div>', { runScripts: 'outside-only', url: 'http://localhost' });
   const win = dom.window;
   let installed = false;
+  let anymuxCodexStatus = 'outdated';
   win.AppShell = { escape: String, toast: vi.fn() };
   win.Api = {
     get: vi.fn(async (path) => path === '/api/plugins' ? { plugins: [] } : {
       runtime: { path: '/managed/tmux' },
-      skills: ['codex', 'claude'].map((target) => ({ name: 'anymux-presentation', target,
-        path: '/skills/' + target, status: installed ? 'managed' : 'not_installed' })),
+      instructions: ['codex', 'claude', 'qoder', 'dsh'].map((target) => ({
+        target,
+        path: '/rules/' + target,
+        status: installed ? 'managed' : 'not_installed',
+      })),
+      skills: [
+        ...['universal', 'codex', 'claude', 'qoder', 'dsh', 'gemini'].map((target) => ({
+          name: 'agent-docs',
+          target,
+          path: '/skills/' + target + '/agent-docs',
+          status: installed ? 'managed' : 'not_installed',
+        })),
+        ...['universal', 'codex', 'claude', 'qoder', 'dsh', 'gemini'].map((target) => ({
+          name: 'anymux',
+          target,
+          path: '/skills/' + target + '/anymux',
+          status: target === 'codex' ? anymuxCodexStatus : 'not_installed',
+        })),
+      ],
     }),
-    post: vi.fn(async () => { installed = true; }),
+    post: vi.fn(async (path) => {
+      if (path.startsWith('/api/managed-resources/skills/agent-docs/')) installed = true;
+      if (path === '/api/managed-resources/skills/anymux/codex/install') anymuxCodexStatus = 'managed';
+    }),
   };
   loadSlots(win);
   const root = win.document.getElementById('root');
   await win.ManagementPage.mount(root);
-  expect(root.querySelectorAll('[data-name="anymux-presentation"][data-managed="skill-install"]')).toHaveLength(3);
+
+  // Only the two unified skill cards appear (no standalone presentation card)
+  expect(root.textContent).toContain('Agent 文档分窗与主题适配');
+  expect(root.textContent).toContain('AnyMux 技能');
+  expect(root.textContent).not.toContain('信息呈现网页');
+
   // The tmux and the skills panels share one read.
   const reads = () => win.Api.get.mock.calls.filter(([path]) => path === '/api/managed-resources').length;
   expect(reads()).toBe(1);
-  root.querySelector('[data-target="all"]').click();
-  await vi.waitFor(() => expect(root.querySelector('[data-target="all"]').textContent).toBe('从全部 Agent 移除'));
-  expect(win.Api.post).toHaveBeenCalledWith('/api/managed-resources/skills/anymux-presentation/all/install');
+
+  // Paired bulk action triggers /skills/agent-docs/all/install then /instructions/all/install
+  const docsAllBtn = root.querySelector('[data-name="agent-docs"][data-target="all"][data-managed="docs-install"]');
+  expect(docsAllBtn).not.toBeNull();
+  docsAllBtn.click();
+  await vi.waitFor(() => expect(root.querySelector('[data-name="agent-docs"][data-target="all"]').textContent).toBe('从全部 Agent 移除'));
+  expect(win.Api.post).toHaveBeenCalledWith('/api/managed-resources/skills/agent-docs/all/install');
+  expect(win.Api.post).toHaveBeenCalledWith('/api/managed-resources/instructions/all/install');
+
+  // Outdated skill button renders 更新 (not disabled) and posts skill-install
+  const outdatedBtn = root.querySelector('[data-name="anymux"][data-target="codex"][data-managed="skill-install"]');
+  expect(outdatedBtn.textContent).toBe('更新');
+  expect(outdatedBtn.disabled).toBe(false);
+  outdatedBtn.click();
+  await vi.waitFor(() => expect(win.Api.post).toHaveBeenCalledWith('/api/managed-resources/skills/anymux/codex/install'));
+
+  // Failure refreshes real state back onto page
   win.Api.post.mockImplementation(async () => { installed = false; throw new Error('Filesystem unavailable'); });
-  root.querySelector('[data-target="all"]').click();
+  root.querySelector('[data-name="agent-docs"][data-target="all"]').click();
   await vi.waitFor(() => expect(root.querySelector('#managed-feedback').textContent).toBe('Filesystem unavailable'));
-  expect(root.querySelector('[data-target="all"]').textContent).toBe('为全部 Agent 安装');
+  expect(root.querySelector('[data-name="agent-docs"][data-target="all"]').textContent).toBe('为全部 Agent 安装 / 更新');
   dom.window.close();
 });
 
@@ -51,7 +91,7 @@ it('shows packaged runtime capabilities without local builds, and sends tmux set
   dom.window.close();
 });
 
-it('installs a plugin from the management page and protects conflicting skills', async () => {
+it('installs a plugin from the management page and disables buttons for conflicting canonical skills', async () => {
   const dom = new JSDOM('<div id="root"></div>', { runScripts: 'outside-only', url: 'http://localhost' });
   const win = dom.window;
   let installed = false;
@@ -60,7 +100,11 @@ it('installs a plugin from the management page and protects conflicting skills',
     get: vi.fn(async (path) => path === '/api/plugins' ? { plugins: [{ id: 'tmux-agent', name: 'Tmux Agent', version: '0.1.0', description: 'test', installed, enabled: installed }] } : {
       runtime: { path: '/managed/tmux', available: false },
       tmuxConfig: { path: '/managed/tmux.conf', content: 'set -g exit-empty off\n', backupDirectory: '/backups' },
-      skills: [{ name: 'tmux-agent', target: 'codex', path: '/skills/tmux-agent', status: 'conflict' }],
+      instructions: [{ target: 'codex', path: '/rules/codex', status: 'not_installed' }],
+      skills: [
+        { name: 'anymux', target: 'codex', path: '/skills/anymux', status: 'conflict' },
+        { name: 'agent-docs', target: 'codex', path: '/skills/agent-docs', status: 'conflict' },
+      ],
     }),
     post: vi.fn(async () => { installed = true; return { installed: true }; }),
   };
@@ -68,6 +112,10 @@ it('installs a plugin from the management page and protects conflicting skills',
   const root = win.document.getElementById('root');
   await win.ManagementPage.mount(root);
   expect(root.querySelector('[data-managed="plugin-install"]').disabled).toBeFalsy();
+  expect(root.querySelector('[data-name="anymux"][data-target="codex"]').disabled).toBe(true);
+  expect(root.querySelector('[data-name="anymux"][data-target="all"]').disabled).toBe(true);
+  expect(root.querySelector('[data-name="agent-docs"][data-target="codex"]').disabled).toBe(true);
+  expect(root.querySelector('[data-name="agent-docs"][data-target="all"]').disabled).toBe(true);
   root.querySelector('[data-managed="plugin-install"]').click();
   await vi.waitFor(() => expect(root.querySelector('[data-managed="plugin-disable"]')).not.toBeNull());
   expect(win.Api.post).toHaveBeenCalledWith('/api/plugins/tmux-agent/install');

@@ -44,8 +44,10 @@ describe('panel plugin lifecycle and MCP', () => {
     expect(bad.isError).toBe(true);
     const connection = await request(app).get('/api/plugins/tmux-agent/connection');
     expect(connection.body.data.config.mcpServers['tmux-agent'].url).toContain('/api/plugins/tmux-agent/mcp');
+    expect(connection.body.data.skill).toContain('# Tmux Agent');
     expect(JSON.stringify(connection.body)).not.toContain('Authorization');
     await manager.change('tmux-agent', 'disable');
+    expect((await request(app).get('/api/plugins/tmux-agent/connection')).status).toBe(409);
     expect((await request(app).post('/api/plugins/tmux-agent/mcp').send({})).status).toBe(409);
     const oldPath = manager.path('tmux-agent');
     await manager.change('tmux-agent', 'update');
@@ -72,22 +74,25 @@ describe('panel plugin lifecycle and MCP', () => {
 });
 
 describe('project-managed resources', () => {
-  it('installs the presentation skill globally for one or all agents, preserving personal conflicts', async () => {
+  it('installs the canonical skills across 6 targets globally, preserves personal conflicts, and rejects deprecated names', async () => {
     const home = await temp();
     const resources = new ManagedResources({ userHome: home, configDir: join(home, 'config'), projectDir: REPO_ROOT,
       execProcess: vi.fn(async () => ({ stdout: 'tmux test' })) });
     await resources.load();
     const app = express(); app.use('/api/managed-resources', createManagedResourcesRouter(resources));
-    const url = '/api/managed-resources/skills/anymux-presentation/';
+    const url = '/api/managed-resources/skills/agent-docs/';
+    expect((await request(app).post('/api/managed-resources/skills/anymux-presentation/codex/install')).status).toBe(400);
     expect((await request(app).post(url + 'all/install').set('Origin', 'https://other.test')).status).toBe(403);
     expect((await request(app).post(url + 'codex/install')).status).toBe(200);
     expect((await request(app).post(url + 'all/install')).status).toBe(200);
-    expect((await resources.status()).skills.filter((s) => s.name === 'anymux-presentation').map((s) => s.status)).toEqual(['managed', 'managed', 'managed', 'managed']);
+    const agentDocsStates = (await resources.status()).skills.filter((s) => s.name === 'agent-docs');
+    expect(agentDocsStates).toHaveLength(6);
+    expect(agentDocsStates.map((s) => s.status)).toEqual(['managed', 'managed', 'managed', 'managed', 'managed', 'managed']);
     expect((await request(app).post(url + 'all/uninstall')).status).toBe(200);
-    const personal = resources.skillPath('anymux-presentation', 'claude');
+    const personal = resources.skillPath('agent-docs', 'claude');
     await mkdir(personal); await writeFile(join(personal, 'SKILL.md'), 'personal design');
     expect((await request(app).post(url + 'all/install')).status).toBe(409);
-    await expect(lstat(resources.skillPath('anymux-presentation', 'codex'))).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(lstat(resources.skillPath('agent-docs', 'codex'))).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await readFile(join(personal, 'SKILL.md'), 'utf8')).toBe('personal design');
     expect((await request(app).post(url + '__proto__/install')).status).toBe(400);
   });
@@ -111,6 +116,8 @@ describe('project-managed resources', () => {
     ]);
     expect(before.cli).toBe('node "' + join(REPO_ROOT, 'bin', 'anymux.mjs').replace(/\\/g, '/') + '"');
     expect(resources.skillPath('agent-docs', 'dsh')).toBe(join(home, 'harness', 'skills', 'agent-docs'));
+    expect((await request(app).post('/api/managed-resources/instructions/universal/install')).status).toBe(400);
+    expect((await request(app).post('/api/managed-resources/instructions/gemini/install')).status).toBe(400);
 
     expect((await request(app).post('/api/managed-resources/instructions/all/install').set('Origin', 'https://other.test')).status).toBe(403);
     expect((await request(app).post('/api/managed-resources/instructions/all/install')).status).toBe(200);
@@ -191,14 +198,14 @@ describe('project-managed resources', () => {
     const home = await temp();
     const options = { userHome: home, configDir: join(home, 'config'), projectDir: REPO_ROOT };
     const resources = new ManagedResources(options); await resources.load();
-    await resources.changeSkill('tmux-agent', 'codex', true);
+    await resources.changeSkill('anymux', 'codex', true);
     const other = new ManagedResources(options); await other.load();
-    expect((await other.status()).skills.find((s) => s.name === 'tmux-agent' && s.target === 'codex').status).toBe('managed');
-    await other.changeSkill('tmux-agent', 'codex', false);
-    const path = resources.skillPath('tmux-agent', 'codex');
+    expect((await other.status()).skills.find((s) => s.name === 'anymux' && s.target === 'codex').status).toBe('managed');
+    await other.changeSkill('anymux', 'codex', false);
+    const path = resources.skillPath('anymux', 'codex');
     await mkdir(path); await writeFile(join(path, 'SKILL.md'), 'mine');
-    await expect(resources.changeSkill('tmux-agent', 'codex', true)).rejects.toThrow('not managed');
-    await expect(resources.changeSkill('tmux-agent', 'codex', false)).rejects.toThrow('not managed');
+    await expect(resources.changeSkill('anymux', 'codex', true)).rejects.toThrow('not managed');
+    await expect(resources.changeSkill('anymux', 'codex', false)).rejects.toThrow('not managed');
     expect(await readFile(join(path, 'SKILL.md'), 'utf8')).toBe('mine');
     await expect(resources.changeSkill('../other', 'codex', true)).rejects.toThrow('Unknown');
   });
@@ -208,23 +215,23 @@ describe('project-managed resources', () => {
     const resources = new ManagedResources({ userHome: home, configDir: join(home, 'config'), projectDir: REPO_ROOT });
     await resources.load();
     const legacy = join(REPO_ROOT, 'plugins', 'tmux-agent', 'skills', 'tmux-agent');
-    const codex = resources.skillPath('tmux-agent', 'codex');
-    const claude = resources.skillPath('tmux-agent', 'claude');
+    const codex = resources.skillPath('anymux', 'codex');
+    const claude = resources.skillPath('anymux', 'claude');
     for (const path of [codex, claude]) { await mkdir(join(path, '..'), { recursive: true }); await symlink(legacy, path, 'dir'); }
-    const status = async (target) => (await resources.status()).skills.find((s) => s.name === 'tmux-agent' && s.target === target).status;
-    expect(await status('codex')).toBe('not_installed');
+    const status = async (target) => (await resources.status()).skills.find((s) => s.name === 'anymux' && s.target === target).status;
+    expect(await status('codex')).toBe('outdated');
 
     // From the page: installing over the old link replaces it.
-    await resources.changeSkill('tmux-agent', 'codex', true);
-    expect(await readlink(codex)).toBe(repoPath('catalog', 'tmux-agent', 'skills', 'tmux-agent'));
+    await resources.changeSkill('anymux', 'codex', true);
+    expect(await readlink(codex)).toBe(repoPath('skills', 'anymux'));
     // At start-up: the rest are repointed, once.
     expect(await resources.relinkMovedSkills()).toEqual([claude]);
     expect(await status('claude')).toBe('managed');
     expect(await resources.relinkMovedSkills()).toEqual([]);
 
-    // Removing an old link works as well.
+    // Removing an old/outdated link works as well.
     await unlink(claude); await symlink(legacy, claude, 'dir');
-    await resources.changeSkill('tmux-agent', 'claude', false);
+    await resources.changeSkill('anymux', 'claude', false);
     await expect(lstat(claude)).rejects.toMatchObject({ code: 'ENOENT' });
 
     // The same path in another checkout is not this panel's.
@@ -251,33 +258,34 @@ describe('project-managed resources', () => {
     expect(await readFile(join(home, '.tmux.conf'), 'utf8')).toBe('set -g status off\n');
   });
 
-  it('replaces its link to the skill installed as tmux-panel with one named anymux', async () => {
+  it('migrates legacy skill aliases and upgrades release-pinned canonical links to current without bulk-installing unused targets', async () => {
     const home = await temp();
     const resources = new ManagedResources({ userHome: home, configDir: join(home, 'config'), projectDir: REPO_ROOT });
     await resources.load();
-    const old = join(home, '.claude', 'skills', 'tmux-panel');
+    const oldPanel = join(home, '.claude', 'skills', 'tmux-panel');
+    const oldCli = join(home, '.claude', 'skills', 'anymux-cli');
     const foreign = join(home, '.codex', 'skills', 'tmux-panel');
-    await mkdir(join(old, '..'), { recursive: true }); await symlink(join(REPO_ROOT, 'skills', 'tmux-panel'), old, 'dir');
-    await mkdir(join(foreign, '..'), { recursive: true }); await symlink(join(home, 'elsewhere', 'tmux-panel'), foreign, 'dir');
-    const path = resources.skillPath('anymux', 'claude');
-    expect(await resources.relinkMovedSkills()).toEqual([path]);
-    await expect(lstat(old)).rejects.toMatchObject({ code: 'ENOENT' });
-    expect(await readlink(path)).toBe(repoPath('skills', 'anymux'));
-    // Someone else's link under the old name stays, and nothing is installed for it.
+    const oldPres = join(home, '.codex', 'skills', 'panel-presentation');
+    await mkdir(join(oldPanel, '..'), { recursive: true });
+    await symlink(join(REPO_ROOT, 'skills', 'tmux-panel'), oldPanel, 'dir');
+    await symlink(join(REPO_ROOT, 'skills', 'anymux-cli'), oldCli, 'dir');
+    await mkdir(join(foreign, '..'), { recursive: true });
+    await symlink(join(home, 'elsewhere', 'tmux-panel'), foreign, 'dir');
+    await symlink(join(REPO_ROOT, 'skills', 'panel-presentation'), oldPres, 'dir');
+
+    const anymuxClaude = resources.skillPath('anymux', 'claude');
+    const docsCodex = resources.skillPath('agent-docs', 'codex');
+    const touched = await resources.relinkMovedSkills();
+    expect(touched).toEqual([anymuxClaude, docsCodex]);
+    await expect(lstat(oldPanel)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(lstat(oldCli)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(lstat(oldPres)).rejects.toMatchObject({ code: 'ENOENT' });
+    expect(await readlink(anymuxClaude)).toBe(repoPath('skills', 'anymux'));
+    expect(await readlink(docsCodex)).toBe(repoPath('skills', 'agent-docs'));
+    // Someone else's link under the old name stays, and unused targets are not mass-installed.
     expect(await readlink(foreign)).toBe(join(home, 'elsewhere', 'tmux-panel'));
     await expect(lstat(resources.skillPath('anymux', 'codex'))).rejects.toMatchObject({ code: 'ENOENT' });
-  });
-
-  it('replaces its link to the skill installed as panel-presentation with one named anymux-presentation', async () => {
-    const home = await temp();
-    const resources = new ManagedResources({ userHome: home, configDir: join(home, 'config'), projectDir: REPO_ROOT });
-    await resources.load();
-    const old = join(home, '.codex', 'skills', 'panel-presentation');
-    await mkdir(join(old, '..'), { recursive: true }); await symlink(join(REPO_ROOT, 'skills', 'panel-presentation'), old, 'dir');
-    const path = resources.skillPath('anymux-presentation', 'codex');
-    expect(await resources.relinkMovedSkills()).toEqual([path]);
-    await expect(lstat(old)).rejects.toMatchObject({ code: 'ENOENT' });
-    expect(await readlink(path)).toBe(repoPath('skills', 'anymux-presentation'));
-    expect((await resources.status()).skills.find((s) => s.name === 'anymux-presentation' && s.target === 'codex').status).toBe('managed');
+    await expect(lstat(resources.skillPath('anymux', 'gemini'))).rejects.toMatchObject({ code: 'ENOENT' });
+    expect((await resources.status()).skills.find((s) => s.name === 'agent-docs' && s.target === 'codex').status).toBe('managed');
   });
 });

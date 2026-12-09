@@ -52,8 +52,8 @@ dock tabs remain intact when the viewport becomes too narrow for a split.
 | Others | Images, directory listings |
 
 Personal information pages can opt into live panel colors with the
-[`anymux-presentation` skill](anymux-presentation.md), installed per Agent from
-**Settings → Management → Information pages**. The engine supplies semantic
+[`agent-docs` skill (`--reference html-theme`)](anymux-presentation.md), installed per Agent from
+**Settings → 管理中心 → Agent 文档分窗与主题适配**. The engine supplies semantic
 colors and theme-change events; layout and interaction remain the page's choice.
 
 Markdown images support `![Description](images/example.png)` and image tags such

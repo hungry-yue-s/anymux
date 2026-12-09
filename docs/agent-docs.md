@@ -6,7 +6,7 @@ Agent 在终端里写方案、设计、调研、评审结论、计划这类长�
 
 | 部分 | 位置 | 作用 |
 |---|---|---|
-| skill `agent-docs` | `skills/agent-docs/SKILL.md` | 什么时候写文档、放在哪、什么时候放进项目、怎么问用户 |
+| skill `agent-docs` | `skills/agent-docs/SKILL.md`、`references/html-theme.md` | 什么时候写文档、放在哪、什么时候放进项目、怎么问用户，以及个人报告 HTML 主题适配 |
 | 常驻规则 | `skills/agent-docs/instructions.md` | 写进各 agent 全局指令的一小段，保证每个会话都知道这件事；`{{anymux}}` 在安装时换成实际命令 |
 | CLI | `bin/anymux.mjs` | `anymux doc path`、`anymux open --dock/--background/--replaces` |
 | 服务端 | `plugins/agent-docs`、`lib/agent-docs/`、`lib/api/agent-docs.js` | 草稿路径、文档类型与建议、往窗格填字、发现新文档 |
@@ -14,20 +14,22 @@ Agent 在终端里写方案、设计、调研、评审结论、计划这类长�
 
 ## 安装
 
-设置 → 管理中心 →“Agent 文档分窗”：为全部 agent 或单个 agent 安装。每个 agent 装两样东西：
+设置 → 管理中心 → **Agent 文档分窗与主题适配**：为全部 agent 或单个 agent 安装。六个受支持目标都会安装 `agent-docs` skill（`universal`/`codex`/`claude`/`qoder`/`dsh`/`gemini`）；其中前 4 个还会写入常驻全局指令：
 
 | Agent | Skill | 常驻规则写在 |
 |---|---|---|
+| Universal | `~/.agents/skills/agent-docs` | —（仅 Skill） |
 | Claude | `~/.claude/skills/agent-docs` | `~/.claude/CLAUDE.md` |
 | Codex | `~/.codex/skills/agent-docs` | `~/.codex/AGENTS.md` |
 | Qoder | `~/.qoder/skills/agent-docs` | `~/.qoder/AGENTS.md` |
 | DeepSeek Harness | `~/.dsh/skills/agent-docs` | `~/.dsh/AGENTS.md` |
+| Gemini | `~/.gemini/skills/agent-docs` | —（仅 Skill） |
 
-面板启动时如果带着 `CLAUDE_CONFIG_DIR`、`CODEX_HOME`、`QODER_CONFIG_DIR` 或 `DSH_HOME`，就用它们指向的目录。Qoder 和 DeepSeek Harness 的位置来自它们发布的包：Qoder CLI 1.1.89 读 `~/.qoder/AGENTS.md` 和 `~/.qoder/skills`（也读 `~/.agents/skills`）；`@deepseek-ai/dsh` 0.2.2 的 `dsh-agent-instructions` 读 `$DSH_HOME/AGENTS.md` 与 `~/.agents/AGENTS.md`，`dsh-skill-filesystem` 读 `$DSH_HOME/skills` 与 `~/.agents/skills`。
+面板启动时如果带着 `AGENTS_HOME`、`CLAUDE_CONFIG_DIR`、`QODER_CONFIG_DIR`、`DSH_HOME` 或 `GEMINI_CLI_HOME`，就用它们指向的目录；如果多个目标指向同一物理目录会自动去重。Qoder 和 DeepSeek Harness 的位置来自它们发布的包：Qoder CLI 1.1.89 读 `~/.qoder/AGENTS.md` 和 `~/.qoder/skills`（也读 `~/.agents/skills`）；`@deepseek-ai/dsh` 0.2.2 的 `dsh-agent-instructions` 读 `$DSH_HOME/AGENTS.md` 与 `~/.agents/AGENTS.md`，`dsh-skill-filesystem` 读 `$DSH_HOME/skills` 与 `~/.agents/skills`。
 
 常驻规则写在 `<!-- >>> anymux agent-docs >>> -->` 和 `<!-- <<< anymux agent-docs <<< -->` 之间，文件里其它内容不动；修改前备份到面板配置目录的 `backups/`。项目更新了规则后，管理中心显示“有新版本”，再点一次就原地替换。移除只删这一段；文件里只剩这一段时整个删掉。
 
-安装脚本不把 `anymux` 放进 PATH，所以规则里的命令是 `node "<仓库>/bin/anymux.mjs"`，bash、PowerShell 和 cmd 里都能直接运行。
+安装时在活跃 release 目录会写入稳定的 `current/bin/anymux.mjs`，在源码检出目录会写入 `<仓库>/bin/anymux.mjs`，bash、PowerShell 和 cmd 里都能直接运行。
 
 远程机器的管理中心不经 Hub 转发：要在远程机器的 agent 里用，在那台机器的面板上安装。不装也能用一半：新文档的发现和打开不需要 agent 配合（见下）。
 

@@ -249,6 +249,25 @@ describe('declarative specs, multi-server auth isolation, and CLI execution', ()
     expect(help.code).toBe(0);
     expect(help.stdout).toContain('skills get');
 
+    const skList = await runner.run(['skills', 'list', '--json']);
+    expect(skList.code).toBe(0);
+    expect(JSON.parse(skList.stdout).data.topics.map((t) => t.name)).toEqual(['anymux', 'agent-docs']);
+
+    const skAliasText = await runner.run(['skills', 'get', 'anymux-cli']);
+    expect(skAliasText.code).toBe(0);
+    expect(skAliasText.stdout).toContain('AnyMux Guide');
+    expect(skAliasText.stderr).toContain('skill_alias_deprecated:anymux-cli->anymux');
+
+    const skOrchJson = await runner.run(['skills', 'get', 'anymux-orchestration', '--json']);
+    expect(skOrchJson.code).toBe(0);
+    const skOrchBody = JSON.parse(skOrchJson.stdout);
+    expect(skOrchBody.data.reference).toBe('orchestration');
+    expect(skOrchBody.warnings).toContain('skill_alias_deprecated:anymux-orchestration->anymux');
+
+    const skDeprecatedInstall = await runner.run(['skills', 'install', 'anymux-presentation', '--json']);
+    expect(skDeprecatedInstall.code).toBe(2);
+    expect(JSON.parse(skDeprecatedInstall.stdout).error.code).toBe('skill_deprecated');
+
     const ctxRes = await runner.run(['agent-context', '--json']);
     expect(ctxRes.code).toBe(0);
     const ctxJson = JSON.parse(ctxRes.stdout);

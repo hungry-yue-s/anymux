@@ -1,7 +1,7 @@
 <!-- plugin-capability: browser -->
 # Browser Bridge
 
-AnyMux bridges `vercel-labs/agent-browser` when installed on the target host and falls back to panel URL preview (`/api/open`) for `browser open <url>`.
+AnyMux bridges `vercel-labs/agent-browser` when installed on the target host and falls back to panel URL preview (`/api/open`) for `browser open <url>`. If a headless Node host has `browser` disabled, use `ANYMUX open --dock <url>` for simple panel URL preview.
 
 ## Commands
 
