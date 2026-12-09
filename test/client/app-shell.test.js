@@ -1504,6 +1504,15 @@ describe('native titlebar drag regions', () => {
     expect(css).toMatch(/\.sidebar-footer\s+\.nav-item\s*\{[\s\S]*flex:\s*1\s+1\s+0/);
   });
 
+  it('scopes sidebar .server-switcher layout rules under .ms-sidebar and keeps topbar .crumb-host compact', () => {
+    const workspaceCss = readFileSync(new URL('../../plugins/ui/client/css/workspace.css', import.meta.url), 'utf8');
+    const styleCss = readFileSync(new URL('../../plugins/ui/client/css/style.css', import.meta.url), 'utf8');
+    expect(workspaceCss).toMatch(/\.ms-app\s+\.ms-sidebar\s+\.server-switcher,\s*\.ms-app\.sidebar-collapsed\s+\.ms-sidebar\s+\.server-switcher\s*\{/);
+    expect(workspaceCss).toMatch(/\.workspace-chrome\s+\.ms-topbar\s+\.crumb-host\s*\{[^}]*width:auto;[^}]*height:22px;\s*min-height:22px;\s*margin:0;/);
+    expect(styleCss).toMatch(/\.ms-app\.sidebar-collapsed\s+\.ms-sidebar\s+\.server-switcher\s*>\s*:last-child/);
+    expect(styleCss).not.toMatch(/\.ms-app\.sidebar-collapsed\s+\.server-switcher\s*>\s*:last-child/);
+  });
+
   it('reports interactive holes and updates them after a toolbar change', async () => {
     const dom = new JSDOM('<header class="workspace-chrome"><span>工作台</span><button>通知</button><summary>更多</summary></header>',
       { url: 'http://localhost/', runScripts: 'outside-only' });
