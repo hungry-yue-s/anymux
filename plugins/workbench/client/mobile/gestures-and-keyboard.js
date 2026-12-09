@@ -1,6 +1,5 @@
 // Frame-rate-independent 120Hz EMA momentum scrolling, pinch-to-reflow sizing,
 // and cursor/footer keyboard avoidance lift for mobile terminals.
-// Ported from stablyai/orca (MIT).
 
 export const RELEASE_VELOCITY_MAX_AGE_MS = 100;
 export const MOMENTUM_FRICTION_PER_16MS = 0.945;

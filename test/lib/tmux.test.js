@@ -426,4 +426,28 @@ describe('by-id tmux helpers', () => {
     expect(recovered.get('%2')).toBe('live line');
     expect(recovered.has('%9')).toBe(false);
   });
+
+  it('sends Enter key and joins panes with validated arguments', async () => {
+    const { createTmuxApi } = await import('../../lib/tmux.js');
+    const calls = [];
+    const api = createTmuxApi({
+      exec: async (_cmd, args) => {
+        calls.push(args);
+        return { stdout: '', stderr: '' };
+      },
+    });
+
+    await api.sendEnter('%12');
+    expect(calls.at(-1).slice(-4)).toEqual(['send-keys', '-t', '%12', 'Enter']);
+    await expect(api.sendEnter('bad')).rejects.toThrow(/Invalid pane ID/);
+
+    await api.joinPane('%20', '%10', { direction: 'vertical', before: true, detached: true, size: '35%' });
+    expect(calls.at(-1).slice(-9)).toEqual(['join-pane', '-v', '-d', '-b', '-l', '35%', '-s', '%20', '-t', '%10'].slice(-9));
+    expect(calls.at(-1)).toContain('join-pane');
+    expect(calls.at(-1)).toContain('-v');
+    expect(calls.at(-1)).toContain('-b');
+    expect(calls.at(-1)).toContain('35%');
+    await expect(api.joinPane('%10', '%10')).rejects.toThrow(/cannot be the same/i);
+    await expect(api.joinPane('%20', '%10', { size: ';rm -rf' })).rejects.toThrow(/Invalid pane join size/i);
+  });
 });

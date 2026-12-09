@@ -175,4 +175,27 @@ describe('DockStore', () => {
     await store.sweepLiveWindows('100:1700000000', new Set(['@1', '@3']));
     expect(Object.keys(store.getSnapshot().windows).sort()).toEqual(['@1', '@3']);
   });
+
+  it('persists review annotations across reload and supports scoped filtering and deletion', async () => {
+    const { filePath, store } = await makeStore();
+    const added = await store.upsertAnnotation({
+      scopeKey: 'git:/repo',
+      path: 'src/app.js',
+      startLine: 10,
+      endLine: 14,
+      comment: 'Split helper',
+      paneId: '%9',
+      windowId: '@1',
+    });
+    expect(added.annotation.id).toBeTruthy();
+
+    const reloaded = new DockStore(filePath);
+    await reloaded.load();
+    expect(reloaded.listAnnotations({ scopeKey: 'git:/repo' })).toHaveLength(1);
+    expect(reloaded.getSnapshot().annotations[0].comment).toBe('Split helper');
+
+    const del = await reloaded.deleteAnnotation(added.annotation.id);
+    expect(del.removed).toBe(true);
+    expect(reloaded.listAnnotations()).toEqual([]);
+  });
 });

@@ -1,6 +1,5 @@
 // 3-state sticky modifiers (off -> once -> locked via double-tap),
 // mode-aware quick key encoding, and state-driven Agent Smart Keys.
-// Ported from stablyai/orca (MIT).
 
 export const STICKY_MODIFIER_DOUBLE_TAP_MS = 350;
 export const AGENT_SMART_KEY_STEP_MS = 120;

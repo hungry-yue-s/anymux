@@ -1,6 +1,5 @@
 // WebGL recovery & DPR repair, render-pause release, stable cell fit metrics,
 // theme contrast resolution, DOM block fills (U+2580..U+2595), and selection gutter stripping.
-// Ported from stablyai/orca (MIT).
 
 import { stopReleasingWebglCanvasBacking } from './webgl-retention.js';
 

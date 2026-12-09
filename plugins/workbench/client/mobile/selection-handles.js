@@ -1,5 +1,4 @@
 // Mobile draggable start/end selection handles, edge auto-scroll, and floating copy/clear pill.
-// Ported from stablyai/orca (MIT).
 
 import { stripTerminalSelectionGutter } from '../terminal/rendering.js';
 

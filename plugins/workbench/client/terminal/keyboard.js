@@ -1,6 +1,5 @@
 // Desktop keyboard shortcuts, Kitty CSI-u mode tracking, modified Enter,
 // non-Latin Ctrl chord recovery, and IME deferred newline handling.
-// Ported from stablyai/orca (MIT).
 
 const KITTY_SCAN_TAIL_LIMIT = 4096;
 const KITTY_STACK_LIMIT = 16;

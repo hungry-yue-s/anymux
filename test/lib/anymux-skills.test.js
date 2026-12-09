@@ -35,8 +35,14 @@ describe('bundled skills registry and capability gating', () => {
       'anymux',
       'agent-docs',
       'anymux-presentation',
+      'anymux-orchestration',
       'tmux-agent',
     ]);
+
+    const orch = await getBundledSkill({ name: 'anymux-orchestration' });
+    expect(orch.mode).toBe('guide');
+    expect(orch.data.markdown).toContain('anymux worker start');
+    expect(topics.find((t) => t.name === 'anymux-orchestration')?.description).toContain('Orchestrate');
 
     const cliTopic = topics.find((t) => t.name === 'anymux-cli');
     expect(cliTopic.hasGuide).toBe(true);

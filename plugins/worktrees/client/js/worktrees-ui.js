@@ -170,6 +170,6 @@
     title: 'Git Worktrees · 并行分支',
     icon: 'branch',
     run: openWorktreesModal,
-    keywords: 'worktree git branch parallel orca 并行 分支 工作树',
+    keywords: 'worktree git branch parallel 并行 分支 工作树',
   });
 })();

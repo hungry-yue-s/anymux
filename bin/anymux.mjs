@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // anymux — script the panel from inside a pane or over Hub /n/:serverId.
 
-import { existsSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { assertLocalOnly, createPanelClient, resolveServerId } from '../lib/cli/client.js';
@@ -414,11 +414,33 @@ async function cmdOpen({ args, client, json, writeOut, env, pid, cwd, scriptPath
   takeOption(args, ['--preview', '-p'], { flag: true });
   const dock = takeOption(args, ['--dock', '-d'], { flag: true });
   const background = takeOption(args, ['--background', '-b'], { flag: true });
+  const changed = takeOption(args, ['--changed'], { flag: true });
+  const mode = takeOption(args, ['--mode']) || 'diff';
+  const repo = takeOption(args, ['--repo', '-C']);
   const replaces = takeOption(args, ['--replaces']);
   const kind = takeOption(args, ['--kind']);
   const owner = takeOption(args, ['--owner']);
   const explicitPane = takeOption(args, ['--pane', '-t']);
   const sourceCtx = collectSourceContext({ explicitPane, env, pid });
+
+  if (changed) {
+    const absRepo = absolutePath(repo || '.', cwd);
+    const retryArgs = [
+      'open', '--changed', '--mode', mode, '--repo', absRepo, '--pane', '<PANE_ID>',
+    ];
+    const result = await client.postJson('/api/open/changed', {
+      repo: absRepo,
+      cwd,
+      mode,
+      ...sourceCtx,
+    }).catch((error) => appendRetryHint(error, formatRetryCommand(retryArgs, { scriptPath })));
+    writeOut(formatCliSuccess(result, {
+      json,
+      formatText: (d) => `opened ${d.count} changed file(s) from ${d.repoRoot}`,
+    }));
+    return;
+  }
+
   const raw = rest(args)[0];
   if (!raw) usageError(['open']);
   let body;
@@ -493,6 +515,66 @@ async function cmdGit({ args, client, json, writeOut, env, pid, cwd, scriptPath 
   }));
 }
 
+async function cmdAnnotations({ args, client, json, writeOut, env, pid }) {
+  const sub = (!args[0] || args[0].startsWith('-')) ? 'list' : args.shift();
+  if (sub === 'list') {
+    const scopeKey = takeOption(args, ['--scope']) || '';
+    const pathFilter = takeOption(args, ['--path']) || '';
+    const windowId = takeOption(args, ['--window']) || '';
+    const query = new URLSearchParams();
+    if (scopeKey) query.set('scopeKey', scopeKey);
+    if (pathFilter) query.set('path', pathFilter);
+    if (windowId) query.set('windowId', windowId);
+    const qs = query.toString();
+    const data = await client.requestJson('GET', `/api/dock/annotations${qs ? `?${qs}` : ''}`);
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => {
+        const list = d.annotations || [];
+        if (!list.length) return '(no annotations)';
+        return list.map((a) => `${a.id}  ${a.path || a.scopeKey}:L${a.startLine}${a.endLine > a.startLine ? `-L${a.endLine}` : ''}  ${a.comment}`).join('\n');
+      },
+    }));
+    return;
+  }
+  if (sub === 'add') {
+    const scopeKey = takeOption(args, ['--scope']) || 'default';
+    const path = takeOption(args, ['--path']) || '';
+    const startLine = Number(takeOption(args, ['--line']) || '1') || 1;
+    const endLine = Number(takeOption(args, ['--end-line']) || String(startLine)) || startLine;
+    const explicitPane = takeOption(args, ['--pane', '-t']);
+    const windowId = takeOption(args, ['--window']) || null;
+    const comment = takeOption(args, ['--comment']) ?? rest(args).join(' ');
+    if (!comment) usageError(['annotations']);
+    const sourceCtx = collectSourceContext({ explicitPane, env, pid });
+    const data = await client.postJson('/api/dock/annotations', {
+      scopeKey,
+      path,
+      startLine,
+      endLine,
+      comment,
+      ...(sourceCtx.paneId ? { paneId: sourceCtx.paneId } : {}),
+      ...(windowId ? { windowId } : {}),
+    });
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => `added ${d.annotation?.id} (${d.annotation?.path || d.annotation?.scopeKey}:L${d.annotation?.startLine})`,
+    }));
+    return;
+  }
+  if (sub === 'delete') {
+    const id = takeOption(args, ['--id']) || args.shift();
+    if (!id) usageError(['annotations']);
+    const data = await client.requestJson('DELETE', `/api/dock/annotations/${encodeURIComponent(id)}`);
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => (d.removed ? `deleted annotation ${id}` : `annotation ${id} not found`),
+    }));
+    return;
+  }
+  usageError(['annotations']);
+}
+
 async function cmdDoc({ args, client, json, writeOut, cwd, platform }) {
   const [action, ...more] = args;
   if (action !== 'path') usageError(['doc', 'path']);
@@ -536,13 +618,15 @@ function cmdRun({ args, serverId, json, writeOut, env, execTmux }) {
 function cmdCapture({ args, serverId, json, writeOut, env, execTmux }) {
   assertLocalOnly('capture', serverId, ['`capture` targets local tmux directly.']);
   const target = takeOption(args, ['-t']) || currentPane(env);
+  const screen = takeOption(args, ['--screen'], { flag: true });
   const lines = Number.parseInt(takeOption(args, ['-n']) || '0', 10);
   const tmuxArgs = ['capture-pane', '-p', '-J'];
   if (target) tmuxArgs.push('-t', target);
-  if (lines > 0) tmuxArgs.push('-S', String(-lines));
-  const content = execTmux(tmuxArgs);
+  if (!screen && lines > 0) tmuxArgs.push('-S', String(-lines));
+  let content = execTmux(tmuxArgs);
+  if (screen) content = String(content || '').replace(/\n+$/, '\n');
   if (json) {
-    writeOut(formatCliSuccess({ paneId: target, content }, { json: true }));
+    writeOut(formatCliSuccess({ paneId: target, screen, content }, { json: true }));
   } else {
     writeOut(content);
   }
@@ -580,7 +664,29 @@ function cmdEvents({ args, serverId, writeOut }) {
   process.on('SIGINT', () => { child.stdin.end(); child.kill(); });
 }
 
-async function cmdWorkspace({ args, client, json, writeOut, cwd }) {
+async function cmdWorkspace({ args, client, json, writeOut, cwd, env, pid }) {
+  if (args[0] === 'checkpoint') {
+    args.shift();
+    const explicitPane = takeOption(args, ['--pane', '-t']);
+    const dispatchId = takeOption(args, ['--dispatch']) || '';
+    const status = takeOption(args, ['--status']) || '';
+    const comment = takeOption(args, ['--comment']) ?? rest(args).join(' ');
+    const unread = takeOption(args, ['--unread'], { flag: true });
+    const sourceContext = collectSourceContext({ explicitPane, env, pid });
+    const data = await client.postJson('/api/orchestration/checkpoint', {
+      paneId: sourceContext.paneId || '',
+      dispatchId,
+      status,
+      comment,
+      ...(unread ? { unreadAttention: true } : {}),
+      sourceContext,
+    });
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => `checkpoint ${d.dispatch?.id} [${d.dispatch?.checkpoint_status}]: ${d.dispatch?.checkpoint_text || ''}`,
+    }));
+    return;
+  }
   const parsed = parseWorkspaceArgs(args);
   if (parsed.sub === 'list') {
     const ws = await client.requestJson('GET', '/api/workspace');
@@ -666,7 +772,525 @@ async function cmdAutomation({ args, client, json, writeOut }) {
   usageError(['automation']);
 }
 
+async function cmdMail({ args, client, json, writeOut, env, pid }) {
+  const sub = args.shift();
+  if (sub === 'send') {
+    const to = takeOption(args, ['--to']);
+    const from = takeOption(args, ['--from']);
+    const explicitPane = takeOption(args, ['--pane', '-t']);
+    const type = takeOption(args, ['--type']) || 'status';
+    const priority = takeOption(args, ['--priority']) || 'normal';
+    const subject = takeOption(args, ['--subject']) || '';
+    const body = takeOption(args, ['--body']) ?? rest(args).join(' ');
+    const runId = takeOption(args, ['--run']) || '';
+    const threadId = takeOption(args, ['--thread']) || '';
+    const replyTo = takeOption(args, ['--reply-to']) || '';
+    if (!to) usageError(['mail', 'send']);
+    const sourceContext = collectSourceContext({ explicitPane, env, pid });
+    const data = await client.postJson('/api/orchestration/mail/send', {
+      to,
+      ...(from ? { from } : {}),
+      type,
+      priority,
+      subject,
+      body,
+      runId,
+      threadId,
+      replyTo,
+      sourceContext,
+    });
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => `sent ${d.count ?? (d.messages || []).length} message(s): ${(d.messages || []).map((m) => m.id).join(', ')}`,
+    }));
+    return;
+  }
+
+  if (sub === 'reply') {
+    const id = takeOption(args, ['--id']);
+    const from = takeOption(args, ['--from']);
+    const explicitPane = takeOption(args, ['--pane', '-t']);
+    const subject = takeOption(args, ['--subject']) || '';
+    const body = takeOption(args, ['--body']) ?? rest(args).join(' ');
+    if (!id || !body) usageError(['mail', 'reply']);
+    const sourceContext = collectSourceContext({ explicitPane, env, pid });
+    const data = await client.postJson('/api/orchestration/mail/reply', {
+      id,
+      ...(from ? { from } : {}),
+      subject,
+      body,
+      sourceContext,
+    });
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => `replied ${d.message?.id} -> ${d.message?.to_addr}`,
+    }));
+    return;
+  }
+
+  if (sub === 'ask') {
+    const to = takeOption(args, ['--to']);
+    const from = takeOption(args, ['--from']);
+    const explicitPane = takeOption(args, ['--pane', '-t']);
+    const question = takeOption(args, ['--question']) ?? rest(args).join(' ');
+    const rawOptions = takeOption(args, ['--options']) || '';
+    const wait = takeOption(args, ['--wait'], { flag: true });
+    const timeoutMs = Number(takeOption(args, ['--timeout']) || '30000') || 30000;
+    const runId = takeOption(args, ['--run']) || '';
+    const dispatchId = takeOption(args, ['--dispatch']) || '';
+    const subject = takeOption(args, ['--subject']) || '';
+    const priority = takeOption(args, ['--priority']) || 'high';
+    if (!to || !question) usageError(['mail', 'ask']);
+    const options = rawOptions ? rawOptions.split(',').map((o) => o.trim()).filter(Boolean) : [];
+    const sourceContext = collectSourceContext({ explicitPane, env, pid });
+    const data = await client.postJson('/api/orchestration/mail/ask', {
+      to,
+      ...(from ? { from } : {}),
+      question,
+      options,
+      wait,
+      timeoutMs,
+      runId,
+      dispatchId,
+      subject,
+      priority,
+      sourceContext,
+    }, wait ? { timeoutMs: Math.max(15_000, timeoutMs + 5_000) } : undefined);
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => {
+        if (d.replyBatch?.formatted) return d.replyBatch.formatted;
+        return `asked ${d.message?.id} -> ${d.message?.to_addr}`;
+      },
+    }));
+    return;
+  }
+
+  if (sub === 'check') {
+    const explicitPane = takeOption(args, ['--pane', '-t']);
+    const addr = takeOption(args, ['--addr']);
+    const typeFilter = takeOption(args, ['--type']);
+    const wait = takeOption(args, ['--wait'], { flag: true });
+    const timeoutMs = Number(takeOption(args, ['--timeout']) || '30000') || 30000;
+    const ackBatchId = takeOption(args, ['--ack']);
+    const all = takeOption(args, ['--all'], { flag: true });
+    const noMarkRead = takeOption(args, ['--no-mark-read'], { flag: true });
+    const limit = Number(takeOption(args, ['--limit']) || '20') || 20;
+    const sourceContext = collectSourceContext({ explicitPane, env, pid });
+    const targetAddr = addr || explicitPane || sourceContext.paneId;
+    if (!targetAddr) usageError(['mail', 'check']);
+    const data = await client.postJson('/api/orchestration/mail/check', {
+      addr: targetAddr,
+      ...(typeFilter ? { types: typeFilter.split(',').map((t) => t.trim()).filter(Boolean) } : {}),
+      wait,
+      timeoutMs,
+      ...(ackBatchId ? { ackBatchId } : {}),
+      unreadOnly: !all,
+      markRead: !noMarkRead,
+      limit,
+      sourceContext,
+    }, wait ? { timeoutMs: Math.max(15_000, timeoutMs + 5_000) } : undefined);
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => (d.messages?.length ? d.formatted : '(no unread messages)'),
+    }));
+    return;
+  }
+
+  if (sub === 'inbox') {
+    const explicitPane = takeOption(args, ['--pane', '-t']);
+    const addr = takeOption(args, ['--addr']);
+    const unreadOnly = takeOption(args, ['--unread'], { flag: true });
+    const limit = Number(takeOption(args, ['--limit']) || '50') || 50;
+    const target = addr || explicitPane || currentPane(env);
+    if (!target) usageError(['mail', 'inbox']);
+    const query = new URLSearchParams();
+    query.set('addr', target);
+    if (unreadOnly) query.set('includeRead', 'false');
+    if (limit) query.set('limit', String(limit));
+    const data = await client.requestJson('GET', `/api/orchestration/mail/inbox?${query}`);
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => {
+        const msgs = d.messages || [];
+        if (!msgs.length) return '(empty inbox)';
+        return msgs.map((m) => `${m.id}  [${m.read_at ? 'read' : 'unread'}]  from=${m.from_addr}  ${m.type}  ${m.subject}`).join('\n');
+      },
+    }));
+    return;
+  }
+
+  usageError(['mail']);
+}
+
+async function cmdGate({ args, client, json, writeOut, env, pid }) {
+  const sub = args.shift() || 'list';
+  if (sub === 'list') {
+    const status = takeOption(args, ['--status']) || '';
+    const runId = takeOption(args, ['--run']) || '';
+    const query = new URLSearchParams();
+    if (status) query.set('status', status);
+    if (runId) query.set('runId', runId);
+    const qs = query.toString();
+    const data = await client.requestJson('GET', `/api/orchestration/gates${qs ? `?${qs}` : ''}`);
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => {
+        const gates = d.gates || [];
+        if (!gates.length) return '(no decision gates)';
+        return gates.map((g) => `${g.id}  [${g.status}]  ${g.title}  (${g.question})`).join('\n');
+      },
+    }));
+    return;
+  }
+
+  if (sub === 'create') {
+    const title = takeOption(args, ['--title']) || '';
+    const question = takeOption(args, ['--question']) ?? rest(args).join(' ');
+    const rawOptions = takeOption(args, ['--options']) || '';
+    const explicitPane = takeOption(args, ['--pane', '-t']);
+    const dispatchId = takeOption(args, ['--dispatch']) || '';
+    const taskId = takeOption(args, ['--task']) || '';
+    const runId = takeOption(args, ['--run']) || '';
+    if (!question) usageError(['gate', 'create']);
+    const options = rawOptions ? rawOptions.split(',').map((o) => o.trim()).filter(Boolean) : [];
+    const sourceContext = collectSourceContext({ explicitPane, env, pid });
+    const data = await client.postJson('/api/orchestration/gates', {
+      title,
+      question,
+      options,
+      paneId: sourceContext.paneId || '',
+      dispatchId,
+      taskId,
+      runId,
+      sourceContext,
+    });
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => `gate ${d.gate?.id} [${d.gate?.status}]`,
+    }));
+    return;
+  }
+
+  if (sub === 'resolve') {
+    const id = takeOption(args, ['--id']);
+    const choice = takeOption(args, ['--choice']);
+    const rationale = takeOption(args, ['--rationale']) || '';
+    if (!id || !choice) usageError(['gate', 'resolve']);
+    const data = await client.postJson(`/api/orchestration/gates/${encodeURIComponent(id)}/resolve`, {
+      chosenOption: choice,
+      rationale,
+    });
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => `resolved ${d.gate?.id} -> ${d.gate?.chosen_option}`,
+    }));
+    return;
+  }
+
+  usageError(['gate']);
+}
+
+async function cmdWhereAmI({ args, client, json, writeOut, env }) {
+  const explicitPane = takeOption(args, ['--pane', '-t']);
+  const pane = explicitPane || currentPane(env);
+  const qs = pane ? `?pane=${encodeURIComponent(pane)}` : '';
+  const data = await client.requestJson('GET', `/api/context/whereami${qs}`);
+  writeOut(formatCliSuccess(data, {
+    json,
+    formatText: (d) => `${d.paneId} (${d.sessionName}:${d.windowIndex}:${d.windowName}) cwd=${d.cwd} cmd=${d.command} team=${d.teamCount}`,
+  }));
+}
+
+async function cmdContext({ args, client, json, writeOut, env }) {
+  const explicitPane = takeOption(args, ['--pane', '-t']);
+  const includePorts = takeOption(args, ['--ports'], { flag: true });
+  const pane = explicitPane || currentPane(env);
+  const query = new URLSearchParams();
+  if (pane) query.set('pane', pane);
+  if (includePorts) query.set('includePorts', '1');
+  const qs = query.toString();
+  const data = await client.requestJson('GET', `/api/context${qs ? `?${qs}` : ''}`);
+  writeOut(formatCliSuccess(data, {
+    json,
+    formatText: (d) => {
+      const head = `${d.self?.paneId} (${d.self?.sessionName}:${d.window?.index}:${d.window?.name}) cwd=${d.self?.cwd}`;
+      return d.window?.asciiLayout ? `${head}\n${d.window.asciiLayout}` : head;
+    },
+  }));
+}
+
+async function cmdWorker({ args, client, json, writeOut, env, pid, cwd }) {
+  const sub = args.shift() || 'list';
+  if (sub === 'start') {
+    const agentType = takeOption(args, ['--agent']) || 'codex';
+    const name = takeOption(args, ['--name']) || '';
+    const prompt = takeOption(args, ['--prompt']) ?? rest(args).join(' ');
+    const specFile = takeOption(args, ['--spec']) || '';
+    const placeMode = takeOption(args, ['--place']) || 'background';
+    const worktreeMode = takeOption(args, ['--worktree']) || 'current';
+    const branch = takeOption(args, ['--branch']) || null;
+    const baseRef = takeOption(args, ['--base']) || null;
+    const repo = takeOption(args, ['--repo', '-C']);
+    const model = takeOption(args, ['--model']) || '';
+    const command = takeOption(args, ['--command']) || '';
+    const runId = takeOption(args, ['--run']) || '';
+    const taskId = takeOption(args, ['--task']) || '';
+    const explicitPane = takeOption(args, ['--pane', '-t']);
+    const keepOpen = takeOption(args, ['--keep-open'], { flag: true });
+    const sourceContext = collectSourceContext({ explicitPane, env, pid });
+    const data = await client.postJson('/api/orchestration/workers/start', {
+      parentPaneId: sourceContext.paneId || '',
+      agentType,
+      name,
+      prompt,
+      specFile: specFile ? absolutePath(specFile, cwd) : '',
+      placeMode,
+      worktreeMode,
+      ...(branch ? { branch } : {}),
+      ...(baseRef ? { baseRef } : {}),
+      ...(repo ? { repoPath: absolutePath(repo, cwd) } : {}),
+      model,
+      command,
+      runId,
+      taskId,
+      keepOpen,
+      sourceContext,
+    });
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => `started ${d.dispatch?.id} (${d.dispatch?.name}) in ${d.dispatch?.pane_id} [${d.dispatch?.place_mode}]`,
+    }));
+    return;
+  }
+
+  if (sub === 'list') {
+    const runId = takeOption(args, ['--run']) || '';
+    const pane = takeOption(args, ['--pane', '-t']) || '';
+    const all = takeOption(args, ['--all'], { flag: true });
+    const query = new URLSearchParams();
+    if (runId) query.set('runId', runId);
+    if (pane) query.set('parentPaneId', pane);
+    if (all) query.set('includeSettled', '1');
+    const qs = query.toString();
+    const data = await client.requestJson('GET', `/api/orchestration/workers${qs ? `?${qs}` : ''}`);
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => {
+        const list = d.workers || [];
+        if (!list.length) return '(no workers)';
+        return list.map((w) => `${w.id}  ${w.name}  ${w.pane_id}  [${w.agentStatus?.status || w.state}]  ${w.place_mode}`).join('\n');
+      },
+    }));
+    return;
+  }
+
+  if (sub === 'show') {
+    const id = args.shift();
+    if (!id) usageError(['worker', 'show']);
+    const data = await client.requestJson('GET', `/api/orchestration/workers/${encodeURIComponent(id)}`);
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => `${d.worker?.id}  ${d.worker?.name}  ${d.worker?.pane_id}  [${d.worker?.state}]`,
+    }));
+    return;
+  }
+
+  if (sub === 'read') {
+    const id = args.shift();
+    if (!id) usageError(['worker', 'read']);
+    const lines = Number(takeOption(args, ['--lines', '-n']) || '80') || 80;
+    const data = await client.requestJson('GET', `/api/orchestration/workers/${encodeURIComponent(id)}/read?lines=${lines}`);
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => d.content || '',
+    }));
+    return;
+  }
+
+  if (sub === 'join') {
+    const id = args.shift();
+    if (!id) usageError(['worker', 'join']);
+    const dir = takeOption(args, ['--dir', '-d']) || 'right';
+    const explicitPane = takeOption(args, ['--pane', '-t']);
+    const size = takeOption(args, ['--size']);
+    const sourceContext = collectSourceContext({ explicitPane, env, pid });
+    const data = await client.postJson(`/api/orchestration/workers/${encodeURIComponent(id)}/join`, {
+      direction: dir,
+      ...(sourceContext.paneId ? { targetPaneId: sourceContext.paneId } : {}),
+      ...(size ? { size } : {}),
+      sourceContext,
+    });
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => `joined ${d.dispatch?.id} (${d.direction})`,
+    }));
+    return;
+  }
+
+  if (sub === 'break') {
+    const id = args.shift();
+    if (!id) usageError(['worker', 'break']);
+    const data = await client.postJson(`/api/orchestration/workers/${encodeURIComponent(id)}/break`, {});
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => `collapsed ${d.dispatch?.id} to background`,
+    }));
+    return;
+  }
+
+  if (sub === 'approve') {
+    const id = args.shift();
+    if (!id) usageError(['worker', 'approve']);
+    const deny = takeOption(args, ['--deny'], { flag: true });
+    const key = takeOption(args, ['--key']);
+    const data = await client.postJson(`/api/orchestration/workers/${encodeURIComponent(id)}/approve`, {
+      allow: !deny,
+      ...(key ? { key } : {}),
+    });
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => `${d.allowed ? 'approved' : 'denied'} ${d.dispatch?.id} (${d.key})`,
+    }));
+    return;
+  }
+
+  if (sub === 'stop') {
+    const id = args.shift();
+    if (!id) usageError(['worker', 'stop']);
+    const keepPane = takeOption(args, ['--keep-pane'], { flag: true });
+    const data = await client.postJson(`/api/orchestration/workers/${encodeURIComponent(id)}/stop`, {
+      killPane: !keepPane,
+    });
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => `stopped ${d.dispatch?.id}`,
+    }));
+    return;
+  }
+
+  if (sub === 'keep-open') {
+    const id = args.shift();
+    if (!id) usageError(['worker', 'keep-open']);
+    const off = takeOption(args, ['--off'], { flag: true });
+    const data = await client.requestJson('PATCH', `/api/orchestration/workers/${encodeURIComponent(id)}`, {
+      keepOpen: !off,
+    });
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => `keepOpen=${Boolean(d.worker?.keep_open)} on ${d.worker?.id}`,
+    }));
+    return;
+  }
+
+  if (sub === 'sleep') {
+    const id = args.shift();
+    if (!id) usageError(['worker', 'sleep']);
+    const data = await client.postJson(`/api/orchestration/workers/${encodeURIComponent(id)}/sleep`, {});
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => `sleeping ${d.dispatch?.id}${d.sessionId ? ` (session ${d.sessionId})` : ''}`,
+    }));
+    return;
+  }
+
+  if (sub === 'resume') {
+    const id = args.shift();
+    if (!id) usageError(['worker', 'resume']);
+    const sessionId = takeOption(args, ['--session', '-s']) || null;
+    const data = await client.postJson(`/api/orchestration/workers/${encodeURIComponent(id)}/resume`, {
+      ...(sessionId ? { sessionId } : {}),
+    });
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => `resumed ${d.dispatch?.id} in ${d.dispatch?.pane_id}`,
+    }));
+    return;
+  }
+
+  usageError(['worker']);
+}
+
+function parseJsonArgOrFile(raw, label, cwd) {
+  let source = raw;
+  if (source.startsWith('@')) {
+    source = readFileSync(absolutePath(source.slice(1), cwd), 'utf8');
+  }
+  try {
+    return JSON.parse(source);
+  } catch (err) {
+    throw new CliError('invalid_argument', `Invalid JSON for ${label}: ${err.message}`, { exitCode: 2 });
+  }
+}
+
+async function cmdTeam({ args, client, json, writeOut, cwd }) {
+  const sub = args.shift() || 'list';
+  if (sub === 'list') {
+    const data = await client.requestJson('GET', '/api/orchestration/runs');
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => {
+        const runs = d.runs || [];
+        if (!runs.length) return '(no teams)';
+        return runs.map((r) => `${r.id}  [${r.status}]  ${r.title}`).join('\n');
+      },
+    }));
+    return;
+  }
+
+  if (sub === 'show') {
+    const runId = args.shift();
+    if (!runId) usageError(['team', 'show']);
+    const data = await client.requestJson('GET', `/api/orchestration/runs/${encodeURIComponent(runId)}`);
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => `${d.run?.id} [${d.run?.status}] ${d.run?.title} (${(d.tasks || []).length} tasks)`,
+    }));
+    return;
+  }
+
+  if (sub === 'create') {
+    const title = takeOption(args, ['--title']) || '';
+    const tasksRaw = takeOption(args, ['--tasks']);
+    const edgesRaw = takeOption(args, ['--edges']);
+    const rootCwdOpt = takeOption(args, ['--cwd', '-C']);
+    if (!title || !tasksRaw) usageError(['team', 'create']);
+    const tasks = parseJsonArgOrFile(tasksRaw, '--tasks', cwd);
+    const edges = edgesRaw ? parseJsonArgOrFile(edgesRaw, '--edges', cwd) : [];
+    const data = await client.postJson('/api/orchestration/runs', {
+      title,
+      rootCwd: rootCwdOpt ? absolutePath(rootCwdOpt, cwd) : cwd,
+      tasks,
+      edges,
+    });
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => `created ${d.run?.id}: ${d.run?.title} (${(d.tasks || []).length} tasks)`,
+    }));
+    return;
+  }
+
+  usageError(['team']);
+}
+
 async function cmdPane({ args, client, json, writeOut, env }) {
+  if (args[0] === 'wait') {
+    args.shift();
+    const explicitPane = takeOption(args, ['--pane', '-t']);
+    const targetPane = explicitPane || currentPane(env);
+    if (!targetPane) throw new CliError('invalid_argument', 'pane id required (--pane %N)', { exitCode: 2 });
+    const targetState = takeOption(args, ['--for']) || 'idle';
+    const timeoutMs = Number(takeOption(args, ['--timeout']) || '30000') || 30000;
+    const data = await client.postJson(`/api/orchestration/panes/${encodeURIComponent(targetPane)}/wait`, {
+      target: targetState,
+      timeoutMs,
+    }, { timeoutMs: Math.max(15_000, timeoutMs + 5_000) });
+    writeOut(formatCliSuccess(data, {
+      json,
+      formatText: (d) => `${d.paneId}: ${d.matched ? `matched ${d.target}` : `timed out waiting for ${d.target}`}`,
+    }));
+    return;
+  }
   const parsed = parsePaneArgs(args, currentPane(env));
   if (parsed.sub === 'new' || parsed.sub === 'open') {
     const winId = parsed.windowId || (await client.requestJson('GET', '/api/workspace'))?.sessions?.[0]?.windows?.[0]?.id;
@@ -809,6 +1433,9 @@ export async function runCli(argv, deps = {}) {
       case 'open':
         await cmdOpen({ args: restArgs, client, json: jsonFlag, writeOut, env, pid, cwd, scriptPath });
         return 0;
+      case 'annotations':
+        await cmdAnnotations({ args: restArgs, client, json: jsonFlag, writeOut, env, pid });
+        return 0;
       case 'doc':
         await cmdDoc({ args: restArgs, client, json: jsonFlag, writeOut, cwd, platform });
         return 0;
@@ -816,7 +1443,13 @@ export async function runCli(argv, deps = {}) {
         await cmdGit({ args: restArgs, client, json: jsonFlag, writeOut, env, pid, cwd, scriptPath });
         return 0;
       case 'workspace':
-        await cmdWorkspace({ args: restArgs, client, json: jsonFlag, writeOut, cwd });
+        await cmdWorkspace({ args: restArgs, client, json: jsonFlag, writeOut, cwd, env, pid });
+        return 0;
+      case 'whereami':
+        await cmdWhereAmI({ args: restArgs, client, json: jsonFlag, writeOut, env });
+        return 0;
+      case 'context':
+        await cmdContext({ args: restArgs, client, json: jsonFlag, writeOut, env });
         return 0;
       case 'worktree':
         await cmdWorktree({ args: restArgs, client, json: jsonFlag, writeOut, cwd });
@@ -826,6 +1459,18 @@ export async function runCli(argv, deps = {}) {
         return 0;
       case 'automation':
         await cmdAutomation({ args: restArgs, client, json: jsonFlag, writeOut });
+        return 0;
+      case 'mail':
+        await cmdMail({ args: restArgs, client, json: jsonFlag, writeOut, env, pid });
+        return 0;
+      case 'gate':
+        await cmdGate({ args: restArgs, client, json: jsonFlag, writeOut, env, pid });
+        return 0;
+      case 'worker':
+        await cmdWorker({ args: restArgs, client, json: jsonFlag, writeOut, env, pid, cwd });
+        return 0;
+      case 'team':
+        await cmdTeam({ args: restArgs, client, json: jsonFlag, writeOut, cwd });
         return 0;
       case 'pane':
         await cmdPane({ args: restArgs, client, json: jsonFlag, writeOut, env });

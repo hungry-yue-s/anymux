@@ -1,7 +1,7 @@
 <!-- plugin-capability: worktrees -->
 # Git Worktrees
 
-Manage parallel Git worktrees with monorepo `sharedDirectories` symlinking (`.anymux/worktrees.json`, `anymux.json`, or `orca.json`) and dirty/active-pane safety guards.
+Manage parallel Git worktrees with monorepo `sharedDirectories` symlinking (`anymux.yaml`, `.anymux/worktrees.yaml`, `.anymux/worktrees.json`, or `anymux.json`), `.worktreeinclude` ignored-file copy, and dirty/active-pane safety guards.
 
 ## Commands
 

@@ -1,6 +1,5 @@
 // Mobile DECCKM/mouse-mode tracker (X10, VT200, drag, any, SGR 1006, SGR-Pixels 1016)
 // and touch tap OSC 8 hyperlink extraction.
-// Ported from stablyai/orca (MIT).
 
 const ESC = '\x1b';
 const C1_CSI = '\x9b';

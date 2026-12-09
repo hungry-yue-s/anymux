@@ -325,4 +325,176 @@ describe('declarative specs, multi-server auth isolation, and CLI execution', ()
     expect(unknownBody.error.code).toBe('unknown_command');
     expect(unknownBody.error.data.suggestions).toContain('worktree');
   });
+
+  it('dispatches mail and gate commands with automatic sourceContext provenance', async () => {
+    const calls = [];
+    const runner = createRunner({
+      env: { TMUX: '/tmp/sock,2222,0', TMUX_PANE: '%94' },
+      transport: async (req) => {
+        calls.push(req);
+        if (req.path === '/api/orchestration/mail/send') {
+          return { status: 201, data: { success: true, data: { count: 1, messages: [{ id: 'msg_11', to_addr: 'pane:%104' }] } } };
+        }
+        if (req.path === '/api/orchestration/mail/reply') {
+          return { status: 201, data: { success: true, data: { message: { id: 'msg_12', to_addr: 'pane:%94' } } } };
+        }
+        if (req.path === '/api/orchestration/mail/check') {
+          return { status: 200, data: { success: true, data: { messages: [{ id: 'msg_11' }], formatted: '--- Anymux Messages (1) ---' } } };
+        }
+        if (req.path === '/api/orchestration/gates' && req.method === 'POST') {
+          return { status: 201, data: { success: true, data: { gate: { id: 'gate_1', status: 'pending' } } } };
+        }
+        if (req.path === '/api/orchestration/gates/gate_1/resolve') {
+          return { status: 200, data: { success: true, data: { gate: { id: 'gate_1', chosen_option: 'pointer' } } } };
+        }
+        return { status: 200, data: { success: true, data: { messages: [], gates: [] } } };
+      },
+    });
+
+    const ctx = buildAgentContext();
+    expect(ctx.commands.some((c) => c.command === 'mail send')).toBe(true);
+    expect(ctx.commands.some((c) => c.command === 'gate resolve')).toBe(true);
+
+    const sent = await runner.run(['mail', 'send', '--to', '%104', '--body', 'Check tests']);
+    expect(sent.code).toBe(0);
+    expect(sent.stdout).toContain('sent 1 message(s): msg_11');
+    expect(calls.at(-1).body.sourceContext.paneId).toBe('%94');
+    expect(calls.at(-1).body.sourceContext.paneSource).toBe('env');
+
+    const checked = await runner.run(['mail', 'check']);
+    expect(checked.code).toBe(0);
+    expect(checked.stdout).toContain('Anymux Messages (1)');
+    expect(calls.at(-1).body.addr).toBe('%94');
+
+    const replied = await runner.run(['mail', 'reply', '--id', 'msg_11', '--body', 'Done']);
+    expect(replied.code).toBe(0);
+    expect(replied.stdout).toContain('replied msg_12 -> pane:%94');
+
+    const gated = await runner.run(['gate', 'create', '--question', 'Proceed?', '--options', 'yes,no']);
+    expect(gated.code).toBe(0);
+    expect(gated.stdout).toContain('gate gate_1 [pending]');
+
+    const resolved = await runner.run(['gate', 'resolve', '--id', 'gate_1', '--choice', 'pointer']);
+    expect(resolved.code).toBe(0);
+    expect(resolved.stdout).toContain('resolved gate_1 -> pointer');
+  });
+
+  it('dispatches whereami, context, worker, team, checkpoint, pane wait, and capture --screen commands', async () => {
+    const calls = [];
+    const runner = createRunner({
+      env: { TMUX: '/tmp/sock,2222,0', TMUX_PANE: '%94' },
+      transport: async (req) => {
+        calls.push(req);
+        if (req.path.startsWith('/api/context/whereami')) {
+          return {
+            status: 200,
+            data: { success: true, data: { paneId: '%94', sessionName: 'work', windowIndex: 1, windowName: 'dev', cwd: '/repo', command: 'claude', teamCount: 2 } },
+          };
+        }
+        if (req.path.startsWith('/api/context')) {
+          return {
+            status: 200,
+            data: { success: true, data: { self: { paneId: '%94', sessionName: 'work', cwd: '/repo' }, window: { index: 1, name: 'dev', asciiLayout: '+--+\n|*%94|' } } },
+          };
+        }
+        if (req.path === '/api/orchestration/workers/start') {
+          return {
+            status: 201,
+            data: { success: true, data: { dispatch: { id: 'disp_7', name: 'review', pane_id: '%111', place_mode: 'background' } } },
+          };
+        }
+        if (req.path === '/api/orchestration/workers/disp_7/join') {
+          return { status: 200, data: { success: true, data: { dispatch: { id: 'disp_7' }, direction: 'right' } } };
+        }
+        if (req.path === '/api/orchestration/runs' && req.method === 'POST') {
+          return { status: 201, data: { success: true, data: { run: { id: 'run_5', title: 'Audit' }, tasks: [{ id: 't1' }] } } };
+        }
+        if (req.path === '/api/orchestration/checkpoint') {
+          return { status: 200, data: { success: true, data: { dispatch: { id: 'disp_7', checkpoint_status: 'done', checkpoint_text: 'ok' } } } };
+        }
+        if (req.path.includes('/panes/%2594/wait')) {
+          return { status: 200, data: { success: true, data: { paneId: '%94', target: 'idle', matched: true } } };
+        }
+        return { status: 200, data: { success: true, data: { ok: true } } };
+      },
+    });
+
+    const whereRes = await runner.run(['whereami']);
+    expect(whereRes.code).toBe(0);
+    expect(whereRes.stdout).toContain('%94 (work:1:dev)');
+
+    const ctxRes = await runner.run(['context', '--ports']);
+    expect(ctxRes.code).toBe(0);
+    expect(ctxRes.stdout).toContain('*%94');
+    expect(calls.some((c) => c.path.includes('includePorts=1'))).toBe(true);
+
+    const startRes = await runner.run(['worker', 'start', '--agent', 'codex', '--name', 'review', '--prompt', 'check']);
+    expect(startRes.code).toBe(0);
+    expect(startRes.stdout).toContain('started disp_7 (review) in %111 [background]');
+
+    const joinRes = await runner.run(['worker', 'join', 'disp_7', '--dir', 'right']);
+    expect(joinRes.code).toBe(0);
+    expect(joinRes.stdout).toContain('joined disp_7 (right)');
+
+    const teamRes = await runner.run(['team', 'create', '--title', 'Audit', '--tasks', '[{"id":"t1","title":"T1"}]']);
+    expect(teamRes.code).toBe(0);
+    expect(teamRes.stdout).toContain('created run_5: Audit (1 tasks)');
+
+    const cpRes = await runner.run(['workspace', 'checkpoint', '--status', 'done', '--comment', 'ok']);
+    expect(cpRes.code).toBe(0);
+    expect(cpRes.stdout).toContain('checkpoint disp_7 [done]: ok');
+
+    const waitRes = await runner.run(['pane', 'wait', '--for', 'idle', '--timeout', '1500']);
+    expect(waitRes.code).toBe(0);
+    expect(waitRes.stdout).toContain('%94: matched idle');
+
+    const execTmux = (args) => {
+      expect(args).toEqual(['capture-pane', '-p', '-J', '-t', '%94']);
+      return 'visible line\n\n\n';
+    };
+    const capRes = await runner.run(['capture', '--screen'], { execTmux });
+    expect(capRes.code).toBe(0);
+    expect(capRes.stdout).toBe('visible line\n');
+  });
+
+  it('dispatches open --changed and annotations CLI commands', async () => {
+    const calls = [];
+    const runner = createRunner({
+      env: { TMUX: '/tmp/sock,2222,0', TMUX_PANE: '%94' },
+      transport: async (req) => {
+        calls.push(req);
+        if (req.path === '/api/open/changed') {
+          return { status: 200, data: { success: true, data: { repoRoot: '/repo', mode: 'diff', count: 2, opened: [] } } };
+        }
+        if (req.path === '/api/dock/annotations' && req.method === 'POST') {
+          return { status: 201, data: { success: true, data: { annotation: { id: 'ann_1', path: 'src/a.js', startLine: 12, comment: 'Refactor' } } } };
+        }
+        if (req.path.startsWith('/api/dock/annotations')) {
+          return { status: 200, data: { success: true, data: { annotations: [{ id: 'ann_1', path: 'src/a.js', startLine: 12, endLine: 12, comment: 'Refactor' }] } } };
+        }
+        return { status: 200, data: { success: true, data: { ok: true } } };
+      },
+    });
+
+    const openCh = await runner.run(['open', '--changed', '--mode', 'diff']);
+    expect(openCh.code).toBe(0);
+    expect(openCh.stdout).toContain('opened 2 changed file(s) from /repo');
+
+    const annAdd = await runner.run(['annotations', 'add', '--path', 'src/a.js', '--line', '12', '--comment', 'Refactor']);
+    expect(annAdd.code).toBe(0);
+    expect(annAdd.stdout).toContain('added ann_1 (src/a.js:L12)');
+
+    const annList = await runner.run(['annotations', 'list']);
+    expect(annList.code).toBe(0);
+    expect(annList.stdout).toContain('src/a.js:L12  Refactor');
+
+    const sleepCmd = await runner.run(['worker', 'sleep', 'disp_7']);
+    expect(sleepCmd.code).toBe(0);
+    expect(calls.at(-1).path).toBe('/api/orchestration/workers/disp_7/sleep');
+
+    const resumeCmd = await runner.run(['worker', 'resume', 'disp_7', '--session', 'sess_42']);
+    expect(resumeCmd.code).toBe(0);
+    expect(calls.at(-1).path).toBe('/api/orchestration/workers/disp_7/resume');
+    expect(calls.at(-1).body.sessionId).toBe('sess_42');
+  });
 });

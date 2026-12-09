@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { execFile } from 'node:child_process';
-import { lstat, mkdir, mkdtemp, readlink, realpath, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, readlink, realpath, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { promisify } from 'node:util';
@@ -33,14 +33,14 @@ async function makeGitRepo() {
   return { base, repo };
 }
 
-describe('Git Worktrees service (Orca MIT port)', () => {
-  it('reads orca.json fallback config and ignores traversal paths', async () => {
+describe('Git Worktrees service', () => {
+  it('reads anymux.json fallback config and ignores traversal paths', async () => {
     const { repo } = await makeGitRepo();
-    await writeFile(join(repo, 'orca.json'), JSON.stringify({
+    await writeFile(join(repo, 'anymux.json'), JSON.stringify({
       sharedDirectories: ['node_modules', '../escape', '/abs/path', 'packages/shared/.cache'],
     }));
     const cfg = await readWorktreeConfig(repo);
-    expect(cfg.configFile).toBe('orca.json');
+    expect(cfg.configFile).toBe('anymux.json');
     expect(cfg.sharedDirectories).toEqual(['node_modules', 'packages/shared/.cache']);
   });
 
@@ -48,7 +48,7 @@ describe('Git Worktrees service (Orca MIT port)', () => {
     const { base, repo } = await makeGitRepo();
     await mkdir(join(repo, 'node_modules', 'pkg'), { recursive: true });
     await writeFile(join(repo, 'node_modules', 'pkg', 'index.js'), 'export default 1;\n');
-    await writeFile(join(repo, 'orca.json'), JSON.stringify({ sharedDirectories: ['node_modules'] }));
+    await writeFile(join(repo, 'anymux.json'), JSON.stringify({ sharedDirectories: ['node_modules'] }));
 
     const wtDest = join(base, 'wt-feat');
     const tmuxCalls = [];
@@ -94,5 +94,42 @@ describe('Git Worktrees service (Orca MIT port)', () => {
     const removed = await removeWorktree({ repoPath: repo, worktreePath: created.path, force: true, deleteBranch: true, workspace: workspaceWithPane });
     expect(removed.removedPath).toBe(created.path);
     expect(removed.branchDeleted).toBe(true);
+  });
+
+  it('parses anymux.yaml and copies .worktreeinclude safely without overwriting or escaping', async () => {
+    const { base, repo } = await makeGitRepo();
+    await writeFile(join(repo, 'anymux.yaml'), [
+      'sharedDirectories:',
+      '  - shared-cache',
+      'setupScript: "echo ok"',
+      'setupAgentStartupPolicy: parallel',
+      'defaultTabs:',
+      '  - kind: doc',
+      '    path: README.md',
+    ].join('\n'));
+    await mkdir(join(repo, 'shared-cache'), { recursive: true });
+    await writeFile(join(repo, '.env.local'), 'SECRET_MODE=dev\n');
+    await mkdir(join(repo, 'config'), { recursive: true });
+    await writeFile(join(repo, 'config', 'local.json'), '{"ok":true}\n');
+    await writeFile(join(repo, '.worktreeinclude'), [
+      '# ignored secret/dev files',
+      '.env.*',
+      'config/*.json',
+      '../outside-secret',
+      '/etc/passwd',
+    ].join('\n'));
+
+    const cfg = await readWorktreeConfig(repo);
+    expect(cfg.configFile).toBe('anymux.yaml');
+    expect(cfg.setupAgentStartupPolicy).toBe('parallel');
+    expect(cfg.defaultTabs).toEqual([{ kind: 'doc', path: 'README.md' }]);
+
+    const wtDest = join(base, 'wt-yaml');
+    const created = await createWorktree({ repoPath: repo, branch: 'feat/yaml', targetDir: wtDest });
+    expect(created.setupAgentStartupPolicy).toBe('parallel');
+    expect(created.setupHook).toMatchObject({ ran: true, async: true });
+    expect(created.copiedIncludes).toContain('.env.local');
+    expect(created.copiedIncludes).toContain('config/local.json');
+    expect(await readFile(join(wtDest, '.env.local'), 'utf8')).toBe('SECRET_MODE=dev\n');
   });
 });

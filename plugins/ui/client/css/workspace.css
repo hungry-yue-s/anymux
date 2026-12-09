@@ -649,7 +649,7 @@ button { touch-action:manipulation; }
   .status-standalone .ms-app .ms-content { padding:16px; }
 }
 
-/* Orca-style sidebar agent status indicators, app icons, and nested pane rows */
+/* Sidebar agent status indicators, app icons, and nested pane rows */
 :root {
   --agent-claude: #d97757;
   --agent-codex: #10a37f;

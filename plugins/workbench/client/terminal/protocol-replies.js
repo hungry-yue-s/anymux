@@ -1,6 +1,5 @@
 // OSC 10/11 color query responders, Mode 2031 theme-change notifications,
 // OSC 52 microtask coalescing, and link-click PTY mouse suppression.
-// Ported from stablyai/orca (MIT).
 
 const OSC = '\u001b]';
 const BEL = '\u0007';

@@ -210,7 +210,10 @@ function createWingCard(doc, entry, { status, onSelect }) {
 
   const tail = doc.createElement('div');
   tail.className = 'seam-wing-tail';
-  tail.textContent = extractPaneTail(entry, 2) || label;
+  const tailText = doc.createElement('span');
+  tailText.className = 'seam-wing-tail-text';
+  tailText.textContent = extractPaneTail(entry, 2) || label;
+  tail.append(tailText);
 
   card.append(head, tail);
   card.addEventListener('click', (event) => {
@@ -220,7 +223,139 @@ function createWingCard(doc, entry, { status, onSelect }) {
   return card;
 }
 
-export function renderCockpitView({ doc, host, activeEntry, bgEntries, cockpitLayout, edgeOpen, onSelect, onEdgeOpenChange, getStatus }) {
+function teamWorkerStatus(doc, worker) {
+  const modelFn = doc.defaultView?.AnymuxTeamModel?.normalizeWorkerStatus;
+  if (typeof modelFn === 'function') return modelFn(worker);
+  if (worker?.unread_attention) return 'needs_you';
+  const raw = String(worker?.agentStatus?.status || worker?.agentStatus?.state || worker?.state || '').toLowerCase();
+  if (raw === 'permission' || raw === 'waiting_attention' || raw === 'needs_you' || raw === 'attention') return 'needs_you';
+  if (raw === 'failed' || raw === 'error') return 'failed';
+  if (raw === 'working' || raw === 'agent_running' || raw === 'running' || raw === 'starting') return 'working';
+  if (raw === 'done' || raw === 'agent_stopped' || raw === 'completed' || worker?.checkpoint_status === 'done') return 'done';
+  return 'idle';
+}
+
+function shortWorktreeBadge(wtPath) {
+  if (!wtPath) return 'current';
+  const parts = String(wtPath).replace(/\/+$/, '').split('/').filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : 'worktree';
+}
+
+function createTeamWingCard(doc, worker, { gates = [], onTeamAction, targetPaneId } = {}) {
+  const status = teamWorkerStatus(doc, worker);
+  const matchedGate = gates.find((g) => g && g.status === 'pending' && (g.dispatch_id === worker.id || (worker.pane_id && g.pane_id === worker.pane_id))) || null;
+  const needsAttention = status === 'needs_you' || Boolean(matchedGate);
+  const isSplit = worker.place_mode === 'split-right' || worker.place_mode === 'split-bottom';
+
+  const card = doc.createElement('div');
+  card.className = 'seam-wing-card is-team' + (needsAttention ? ' is-needs-you' : '') + (isSplit ? ' is-split' : '');
+  card.dataset.workerId = worker.id;
+  if (worker.pane_id) card.dataset.paneId = worker.pane_id;
+  card.dataset.status = status;
+
+  const head = doc.createElement('div');
+  head.className = 'seam-wing-head';
+  const dot = doc.createElement('span');
+  dot.className = 'seam-stage-dot ' + (needsAttention ? 'needs_you' : status);
+  dot.setAttribute('aria-hidden', 'true');
+  const title = doc.createElement('span');
+  title.className = 'seam-wing-title';
+  title.textContent = worker.name || worker.id;
+  const wt = doc.createElement('span');
+  wt.className = 'seam-wing-num';
+  wt.textContent = shortWorktreeBadge(worker.worktree_path);
+
+  const splits = doc.createElement('span');
+  splits.className = 'seam-wing-splits';
+  const makeSplitBtn = (label, dir, active) => {
+    const b = doc.createElement('button');
+    b.type = 'button';
+    b.className = 'am-slot-icon-btn' + (active ? ' is-active' : '');
+    b.title = label;
+    b.setAttribute('aria-label', label);
+    b.textContent = dir === 'right' ? '｜' : '—';
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onTeamAction?.('join', { worker, direction: dir, targetPaneId });
+    });
+    return b;
+  };
+  splits.append(
+    makeSplitBtn('向右拉入分屏', 'right', worker.place_mode === 'split-right'),
+    makeSplitBtn('向下拉入分屏', 'bottom', worker.place_mode === 'split-bottom'),
+  );
+  head.append(dot, title, wt, splits);
+
+  const tail = doc.createElement('div');
+  tail.className = 'seam-wing-tail';
+  const tailText = doc.createElement('span');
+  tailText.className = 'seam-wing-tail-text';
+  tailText.textContent = matchedGate?.question || worker.checkpoint_text || worker.agentStatus?.prompt || worker.name || worker.id;
+  tail.append(tailText);
+
+  card.append(head, tail);
+
+  if (matchedGate) {
+    const act = doc.createElement('div');
+    act.className = 'seam-wing-actions';
+    const opts = Array.isArray(matchedGate.options) && matchedGate.options.length ? matchedGate.options.slice(0, 2) : ['确认'];
+    opts.forEach((opt, i) => {
+      const btn = doc.createElement('button');
+      btn.type = 'button';
+      btn.className = 'am-btn' + (i === 0 ? ' is-primary' : '');
+      btn.textContent = String(opt);
+      btn.addEventListener('click', (e) => {
+        e.stopPropagation();
+        onTeamAction?.('resolve-gate', { gate: matchedGate, choice: String(opt) });
+      });
+      act.append(btn);
+    });
+    card.append(act);
+  } else if (status === 'needs_you') {
+    const act = doc.createElement('div');
+    act.className = 'seam-wing-actions';
+    const allowBtn = doc.createElement('button');
+    allowBtn.type = 'button';
+    allowBtn.className = 'am-btn is-primary';
+    allowBtn.textContent = '允许';
+    allowBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      onTeamAction?.('approve', { worker, allow: true });
+    });
+    act.append(allowBtn);
+    card.append(act);
+  }
+
+  return card;
+}
+
+function appendWingContents(doc, wingEl, { activePaneId, bgEntries, teamWorkers, gates, getStatus, onSelect, onTeamAction }) {
+  if (!teamWorkers.length) {
+    bgEntries.forEach((entry) => wingEl.append(createWingCard(doc, entry, { status: getStatus(entry), onSelect })));
+    return;
+  }
+  const teamGroup = doc.createElement('div');
+  teamGroup.className = 'seam-wing-group is-team-group';
+  teamWorkers.forEach((w) => teamGroup.append(createTeamWingCard(doc, w, { gates, onTeamAction, targetPaneId: activePaneId })));
+  wingEl.append(teamGroup);
+
+  if (bgEntries.length) {
+    const rule = doc.createElement('div');
+    rule.className = 'seam-wing-gap-rule';
+    rule.setAttribute('aria-hidden', 'true');
+    const paneGroup = doc.createElement('div');
+    paneGroup.className = 'seam-wing-group is-pane-group';
+    bgEntries.forEach((entry) => paneGroup.append(createWingCard(doc, entry, { status: getStatus(entry), onSelect })));
+    wingEl.append(rule, paneGroup);
+  }
+}
+
+export function renderCockpitView({ doc, host, activeEntry, bgEntries, cockpitLayout, edgeOpen, onSelect, onEdgeOpenChange, getStatus, teamWorkers = null, pendingGates = null, onTeamAction = null }) {
+  const dockSnap = doc.defaultView?.AnymuxTeamDock?.getSnapshotForPane?.(activeEntry.paneId);
+  const resolvedWorkers = Array.isArray(teamWorkers) ? teamWorkers : (dockSnap?.workers || []);
+  const resolvedGates = Array.isArray(pendingGates) ? pendingGates : (dockSnap?.gates || []);
+  const teamActionHandler = onTeamAction || ((action, payload) => doc.defaultView?.AnymuxTeamDock?.performAction?.(action, payload));
+
   activeEntry.el.dataset.flipId = 'seam-pane-' + activeEntry.paneId;
   activeEntry.el.dataset.flipRole = 'main';
 
@@ -252,7 +387,15 @@ export function renderCockpitView({ doc, host, activeEntry, bgEntries, cockpitLa
     const drawer = doc.createElement('aside');
     drawer.className = 'seam-edge-drawer' + (edgeOpen ? ' is-open' : '');
     drawer.setAttribute('aria-label', '后台窗格');
-    bgEntries.forEach((entry) => drawer.append(createWingCard(doc, entry, { status: getStatus(entry), onSelect })));
+    appendWingContents(doc, drawer, {
+      activePaneId: activeEntry.paneId,
+      bgEntries,
+      teamWorkers: resolvedWorkers,
+      gates: resolvedGates,
+      getStatus,
+      onSelect,
+      onTeamAction: teamActionHandler,
+    });
 
     let hideTimer = null;
     const win = doc.defaultView;
@@ -301,11 +444,19 @@ export function renderCockpitView({ doc, host, activeEntry, bgEntries, cockpitLa
     layout.append(leftWing, stage, rightWing);
   } else {
     layout.append(stage);
-    if (bgEntries.length) {
+    if (bgEntries.length || resolvedWorkers.length) {
       const wing = doc.createElement('aside');
       wing.className = 'seam-cockpit-wing';
       wing.setAttribute('aria-label', '后台窗格');
-      bgEntries.forEach((entry) => wing.append(createWingCard(doc, entry, { status: getStatus(entry), onSelect })));
+      appendWingContents(doc, wing, {
+        activePaneId: activeEntry.paneId,
+        bgEntries,
+        teamWorkers: resolvedWorkers,
+        gates: resolvedGates,
+        getStatus,
+        onSelect,
+        onTeamAction: teamActionHandler,
+      });
       layout.append(wing);
     }
   }
@@ -444,7 +595,23 @@ export function renderRibbonView({ doc, host, entries, activePaneId, ribbonWidth
   updatePerspective();
 }
 
-export function renderWorkplaneView({ doc, host, entries, activePaneId, workplaneState, getStatus, onZoomPane, onZoomChange, onReset }) {
+function bezierEdgeD(fromPos, toPos, toW = 300, fromW = 340, fromH = 232, toH = 164) {
+  const x1 = Math.round(fromPos.x + fromW);
+  const y1 = Math.round(fromPos.y + fromH / 2);
+  const x2 = Math.round(toPos.x);
+  const y2 = Math.round(toPos.y + toH / 2);
+  const dx = Math.max(48, Math.round(Math.abs(x2 - x1) * 0.45));
+  return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
+}
+
+export function renderWorkplaneView({ doc, host, entries, activePaneId, workplaneState, getStatus, onZoomPane, onZoomChange, onReset, teamWorkers = null, pendingGates = null, onTeamAction = null }) {
+  const dockSnap = doc.defaultView?.AnymuxTeamDock?.getSnapshot?.();
+  const entryPaneIds = new Set(entries.map((e) => e.paneId));
+  const resolvedWorkers = (Array.isArray(teamWorkers) ? teamWorkers : (dockSnap?.workers || []))
+    .filter((w) => w && !w.settled_at && w.state !== 'stopped' && w.parent_pane_id && entryPaneIds.has(w.parent_pane_id));
+  const resolvedGates = Array.isArray(pendingGates) ? pendingGates : (dockSnap?.gates || []);
+  const teamActionHandler = onTeamAction || ((action, payload) => doc.defaultView?.AnymuxTeamDock?.performAction?.(action, payload));
+
   const wp = doc.createElement('div');
   wp.className = 'seam-workplane-viewport';
   wp.dataset.stageOverview = '1';
@@ -454,6 +621,24 @@ export function renderWorkplaneView({ doc, host, entries, activePaneId, workplan
     canvas.style.transform = `translate(${workplaneState.panX}px, ${workplaneState.panY}px) scale(${workplaneState.zoom})`;
   };
   applyT();
+
+  const edgeBindings = [];
+  const updateEdges = () => {
+    for (const b of edgeBindings) {
+      b.path.setAttribute('d', bezierEdgeD(b.fromPos, b.toPos, 340, 340, 232, b.toHeight));
+    }
+  };
+
+  let svgEl = null;
+  if (resolvedWorkers.length > 0) {
+    svgEl = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    svgEl.setAttribute('class', 'seam-wp-edges');
+    svgEl.setAttribute('width', '2200');
+    svgEl.setAttribute('height', '1400');
+    svgEl.setAttribute('viewBox', '0 0 2200 1400');
+    svgEl.setAttribute('aria-hidden', 'true');
+    canvas.append(svgEl);
+  }
 
   const win = doc.defaultView;
   entries.forEach((entry, i) => {
@@ -500,6 +685,7 @@ export function renderWorkplaneView({ doc, host, entries, activePaneId, workplan
         pos.y = Math.round(oy + (ev.clientY - sy) / workplaneState.zoom);
         sheet.style.left = pos.x + 'px';
         sheet.style.top = pos.y + 'px';
+        updateEdges();
       };
       const onUp = () => {
         win?.removeEventListener?.('mousemove', onMove);
@@ -510,6 +696,103 @@ export function renderWorkplaneView({ doc, host, entries, activePaneId, workplan
     });
     canvas.append(sheet);
   });
+
+  if (resolvedWorkers.length > 0 && svgEl) {
+    const workersByParent = new Map();
+    resolvedWorkers.forEach((w) => {
+      const list = workersByParent.get(w.parent_pane_id) || [];
+      list.push(w);
+      workersByParent.set(w.parent_pane_id, list);
+    });
+
+    workersByParent.forEach((list, parentPaneId) => {
+      const parentPos = workplaneState.positions.get(parentPaneId);
+      if (!parentPos) return;
+      list.forEach((w, idx) => {
+        const key = 'worker:' + w.id;
+        let toPos = w.pane_id && entryPaneIds.has(w.pane_id) ? workplaneState.positions.get(w.pane_id) : null;
+        let toHeight = 232;
+
+        if (!toPos) {
+          toHeight = 164;
+          if (!workplaneState.positions.has(key)) {
+            workplaneState.positions.set(key, { x: parentPos.x + 410, y: parentPos.y + idx * 186 });
+          }
+          toPos = workplaneState.positions.get(key);
+
+          const st = teamWorkerStatus(doc, w);
+          const matchedGate = resolvedGates.find((g) => g && g.status === 'pending' && (g.dispatch_id === w.id || (w.pane_id && g.pane_id === w.pane_id)));
+          const needsAttention = st === 'needs_you' || Boolean(matchedGate);
+
+          const wSheet = doc.createElement('div');
+          wSheet.className = 'seam-wp-sheet is-team-worker' + (needsAttention ? ' is-needs-you' : '');
+          wSheet.dataset.workerId = w.id;
+          wSheet.style.left = toPos.x + 'px';
+          wSheet.style.top = toPos.y + 'px';
+
+          const wHead = doc.createElement('div');
+          wHead.className = 'seam-wp-head';
+          const wDot = doc.createElement('span');
+          wDot.className = 'seam-stage-dot ' + (needsAttention ? 'needs_you' : st);
+          const wTitle = doc.createElement('strong');
+          wTitle.textContent = (w.name || w.id) + ' · ' + shortWorktreeBadge(w.worktree_path);
+          wHead.append(wDot, wTitle);
+
+          const wTail = doc.createElement('div');
+          wTail.className = 'seam-wp-tail';
+          wTail.textContent = matchedGate?.question || w.checkpoint_text || w.agentStatus?.prompt || '运行中';
+
+          wSheet.append(wHead, wTail);
+          if (needsAttention) {
+            const actBtn = doc.createElement('button');
+            actBtn.type = 'button';
+            actBtn.className = 'am-btn is-primary seam-wp-worker-btn';
+            actBtn.textContent = matchedGate ? String(matchedGate.options?.[0] || '决策') : '允许';
+            actBtn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              if (matchedGate) {
+                teamActionHandler?.('resolve-gate', { gate: matchedGate, choice: matchedGate.options?.[0] || '确认' });
+              } else {
+                teamActionHandler?.('approve', { worker: w, allow: true });
+              }
+            });
+            wSheet.append(actBtn);
+          }
+
+          wSheet.addEventListener('mousedown', (e) => {
+            if (e.target.closest('button')) return;
+            e.stopPropagation();
+            const sx = e.clientX, sy = e.clientY, ox = toPos.x, oy = toPos.y;
+            const onMove = (ev) => {
+              toPos.x = Math.round(ox + (ev.clientX - sx) / workplaneState.zoom);
+              toPos.y = Math.round(oy + (ev.clientY - sy) / workplaneState.zoom);
+              wSheet.style.left = toPos.x + 'px';
+              wSheet.style.top = toPos.y + 'px';
+              updateEdges();
+            };
+            const onUp = () => {
+              win?.removeEventListener?.('mousemove', onMove);
+              win?.removeEventListener?.('mouseup', onUp);
+            };
+            win?.addEventListener?.('mousemove', onMove);
+            win?.addEventListener?.('mouseup', onUp);
+          });
+
+          canvas.append(wSheet);
+        }
+
+        const st = teamWorkerStatus(doc, w);
+        const matchedGate = resolvedGates.find((g) => g && g.status === 'pending' && (g.dispatch_id === w.id || (w.pane_id && g.pane_id === w.pane_id)));
+        const isAttention = st === 'needs_you' || Boolean(matchedGate);
+        const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
+        path.setAttribute('class', 'seam-wp-edge ' + (isAttention ? 'is-attention' : 'is-lineage'));
+        path.dataset.workerId = w.id;
+        svgEl.append(path);
+        edgeBindings.push({ path, fromPos: parentPos, toPos, toHeight });
+      });
+    });
+    updateEdges();
+  }
 
   wp.addEventListener('mousedown', (e) => {
     if (e.target.closest('.seam-wp-sheet') || e.target.closest('.seam-wp-zoom-controls')) return;

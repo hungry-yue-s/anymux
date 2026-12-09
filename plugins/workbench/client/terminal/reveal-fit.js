@@ -1,4 +1,4 @@
-// Ported from stablyai/orca (MIT): container client-size delta check and rAF stability scheduler on reveal.
+// Container client-size delta check and rAF stability scheduler on reveal.
 
 export const MAX_STABILITY_FRAMES = 8;
 

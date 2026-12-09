@@ -1,5 +1,4 @@
-// In-pane terminal search bar powered by @xterm/addon-search + Orca safeFind.
-// Ported from stablyai/orca (MIT).
+// In-pane terminal search bar powered by @xterm/addon-search + safeFind.
 
 export const SEARCH_DECORATIONS = {
   matchBorder: 'rgba(122, 162, 247, 0.45)',

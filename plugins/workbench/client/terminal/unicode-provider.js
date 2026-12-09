@@ -1,5 +1,4 @@
-// Unicode 11 + ZWJ width provider matching Orca's glyph-advance contract.
-// Ported from stablyai/orca (MIT).
+// Unicode 11 + ZWJ width provider matching AnyMux's glyph-advance contract.
 
 export const ANYMUX_UNICODE_VERSION = 'anymux-11-zwj';
 const UNICODE11_VERSION = '11';

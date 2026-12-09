@@ -149,7 +149,7 @@ function readCellHeight(term) {
 }
 
 /**
- * Smooths trackpad & discrete wheel events for mouse-tracking TUIs (Orca MIT pattern),
+ * Smooths trackpad & discrete wheel events for mouse-tracking TUIs,
  * avoiding xterm's 0.3x trackpad attenuation and coalescing multi-row reports per microtask.
  */
 export function installTuiWheelHandler(term, {

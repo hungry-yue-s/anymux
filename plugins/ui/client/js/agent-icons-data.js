@@ -1,4 +1,4 @@
-// Bundled Orca agent brand icon library (zero external network requests, zero SVG textContent).
+// Bundled agent brand icon library (zero external network requests, zero SVG textContent).
 (function (global) {
   'use strict';
 

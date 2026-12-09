@@ -110,5 +110,19 @@ describe('/api/dock routes & Hub relay', () => {
     expect(Object.keys(snapshotRes.body.data.windows)).toEqual(['@1']);
     expect(snapshotRes.body.data.serverBlocks.items).toHaveLength(1);
     expect(snapshotRes.body.data.notices).toHaveLength(1);
+
+    const addAnn = await request(app)
+      .post('/api/dock/annotations')
+      .send({ scopeKey: 'git:/repo', path: 'a.js', startLine: 5, comment: 'Check nil', clientId: 'tab-a' })
+      .expect(201);
+    const annId = addAnn.body.data.annotation.id;
+    expect(events.at(-1)).toMatchObject({ type: 'dock-changed', scope: 'annotations' });
+
+    const listAnn = await request(app).get('/api/dock/annotations?scopeKey=git:%2Frepo').expect(200);
+    expect(listAnn.body.data.annotations).toHaveLength(1);
+
+    await request(app).delete(`/api/dock/annotations/${encodeURIComponent(annId)}`).expect(200);
+    const afterDel = await request(app).get('/api/dock/annotations').expect(200);
+    expect(afterDel.body.data.annotations).toEqual([]);
   });
 });

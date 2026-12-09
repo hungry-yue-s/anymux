@@ -1,7 +1,6 @@
 /* global Api, Auth, AppShell, Blocks */
 
 // Inline Diff & Markdown review note store and bracketed-paste (zero-Enter) terminal injector.
-// Ported from stablyai/orca (MIT).
 
 var ReviewNotes = (function () {
   'use strict';

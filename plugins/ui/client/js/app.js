@@ -441,6 +441,10 @@ class StatusSocket {
           window.dispatchEvent(new CustomEvent('pane-git-changed', { detail: Object.assign({}, data, { serverId: serverId }) }));
           return;
         }
+        if (data && (data.type === 'team-updated' || data.type === 'mail-arrived' || data.type === 'gate-pending' || data.type === 'gate-resolved')) {
+          window.dispatchEvent(new CustomEvent('anymux:orchestration-event', { detail: Object.assign({}, data, { serverId: serverId }) }));
+          return;
+        }
         if (data && data.type === 'workspace-changed') {
           self._scheduleWorkspaceRefresh(serverId);
           return;

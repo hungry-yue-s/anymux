@@ -7,8 +7,8 @@ afterEach(() => {
   for (const s of svcs.splice(0)) s.close();
 });
 
-describe('Multi-Agent Orchestration SQLite DAG (Orca MIT port)', () => {
-  it('initializes all 6 schema tables and rejects cyclic DAG graphs', () => {
+describe('Multi-Agent Orchestration SQLite DAG & Schema', () => {
+  it('initializes all 10 schema tables and rejects cyclic DAG graphs', () => {
     const svc = new OrchestrationService({ dbPath: ':memory:' });
     svcs.push(svc);
 

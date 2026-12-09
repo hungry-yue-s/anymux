@@ -400,7 +400,7 @@ var LinkDetect = (function () {
   // input (very long wrapped runs).
   var MAX_LINE = 16384;
 
-  // Markdown `[label](path)` extractor (Orca pattern): supports file:/ links,
+  // Markdown `[label](path)` extractor: supports file:/ links,
   // relative/absolute paths with optional :line[:col], and suppresses label/syntax noise.
   function _parseMarkdownFileLinks(line) {
     if (!line || line.indexOf('](') === -1) return { matches: [], masked: line };

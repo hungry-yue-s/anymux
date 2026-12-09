@@ -1,5 +1,4 @@
 // Bracketed paste sanitization, UTF-8 safe chunking, and Ctrl+C stale paste-mode leak protection.
-// Ported from stablyai/orca (MIT).
 
 export const ESCAPE = '\u001b';
 export const BRACKETED_PASTE_START = `${ESCAPE}[200~`;

@@ -1164,3 +1164,71 @@ describe('Topbar STAGE_MODE_ICONS 24x24 pixel-grid icon system', () => {
     }
   });
 });
+
+describe('Cockpit Team Wing & Workplane Topology SVG Overlay', () => {
+  it('renders 3D-coplanar team wing separator, tail clamp wrapper, inline gate/approval, and workplane lineage/attention SVG paths', () => {
+    const dom = new JSDOM('<div id="host"></div>', { url: 'https://panel.test' });
+    const doc = dom.window.document;
+    const host = doc.getElementById('host');
+
+    const active = makeMockEntry(doc, '%1', 0, 'Main Coordinator');
+    const bg = makeMockEntry(doc, '%2', 1, 'Shell Logs');
+    const actionsCalled = [];
+
+    const teamWorkers = [
+      { id: 'd1', name: 'db-mig', parent_pane_id: '%1', pane_id: '', worktree_path: '/wt/db-mig', state: 'running', unread_attention: 1, checkpoint_text: 'pnpm db:migrate' },
+      { id: 'd2', name: 'ui-rev', parent_pane_id: '%1', pane_id: '', worktree_path: '', state: 'running', checkpoint_text: 'Review CSS' },
+    ];
+    const pendingGates = [
+      { id: 'g1', dispatch_id: 'd2', status: 'pending', title: 'Mode', question: 'Use pointer wake?', options: ['pointer', 'banner'] },
+    ];
+
+    renderCockpitView({
+      doc,
+      host,
+      activeEntry: active,
+      bgEntries: [bg],
+      cockpitLayout: 'right',
+      edgeOpen: false,
+      onSelect: vi.fn(),
+      getStatus: () => 'idle',
+      teamWorkers,
+      pendingGates,
+      onTeamAction: (action, payload) => actionsCalled.push({ action, payload }),
+    });
+
+    expect(host.querySelectorAll('.seam-wing-group.is-team-group')).toHaveLength(1);
+    expect(host.querySelectorAll('.seam-wing-gap-rule')).toHaveLength(1);
+    expect(host.querySelectorAll('.seam-wing-group.is-pane-group')).toHaveLength(1);
+    expect(host.querySelectorAll('.seam-wing-card.is-team')).toHaveLength(2);
+    expect(host.querySelectorAll('.seam-wing-tail-text').length).toBeGreaterThanOrEqual(3);
+
+    host.querySelector('.seam-wing-card.is-team[data-worker-id="d1"] .am-btn').click();
+    host.querySelector('.seam-wing-card.is-team[data-worker-id="d2"] .am-btn').click();
+    expect(actionsCalled[0].action).toBe('approve');
+    expect(actionsCalled[1].action).toBe('resolve-gate');
+
+    const wpState = { zoom: 1, panX: 0, panY: 0, positions: new Map() };
+    renderWorkplaneView({
+      doc,
+      host,
+      entries: [active, bg],
+      activePaneId: '%1',
+      workplaneState: wpState,
+      getStatus: () => 'idle',
+      onZoomPane: vi.fn(),
+      onZoomChange: vi.fn(),
+      onReset: vi.fn(),
+      teamWorkers,
+      pendingGates,
+      onTeamAction: (action, payload) => actionsCalled.push({ action, payload }),
+    });
+
+    const svg = host.querySelector('svg.seam-wp-edges');
+    expect(svg).not.toBeNull();
+    expect(svg.querySelectorAll('.seam-wp-edge.is-attention')).toHaveLength(2);
+    expect(host.querySelectorAll('.seam-wp-sheet.is-team-worker')).toHaveLength(2);
+
+    dom.window.close();
+  });
+});
