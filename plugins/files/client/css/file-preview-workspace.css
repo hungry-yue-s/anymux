@@ -614,7 +614,11 @@ html:is([data-native-transparency], [data-wallpaper-active]) .fp-md-outline {
   background: transparent;
 }
 html:is([data-native-transparency], [data-wallpaper-active]) .fp-md-outline-popover {
-  background: var(--ui-surface-raised, var(--fp-panel));
+  border-color: var(--glass-outer-stroke, var(--fp-line));
+  background: var(--glass-float-sheen), var(--glass-float-bg, var(--ui-surface-raised, var(--fp-panel)));
+  -webkit-backdrop-filter: blur(var(--glass-float-blur, 26px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
+  backdrop-filter: blur(var(--glass-float-blur, 26px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
+  box-shadow: var(--glass-float-shadow), var(--glass-scroll-specular);
 }
 html[data-native-transparency] .fp-mermaid-dialog { background: color-mix(in srgb, var(--fp-bg) 12%, transparent); }
 /* Reveal the window's glass, not a second copy of the chart underneath. */
@@ -630,9 +634,9 @@ html[data-wallpaper-active] .fp-dock .fp-dock-tab-item.active {
   backdrop-filter: none;
 }
 html[data-wallpaper-active] .fp-overlay.fp-side:not(.fp-side-maximized) {
-  background: color-mix(in srgb, var(--fp-bg) var(--anymux-sidebar-alpha, 24%), transparent);
-  -webkit-backdrop-filter: blur(var(--anymux-sidebar-blur, 14px)) saturate(var(--anymux-wp-saturate, 135%));
-  backdrop-filter: blur(var(--anymux-sidebar-blur, 14px)) saturate(var(--anymux-wp-saturate, 135%));
+  background: linear-gradient(142deg, rgba(255, 255, 255, 0.05), transparent 45%), color-mix(in srgb, var(--fp-bg) var(--anymux-sidebar-alpha, 18%), transparent);
+  -webkit-backdrop-filter: blur(var(--glass-chrome-blur, 18px)) saturate(var(--glass-chrome-sat, 165%)) brightness(var(--glass-chrome-bright, 1.05));
+  backdrop-filter: blur(var(--glass-chrome-blur, 18px)) saturate(var(--glass-chrome-sat, 165%)) brightness(var(--glass-chrome-bright, 1.05));
 }
 html[data-wallpaper-active] .fp-overlay.fp-side.fp-side-maximized {
   background: color-mix(in srgb, var(--fp-bg) 82%, transparent);

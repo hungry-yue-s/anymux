@@ -527,6 +527,32 @@ describe('native window transparency', () => {
     expect(dom.window.getComputedStyle(footer).backgroundColor).toBe('rgb(22, 22, 30)');
     expect(dom.window.getComputedStyle(wp).backgroundColor).toBe('rgb(26, 27, 38)');
   });
+
+  it('defines dark and light Liquid Glass optical tokens, 135deg Fresnel rims, and calibrated blur variables', () => {
+    const styleCss = readFileSync('plugins/ui/client/css/style.css', 'utf8');
+    const workbenchCss = readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
+
+    for (const token of ['--glass-rim-gradient', '--glass-rim-active', '--glass-outer-stroke', '--glass-float-blur']) {
+      expect(styleCss).toContain(token);
+    }
+    expect(styleCss).toContain('html[data-backdrop-active][data-color-scheme="light"]');
+    expect(styleCss).toMatch(/@media \(prefers-reduced-transparency: reduce\)[\s\S]*--glass-float-blur:\s*0px/);
+
+    expect(workbenchCss).toContain('.seam-pane:not(.is-locate-flash)::after');
+    expect(workbenchCss).toContain('.seam-pane.is-active:not(.is-locate-flash)::after');
+    expect(workbenchCss).toContain(':is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)::after');
+    expect(workbenchCss).toContain('.seam-pane.is-locate-flash::after');
+
+    const Theme = loadTheme('tokyo-night');
+    const root = dom.window.document.documentElement;
+    Theme.setSurface({ mode: 'wallpaper', blurRadius: 14 });
+    expect(parseInt(root.style.getPropertyValue('--anymux-sidebar-blur'), 10)).toBeGreaterThanOrEqual(16);
+    expect(parseInt(root.style.getPropertyValue('--anymux-float-blur'), 10)).toBeGreaterThanOrEqual(22);
+
+    Theme.applyWebPreset('clear');
+    expect(root.style.getPropertyValue('--anymux-sidebar-blur')).toBe('0px');
+    expect(parseInt(root.style.getPropertyValue('--anymux-float-blur'), 10)).toBeGreaterThanOrEqual(22);
+  });
 });
 
 describe('wallpapers, glass engine, auto scheme, custom themes & typography', () => {

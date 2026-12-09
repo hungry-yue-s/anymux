@@ -1459,16 +1459,156 @@ html:is([data-native-transparency], [data-wallpaper-active]) .seam-workplane-vie
   background-image: radial-gradient(circle, color-mix(in srgb, var(--workspace-text, #cbd5e1) 14%, transparent) 1px, transparent 1.2px);
   background-size: 24px 24px;
 }
+html[data-backdrop-active] .wb-stage:not(.wb-mobile) .seam-pane {
+  border-radius: 14px;
+  border: 1px solid var(--glass-outer-stroke);
+  background-image: var(--glass-pane-sheen);
+  box-shadow: var(--glass-pane-shadow);
+}
+html[data-backdrop-active] .wb-stage:not(.wb-mobile) .seam-pane.is-active {
+  border-color: var(--glass-outer-stroke);
+  box-shadow: var(--glass-pane-active-shadow);
+}
+html[data-backdrop-active] .wb-stage:not(.wb-mobile) .seam-pane::before {
+  display: none;
+}
+html[data-backdrop-active] .wb-stage:not(.wb-mobile) .seam-pane:not(.is-locate-flash)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: var(--glass-rim-subtle);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 5;
+}
+html[data-backdrop-active] .wb-stage:not(.wb-mobile) .seam-pane.is-active:not(.is-locate-flash)::after {
+  background: var(--glass-rim-active);
+}
+html[data-backdrop-active] .seam-rail {
+  background: var(--glass-pane-rail-bg);
+  border-bottom-color: var(--glass-hairline-soft);
+}
+html[data-backdrop-active] .seam-pane.is-active .seam-rail {
+  border-bottom-color: var(--glass-hairline);
+}
+html[data-backdrop-active] .pane-num {
+  border-color: var(--glass-hairline);
+  background: var(--glass-pill-bg);
+}
+html[data-backdrop-active] .seam-pane.is-active .pane-num {
+  background: var(--workspace-accent, var(--accent-blue));
+  border-color: transparent;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34);
+}
 html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet) {
-  background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 58%, transparent);
-  backdrop-filter: blur(var(--anymux-float-blur, 20px)) saturate(var(--anymux-wp-saturate, 145%));
-  -webkit-backdrop-filter: blur(var(--anymux-float-blur, 20px)) saturate(var(--anymux-wp-saturate, 145%));
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--glass-outer-stroke);
+  background: var(--glass-card-sheen), var(--glass-card-bg);
+  backdrop-filter: blur(var(--glass-card-blur, 22px)) saturate(var(--glass-card-sat, 175%)) brightness(var(--glass-card-bright, 1.07));
+  -webkit-backdrop-filter: blur(var(--glass-card-blur, 22px)) saturate(var(--glass-card-sat, 175%)) brightness(var(--glass-card-bright, 1.07));
+  box-shadow: var(--glass-card-shadow);
+}
+html[data-backdrop-active] :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: var(--glass-rim-gradient);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 4;
+}
+html[data-backdrop-active] :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet):hover {
+  border-color: var(--glass-outer-stroke);
+  background: var(--glass-card-sheen), var(--glass-card-hover-bg);
+}
+html[data-backdrop-active] :is(.seam-wing-card:hover, .seam-deck-back:hover, .seam-wp-sheet.is-active, .seam-wp-sheet:hover)::after {
+  background: var(--glass-rim-active);
+}
+html[data-backdrop-active] :is(.seam-wing-card.is-needs-you, .seam-deck-back.is-needs-you, .seam-wp-sheet.is-needs-you)::after {
+  background: var(--glass-rim-attention);
+}
+html[data-backdrop-active] .seam-wing-tail {
+  background: var(--glass-well-bg);
+  box-shadow: inset 0 1px 0 rgba(0, 0, 0, 0.18), 0 1px 0 var(--glass-hairline-soft);
+}
+html[data-backdrop-active] :is(.seam-deck-spine, .seam-wp-head) {
+  border-bottom-color: var(--glass-hairline-soft);
+}
+html[data-backdrop-active] .seam-wp-head {
+  background: var(--glass-pane-rail-bg);
+}
+html[data-backdrop-active] .seam-edge-seg {
+  background: var(--glass-hairline);
 }
 html:is([data-native-transparency], [data-wallpaper-active]) .seam-deck-front > .seam-pane {
-  box-shadow: 0 -10px 28px rgba(0, 0, 0, 0.24);
+  box-shadow: 0 -16px 40px -6px rgba(0, 0, 0, 0.44), var(--glass-pane-active-shadow);
 }
 html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-edge-drawer, .seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-tier-menu, .seam-ratio-bubble) {
-  background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 68%, transparent);
-  backdrop-filter: blur(var(--anymux-float-blur, 22px)) saturate(var(--anymux-wp-saturate, 155%));
-  -webkit-backdrop-filter: blur(var(--anymux-float-blur, 22px)) saturate(var(--anymux-wp-saturate, 155%));
+  border-color: var(--glass-outer-stroke);
+  background: var(--glass-float-sheen), var(--glass-float-bg);
+  backdrop-filter: blur(var(--glass-float-blur, 26px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
+  -webkit-backdrop-filter: blur(var(--glass-float-blur, 26px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
+  box-shadow: var(--glass-float-shadow), var(--glass-scroll-specular);
+}
+html[data-backdrop-active] :is(.seam-takeover-card, .seam-takeover-chip, .seam-chromeless-bar, .wb-command-menu, .wb-pane-search) {
+  border-color: var(--glass-outer-stroke);
+  background: var(--glass-float-sheen), var(--glass-float-bg);
+  backdrop-filter: blur(var(--glass-float-blur, 26px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
+  -webkit-backdrop-filter: blur(var(--glass-float-blur, 26px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
+  box-shadow: var(--glass-float-shadow), var(--glass-scroll-specular);
+}
+html[data-backdrop-active] :is(.seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-tier-menu, .seam-ratio-bubble, .seam-takeover-card, .seam-takeover-chip, .seam-chromeless-bar, .wb-pane-search, .wb-history) {
+  overflow: hidden;
+}
+html[data-backdrop-active] .seam-ribbon-minimap {
+  position: relative;
+}
+html[data-backdrop-active] :is(.seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-tier-menu, .seam-ratio-bubble, .seam-takeover-card, .seam-takeover-chip, .seam-chromeless-bar, .wb-pane-search, .wb-history)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: var(--glass-rim-gradient);
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 6;
+}
+html[data-backdrop-active] .wb-history {
+  border-radius: 16px;
+  border-color: var(--glass-outer-stroke);
+  background: var(--glass-float-sheen), var(--glass-float-bg);
+  backdrop-filter: blur(var(--glass-float-blur, 26px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
+  -webkit-backdrop-filter: blur(var(--glass-float-blur, 26px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
+  box-shadow: var(--glass-float-shadow);
+}
+html[data-backdrop-active] .wb-history-content {
+  background: var(--glass-well-bg);
+}
+html[data-backdrop-active] :is(.wb-history-header, .wb-history-meta) {
+  border-bottom-color: var(--glass-hairline-soft);
+}
+html[data-backdrop-active] .wb-history-footer {
+  border-top-color: var(--glass-hairline-soft);
+}
+html[data-backdrop-active] .seam-mobile-pane-drawer {
+  border-top-color: var(--glass-outer-stroke);
+  background: var(--glass-float-sheen), var(--glass-float-bg);
+  backdrop-filter: blur(var(--glass-float-blur, 26px)) saturate(var(--glass-float-sat, 185%));
+  -webkit-backdrop-filter: blur(var(--glass-float-blur, 26px)) saturate(var(--glass-float-sat, 185%));
+  box-shadow: 0 -16px 48px rgba(0, 0, 0, 0.45), inset 0 1px 0 var(--glass-specular-top);
 }

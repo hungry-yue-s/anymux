@@ -152,33 +152,33 @@ var Theme = (function () {
       name: '清晰',
       description: '无模糊直显壁纸与轻度遮罩',
       blurRadius: 0,
-      saturation: 105,
-      brightness: 100,
+      saturation: 115,
+      brightness: 102,
       noiseOpacity: 0,
-      sidebarTint: 28,
-      terminalTint: 48,
+      sidebarTint: 20,
+      terminalTint: 44,
     },
     'mist': {
       id: 'mist',
       name: '柔雾',
       description: '轻度柔化与通透磨砂',
       blurRadius: 14,
-      saturation: 118,
-      brightness: 100,
-      noiseOpacity: 3,
-      sidebarTint: 36,
-      terminalTint: 72,
+      saturation: 148,
+      brightness: 103,
+      noiseOpacity: 2,
+      sidebarTint: 18,
+      terminalTint: 52,
     },
     'frosted': {
       id: 'frosted',
       name: '深邃',
       description: '均衡模糊与细腻胶片质感',
       blurRadius: 24,
-      saturation: 135,
-      brightness: 98,
-      noiseOpacity: 5,
-      sidebarTint: 24,
-      terminalTint: 66,
+      saturation: 165,
+      brightness: 102,
+      noiseOpacity: 3,
+      sidebarTint: 16,
+      terminalTint: 50,
     },
   };
 
@@ -1422,8 +1422,8 @@ var Theme = (function () {
     root.style.setProperty('--anymux-wp-scrim', 'rgba(' + bgRgb.join(', ') + ', ' + (surf.terminalTint / 100).toFixed(3) + ')');
     root.style.setProperty('--anymux-wp-noise-opacity', (surf.noiseOpacity / 100).toFixed(3));
     root.style.setProperty('--anymux-sidebar-alpha', surf.sidebarTint + '%');
-    root.style.setProperty('--anymux-sidebar-blur', Math.round(surf.blurRadius * 0.65) + 'px');
-    root.style.setProperty('--anymux-float-blur', Math.max(12, Math.min(36, Math.round(surf.blurRadius * 1.1))) + 'px');
+    root.style.setProperty('--anymux-sidebar-blur', (surf.blurRadius > 0 ? Math.max(16, Math.round(surf.blurRadius * 0.85)) : 0) + 'px');
+    root.style.setProperty('--anymux-float-blur', Math.max(22, Math.min(40, Math.round(surf.blurRadius * 1.35))) + 'px');
     root.style.setProperty('--anymux-pane-inactive-dim', typo.inactivePaneDim + '%');
     root.style.setProperty('--terminal-pane-padding', typo.panePadding + 'px');
 

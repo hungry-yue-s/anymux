@@ -232,3 +232,22 @@ html[data-native-transparency] .seam-context-menu.is-mobile-sheet {
   -webkit-backdrop-filter: blur(24px) saturate(1.25);
   backdrop-filter: blur(24px) saturate(1.25);
 }
+html[data-backdrop-active] .seam-context-menu {
+  border-radius: 12px;
+  border-color: var(--glass-outer-stroke);
+  background: var(--glass-float-sheen), var(--glass-float-bg);
+  -webkit-backdrop-filter: blur(var(--glass-float-blur, 26px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
+  backdrop-filter: blur(var(--glass-float-blur, 26px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
+  box-shadow: var(--glass-float-shadow), var(--glass-scroll-specular);
+}
+html[data-backdrop-active] .seam-context-menu.is-mobile-sheet {
+  border-radius: 20px;
+}
+html[data-backdrop-active] .seam-ctx-sep {
+  background: var(--glass-hairline-soft);
+}
+html[data-backdrop-active] .seam-ctx-item:hover:not(:disabled),
+html[data-backdrop-active] .seam-ctx-item:focus-visible:not(:disabled),
+html[data-backdrop-active] .seam-ctx-item.is-submenu-open:not(:disabled) {
+  background: var(--glass-pill-hover-bg);
+}

@@ -862,25 +862,25 @@ body.blk-dragging iframe, body.blk-resizing iframe, body.fp-side-resizing iframe
    Only surfaces with content moving behind them blur: a blur inside a scrolling
    pane costs every scrolled frame. */
 html[data-native-transparency] :is(.blk-frame, .blk-dialog-overlay) {
-  --g-well: rgba(0, 0, 0, .16);
-  --g-bar: color-mix(in srgb, var(--workspace-panel) 24%, transparent);
-  --g-raised: color-mix(in srgb, var(--workspace-panel) 46%, transparent);
-  --g-float: color-mix(in srgb, var(--workspace-panel) 82%, transparent);
-  --g-edge: rgba(255, 255, 255, .07);
+  --g-well: rgba(0, 0, 0, .20);
+  --g-bar: linear-gradient(180deg, rgba(255, 255, 255, .065), rgba(255, 255, 255, .018));
+  --g-raised: color-mix(in srgb, var(--workspace-panel) 38%, rgba(255, 255, 255, .05));
+  --g-float: var(--glass-float-bg, color-mix(in srgb, var(--workspace-panel) 62%, transparent));
+  --g-edge: rgba(255, 255, 255, .14);
   --b-bg: var(--g-well);
   --b-sunken: var(--g-well);
   --b-panel: var(--g-raised);
-  --b-hover: color-mix(in srgb, var(--workspace-text) 9%, transparent);
-  --b-line: color-mix(in srgb, var(--workspace-text) 11%, transparent);
-  --b-line-strong: color-mix(in srgb, var(--workspace-text) 20%, transparent);
+  --b-hover: color-mix(in srgb, var(--workspace-text) 11%, transparent);
+  --b-line: var(--glass-hairline-soft, rgba(255, 255, 255, .08));
+  --b-line-strong: var(--glass-hairline, rgba(255, 255, 255, .15));
   --b-accent-soft: color-mix(in srgb, var(--b-accent) 24%, transparent);
 }
 html[data-native-transparency][data-color-scheme="light"] :is(.blk-frame, .blk-dialog-overlay) {
-  --g-well: rgba(0, 0, 0, .045);
-  --g-bar: color-mix(in srgb, var(--workspace-panel) 46%, transparent);
-  --g-raised: color-mix(in srgb, var(--workspace-panel) 68%, transparent);
-  --g-float: color-mix(in srgb, var(--workspace-panel) 88%, transparent);
-  --g-edge: rgba(255, 255, 255, .55);
+  --g-well: rgba(15, 23, 42, .045);
+  --g-bar: linear-gradient(180deg, rgba(255, 255, 255, .54), rgba(255, 255, 255, .22));
+  --g-raised: color-mix(in srgb, var(--workspace-panel) 58%, rgba(255, 255, 255, .26));
+  --g-float: var(--glass-float-bg, color-mix(in srgb, var(--workspace-panel) 74%, rgba(255, 255, 255, .22)));
+  --g-edge: rgba(255, 255, 255, .78);
 }
 @media (prefers-reduced-transparency: reduce) {
   html[data-native-transparency] :is(.blk-frame, .blk-dialog-overlay) {
@@ -896,19 +896,20 @@ html[data-native-transparency] :is(.blk-frame-head, .blk-toolbar, .git-diff-head
   box-shadow: inset 0 1px 0 var(--g-edge);
 }
 html[data-native-transparency] .git-commit { background: var(--g-raised); box-shadow: inset 0 1px 0 var(--g-edge); }
-html[data-native-transparency] .blk-hunk { background: color-mix(in srgb, var(--workspace-panel) 12%, transparent); }
-html[data-native-transparency] .git-block .blk-hunk { background: color-mix(in srgb, var(--workspace-bg) 88%, transparent); }
+html[data-native-transparency] .blk-hunk { background: color-mix(in srgb, var(--workspace-panel) 10%, transparent); }
+html[data-native-transparency] .git-block .blk-hunk { background: color-mix(in srgb, var(--workspace-bg) 52%, transparent); box-shadow: inset 0 1px 0 var(--g-edge); }
 html[data-native-transparency] .blk-hunk-head { background: var(--g-bar); }
 html[data-native-transparency] .blk-diff-filehead {
   background: var(--g-float);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(14px) saturate(145%);
+  backdrop-filter: blur(14px) saturate(145%);
 }
 html[data-native-transparency] :is(.blk-mode-float, .blk-mode-max, .blk-menu, .blk-dialog) {
-  background: var(--g-float);
-  box-shadow: var(--b-shadow), inset 0 1px 0 var(--g-edge);
-  -webkit-backdrop-filter: blur(26px) saturate(1.25);
-  backdrop-filter: blur(26px) saturate(1.25);
+  border-color: var(--glass-outer-stroke, var(--b-line-strong));
+  background: var(--glass-float-sheen), var(--g-float);
+  box-shadow: var(--glass-float-shadow, var(--b-shadow)), var(--glass-scroll-specular, inset 0 1px 0 var(--g-edge));
+  -webkit-backdrop-filter: blur(var(--glass-float-blur, 26px)) saturate(var(--glass-float-sat, 175%)) brightness(var(--glass-float-bright, 1.07));
+  backdrop-filter: blur(var(--glass-float-blur, 26px)) saturate(var(--glass-float-sat, 175%)) brightness(var(--glass-float-bright, 1.07));
 }
 html[data-native-transparency] .blk-mode-sheet {
   background: color-mix(in srgb, var(--workspace-bg, var(--b-bg)) 96%, transparent);
@@ -917,25 +918,25 @@ html[data-native-transparency] .blk-mode-sheet {
 }
 
 html[data-wallpaper-active] :is(.blk-frame, .blk-dialog-overlay) {
-  --g-well: rgba(0, 0, 0, .16);
-  --g-bar: color-mix(in srgb, var(--workspace-panel) 24%, transparent);
-  --g-raised: color-mix(in srgb, var(--workspace-panel) 46%, transparent);
-  --g-float: color-mix(in srgb, var(--workspace-panel) 82%, transparent);
-  --g-edge: rgba(255, 255, 255, .07);
+  --g-well: rgba(0, 0, 0, .20);
+  --g-bar: linear-gradient(180deg, rgba(255, 255, 255, .065), rgba(255, 255, 255, .018));
+  --g-raised: color-mix(in srgb, var(--workspace-panel) 38%, rgba(255, 255, 255, .05));
+  --g-float: var(--glass-float-bg, color-mix(in srgb, var(--workspace-panel) 62%, transparent));
+  --g-edge: rgba(255, 255, 255, .14);
   --b-bg: var(--g-well);
   --b-sunken: var(--g-well);
   --b-panel: var(--g-raised);
-  --b-hover: color-mix(in srgb, var(--workspace-text) 9%, transparent);
-  --b-line: color-mix(in srgb, var(--workspace-text) 11%, transparent);
-  --b-line-strong: color-mix(in srgb, var(--workspace-text) 20%, transparent);
+  --b-hover: color-mix(in srgb, var(--workspace-text) 11%, transparent);
+  --b-line: var(--glass-hairline-soft, rgba(255, 255, 255, .08));
+  --b-line-strong: var(--glass-hairline, rgba(255, 255, 255, .15));
   --b-accent-soft: color-mix(in srgb, var(--b-accent) 24%, transparent);
 }
 html[data-wallpaper-active][data-color-scheme="light"] :is(.blk-frame, .blk-dialog-overlay) {
-  --g-well: rgba(0, 0, 0, .045);
-  --g-bar: color-mix(in srgb, var(--workspace-panel) 46%, transparent);
-  --g-raised: color-mix(in srgb, var(--workspace-panel) 68%, transparent);
-  --g-float: color-mix(in srgb, var(--workspace-panel) 88%, transparent);
-  --g-edge: rgba(255, 255, 255, .55);
+  --g-well: rgba(15, 23, 42, .045);
+  --g-bar: linear-gradient(180deg, rgba(255, 255, 255, .54), rgba(255, 255, 255, .22));
+  --g-raised: color-mix(in srgb, var(--workspace-panel) 58%, rgba(255, 255, 255, .26));
+  --g-float: var(--glass-float-bg, color-mix(in srgb, var(--workspace-panel) 74%, rgba(255, 255, 255, .22)));
+  --g-edge: rgba(255, 255, 255, .78);
 }
 html[data-wallpaper-active] :is(.blk-frame, .git-side, .git-log) { background: transparent; }
 html[data-wallpaper-active] :is(.blk-frame-head, .blk-toolbar, .git-diff-head, .git-commit-card) {
@@ -943,19 +944,20 @@ html[data-wallpaper-active] :is(.blk-frame-head, .blk-toolbar, .git-diff-head, .
   box-shadow: inset 0 1px 0 var(--g-edge);
 }
 html[data-wallpaper-active] .git-commit { background: var(--g-raised); box-shadow: inset 0 1px 0 var(--g-edge); }
-html[data-wallpaper-active] .blk-hunk { background: color-mix(in srgb, var(--workspace-panel) 12%, transparent); }
-html[data-wallpaper-active] .git-block .blk-hunk { background: color-mix(in srgb, var(--workspace-bg) 88%, transparent); }
+html[data-wallpaper-active] .blk-hunk { background: color-mix(in srgb, var(--workspace-panel) 10%, transparent); }
+html[data-wallpaper-active] .git-block .blk-hunk { background: color-mix(in srgb, var(--workspace-bg) 52%, transparent); box-shadow: inset 0 1px 0 var(--g-edge); }
 html[data-wallpaper-active] .blk-hunk-head { background: var(--g-bar); }
 html[data-wallpaper-active] .blk-diff-filehead {
   background: var(--g-float);
-  -webkit-backdrop-filter: blur(12px);
-  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(14px) saturate(145%);
+  backdrop-filter: blur(14px) saturate(145%);
 }
 html[data-wallpaper-active] :is(.blk-mode-float, .blk-mode-max, .blk-menu, .blk-dialog) {
-  background: var(--g-float);
-  box-shadow: var(--b-shadow), inset 0 1px 0 var(--g-edge);
-  -webkit-backdrop-filter: blur(var(--anymux-float-blur, 26px)) saturate(var(--anymux-wp-saturate, 135%));
-  backdrop-filter: blur(var(--anymux-float-blur, 26px)) saturate(var(--anymux-wp-saturate, 135%));
+  border-color: var(--glass-outer-stroke, var(--b-line-strong));
+  background: var(--glass-float-sheen), var(--g-float);
+  box-shadow: var(--glass-float-shadow, var(--b-shadow)), var(--glass-scroll-specular, inset 0 1px 0 var(--g-edge));
+  -webkit-backdrop-filter: blur(var(--glass-float-blur, 26px)) saturate(var(--glass-float-sat, 175%)) brightness(var(--glass-float-bright, 1.07));
+  backdrop-filter: blur(var(--glass-float-blur, 26px)) saturate(var(--glass-float-sat, 175%)) brightness(var(--glass-float-bright, 1.07));
 }
 html[data-wallpaper-active] .blk-mode-sheet {
   background: color-mix(in srgb, var(--workspace-bg, var(--b-bg)) 96%, transparent);
