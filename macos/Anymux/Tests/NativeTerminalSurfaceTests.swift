@@ -45,6 +45,24 @@ struct NativeTerminalSurfaceTests {
         surface.selectAll(nil)
         precondition(surface.getSelection()?.contains("文档") == true)
         precondition(surface.responds(to: NSSelectorFromString("copy:")))
-        print("SwiftTerm Metal surface checks passed: composition, selection, OSC 8, paste and overlay hit testing")
+
+        // Scrollback preservation across narrow reflow + snapshot restore
+        let wideGrid = NativeTerminalGrid(cols: 80, rows: 24)
+        let widePayload = (1...150).map { "line-\($0) " + String(repeating: "x", count: 70) }.joined(separator: "\r\n")
+        surface.replaceSnapshot(.snapshot(wideGrid, Data(widePayload.utf8)), historyLines: 126)
+        surface.scrollTo(row: 120)
+        precondition(surface.scrollPosition > 0.9 && surface.scrollPosition < 0.999)
+        surface.applyGrid(NativeTerminalGrid(cols: 40, rows: 12))
+        surface.replaceSnapshot(.snapshot(wideGrid, Data(widePayload.utf8)), historyLines: 126)
+        precondition(surface.scrollPosition > 0.7 && surface.scrollPosition < 0.999)
+
+        // Truncated snapshot fallback keeps proportional position instead of clamping to 0
+        surface.scrollTo(row: 75)
+        let truncPayload = (1...60).map { "trunc-\($0) " + String(repeating: "y", count: 70) }.joined(separator: "\r\n")
+        surface.applyGrid(NativeTerminalGrid(cols: 40, rows: 12))
+        surface.replaceSnapshot(.snapshot(wideGrid, Data(truncPayload.utf8)), historyLines: 36)
+        precondition(surface.scrollPosition > 0.35 && surface.scrollPosition < 0.9)
+
+        print("SwiftTerm Metal surface checks passed: composition, selection, OSC 8, paste, scrollback preservation and overlay hit testing")
     }
 }

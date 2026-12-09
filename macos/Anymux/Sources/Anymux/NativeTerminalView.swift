@@ -80,6 +80,7 @@ final class NativeTerminalSurface: TerminalView, @preconcurrency TerminalViewDel
     private var lastReportedScheme: String?
     private var allowUpload = true
     private var snapshotHistoryLines = 0
+    private var pendingScrollAnchor: (ratio: Double, cols: Int, historyLines: Int)?
     private var optionSelection = false
     private var commandClick = false
     private var commandDragging = false
@@ -107,6 +108,9 @@ final class NativeTerminalSurface: TerminalView, @preconcurrency TerminalViewDel
     func applyGrid(_ grid: NativeTerminalGrid) {
         let terminal = getTerminal()
         if terminal.cols != grid.cols || terminal.rows != grid.rows {
+            if terminal.cols != grid.cols, pendingScrollAnchor == nil, canScroll, scrollPosition < 0.999 {
+                pendingScrollAnchor = (ratio: scrollPosition, cols: terminal.cols, historyLines: snapshotHistoryLines)
+            }
             terminal.resize(cols: grid.cols, rows: grid.rows)
         }
         let ideal = getOptimalFrameSize().size
@@ -136,14 +140,29 @@ final class NativeTerminalSurface: TerminalView, @preconcurrency TerminalViewDel
     }
 
     func replaceSnapshot(_ event: NativeTerminalWire.Event, historyLines: Int) {
-        let keepOffset = canScroll && scrollPosition < 0.999
-            ? Int((1 - scrollPosition) * Double(snapshotHistoryLines)) : 0
+        let anchor = pendingScrollAnchor ?? (canScroll && scrollPosition < 0.999
+            ? (ratio: scrollPosition, cols: getTerminal().cols, historyLines: snapshotHistoryLines) : nil)
         snapshotHistoryLines = historyLines
         render(event)
-        if keepOffset > 0 {
+        let nextCols = getTerminal().cols
+        if let anchor, canScroll {
             updatingTerminal = true
-            scrollTo(row: max(0, historyLines - keepOffset))
+            if anchor.cols == nextCols, anchor.historyLines > 0, historyLines > 0 {
+                let keepOffset = Int(((1 - anchor.ratio) * Double(anchor.historyLines)).rounded())
+                if keepOffset <= historyLines {
+                    scrollTo(row: max(0, historyLines - keepOffset))
+                } else {
+                    scroll(toPosition: anchor.ratio)
+                }
+            } else {
+                scroll(toPosition: anchor.ratio)
+            }
             updatingTerminal = false
+            if anchor.cols == nextCols {
+                pendingScrollAnchor = nil
+            }
+        } else if let pending = pendingScrollAnchor, pending.cols == nextCols {
+            pendingScrollAnchor = nil
         }
     }
 
@@ -482,6 +501,7 @@ final class NativeTerminalSurface: TerminalView, @preconcurrency TerminalViewDel
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
     func scrolled(source: TerminalView, position: Double) {
         if !updatingTerminal {
+            pendingScrollAnchor = nil
             onInteraction?(.scroll(position: position, alternate: getTerminal().isCurrentBufferAlternate))
         }
     }

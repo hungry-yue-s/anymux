@@ -43,6 +43,14 @@ import {
   stripTerminalSelectionGutter,
 } from './terminal/rendering.js';
 import {
+  captureTerminalScrollAnchor,
+  installClearScrollbackScrollFix,
+  isOutputOnlyScrollDelta,
+  resolveRestoredViewportY,
+  restoreTerminalScroll,
+  syncXtermViewportScroll,
+} from './terminal/scroll-preservation.js';
+import {
   getHiddenWebglRetentionRegistry,
   stopReleasingWebglCanvasBacking,
 } from './terminal/webgl-retention.js';
@@ -1519,9 +1527,7 @@ export class SeamWindowSession {
       if (!entry) continue;
       this._ensurePaneRenderer(entry, meta);
       if (!entry.isRich && entry.term && !entry.restoring && Number.isInteger(meta.width) && Number.isInteger(meta.height) && meta.width >= 2 && meta.height >= 2) {
-        if (entry.term.cols !== meta.width || entry.term.rows !== meta.height) {
-          entry.term.resize(meta.width, meta.height);
-        }
+        this._resizePaneTerminal(entry, meta.width, meta.height);
       }
     }
 
@@ -1608,13 +1614,15 @@ export class SeamWindowSession {
     }
 
     // Snapshot fence (`0x02` or assembled `0x03`): always authoritative over an ordered WebSocket.
-    const prevBuf = entry.everHydrated ? entry.term.buffer?.active : null;
-    const preserveScrollFromBottom = (
-      prevBuf
-      && prevBuf.type !== 'alternate'
-      && Number(prevBuf.baseY) > 0
-      && Number(prevBuf.viewportY) < Number(prevBuf.baseY)
-    ) ? (Number(prevBuf.baseY) - Number(prevBuf.viewportY)) : 0;
+    let restoreAnchor = null;
+    if (entry.pendingScrollRestore) {
+      restoreAnchor = entry.pendingScrollRestore;
+    } else if (this._hasValidLockedScrollAnchor(entry)) {
+      restoreAnchor = entry.scrollAnchor;
+    } else if (entry.everHydrated) {
+      restoreAnchor = captureTerminalScrollAnchor(entry.term);
+    }
+    entry.pendingScrollRestore = restoreAnchor;
     entry.lastSeq = frame.seq;
     this._applySnapshotHistory(entry, frame.historyLines, frame.historyTotal);
     entry.hydrated = false;
@@ -1631,6 +1639,7 @@ export class SeamWindowSession {
       entry.hydrated = true;
       entry.everHydrated = true;
       entry.restoring = false;
+      entry.pendingScrollRestore = null;
       if (entry.kittyTracker) {
         try {
           const decodedSnap = frame.data.byteLength ? (this._utf8Decoder || (this._utf8Decoder = new TextDecoder())).decode(frame.data) : '';
@@ -1649,11 +1658,26 @@ export class SeamWindowSession {
         this._observeLivePaneOutput(entry, chunk);
         this._queueLiveWrite(entry, chunk, epoch);
       }
-      if (preserveScrollFromBottom > 0) {
-        const nextBuf = entry.term.buffer?.active;
-        if (nextBuf && nextBuf.type !== 'alternate' && Number(nextBuf.baseY) > 0) {
-          entry.term.scrollToLine?.(Math.max(0, Number(nextBuf.baseY) - preserveScrollFromBottom));
+      if (restoreAnchor) {
+        const appliedCols = frame.cols || entry.term.cols || 0;
+        const appliedRows = frame.rows || entry.term.rows || 0;
+        this._applyPaneScrollAnchor(entry, restoreAnchor, { cols: appliedCols, rows: appliedRows });
+        const widthMismatch = restoreAnchor.cols > 0 && appliedCols > 0 && restoreAnchor.cols !== appliedCols;
+        const keepLocked = Boolean(
+          restoreAnchor.locked && (
+            !entry.el?.isConnected
+            || this.parked
+            || !this.visible
+            || (widthMismatch && (this._isPendingZoomForPane(entry.paneId) || (restoreAnchor.lockUntil > 0 && Date.now() < restoreAnchor.lockUntil)))
+          ),
+        );
+        if (!keepLocked && entry.scrollAnchor === restoreAnchor) {
+          entry.scrollAnchor = { ...restoreAnchor, locked: false, lockUntil: 0 };
         }
+      } else {
+        syncXtermViewportScroll(entry.term);
+        const buf = entry.term.buffer?.active;
+        if (buf) entry._lastScrollState = { baseY: Number(buf.baseY) || 0, viewportY: Number(buf.viewportY) || 0 };
       }
       this._syncInputGates();
       this._syncMobileViewportTransform(entry);
@@ -1662,10 +1686,13 @@ export class SeamWindowSession {
     };
 
     const hasRis = frame.data.byteLength >= 2 && frame.data[0] === 0x1b && frame.data[1] === 0x63;
-    if (!hasRis) entry.term.reset();
-    if (frame.cols >= 2 && frame.rows >= 2 && (entry.term.cols !== frame.cols || entry.term.rows !== frame.rows)) {
-      entry.term.resize(frame.cols, frame.rows);
-    }
+    this._withSuppressedScrollHooks(entry, () => {
+      if (!hasRis) entry.term.reset();
+      if (frame.cols >= 2 && frame.rows >= 2 && (entry.term.cols !== frame.cols || entry.term.rows !== frame.rows)) {
+        entry.term.resize(frame.cols, frame.rows);
+      }
+      syncXtermViewportScroll(entry.term);
+    });
     if (frame.data.byteLength === 0) {
       finishRestore();
     } else if (hasRis) {
@@ -2384,8 +2411,12 @@ export class SeamWindowSession {
         getSelection: () => term.getSelection?.() || '',
         onCopySelection: (sel) => this.copy(stripTerminalSelectionGutter(sel)),
         onScrollViewport: (pos) => {
+          entry.scrollAnchor = null;
           if (pos === 'top') term.scrollToTop?.();
-          else if (pos === 'bottom') term.scrollToBottom?.();
+          else if (pos === 'bottom') {
+            term.scrollToBottom?.();
+            syncXtermViewportScroll(term);
+          }
         },
         onCtrlInterrupt: () => markTerminalBracketedPasteInterrupted(term),
       });
@@ -2420,6 +2451,7 @@ export class SeamWindowSession {
     for (const type of ['mousedown', 'mouseup', 'mousemove', 'wheel']) {
       const handler = () => {
         if (type === 'mousedown' || type === 'wheel') this.inputVersion++;
+        if (type === 'wheel') entry.scrollAnchor = null;
         entry.pointerDispatch = true;
         entry.pointerType = type;
         global.queueMicrotask(() => {
@@ -2449,8 +2481,22 @@ export class SeamWindowSession {
         if (!entry.webglAddon && term.element) applyDomBlockFills(term.element, range);
       }));
     }
+    cleanups.push(installClearScrollbackScrollFix(term));
     if (term.onScroll) {
       cleanups.push(term.onScroll(() => {
+        if (entry._suppressScrollHooks > 0) {
+          this._syncHistoryPill(entry);
+          return;
+        }
+        const buf = term.buffer?.active;
+        if (buf) {
+          const nextState = { baseY: Number(buf.baseY) || 0, viewportY: Number(buf.viewportY) || 0 };
+          const outputOnly = isOutputOnlyScrollDelta(entry._lastScrollState, nextState);
+          entry._lastScrollState = nextState;
+          if (!outputOnly && this._isPaneScrollObservable(entry) && !this._isPendingZoomForPane(entry.paneId)) {
+            entry.scrollAnchor = null;
+          }
+        }
         this._checkHistoryExpand(entry);
         this._syncHistoryPill(entry);
       }));
@@ -2578,6 +2624,7 @@ export class SeamWindowSession {
         this._attachWebglAddon(pane);
       }
       repairPaneWebglCanvasDpr(pane.term);
+      if (pane.el?.isConnected) syncXtermViewportScroll(pane.term);
       if (!forceRepaintThroughRenderPause(pane.term)) {
         pane.term.refresh?.(0, Math.max(0, pane.term.rows - 1));
       }
@@ -2891,6 +2938,7 @@ export class SeamWindowSession {
       this._notifyStageView({ persist: false });
       return;
     }
+    this._captureConnectedPaneScrollAnchors({ lock: true, lockMs: 1500 });
     this._tierMenuOpenFor = null;
     this._clearTierMenuDismiss();
     if (this._isSpatialFocusMode(nextMode)) {
@@ -2956,6 +3004,7 @@ export class SeamWindowSession {
 
   setStageMode(mode) {
     if (!['tile', 'cockpit', 'deck', 'ribbon', 'workplane'].includes(mode)) return;
+    this._captureConnectedPaneScrollAnchors({ lock: true, lockMs: 1500 });
     this._tierMenuOpenFor = null;
     if (this._isSpatialFocusMode(mode)) {
       if (!this._isSpatialFocusMode()) this._prevNonZoomMode = this.stageMode;
@@ -3745,115 +3794,128 @@ export class SeamWindowSession {
     }
     this._resetResizeGuard();
 
-    const hadFocus = Boolean(doc.activeElement && host.contains(doc.activeElement));
-    const beforeRects = shouldAnimate ? captureFlipRects(host, { reducedMotion }) : null;
+    const preRenderScroll = new Map();
+    for (const entry of this.panes.values()) {
+      if (entry.isRich || !entry.term) continue;
+      const connected = Boolean(entry.el?.isConnected);
+      const anchor = (connected && entry.everHydrated && !entry.restoring && !this._hasValidLockedScrollAnchor(entry))
+        ? captureTerminalScrollAnchor(entry.term)
+        : null;
+      preRenderScroll.set(entry.paneId, { connected, anchor });
+    }
+    try {
+      const hadFocus = Boolean(doc.activeElement && host.contains(doc.activeElement));
+      const beforeRects = shouldAnimate ? captureFlipRects(host, { reducedMotion }) : null;
 
-    const getStatus = (entry) => resolvePaneStatus(this.global, this.target.serverId, entry.paneId);
-    const activeEntry = this.activePaneId ? this.panes.get(this.activePaneId) : null;
-    const isSpatialCapable = !this._isMobileSinglePane() && this.panes.size > 1;
+      const getStatus = (entry) => resolvePaneStatus(this.global, this.target.serverId, entry.paneId);
+      const activeEntry = this.activePaneId ? this.panes.get(this.activePaneId) : null;
+      const isSpatialCapable = !this._isMobileSinglePane() && this.panes.size > 1;
 
-    if (isSpatialCapable && (this._isSpatialFocusMode() || (this.soloClient && this.zoomed))) {
-      const targetEntry = activeEntry || this.panes.values().next().value;
-      if (targetEntry) {
-        this._clearJunctions();
-        const bgEntries = sortBackgroundEntries(
-          [...this.panes.values()].filter((e) => e.paneId !== targetEntry.paneId),
-          getStatus,
-        );
-        const onSelect = (paneId) => { this.selectPane(paneId); };
-        const useDeck = this.stageMode === 'deck' || this._autoSqueezedToDeck;
-        if (useDeck) {
-          renderDeckView({ doc, host, activeEntry: targetEntry, bgEntries, viewportWidth: host.clientWidth || 0, getStatus, onSelect });
-        } else {
-          renderCockpitView({
-            doc, host, activeEntry: targetEntry, bgEntries, cockpitLayout: this.cockpitLayout,
-            edgeOpen: this._edgeDrawerOpen, getStatus, onSelect,
-            onEdgeOpenChange: (open) => { this._edgeDrawerOpen = open; },
-          });
+      if (isSpatialCapable && (this._isSpatialFocusMode() || (this.soloClient && this.zoomed))) {
+        const targetEntry = activeEntry || this.panes.values().next().value;
+        if (targetEntry) {
+          this._clearJunctions();
+          const bgEntries = sortBackgroundEntries(
+            [...this.panes.values()].filter((e) => e.paneId !== targetEntry.paneId),
+            getStatus,
+          );
+          const onSelect = (paneId) => { this.selectPane(paneId); };
+          const useDeck = this.stageMode === 'deck' || this._autoSqueezedToDeck;
+          if (useDeck) {
+            renderDeckView({ doc, host, activeEntry: targetEntry, bgEntries, viewportWidth: host.clientWidth || 0, getStatus, onSelect });
+          } else {
+            renderCockpitView({
+              doc, host, activeEntry: targetEntry, bgEntries, cockpitLayout: this.cockpitLayout,
+              edgeOpen: this._edgeDrawerOpen, getStatus, onSelect,
+              onEdgeOpenChange: (open) => { this._edgeDrawerOpen = open; },
+            });
+          }
+          this._ensurePaneRenderer(targetEntry, targetEntry.meta);
+          this._treeTopologyKey = nextKey;
+          if (beforeRects) playFlip(host, beforeRects, { reducedMotion, activePaneId: targetEntry.paneId, nativeMode: this.nativeTerminal });
+          if (this.nativeTerminal && !this.parked && this.visible) this._syncNativeGeometry();
+          if (hadFocus && !targetEntry.isRich && doc.activeElement !== targetEntry.term?.textarea) targetEntry.term?.focus();
+          return;
         }
-        this._ensurePaneRenderer(targetEntry, targetEntry.meta);
+      }
+
+      if (isSpatialCapable && this.stageMode === 'ribbon') {
+        this._clearJunctions();
+        const entries = [...this.panes.values()];
+        renderRibbonView({
+          doc, host, entries, activePaneId: this.activePaneId, ribbonWidthPct: this.ribbonWidthPct,
+          nativeMode: this.nativeTerminal, getStatus, onSelect: (paneId) => this.selectPane(paneId),
+        });
+        entries.forEach((e) => this._ensurePaneRenderer(e, e.meta));
         this._treeTopologyKey = nextKey;
-        if (beforeRects) playFlip(host, beforeRects, { reducedMotion, activePaneId: targetEntry.paneId, nativeMode: this.nativeTerminal });
+        if (beforeRects) playFlip(host, beforeRects, { reducedMotion, activePaneId: this.activePaneId, nativeMode: this.nativeTerminal });
         if (this.nativeTerminal && !this.parked && this.visible) this._syncNativeGeometry();
-        if (hadFocus && !targetEntry.isRich && doc.activeElement !== targetEntry.term?.textarea) targetEntry.term?.focus();
         return;
       }
-    }
 
-    if (isSpatialCapable && this.stageMode === 'ribbon') {
-      this._clearJunctions();
-      const entries = [...this.panes.values()];
-      renderRibbonView({
-        doc, host, entries, activePaneId: this.activePaneId, ribbonWidthPct: this.ribbonWidthPct,
-        nativeMode: this.nativeTerminal, getStatus, onSelect: (paneId) => this.selectPane(paneId),
-      });
-      entries.forEach((e) => this._ensurePaneRenderer(e, e.meta));
-      this._treeTopologyKey = nextKey;
-      if (beforeRects) playFlip(host, beforeRects, { reducedMotion, activePaneId: this.activePaneId, nativeMode: this.nativeTerminal });
-      if (this.nativeTerminal && !this.parked && this.visible) this._syncNativeGeometry();
-      return;
-    }
-
-    if (!this._isMobileSinglePane() && this.stageMode === 'workplane' && this.panes.size > 0) {
-      this._clearJunctions();
-      renderWorkplaneView({
-        doc, host, entries: [...this.panes.values()], activePaneId: this.activePaneId,
-        workplaneState: this.workplaneState, getStatus,
-        onZoomPane: (paneId) => { this.selectPane(paneId); this.setStageMode('cockpit'); },
-        onZoomChange: (z) => this.setWorkplaneZoom(z),
-        onReset: () => this.resetWorkplaneView(),
-      });
-      this._treeTopologyKey = nextKey;
-      if (beforeRects) playFlip(host, beforeRects, { reducedMotion, activePaneId: this.activePaneId, nativeMode: this.nativeTerminal });
-      if (this.nativeTerminal && !this.parked && this.visible) this._syncNativeGeometry();
-      return;
-    }
-
-    for (const entry of this.panes.values()) {
-      entry.el.dataset.flipId = 'seam-pane-' + entry.paneId;
-      entry.el.dataset.flipRole = 'tile';
-    }
-
-    if ((this.zoomed || this._isMobileSinglePane()) && this.activePaneId && this.panes.has(this.activePaneId)) {
-      const entry = this.panes.get(this.activePaneId);
-      const existingWrap = host.firstElementChild;
-      if (!(existingWrap?.classList?.contains('seam-split') && existingWrap.firstElementChild === entry.el && existingWrap.childElementCount === 1 && host.childElementCount === 1)) {
-        const wrap = doc.createElement('div');
-        wrap.className = 'seam-split is-row';
-        wrap.append(entry.el);
-        host.replaceChildren(wrap);
+      if (!this._isMobileSinglePane() && this.stageMode === 'workplane' && this.panes.size > 0) {
+        this._clearJunctions();
+        renderWorkplaneView({
+          doc, host, entries: [...this.panes.values()], activePaneId: this.activePaneId,
+          workplaneState: this.workplaneState, getStatus,
+          onZoomPane: (paneId) => { this.selectPane(paneId); this.setStageMode('cockpit'); },
+          onZoomChange: (z) => this.setWorkplaneZoom(z),
+          onReset: () => this.resetWorkplaneView(),
+        });
+        this._treeTopologyKey = nextKey;
+        if (beforeRects) playFlip(host, beforeRects, { reducedMotion, activePaneId: this.activePaneId, nativeMode: this.nativeTerminal });
+        if (this.nativeTerminal && !this.parked && this.visible) this._syncNativeGeometry();
+        return;
       }
-      this._ensurePaneRenderer(entry, entry.meta);
-      this._treeTopologyKey = nextKey;
-      if (this.nativeTerminal && !this.parked && this.visible) this._syncNativeGeometry();
-      if (hadFocus && !entry.isRich && doc.activeElement !== entry.term?.textarea) entry.term?.focus();
-      return;
-    }
 
-    const rootNode = this.layoutTree
-      ? this._reconcileNode(this.layoutTree, host.firstElementChild)
-      : (this.panes.values().next().value?.el || null);
-    if (!rootNode) {
-      if (host.childElementCount > 0) host.replaceChildren();
-    } else if (host.firstElementChild !== rootNode || host.childElementCount !== 1) {
-      if (rootNode.parentElement !== host) host.append(rootNode);
-      for (const extra of [...host.children]) {
-        if (extra !== rootNode) extra.remove();
+      for (const entry of this.panes.values()) {
+        entry.el.dataset.flipId = 'seam-pane-' + entry.paneId;
+        entry.el.dataset.flipRole = 'tile';
       }
-    }
-    for (const entry of this.panes.values()) {
-      if (entry.body.isConnected && !entry.opened && !entry.isRich) {
+
+      if ((this.zoomed || this._isMobileSinglePane()) && this.activePaneId && this.panes.has(this.activePaneId)) {
+        const entry = this.panes.get(this.activePaneId);
+        const existingWrap = host.firstElementChild;
+        if (!(existingWrap?.classList?.contains('seam-split') && existingWrap.firstElementChild === entry.el && existingWrap.childElementCount === 1 && host.childElementCount === 1)) {
+          const wrap = doc.createElement('div');
+          wrap.className = 'seam-split is-row';
+          wrap.append(entry.el);
+          host.replaceChildren(wrap);
+        }
         this._ensurePaneRenderer(entry, entry.meta);
+        this._treeTopologyKey = nextKey;
+        if (this.nativeTerminal && !this.parked && this.visible) this._syncNativeGeometry();
+        if (hadFocus && !entry.isRich && doc.activeElement !== entry.term?.textarea) entry.term?.focus();
+        return;
       }
-    }
-    this._treeTopologyKey = nextKey;
-    this._syncChromelessState();
-    this._syncJunctions();
-    if (beforeRects) playFlip(host, beforeRects, { reducedMotion, activePaneId: this.activePaneId, nativeMode: this.nativeTerminal });
-    if (this.nativeTerminal && !this.parked && this.visible) this._syncNativeGeometry();
-    if (hadFocus && this.activePaneId) {
-      const activeEntry2 = this.panes.get(this.activePaneId);
-      if (activeEntry2 && !activeEntry2.isRich && doc.activeElement !== activeEntry2.term?.textarea) activeEntry2.term?.focus();
+
+      const rootNode = this.layoutTree
+        ? this._reconcileNode(this.layoutTree, host.firstElementChild)
+        : (this.panes.values().next().value?.el || null);
+      if (!rootNode) {
+        if (host.childElementCount > 0) host.replaceChildren();
+      } else if (host.firstElementChild !== rootNode || host.childElementCount !== 1) {
+        if (rootNode.parentElement !== host) host.append(rootNode);
+        for (const extra of [...host.children]) {
+          if (extra !== rootNode) extra.remove();
+        }
+      }
+      for (const entry of this.panes.values()) {
+        if (entry.body.isConnected && !entry.opened && !entry.isRich) {
+          this._ensurePaneRenderer(entry, entry.meta);
+        }
+      }
+      this._treeTopologyKey = nextKey;
+      this._syncChromelessState();
+      this._syncJunctions();
+      if (beforeRects) playFlip(host, beforeRects, { reducedMotion, activePaneId: this.activePaneId, nativeMode: this.nativeTerminal });
+      if (this.nativeTerminal && !this.parked && this.visible) this._syncNativeGeometry();
+      if (hadFocus && this.activePaneId) {
+        const activeEntry2 = this.panes.get(this.activePaneId);
+        if (activeEntry2 && !activeEntry2.isRich && doc.activeElement !== activeEntry2.term?.textarea) activeEntry2.term?.focus();
+      }
+    } finally {
+      this._finalizeTreeScroll(preRenderScroll);
     }
   }
 
@@ -4676,6 +4738,13 @@ export class SeamWindowSession {
   selectPane(paneId, { focusNative = true } = {}) {
     if (this.disposed || !this.panes.has(paneId)) return false;
     const prev = this.activePaneId;
+    if (prev && prev !== paneId) {
+      this._capturePaneScrollAnchor(this.panes.get(prev), { lock: true });
+      const targetEntry = this.panes.get(paneId);
+      if (targetEntry?.scrollAnchor?.locked) {
+        targetEntry.scrollAnchor = { ...targetEntry.scrollAnchor, lockUntil: Date.now() + 1500 };
+      }
+    }
     this.activePaneId = paneId;
     if (this._isMobile()) {
       this._localActivePaneId = paneId;
@@ -5191,6 +5260,139 @@ export class SeamWindowSession {
     this._scheduleStableRevealFit();
   }
 
+  _isPaneScrollObservable(entry) {
+    return Boolean(
+      entry
+      && !entry.isRich
+      && entry.term
+      && entry.hydrated
+      && !entry.restoring
+      && !this.parked
+      && this.visible
+      && entry.el?.isConnected,
+    );
+  }
+
+  _isPendingZoomForPane(paneId) {
+    return Boolean(
+      this._pendingZoomTarget
+      && Date.now() < this._pendingZoomTarget.until
+      && (!this._pendingZoomTarget.paneId || this._pendingZoomTarget.paneId === paneId),
+    );
+  }
+
+  _hasValidLockedScrollAnchor(entry) {
+    const anchor = entry?.scrollAnchor;
+    if (!anchor?.locked) return false;
+    if (
+      anchor.lockUntil > 0
+      && Date.now() >= anchor.lockUntil
+      && entry.el?.isConnected
+      && !this.parked
+      && this.visible
+      && !this._isPendingZoomForPane(entry.paneId)
+    ) {
+      entry.scrollAnchor = { ...anchor, locked: false, lockUntil: 0 };
+      return false;
+    }
+    return true;
+  }
+
+  _capturePaneScrollAnchor(entry, { lock = false, lockMs = 0, force = false } = {}) {
+    if (!entry || entry.isRich || !entry.term || entry.restoring) return null;
+    const buf = entry.term.buffer?.active;
+    const hasBufferData = Boolean(entry.everHydrated || entry.hydrated || (buf && Number(buf.baseY) > 0));
+    if (!hasBufferData) return null;
+    if (!force && this._hasValidLockedScrollAnchor(entry)) {
+      return entry.scrollAnchor;
+    }
+    if (!force && !entry.el?.isConnected) {
+      return entry.scrollAnchor || null;
+    }
+    const anchor = captureTerminalScrollAnchor(entry.term, {
+      locked: lock,
+      lockUntil: lock && lockMs > 0 ? Date.now() + lockMs : 0,
+    });
+    if (anchor) entry.scrollAnchor = anchor;
+    return anchor;
+  }
+
+  _captureConnectedPaneScrollAnchors(opts = {}) {
+    for (const entry of this.panes.values()) {
+      if (!entry.isRich && entry.el?.isConnected) {
+        this._capturePaneScrollAnchor(entry, opts);
+      }
+    }
+  }
+
+  _withSuppressedScrollHooks(entry, fn) {
+    if (!entry) return fn();
+    entry._suppressScrollHooks = (entry._suppressScrollHooks || 0) + 1;
+    try {
+      return fn();
+    } finally {
+      entry._suppressScrollHooks = Math.max(0, (entry._suppressScrollHooks || 1) - 1);
+      const buf = entry.term?.buffer?.active;
+      if (buf) {
+        entry._lastScrollState = { baseY: Number(buf.baseY) || 0, viewportY: Number(buf.viewportY) || 0 };
+      }
+    }
+  }
+
+  _applyPaneScrollAnchor(entry, anchor, { cols = entry?.term?.cols || 0, rows = entry?.term?.rows || 0 } = {}) {
+    const nextBuf = entry?.term?.buffer?.active;
+    if (!anchor || !nextBuf || nextBuf.type === 'alternate') return false;
+    const targetY = resolveRestoredViewportY(anchor, nextBuf, cols, rows);
+    if (targetY == null) {
+      syncXtermViewportScroll(entry.term);
+      return false;
+    }
+    return this._withSuppressedScrollHooks(entry, () => restoreTerminalScroll(entry.term, targetY, anchor.atBottom));
+  }
+
+  _resizePaneTerminal(entry, cols, rows) {
+    if (!entry?.term || (entry.term.cols === cols && entry.term.rows === rows)) return;
+    const prevCols = entry.term.cols;
+    const observable = this._isPaneScrollObservable(entry);
+    const anchor = observable ? this._capturePaneScrollAnchor(entry, { lock: true, lockMs: 1500 }) : null;
+    this._withSuppressedScrollHooks(entry, () => {
+      entry.term.resize(cols, rows);
+      if (anchor && observable && (anchor.atBottom || prevCols !== cols)) {
+        const targetY = resolveRestoredViewportY(anchor, entry.term.buffer?.active, cols, rows);
+        if (targetY != null) restoreTerminalScroll(entry.term, targetY, anchor.atBottom);
+        else syncXtermViewportScroll(entry.term);
+      } else {
+        syncXtermViewportScroll(entry.term);
+      }
+    });
+  }
+
+  _finalizeTreeScroll(preRenderScroll) {
+    if (!preRenderScroll) return;
+    for (const entry of this.panes.values()) {
+      if (entry.isRich || !entry.term) continue;
+      const prev = preRenderScroll.get(entry.paneId);
+      const nowConnected = Boolean(entry.el?.isConnected);
+      if (prev?.connected && !nowConnected) {
+        if (!this._hasValidLockedScrollAnchor(entry)) {
+          const anchor = prev.anchor || (entry.everHydrated && !entry.restoring ? captureTerminalScrollAnchor(entry.term) : null);
+          if (anchor) entry.scrollAnchor = { ...anchor, locked: true, lockUntil: 0 };
+        }
+      } else if (!prev?.connected && nowConnected) {
+        syncXtermViewportScroll(entry.term);
+        if (
+          entry.scrollAnchor
+          && !entry.restoring
+          && !this._isPendingZoomForPane(entry.paneId)
+          && (entry.scrollAnchor.cols === 0 || entry.scrollAnchor.cols === entry.term.cols)
+        ) {
+          this._applyPaneScrollAnchor(entry, entry.scrollAnchor);
+          entry.scrollAnchor = { ...entry.scrollAnchor, locked: false, lockUntil: 0 };
+        }
+      }
+    }
+  }
+
   _captureParkedScroll() {
     for (const pane of this.panes.values()) {
       if (pane.isRich) {
@@ -5204,12 +5406,7 @@ export class SeamWindowSession {
         pane._parkedTileScroll = snap.length ? snap : null;
         continue;
       }
-      const buf = pane.term?.buffer?.active;
-      if (buf && Number.isFinite(Number(buf.baseY)) && Number.isFinite(Number(buf.viewportY))) {
-        pane._parkedScrollFromBottom = Math.max(0, Number(buf.baseY) - Number(buf.viewportY));
-      } else {
-        pane._parkedScrollFromBottom = null;
-      }
+      pane._parkedScrollAnchor = this._capturePaneScrollAnchor(pane, { lock: true });
     }
   }
 
@@ -5228,13 +5425,26 @@ export class SeamWindowSession {
           }
           continue;
         }
-        const offset = pane._parkedScrollFromBottom;
-        const buf = pane.term?.buffer?.active;
-        if (offset == null || !buf) continue;
-        if (offset > 0) {
-          pane.term.scrollToLine?.(Math.max(0, Number(buf.baseY) - offset));
-        } else if (Number(buf.viewportY) !== Number(buf.baseY)) {
-          pane.term.scrollToBottom?.();
+        if (pane.restoring) continue;
+        if (pane._parkedScrollAnchor && pane.el?.isConnected) {
+          this._applyPaneScrollAnchor(pane, pane._parkedScrollAnchor);
+        } else if (pane.el?.isConnected && pane.term) {
+          syncXtermViewportScroll(pane.term);
+        }
+      }
+    };
+    const clearAndUnlock = () => {
+      for (const pane of this.panes.values()) {
+        pane._parkedTileScroll = null;
+        pane._parkedScrollAnchor = null;
+        if (
+          !pane.restoring
+          && pane.el?.isConnected
+          && pane.scrollAnchor?.locked
+          && !this._isPendingZoomForPane(pane.paneId)
+          && !(pane.scrollAnchor.lockUntil > Date.now())
+        ) {
+          pane.scrollAnchor = { ...pane.scrollAnchor, locked: false, lockUntil: 0 };
         }
       }
     };
@@ -5243,16 +5453,10 @@ export class SeamWindowSession {
     if (typeof raf === 'function') {
       raf(() => {
         apply();
-        for (const pane of this.panes.values()) {
-          pane._parkedScrollFromBottom = null;
-          pane._parkedTileScroll = null;
-        }
+        clearAndUnlock();
       });
     } else {
-      for (const pane of this.panes.values()) {
-        pane._parkedScrollFromBottom = null;
-        pane._parkedTileScroll = null;
-      }
+      clearAndUnlock();
     }
   }
 
@@ -5295,6 +5499,7 @@ export class SeamWindowSession {
     this.visible = visible;
     if (visible) this._switchNativeRenderer(!this._isMobile() && nativeTerminalAvailable(this.global));
     else {
+      if (!this.parked) this._captureParkedScroll();
       this.nativeFocusRequest = null;
       this.nativeKeyboardPane = null;
     }
@@ -5307,6 +5512,7 @@ export class SeamWindowSession {
     if (visible && !this.parked) {
       this._restoreRetainedWebglAndRepaint();
       this._fitOnReveal();
+      this._restoreParkedScroll();
       if (!this.ws && this.rendererPrepared && !this.retryTimer) this._connect();
     }
   }
@@ -5496,7 +5702,9 @@ export class SeamWindowSession {
     scrollBottomBtn.addEventListener('click', (event) => {
       event.preventDefault(); event.stopPropagation();
       stopMomentum();
+      entry.scrollAnchor = null;
       term.scrollToBottom?.();
+      syncXtermViewportScroll(term);
       syncScrollBottom();
     });
     entry.el.append(scrollBottomBtn);
@@ -5525,6 +5733,7 @@ export class SeamWindowSession {
         this._sendInput(entry.paneId, seq, false);
         return;
       }
+      entry.scrollAnchor = null;
       term.scrollLines?.(lines);
       syncScrollBottom();
     };
