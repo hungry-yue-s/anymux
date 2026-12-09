@@ -1,0 +1,71 @@
+import { describe, expect, it } from 'vitest';
+import { cleanPaneExcerpt, stripAnsiAndControl } from '../../lib/terminal/pane-summary.js';
+
+describe('pane summaries', () => {
+  it('strips terminal escapes and keeps the final carriage-return update on each line', () => {
+    const raw = '\x1b[31mold\x1b[0m\r新进度\x07\t50%\r\n'
+      + '\x1b]0;title\x07\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\\x1b(B\x1b7\x01';
+
+    expect(stripAnsiAndControl(raw)).toBe('新进度\t50%\nlink');
+  });
+
+  it('keeps the newest meaningful lines in chronological order', () => {
+    const lines = [
+      'Earlier notes',
+      '────',
+      '┌──┼──┴─a─┐',
+      '◆ WORK [AUTO] / Orchestrator (Neon) / tmux-web-panel',
+      '● READY [AUTO]',
+      '⠇',
+      '⠇ ✓ 已完成索引构建',
+      '• Running integration tests',
+      '? for shortcuts',
+      'Esc to interrupt',
+      'Shift+Tab to change mode',
+      'bypass permissions',
+      'ctrl+c to cancel / ctrl+r to search',
+      'Context: 42%',
+      '(master) ❯',
+      'user@host:~$',
+      '❯',
+    ];
+
+    expect(cleanPaneExcerpt(lines)).toEqual({
+      text: '已完成索引构建\nRunning integration tests',
+      lines: ['已完成索引构建', 'Running integration tests'],
+      kindHint: 'output',
+      url: null,
+    });
+  });
+
+  it.each([
+    ['Dev Server: http://127.0.0.1:7681', 'http://127.0.0.1:7681'],
+    ['Listening on :3000', 'http://localhost:3000'],
+    ['Listening on port 4321', 'http://localhost:4321'],
+    ['Open (https://[::1]:8443/health)', 'https://[::1]:8443/health'],
+  ])('extracts a local URL from %s', (line, url) => {
+    expect(cleanPaneExcerpt(`${line}\nCompiled successfully`, { maxLines: 1 })).toEqual({
+      text: 'Compiled successfully', lines: ['Compiled successfully'], kindHint: 'server', url,
+    });
+  });
+
+  it('prefers an error hint even when the error falls outside the selected lines', () => {
+    expect(cleanPaneExcerpt('Command ended with exit code 2\nListening on :3000\nRestart scheduled', { maxLines: 1 }))
+      .toEqual({ text: 'Restart scheduled', lines: ['Restart scheduled'], kindHint: 'error', url: 'http://localhost:3000' });
+  });
+
+  it('returns an empty summary when only chrome and prompts remain', () => {
+    expect(cleanPaneExcerpt('  \r\n ━━━\n⠇\n● READY [AUTO]\n❯')).toEqual({
+      text: '', lines: [], kindHint: 'empty', url: null,
+    });
+  });
+
+  it('only scans the newest 40 non-empty candidates and truncates long lines', () => {
+    const longLine = '进'.repeat(150);
+    const raw = ['Fatal error', ...Array(39).fill('────'), '', longLine].join('\n');
+
+    expect(cleanPaneExcerpt(raw)).toEqual({
+      text: `${'进'.repeat(139)}…`, lines: [`${'进'.repeat(139)}…`], kindHint: 'output', url: null,
+    });
+  });
+});

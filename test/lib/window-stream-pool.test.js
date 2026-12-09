@@ -68,7 +68,7 @@ class FakeControl extends EventEmitter {
   dispose() { this.disposed = true; }
 }
 
-function makeFixture({ clients = '', ownedPids = [] } = {}) {
+function makeFixture({ clients = '', ownedPids = [], paneSummaryIntervalMs } = {}) {
   const controls = [];
   let windowSpec = { cols: 160, rows: 48, zoomed: false, activePaneId: '%3' };
   let clientsOutput = clients;
@@ -90,6 +90,7 @@ function makeFixture({ clients = '', ownedPids = [] } = {}) {
     workspace: { invalidate },
     getOwnedClientPids: () => ownedPids,
     outputBatchMs: 0,
+    paneSummaryIntervalMs,
     createControl: () => {
       const ctrl = new FakeControl({ dimsForPane });
       controls.push(ctrl);
@@ -524,6 +525,101 @@ describe('ControlPool multi-pane window-stream', () => {
     first.close();
     second.close();
     pool.dispose();
+  });
+
+  it('polls summaries only for subscribers hiding panes and stops when they restore focus or close', async () => {
+    vi.useFakeTimers();
+    const { pool, controls, target } = makeFixture({ paneSummaryIntervalMs: 500 });
+    try {
+      const focusedFrames = [];
+      const fullFrames = [];
+      const focused = await pool.subscribeWindow(target, frame => focusedFrames.push(frame));
+      const full = await pool.subscribeWindow(target, frame => fullFrames.push(frame));
+      const control = controls[0];
+      const command = control.command.bind(control);
+      const captures = [];
+      let output = Buffer.from('◆ WORK [AUTO]\nListening on :3000');
+      control.command = async (line, options) => {
+        if (line !== 'capture-pane -p -t %4 -S -25') return command(line, options);
+        captures.push(options);
+        return captures.length === 1 ? output : [output];
+      };
+      const summaries = frames => frames.filter(frame => frame.type === 'pane-summary');
+
+      await focused.setPaneFocus({ paneId: '%3', visiblePaneIds: ['%3'] });
+      await vi.advanceTimersByTimeAsync(120);
+      expect(captures).toEqual([{ blocks: 1, collect: true }]);
+      expect(summaries(focusedFrames)).toEqual([{
+        type: 'pane-summary',
+        summaries: { '%4': { text: 'Listening on :3000', kindHint: 'server', url: 'http://localhost:3000', updatedAt: Date.now() } },
+      }]);
+      expect(summaries(fullFrames)).toEqual([]);
+
+      await vi.advanceTimersByTimeAsync(380);
+      expect(captures).toHaveLength(2);
+      expect(summaries(focusedFrames)).toHaveLength(1);
+
+      output = Buffer.from('Build failed');
+      await vi.advanceTimersByTimeAsync(500);
+      expect(summaries(focusedFrames).at(-1)).toEqual({
+        type: 'pane-summary',
+        summaries: { '%4': { text: 'Build failed', kindHint: 'error', url: null, updatedAt: Date.now() } },
+      });
+
+      await focused.setPaneFocus({ visiblePaneIds: null });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(captures).toHaveLength(3);
+
+      await focused.setPaneFocus({ paneId: '%3', visiblePaneIds: ['%3'] });
+      await vi.advanceTimersByTimeAsync(120);
+      expect(summaries(focusedFrames)).toHaveLength(3);
+      focused.close();
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(captures).toHaveLength(4);
+      expect(summaries(fullFrames)).toEqual([]);
+      full.close();
+    } finally {
+      pool.dispose();
+      vi.useRealTimers();
+    }
+  });
+
+  it('drops in-flight summaries when a subscriber moves to the background or closes', async () => {
+    vi.useFakeTimers();
+    const { pool, controls, target } = makeFixture({ paneSummaryIntervalMs: 500 });
+    try {
+      const frames = [];
+      const lease = await pool.subscribeWindow(target, frame => frames.push(frame));
+      const control = controls[0];
+      const command = control.command.bind(control);
+      const pending = [];
+      control.command = async (line, options) => {
+        if (line !== 'capture-pane -p -t %4 -S -25') return command(line, options);
+        return new Promise(resolve => pending.push(resolve));
+      };
+
+      await lease.setPaneFocus({ paneId: '%3', visiblePaneIds: ['%3'] });
+      await vi.advanceTimersByTimeAsync(620);
+      expect(pending).toHaveLength(1);
+
+      await lease.visibility(true, { background: true });
+      pending.shift()(Buffer.from('Old capture'));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(pending).toHaveLength(0);
+      expect(frames.some(frame => frame.type === 'pane-summary')).toBe(false);
+
+      await lease.visibility(true);
+      await vi.advanceTimersByTimeAsync(120);
+      expect(pending).toHaveLength(1);
+      lease.close();
+      pending.shift()(Buffer.from('Capture after close'));
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(pending).toHaveLength(0);
+      expect(frames.some(frame => frame.type === 'pane-summary')).toBe(false);
+    } finally {
+      pool.dispose();
+      vi.useRealTimers();
+    }
   });
 
   it('keeps non-resize TUI clear-screen scrolling live across 120ms tumbling windows and coalesces concurrent input writes', async () => {
