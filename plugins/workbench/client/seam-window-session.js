@@ -778,6 +778,7 @@ export class SeamWindowSession {
     this.sizeLease = 'owner';
     this.inputAllowed = true;
     this.foreignClient = false;
+    this.soloClient = true;
     this.paneLeases = null;
     this.sizeOverridden = false;
     this.stickyModifiers = createStickyModifiersState();
@@ -801,6 +802,7 @@ export class SeamWindowSession {
     this._draggingPaneId = null;
     this.activePaneId = null;
     this._localActivePaneId = null;
+    this._serverActivePaneId = null;
     this._pendingSelectPane = null;
     this.windowCols = 80;
     this.windowRows = 24;
@@ -1347,12 +1349,22 @@ export class SeamWindowSession {
       throw new Error('tmux 实例已变化');
     }
     const prevLease = this.sizeLease;
+    const prevSolo = this.soloClient;
     this.sizeLease = message.sizeLease || 'owner';
     this.foreignClient = Boolean(message.foreignClient);
+    this.soloClient = typeof message.soloClient === 'boolean'
+      ? message.soloClient
+      : (this.sizeLease === 'owner' && !this.foreignClient);
     this.paneLeases = message.paneLeases && typeof message.paneLeases === 'object' ? message.paneLeases : null;
     this.sizeOverridden = Boolean(message.sizeOverridden);
     this.inputAllowed = typeof message.inputAllowed === 'boolean' ? message.inputAllowed : this.sizeLease !== 'observer';
     this._leasePending = false;
+    if (!this.soloClient) {
+      this._pendingZoomTarget = null;
+      if (prevSolo && this.activePaneId && !this._localActivePaneId && !this._isMobile()) {
+        this._localActivePaneId = this.activePaneId;
+      }
+    }
     if (this.sizeLease === 'observer' && this._lastLeaseMode !== 'observer') {
       this._leaseCollapsed = false;
     }
@@ -1362,7 +1374,7 @@ export class SeamWindowSession {
     let nextZoomed = typeof message.zoomed === 'boolean' ? message.zoomed : this.zoomed;
     if (this._pendingZoomTarget && Date.now() < this._pendingZoomTarget.until) {
       nextZoomed = this._pendingZoomTarget.value;
-    } else if (this._pendingPaneExit && !nextZoomed && this.zoomed && (this.stageMode === 'cockpit' || this.stageMode === 'deck')) {
+    } else if (this._pendingPaneExit && !nextZoomed && this.zoomed && this._isSpatialFocusMode() && this._canDriveTmuxZoom()) {
       nextZoomed = true;
     }
     const geometryChanged = this.layoutReceived && (
@@ -1393,6 +1405,21 @@ export class SeamWindowSession {
     this._renderPaneTakeovers();
     this._renderMobilePaneBar();
     this._becameReady();
+    if (!prevSolo && this.soloClient) {
+      const preservedPane = this.activePaneId;
+      if (!this._isMobile()) this._localActivePaneId = null;
+      if (!this.parked && this.visible && this.status === 'live' && this.sizeLease === 'owner' && !this._isMobile() && preservedPane && this.panes.has(preservedPane)) {
+        if (this._isSpatialFocusMode() && this.panes.size > 1 && !this.zoomed) {
+          this.zoomed = true;
+          this._pendingZoomTarget = { value: true, paneId: preservedPane, until: Date.now() + 1000 };
+          this._syncActivePaneState();
+          this._reportPaneFocus();
+          this.zoomPane(preservedPane, true);
+        } else if (this._serverActivePaneId && preservedPane !== this._serverActivePaneId) {
+          this._send({ type: 'select-pane', paneId: preservedPane });
+        }
+      }
+    }
   }
 
   _handleLayoutMessage(message) {
@@ -1416,23 +1443,27 @@ export class SeamWindowSession {
     const paneRemoved = Boolean(this._pendingPaneExit) || [...this.panes.keys()].some((id) => !liveIds.has(id));
     const paneAdded = panes.some((item) => !this.panes.has(item.id));
     this._pendingPaneExit = false;
-    const hadSpatial = this.stageMode === 'cockpit' || this.stageMode === 'deck';
+    const hadSpatial = this._isSpatialFocusMode();
     let nextZoomed = Boolean(message.zoomed);
     let shouldRezoomActive = false;
     let explicitUnzoom = false;
     if (this._pendingZoomTarget) {
       const target = this._pendingZoomTarget;
+      const canDriveZoom = this.soloClient && this.sizeLease === 'owner' && !this._isMobile() && panes.length > 1;
       const matched = nextZoomed === target.value && (!target.paneId || message.activePaneId === target.paneId);
-      if (Date.now() >= target.until || matched) {
+      if ((!canDriveZoom && target.value === true) || Date.now() >= target.until || matched) {
         this._pendingZoomTarget = null;
       } else {
         nextZoomed = target.value;
       }
     }
-    if (hadSpatial && (isFirstLayout || paneRemoved || paneAdded) && !nextZoomed) {
+    if (!this.soloClient) {
+      // Multi-client or external-client window: stageMode is isolated per client,
+      // so peer zoom/unzoom transitions never force this client's Stage View mode.
+    } else if (hadSpatial && (isFirstLayout || paneRemoved || paneAdded) && !nextZoomed) {
       // tmux clears window_zoomed_flag automatically on kill-pane / split-window (or on a newly opened window);
       // preserve the user's spatial stageMode and re-zoom the surviving active pane when >= 2 panes remain.
-      if (panes.length > 1) {
+      if (panes.length > 1 && this.sizeLease === 'owner' && !this._isMobile()) {
         nextZoomed = true;
         shouldRezoomActive = true;
       }
@@ -1449,13 +1480,17 @@ export class SeamWindowSession {
     this.layoutString = message.layoutString || '';
     this.layoutTree = message.tree || null;
     const activeFromPanes = panes.find((item) => item.active)?.id;
+    this._serverActivePaneId = message.activePaneId || activeFromPanes || panes[0]?.id || null;
     if (this._localActivePaneId && !liveIds.has(this._localActivePaneId)) {
       this._localActivePaneId = null;
     }
-    const preserveMobilePane = this._isMobile() && this._localActivePaneId && liveIds.has(this._localActivePaneId);
-    this.activePaneId = preserveMobilePane
+    const preserveLocalPane = (this._isMobile() || !this.soloClient) && this._localActivePaneId && liveIds.has(this._localActivePaneId);
+    this.activePaneId = preserveLocalPane
       ? this._localActivePaneId
-      : (message.activePaneId || activeFromPanes || panes[0]?.id || null);
+      : this._serverActivePaneId;
+    if (!this.soloClient && !this._localActivePaneId && this.activePaneId && !this._isMobile()) {
+      this._localActivePaneId = this.activePaneId;
+    }
 
     let panesTopologyChanged = Boolean(this._pendingPanesChanged);
     this._pendingPanesChanged = false;
@@ -1721,7 +1756,7 @@ export class SeamWindowSession {
       ? this.activePaneId
       : (this.panes.keys().next().value || null);
     if (!focusPaneId) return;
-    const singlePane = this.zoomed || this._isMobileSinglePane();
+    const singlePane = this.zoomed || this._isSpatialFocusMode() || this._isMobileSinglePane();
     const visiblePaneIds = singlePane ? [focusPaneId] : null;
     const sig = `${focusPaneId}|${visiblePaneIds ? visiblePaneIds.join(',') : '*'}`;
     if (sig === this._lastFocusSig) return;
@@ -1816,7 +1851,9 @@ export class SeamWindowSession {
     if (this._pendingSelectPane && this.panes.has(this._pendingSelectPane)) {
       const pendingPane = this._pendingSelectPane;
       this._pendingSelectPane = null;
-      this._send({ type: 'select-pane', paneId: pendingPane });
+      if (this.soloClient || this._isMobile() || this.sizeLease === 'owner') {
+        this._send({ type: 'select-pane', paneId: pendingPane });
+      }
     }
     this._reportPaneFocus();
     this._publishContext();
@@ -2725,7 +2762,7 @@ export class SeamWindowSession {
     entry.ctxEl.textContent = cwdShort || '';
     entry.ctxEl.title = entry.meta.cwd || '';
     entry.ctxEl.hidden = !cwdShort;
-    const isZoomed = this.zoomed && entry.paneId === this.activePaneId;
+    const isZoomed = this._isPaneFocusedStage(entry.paneId);
     entry.zoomBtn.classList.toggle('is-zoomed', isZoomed);
     const zoomKey = isZoomed ? 'unzoom' : 'zoom';
     if (entry._zoomIconKey !== zoomKey) {
@@ -2750,7 +2787,7 @@ export class SeamWindowSession {
   _syncActivePaneState() {
     for (const entry of this.panes.values()) {
       const isActive = entry.paneId === this.activePaneId;
-      const isZoomed = this.zoomed && isActive;
+      const isZoomed = this._isPaneFocusedStage(entry.paneId);
       entry.el.classList.toggle('is-active', isActive);
       entry.zoomBtn.classList.toggle('is-zoomed', isZoomed);
       const zoomKey = isZoomed ? 'unzoom' : 'zoom';
@@ -2759,7 +2796,7 @@ export class SeamWindowSession {
         entry.zoomBtn.innerHTML = PANE_ICONS[zoomKey];
       }
       if (entry.tierCaretBtn) {
-        entry.tierCaretBtn.hidden = !(isZoomed && this.panes.size > 1 && (this.stageMode === 'cockpit' || this.stageMode === 'deck'));
+        entry.tierCaretBtn.hidden = !(isZoomed && this.panes.size > 1 && this._isSpatialFocusMode());
       }
       if (!isZoomed && this._tierMenuOpenFor === entry.paneId) {
         this._tierMenuOpenFor = null;
@@ -2819,6 +2856,18 @@ export class SeamWindowSession {
     doc.addEventListener('pointerdown', dismiss, true);
   }
 
+  _isSpatialFocusMode(mode = this.stageMode) {
+    return mode === 'cockpit' || mode === 'deck';
+  }
+
+  _canDriveTmuxZoom() {
+    return Boolean(this.soloClient && this.sizeLease === 'owner' && !this._isMobile() && this.panes.size > 1);
+  }
+
+  _isPaneFocusedStage(paneId) {
+    return Boolean(paneId && paneId === this.activePaneId && (this.zoomed || (this.panes.size > 1 && this._isSpatialFocusMode())));
+  }
+
   _shouldSqueezeDeck() {
     if (this.stageMode !== 'cockpit' || this.cockpitLayout === 'edge') return false;
     const w = this.treeHost?.clientWidth || this.viewport?.clientWidth || this.container?.clientWidth || 0;
@@ -2844,11 +2893,11 @@ export class SeamWindowSession {
     }
     this._tierMenuOpenFor = null;
     this._clearTierMenuDismiss();
-    if (nextMode === 'cockpit' || nextMode === 'deck') {
-      if (this.stageMode !== 'cockpit' && this.stageMode !== 'deck') this._prevNonZoomMode = this.stageMode;
+    if (this._isSpatialFocusMode(nextMode)) {
+      if (!this._isSpatialFocusMode()) this._prevNonZoomMode = this.stageMode;
       this.stageMode = nextMode;
       this._autoSqueezedToDeck = this._shouldSqueezeDeck();
-      if (!this.zoomed && this.panes.size > 1) {
+      if (!this.zoomed && this._canDriveTmuxZoom()) {
         this.zoomed = true;
         this._pendingZoomTarget = { value: true, until: Date.now() + 800 };
         this.zoomPane(this.activePaneId, true);
@@ -2856,7 +2905,7 @@ export class SeamWindowSession {
     } else {
       this.stageMode = nextMode;
       this._autoSqueezedToDeck = false;
-      if (this.zoomed) {
+      if (this.zoomed && this.soloClient && this.sizeLease === 'owner') {
         this.zoomed = false;
         this._pendingZoomTarget = { value: false, until: Date.now() + 800 };
         this.zoomPane(this.activePaneId, false);
@@ -2864,6 +2913,7 @@ export class SeamWindowSession {
     }
     this._renderTree({ animate: false });
     this._syncActivePaneState();
+    this._reportPaneFocus();
     this.fit();
     this._notifyStageView({ persist: false });
   }
@@ -2892,7 +2942,7 @@ export class SeamWindowSession {
 
   _togglePaneZoom(paneId = this.activePaneId) {
     if (!paneId || !this.panes.has(paneId)) return false;
-    if (this.zoomed && this.activePaneId === paneId) {
+    if (this._isPaneFocusedStage(paneId)) {
       this.setStageMode(this._prevNonZoomMode || 'tile');
       return true;
     }
@@ -2907,11 +2957,11 @@ export class SeamWindowSession {
   setStageMode(mode) {
     if (!['tile', 'cockpit', 'deck', 'ribbon', 'workplane'].includes(mode)) return;
     this._tierMenuOpenFor = null;
-    if (mode === 'cockpit' || mode === 'deck') {
-      if (this.stageMode !== 'cockpit' && this.stageMode !== 'deck') this._prevNonZoomMode = this.stageMode;
+    if (this._isSpatialFocusMode(mode)) {
+      if (!this._isSpatialFocusMode()) this._prevNonZoomMode = this.stageMode;
       this.stageMode = mode;
       this._autoSqueezedToDeck = this._shouldSqueezeDeck();
-      if (!this.zoomed && this.panes.size > 1) {
+      if (!this.zoomed && this._canDriveTmuxZoom()) {
         this.zoomed = true;
         if (this.status === 'live') {
           this._pendingZoomTarget = { value: true, until: Date.now() + 800 };
@@ -2921,7 +2971,7 @@ export class SeamWindowSession {
     } else {
       this.stageMode = mode;
       this._autoSqueezedToDeck = false;
-      if (this.zoomed) {
+      if (this.zoomed && this.soloClient && this.sizeLease === 'owner') {
         this.zoomed = false;
         if (this.status === 'live') {
           this._pendingZoomTarget = { value: false, until: Date.now() + 800 };
@@ -2931,6 +2981,7 @@ export class SeamWindowSession {
     }
     this._renderTree({ animate: true });
     this._syncActivePaneState();
+    this._reportPaneFocus();
     this.fit();
     this._notifyStageView({ persist: true });
   }
@@ -3430,7 +3481,7 @@ export class SeamWindowSession {
 
   _layoutTopologyKey() {
     const modePrefix = this.stageMode + ':' + (this.stageMode === 'cockpit' ? (this.cockpitLayout + ':' + (this._autoSqueezedToDeck ? 'sq' : 'w') + ':') : this.stageMode === 'ribbon' ? (this.ribbonWidthPct + ':') : '');
-    if ((this.zoomed || this.stageMode === 'cockpit' || this.stageMode === 'deck') && !this._isMobileSinglePane() && this.activePaneId && this.panes.has(this.activePaneId)) {
+    if ((this._isSpatialFocusMode() || (this.soloClient && this.zoomed)) && !this._isMobileSinglePane() && this.activePaneId && this.panes.has(this.activePaneId)) {
       return modePrefix + 'zoom:' + this.activePaneId + ':' + [...this.panes.keys()].join(',');
     }
     if (!this._isMobileSinglePane() && (this.stageMode === 'ribbon' || this.stageMode === 'workplane') && this.panes.size > 0) {
@@ -3701,7 +3752,7 @@ export class SeamWindowSession {
     const activeEntry = this.activePaneId ? this.panes.get(this.activePaneId) : null;
     const isSpatialCapable = !this._isMobileSinglePane() && this.panes.size > 1;
 
-    if (isSpatialCapable && (this.stageMode === 'cockpit' || this.stageMode === 'deck' || this.zoomed)) {
+    if (isSpatialCapable && (this._isSpatialFocusMode() || (this.soloClient && this.zoomed))) {
       const targetEntry = activeEntry || this.panes.values().next().value;
       if (targetEntry) {
         this._clearJunctions();
@@ -4259,7 +4310,7 @@ export class SeamWindowSession {
           ],
         },
         ...(entry?.isRich ? [{ id: 'to-terminal', label: '切换回终端', action: () => this.onAction('set-pane-kind', { paneId, kind: 'terminal' }) }] : []),
-        { id: 'zoom', label: this.zoomed && this.activePaneId === paneId ? '还原窗格' : '最大化窗格', action: () => this._togglePaneZoom(paneId) },
+        { id: 'zoom', label: this._isPaneFocusedStage(paneId) ? '还原窗格' : '最大化窗格', action: () => this._togglePaneZoom(paneId) },
         { id: 'rename', label: '重命名窗格', action: () => this.startRenamePane(paneId) },
         { id: 'break', label: '拆分为独立窗口', disabled: this.panes.size <= 1, action: () => this.onAction('break-pane', { paneId }) },
         ...(!entry?.isRich ? [{ id: 'history', label: '更多历史', action: () => this.onAction('history', { paneId }) }, { id: 'clear', label: '清屏', action: () => this.onAction('clear-pane', { paneId }) }] : []),
@@ -4629,6 +4680,8 @@ export class SeamWindowSession {
     if (this._isMobile()) {
       this._localActivePaneId = paneId;
       this._mobilePaneDrawerOpen = false;
+    } else if (!this.soloClient) {
+      this._localActivePaneId = paneId;
     }
     this._syncActivePaneState();
     if (this._isMobileSinglePane()) {
@@ -4664,7 +4717,8 @@ export class SeamWindowSession {
       }
     }
     if (prev !== paneId) {
-      const keepSpatialZoom = (this.stageMode === 'cockpit' || this.stageMode === 'deck') && !this._isMobile() && this.panes.size > 1;
+      const keepSpatialZoom = this._isSpatialFocusMode() && this._canDriveTmuxZoom();
+      const canSendSelectPane = this.soloClient || this._isMobile() || this.sizeLease === 'owner';
       if (this.status === 'live') {
         this._pendingSelectPane = null;
         if (keepSpatialZoom) {
@@ -4673,7 +4727,7 @@ export class SeamWindowSession {
           this._reportPaneFocus();
           this.zoomPane(paneId, true);
         } else {
-          this._send({ type: 'select-pane', paneId });
+          if (canSendSelectPane) this._send({ type: 'select-pane', paneId });
           this._reportPaneFocus();
         }
       } else {
@@ -4772,7 +4826,7 @@ export class SeamWindowSession {
     const chromeless = !this._isMobile() && this.panes.size === 1
       && this._isPaneChromeless(this.panes.values().next().value) ? 1 : 0;
     let stageBox = '';
-    if (!this._isMobileSinglePane() && (this.stageMode === 'cockpit' || this.stageMode === 'deck' || this.zoomed) && this.panes.size > 1) {
+    if (!this._isMobileSinglePane() && this.zoomed && this.panes.size > 1) {
       const active = (this.activePaneId && this.panes.get(this.activePaneId)) || this.panes.values().next().value;
       if (active?.el?.clientWidth > 0 && active?.el?.clientHeight > 0) {
         stageBox = active.el.clientWidth + 'x' + active.el.clientHeight;
@@ -5044,7 +5098,7 @@ export class SeamWindowSession {
     let rows = idealRows;
     // Preserve an already-fitting tmux window within compressible padding on
     // initial mount/refresh and local splits unless a real viewport change occurs.
-    if (!this._isMobileSinglePane() && !this.zoomed && this.stageMode === 'tile' && this.layoutTree && (!this._settledViewportEnv || this._settledViewportEnv === viewportEnv)) {
+    if (!this._isMobileSinglePane() && !this.zoomed && this.layoutTree && (!this._settledViewportEnv || this._settledViewportEnv === viewportEnv)) {
       const tileChrome = this._tileChromeMetrics();
       const metrics = measureLayoutMetrics(this.layoutTree, this.panes, cell, this._effectiveRailPx(), tileChrome);
       const maxCols = Math.max(2, Math.floor(Math.max(cell.width * 2, (this.treeHost.clientWidth - tileChrome.hostPadX) - metrics.minNetWidthPx) / cell.width));

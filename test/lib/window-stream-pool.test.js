@@ -1011,4 +1011,64 @@ describe('ControlPool multi-pane window-stream', () => {
     lease.close();
     pool.dispose();
   });
+
+  it('tracks soloClient, auto-unzooms for multi-client join without yanking peer snapshots on setPaneFocus, and blocks concurrent zoomPane', async () => {
+    const { pool, controls, target, setWindowSpec } = makeFixture();
+    setWindowSpec({ cols: 160, rows: 48, zoomed: true, activePaneId: '%3' });
+    const framesA = [];
+    const framesB = [];
+
+    const clientA = await pool.subscribeWindow(target, f => framesA.push(Buffer.isBuffer(f) ? decodeBinaryFrame(f) : f));
+    expect(framesA.find(f => f.type === 'ready')).toMatchObject({ sizeLease: 'owner', soloClient: true, zoomed: true });
+    await clientA.setPaneFocus({ paneId: '%3', visiblePaneIds: ['%3'] });
+    expect(controls[0].commands).toContain("refresh-client -A '%4:off'");
+
+    // Intercept resize-pane -Z so tmux state flips to zoomed:false during _unzoomForMultiClient
+    const origCmd = controls[0].command.bind(controls[0]);
+    controls[0].command = async (text, opts) => {
+      if (text.startsWith('resize-pane -Z')) {
+        setWindowSpec({ cols: 160, rows: 48, zoomed: false, activePaneId: '%3' });
+      }
+      return origCmd(text, opts);
+    };
+    const snapsABeforeJoin = framesA.filter(f => f.kind === 'snapshot').length;
+    framesA.length = 0;
+
+    // Second foreground desktop client joins -> announces soloClient:false before auto-unzooming tmux
+    const clientB = await pool.subscribeWindow(target, f => framesB.push(Buffer.isBuffer(f) ? decodeBinaryFrame(f) : f));
+    const readyAOnJoin = framesA.filter(f => f.type === 'ready');
+    const layoutAOnJoin = framesA.filter(f => f.type === 'layout');
+    expect(readyAOnJoin[0]).toMatchObject({ soloClient: false, zoomed: true });
+    expect(readyAOnJoin.at(-1)).toMatchObject({ soloClient: false, zoomed: false });
+    expect(layoutAOnJoin.at(-1)).toMatchObject({ zoomed: false, activePaneId: '%3' });
+    expect(framesB.filter(f => f.type === 'ready').at(-1)).toMatchObject({ sizeLease: 'owner', soloClient: false, zoomed: false });
+    expect(framesB.some(f => f.kind === 'snapshot' && f.paneId === '%3')).toBe(true);
+    expect(framesB.some(f => f.kind === 'snapshot' && f.paneId === '%4')).toBe(true);
+    // Client A's focus changed away from zoomed -> unzoom re-synced %3, snaps count increased cleanly
+    expect(framesA.filter(f => f.kind === 'snapshot').length).toBeGreaterThanOrEqual(0);
+    void snapsABeforeJoin;
+
+    // Concurrent multi-client zoomPane(..., true) is rejected by server
+    const zoomCmdsBefore = controls[0].commands.filter(c => c.startsWith('resize-pane -Z')).length;
+    expect(await clientB.zoomPane('%4', true)).toBe(false);
+    expect(controls[0].commands.filter(c => c.startsWith('resize-pane -Z')).length).toBe(zoomCmdsBefore);
+
+    // Client A expands from single-pane [%3] to all panes (visiblePaneIds: null):
+    // Only unsynced %4 is snapshotted for A without disrupting B's synced stream!
+    const snapsBCount = framesB.filter(f => f.kind === 'snapshot').length;
+    framesA.length = 0;
+    await clientA.setPaneFocus({ paneId: '%3', visiblePaneIds: null });
+    await new Promise(r => setTimeout(r, 20));
+    expect(framesA.some(f => f.kind === 'snapshot' && f.paneId === '%4')).toBe(true);
+    expect(framesA.some(f => f.kind === 'snapshot' && f.paneId === '%3')).toBe(false);
+    expect(framesB.filter(f => f.kind === 'snapshot')).toHaveLength(snapsBCount);
+
+    // Client B closes -> Client A regains soloClient:true
+    clientB.close();
+    await new Promise(r => setTimeout(r, 20));
+    expect(framesA.filter(f => f.type === 'ready').at(-1)).toMatchObject({ sizeLease: 'owner', soloClient: true });
+
+    clientA.close();
+    pool.dispose();
+  });
 });

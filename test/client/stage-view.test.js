@@ -923,6 +923,106 @@ describe('SeamWindowSession spatial stage integration', () => {
     wbReloaded.unmount();
     dom.window.close();
   });
+
+  it('decouples stageMode and local activePaneId from tmux zoom/peer layouts when soloClient is false and restores solo zoom when peer leaves', async () => {
+    for (const leaseMode of ['owner', 'observer']) {
+      const f = createSessionFixture();
+      const session = new SeamWindowSession(f.win, { container: f.host, target });
+      try {
+        await session.ready;
+        hydrateThreePanes(f.sockets[0], { zoomed: false, activePaneId: '%1' });
+        const socket = f.sockets[0];
+
+        // Start solo in cockpit on %2 (zoomed in tmux)
+        session.selectPane('%2');
+        session.setStageMode('cockpit');
+        emitLayout(socket, { zoomed: true, activePaneId: '%2' });
+        expect(session.stageMode).toBe('cockpit');
+        expect(session.zoomed).toBe(true);
+        expect(session.activePaneId).toBe('%2');
+
+        // Peer client joins -> ready arrives with soloClient:false before auto-unzoom layout
+        socket.sent.length = 0;
+        socket.onmessage({ data: JSON.stringify({
+          type: 'ready',
+          protocol: 1,
+          instanceId: '42:123',
+          sessionId: '$1',
+          windowId: '@1',
+          windowCols: 120,
+          windowRows: 36,
+          zoomed: true,
+          sizeLease: leaseMode,
+          inputAllowed: leaseMode === 'owner',
+          foreignClient: false,
+          soloClient: false,
+        }) });
+        emitLayout(socket, { zoomed: false, activePaneId: '%1' });
+
+        // Must preserve cockpit + local %2 without sending zoom-pane or bouncing back to tile
+        expect(session.stageMode).toBe('cockpit');
+        expect(session.zoomed).toBe(false);
+        expect(session.activePaneId).toBe('%2');
+        expect(f.host.querySelector('.seam-cockpit-stage .seam-pane')?.dataset.paneId).toBe('%2');
+        expect(session.panes.get('%2').zoomBtn.classList.contains('is-zoomed')).toBe(true);
+        expect(session.panes.get('%2').tierCaretBtn.hidden).toBe(false);
+        expect(socket.sent.some((m) => m.type === 'zoom-pane')).toBe(false);
+
+        // Switching to %3 and toggling deck <-> tile <-> cockpit sends ZERO zoom-pane and updates pane-focus
+        socket.sent.length = 0;
+        session.selectPane('%3');
+        expect(session.activePaneId).toBe('%3');
+        expect(socket.sent.some((m) => m.type === 'zoom-pane')).toBe(false);
+        expect(socket.sent).toContainEqual({ type: 'pane-focus', paneId: '%3', visiblePaneIds: ['%3'] });
+        if (leaseMode === 'observer') {
+          expect(socket.sent.some((m) => m.type === 'select-pane')).toBe(false);
+        }
+
+        session.setStageMode('deck');
+        expect(session.stageMode).toBe('deck');
+        expect(f.host.querySelector('.seam-deck-front .seam-pane')?.dataset.paneId).toBe('%3');
+        expect(socket.sent.some((m) => m.type === 'zoom-pane')).toBe(false);
+
+        session.setStageMode('tile');
+        expect(session.stageMode).toBe('tile');
+        expect(f.host.querySelectorAll('.seam-pane')).toHaveLength(3);
+        expect(socket.sent).toContainEqual({ type: 'pane-focus', paneId: '%3', visiblePaneIds: null });
+        expect(socket.sent.some((m) => m.type === 'zoom-pane')).toBe(false);
+
+        // Remote peer switches tmux activePaneId to %1 and zooms -> local tile + %3 stay untouched!
+        emitLayout(socket, { zoomed: true, activePaneId: '%1' });
+        expect(session.stageMode).toBe('tile');
+        expect(session.activePaneId).toBe('%3');
+
+        // Switch back to cockpit locally -> when peer leaves (soloClient:true, owner), auto-restores full-stage zoom
+        session.setStageMode('cockpit');
+        emitLayout(socket, { zoomed: false, activePaneId: '%1' });
+        expect(session.stageMode).toBe('cockpit');
+        expect(session.activePaneId).toBe('%3');
+
+        socket.sent.length = 0;
+        socket.onmessage({ data: JSON.stringify({
+          type: 'ready',
+          protocol: 1,
+          instanceId: '42:123',
+          sessionId: '$1',
+          windowId: '@1',
+          windowCols: 120,
+          windowRows: 36,
+          zoomed: false,
+          sizeLease: 'owner',
+          inputAllowed: true,
+          foreignClient: false,
+          soloClient: true,
+        }) });
+        expect(session.zoomed).toBe(true);
+        expect(socket.sent).toContainEqual({ type: 'zoom-pane', paneId: '%3', zoomed: true });
+      } finally {
+        session.dispose();
+        f.close();
+      }
+    }
+  });
 });
 
 describe('LayoutPicker #lp-view-popover', () => {
