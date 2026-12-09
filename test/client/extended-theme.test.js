@@ -472,6 +472,61 @@ describe('native window transparency', () => {
     expect(dom.window.getComputedStyle(doc.querySelector('.ms-sidebar .sidebar-footer')).backgroundColor).toBe('rgb(22, 22, 30)');
     expect(dom.window.getComputedStyle(doc.querySelector('.workspace-chrome .brand')).backgroundColor).toBe('rgb(22, 22, 30)');
   });
+
+  it('preserves Liquid Glass and wallpaper transparency for expanded sidebar footer, Stage View, and LayoutPicker', () => {
+    const workspaceCss = readFileSync('plugins/ui/client/css/workspace.css', 'utf8');
+    const workbenchCss = readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
+    const layoutPickerJs = readFileSync('plugins/layouts/client/js/layout-picker.js', 'utf8');
+
+    expect(workbenchCss).toContain('.seam-wing-card, .seam-deck-back, .seam-wp-sheet');
+    expect(workbenchCss).toContain('.seam-edge-drawer, .seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-tier-menu, .seam-ratio-bubble');
+    expect(layoutPickerJs).toContain('html[data-backdrop-active] .lp-view-popover');
+
+    const Theme = loadTheme('tokyo-night', { native: true, transparency: '25' });
+    Theme.setSurface({ mode: 'desktop', nativeEngine: 'liquid-regular', transparency: 30 });
+    const doc = dom.window.document;
+    const style = doc.createElement('style');
+    const sanitizedCss = (workspaceCss + '\n' + workbenchCss)
+      .replace(/@supports[^{]*\{([\s\S]*?\})\s*\}/g, '$1')
+      .replace(/var\(--workspace-bg(?:,\s*var\([^)]+\)|,[^)]+)?\)/g, '#1a1b26')
+      .replace(/var\(--workspace-sidebar(?:,\s*var\([^)]+\)|,[^)]+)?\)/g, '#16161e')
+      .replace(/var\(--workspace-panel(?:,\s*var\([^)]+\)|,[^)]+)?\)/g, '#24283b')
+      .replace(/var\(--[a-z-]+(?:,\s*var\([^)]+\)|,[^)]+)?\)/g, '#2f3450')
+      .replace(/color-mix\((?:[^()]|\([^()]*\))*\)/g, '#16161e')
+      .replace(/radial-gradient\((?:[^()]|\([^()]*\))*\),\s*/g, '')
+      .replace(/radial-gradient\((?:[^()]|\([^()]*\))*\)/g, 'none')
+      .replace(/html:is\(\[data-native-transparency\],\s*\[data-wallpaper-active\]\)\s+([^{]+)/g, (_m, sel) => {
+        const s = sel.trim();
+        return `html[data-native-transparency] ${s}, html[data-wallpaper-active] ${s}`;
+      });
+    style.textContent = sanitizedCss;
+    doc.head.appendChild(style);
+
+    doc.body.innerHTML = `
+      <div class="ms-app mode-terminal">
+        <aside class="ms-sidebar"><div class="sidebar-footer"></div></aside>
+        <main class="ms-main"><div class="seam-workplane-viewport"></div></main>
+      </div>
+    `;
+
+    const footer = doc.querySelector('.sidebar-footer');
+    const wp = doc.querySelector('.seam-workplane-viewport');
+    expect(doc.documentElement.hasAttribute('data-native-transparency')).toBe(true);
+    expect(doc.documentElement.hasAttribute('data-backdrop-active')).toBe(true);
+    expect(dom.window.getComputedStyle(footer).backgroundColor).toBe('rgba(0, 0, 0, 0)');
+    expect(dom.window.getComputedStyle(wp).backgroundColor).toBe('rgba(0, 0, 0, 0)');
+
+    Theme.setSurface({ mode: 'wallpaper', wallpaperSource: 'builtin', wallpaperId: 'tokyo-night-skyline' });
+    expect(doc.documentElement.hasAttribute('data-wallpaper-active')).toBe(true);
+    expect(dom.window.getComputedStyle(footer).backgroundColor).toBe('rgba(0, 0, 0, 0)');
+    expect(dom.window.getComputedStyle(wp).backgroundColor).toBe('rgba(0, 0, 0, 0)');
+
+    Theme.setSurface({ mode: 'solid', transparency: 0 });
+    doc.documentElement.removeAttribute('data-native-transparency');
+    doc.documentElement.removeAttribute('data-wallpaper-active');
+    expect(dom.window.getComputedStyle(footer).backgroundColor).toBe('rgb(22, 22, 30)');
+    expect(dom.window.getComputedStyle(wp).backgroundColor).toBe('rgb(26, 27, 38)');
+  });
 });
 
 describe('wallpapers, glass engine, auto scheme, custom themes & typography', () => {

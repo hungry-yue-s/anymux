@@ -3,6 +3,7 @@ import { SeamWindowSession } from './seam-window-session.js';
 import { TileRegistry } from './tile-registry.js';
 import { openHistory } from './history.js';
 import { registerWorkbenchShell } from './shell.js';
+import { STAGE_MODE_ICONS, STAGE_MODE_LABELS } from './stage-view.js';
 import {
   STICKY_MODIFIER_DOUBLE_TAP_MS,
   encodeTerminalKeyForModes,
@@ -419,7 +420,19 @@ export function createWorkbench(global, options = {}) {
       onStickyModifierChange: (state) => { owner.syncStickyModifiers?.(state); },
       onStickyStateChange: (state) => { owner.syncStickyModifiers?.(state); },
       onPaneCount: (count) => {
-        if (mounted === owner && owner.layoutBtn) owner.layoutBtn.hidden = count < 2;
+        if (mounted === owner && owner.layoutBtn) {
+          const st = owner.session?.getStageViewState?.();
+          owner.layoutBtn.hidden = count < 2 && (!st || st.mode === 'tile');
+        }
+      },
+      onStageViewChange: (st) => {
+        if (mounted !== owner || !owner.layoutBtn) return;
+        const mode = st?.mode || 'tile';
+        const label = '视图 · ' + (STAGE_MODE_LABELS[mode] || '平铺') + ' (⌘L)';
+        owner.layoutBtn.title = label;
+        owner.layoutBtn.setAttribute('aria-label', label);
+        owner.layoutBtn.innerHTML = (STAGE_MODE_ICONS[mode] || STAGE_MODE_ICONS.tile).replace('class="vp-mode-thumb"', 'class="wb-mode-thumb"');
+        owner.layoutBtn.hidden = (st?.paneCount || 0) < 2 && mode === 'tile';
       },
       onContext: (confirmed) => {
         if (mounted !== owner || !store.get(view.id)) return;
@@ -447,6 +460,7 @@ export function createWorkbench(global, options = {}) {
           if (action === 'open-git-preview') return api.openGitPreview(detail);
           if (action === 'rename-pane') return api.renamePane(detail.paneId, detail.label);
           if (action === 'equalize') return api.equalizeLayout(detail.layout || 'tiled');
+          if (action === 'swap-panes') return api.swapPanes(detail.paneId, detail.targetPaneId);
           if (action === 'history') return api.openHistory(detail.paneId);
           if (action === 'close-window') {
             const closingView = viewNow() || view;
@@ -740,8 +754,10 @@ export function createWorkbench(global, options = {}) {
         });
         return node;
       };
-      const quickLayout = quickIconBtn('layout', '快速调整布局 (⌘L)', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M12 12h9"/></svg>', () => global.LayoutPicker?.toggle?.());
+      const quickLayout = quickIconBtn('layout', '视图 · 平铺 (⌘L)', STAGE_MODE_ICONS.tile.replace('class="vp-mode-thumb"', 'class="wb-mode-thumb"'), () => global.LayoutPicker?.toggle?.(quickLayout));
       quickLayout.hidden = true;
+      quickLayout.setAttribute('aria-haspopup', 'dialog');
+      quickLayout.setAttribute('aria-expanded', 'false');
       owner.layoutBtn = quickLayout;
       const quickFiles = quickIconBtn('files', '浏览文件', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9H3Z"/></svg>', () => {
         const cur = context();
@@ -944,6 +960,11 @@ export function createWorkbench(global, options = {}) {
       const current = context();
       if (!current.serverId || !current.windowId) return;
       return global.Api.post(workspaceApiUrl(current.serverId, '/windows/' + encodeURIComponent(current.windowId) + '/layout'), { layout });
+    },
+    async swapPanes(paneId, targetPaneId) {
+      const current = context();
+      if (!current.serverId || !paneId || !targetPaneId || paneId === targetPaneId) return;
+      return global.Api.post(workspaceApiUrl(current.serverId, '/panes/' + encodeURIComponent(paneId) + '/swap'), { target: targetPaneId });
     },
     async renameView(id, title) {
       const view = store.get(id); if (!view) return;

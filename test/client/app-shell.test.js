@@ -23,7 +23,7 @@ const SHELL_DOM = `<!DOCTYPE html><html><body>
         <div id="ms-mobile-tools"></div>
       </header>
       <header class="ms-topbar" id="ms-topbar">
-        <div class="crumbs"><div class="window-context" id="ms-window-context"><div class="crumb" id="ms-crumb"></div><h1 id="ms-page-title"></h1></div></div>
+        <div class="crumbs"><div class="window-context" id="ms-window-context"><div class="crumb" id="ms-crumb"></div><h1 id="ms-page-title"></h1><button type="button" class="window-context-copy" id="ms-window-context-copy" hidden></button></div></div>
         <div id="ms-top-actions"></div>
       </header>
       <div id="ms-view"></div>
@@ -103,12 +103,14 @@ describe('AppShell sidebar tree', () => {
     ctx.Shell.render();
   });
 
-  it('renders the server switcher with the health dot and address', () => {
-    const switcher = ctx.document.querySelector('.server-switcher');
+  it('renders the server switcher in the topbar with the health dot and latency metadata', () => {
+    const switcher = ctx.document.querySelector('#ms-crumb .crumb-host.server-switcher');
     expect(switcher).toBeTruthy();
+    expect(ctx.document.querySelector('#ms-server-context .server-switcher')).toBeNull();
     expect(switcher.querySelector('.dot').className).toContain('online');
     expect(switcher.textContent).toContain('本机');
-    expect(switcher.textContent).toContain('3ms');
+    expect(switcher.dataset.latency).toBe('3ms');
+    expect(switcher.title).toContain('3ms');
   });
 
   it('shows a TMUX provider badge', () => {
@@ -392,6 +394,8 @@ describe('AppShell window bar', () => {
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(ctx.document.querySelector('.ms-topbar .crumbs .pane-git-chip')).toBeNull();
     ctx.document.getElementById('ms-page-title').click();
+    expect(ctx.win._copyToClipboard).not.toHaveBeenCalled();
+    ctx.document.getElementById('ms-window-context-copy').click();
     expect(ctx.win._copyToClipboard).toHaveBeenCalledExactlyOnceWith('本机 / DataAnt / 三绿');
     ctx.win.close();
   });
@@ -647,49 +651,55 @@ describe('AppShell window bar', () => {
     });
   });
 
-  it('copies the complete current server/session/window title when its region is clicked', () => {
+  it('copies the complete current server/session/window title only when the right copy icon is clicked', () => {
     const ctx = loadShell();
     seedLocalTmux(ctx.Store);
     const workspace = ctx.Store.getState().entities.workspaceByServerId.local;
     ctx.win._copyToClipboard = vi.fn();
-    const context = ctx.document.getElementById('ms-window-context');
+    const copyBtn = ctx.document.getElementById('ms-window-context-copy');
     ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$0', windowId: '@0' });
     ctx.document.getElementById('ms-page-title').click();
+    expect(ctx.win._copyToClipboard).not.toHaveBeenCalled();
+    copyBtn.click();
     expect(ctx.win._copyToClipboard).toHaveBeenLastCalledWith('本机 / DataAnt / 三绿');
     ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$0', windowId: '@2' });
     ctx.document.getElementById('ms-crumb').click();
+    expect(ctx.win._copyToClipboard).toHaveBeenCalledTimes(1);
+    copyBtn.click();
     expect(ctx.win._copyToClipboard).toHaveBeenLastCalledWith('本机 / DataAnt / 风控点总结');
     expect(ctx.win._copyToClipboard).toHaveBeenCalledTimes(2);
     ctx.document.querySelector('.crumbs').click();
     expect(ctx.win._copyToClipboard).toHaveBeenCalledTimes(2);
     expect(ctx.document.querySelector('.crumbs').hasAttribute('role')).toBe(false);
-    expect(context.title).toBe('点击复制：本机 / DataAnt / 风控点总结');
-    expect(context.getAttribute('aria-label')).toBe('复制完整标题：本机 / DataAnt / 风控点总结');
+    expect(copyBtn.hidden).toBe(false);
+    expect(copyBtn.title).toBe('复制：本机 / DataAnt / 风控点总结');
+    expect(copyBtn.getAttribute('aria-label')).toBe('复制完整标题：本机 / DataAnt / 风控点总结');
     ctx.win.close();
   });
 
-  it('supports keyboard copying and disables it when the target is missing or not a terminal', () => {
+  it('supports keyboard copying on the copy icon and hides it when the target is missing or not a terminal', () => {
     const ctx = loadShell();
     seedLocalTmux(ctx.Store);
     const workspace = ctx.Store.getState().entities.workspaceByServerId.local;
     ctx.win._copyToClipboard = vi.fn();
     ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$0', windowId: '@0' });
     const context = ctx.document.getElementById('ms-window-context');
-    expect(context.getAttribute('role')).toBe('button');
-    expect(context.tabIndex).toBe(0);
+    const copyBtn = ctx.document.getElementById('ms-window-context-copy');
+    expect(context.hasAttribute('role')).toBe(false);
+    expect(copyBtn.hidden).toBe(false);
     for (const key of ['Enter', ' ']) {
       const event = new ctx.win.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
-      context.dispatchEvent(event);
+      copyBtn.dispatchEvent(event);
       expect(event.defaultPrevented).toBe(true);
     }
     expect(ctx.win._copyToClipboard).toHaveBeenCalledTimes(2);
     ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$0', windowId: '@gone' });
-    context.click();
+    copyBtn.click();
+    expect(copyBtn.hidden).toBe(true);
     expect(ctx.win._copyToClipboard).toHaveBeenCalledTimes(2);
     ctx.Shell.setHeader('全局', '设置', '');
-    context.click();
-    expect(context.hasAttribute('role')).toBe(false);
-    expect(context.hasAttribute('tabindex')).toBe(false);
+    copyBtn.click();
+    expect(copyBtn.hidden).toBe(true);
     expect(context.hasAttribute('title')).toBe(false);
     expect(ctx.win._copyToClipboard).toHaveBeenCalledTimes(2);
     ctx.win.close();
@@ -787,13 +797,16 @@ describe('AppShell window bar', () => {
     const workspace = ctx.Store.getState().entities.workspaceByServerId.local;
     ctx.win._copyToClipboard = vi.fn();
     const context = ctx.document.getElementById('ms-window-context');
+    const copyBtn = ctx.document.getElementById('ms-window-context-copy');
 
     ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$0', windowId: '@0' });
-    context.click();
+    copyBtn.click();
     expect(context.classList.contains('is-copied')).toBe(true);
+    expect(copyBtn.classList.contains('is-copied')).toBe(true);
 
     ctx.Shell.setHeader('全局', '设置', '');
     expect(context.classList.contains('is-copied')).toBe(false);
+    expect(copyBtn.classList.contains('is-copied')).toBe(false);
     ctx.win.close();
   });
 });
@@ -1462,15 +1475,16 @@ describe('AppShell mobile workspace sheet', () => {
 
 
 describe('native titlebar drag regions', () => {
-  it('excludes only the title text and branch button, leaving their surrounding space draggable', async () => {
+  it('excludes only interactive header buttons like the copy icon and branch button, leaving text draggable', async () => {
     const dom = new JSDOM('<header class="workspace-chrome"><div id="ms-topbar"><div class="crumbs">'
-      + '<div id="ms-window-context">本机 / 会话 / 窗口</div><button>feat/header-copy</button>'
+      + '<div id="ms-window-context"><span>本机 / 会话 / 窗口</span><button id="ms-window-context-copy" hidden></button></div><button>feat/header-copy</button>'
       + '</div></div></header>', { url: 'http://localhost/', runScripts: 'outside-only' });
     const win = dom.window;
     win.document.querySelector('header').getBoundingClientRect = () => ({ height: 44, top: 0 });
     win.document.querySelector('.crumbs').getBoundingClientRect = () => ({ left: 200, top: 8, width: 600, height: 28 });
     win.document.getElementById('ms-window-context').getBoundingClientRect = () => ({ left: 200, top: 8, width: 150, height: 28 });
-    win.document.querySelector('button').getBoundingClientRect = () => ({ left: 360, top: 8, width: 100, height: 28 });
+    win.document.getElementById('ms-window-context-copy').getBoundingClientRect = () => ({ left: 322, top: 10, width: 22, height: 22 });
+    win.document.querySelector('.crumbs > button').getBoundingClientRect = () => ({ left: 360, top: 8, width: 100, height: 28 });
     const messages = [];
     win.webkit = { messageHandlers: { anymuxAction: { postMessage: message => messages.push(message) } } };
     win.requestAnimationFrame = callback => { callback(); return 1; };
@@ -1478,10 +1492,16 @@ describe('native titlebar drag regions', () => {
     win.AppShell._setHeaderCopy('本机 / 会话 / 窗口');
     await Promise.resolve();
     expect(messages.at(-1).exclusions).toEqual([
-      { x: 200, y: 8, width: 150, height: 28 }, { x: 360, y: 8, width: 100, height: 28 },
+      { x: 322, y: 10, width: 22, height: 22 }, { x: 360, y: 8, width: 100, height: 28 },
     ]);
     expect(win.document.querySelector('.crumbs').hasAttribute('role')).toBe(false);
     dom.window.close();
+  });
+
+  it('evenly distributes expanded sidebar footer icons across the sidebar width', () => {
+    const css = readFileSync(new URL('../../plugins/ui/client/css/workspace.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/\.ms-sidebar\s+\.sidebar-footer\s*\{[\s\S]*justify-content:\s*space-evenly/);
+    expect(css).toMatch(/\.sidebar-footer\s+\.nav-item\s*\{[\s\S]*flex:\s*1\s+1\s+0/);
   });
 
   it('reports interactive holes and updates them after a toolbar change', async () => {

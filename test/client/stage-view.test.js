@@ -1,0 +1,530 @@
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
+import {
+  sortBackgroundEntries,
+  renderCockpitView,
+  renderDeckView,
+  renderRibbonView,
+  renderWorkplaneView,
+  createRatioBubble,
+} from '../../plugins/workbench/client/stage-view.js';
+import { SeamWindowSession } from '../../plugins/workbench/client/seam-window-session.js';
+import { readNativeTerminalGeometry } from '../../plugins/workbench/client/terminal/native-bridge.js';
+
+const LAYOUT_PICKER_SRC = readFileSync(new URL('../../plugins/layouts/client/js/layout-picker.js', import.meta.url), 'utf8');
+const target = { serverId: 'dev', instanceId: '42:123', sessionId: '$1', windowId: '@1', clientId: 'c-stage' };
+
+function createSessionFixture({ width = 1000, height = 680 } = {}) {
+  const dom = new JSDOM('<div id="host"></div>', { url: 'https://panel.test', runScripts: 'outside-only' });
+  const win = dom.window;
+  const sockets = [];
+  const resizeObservers = [];
+  class Terminal {
+    constructor(options) {
+      this.options = options;
+      this.cols = 80;
+      this.rows = 24;
+      this.writes = [];
+      this.scrollListeners = new Set();
+      this.writeParsedListeners = new Set();
+      this.listeners = { scroll: () => {}, writeParsed: () => {} };
+      this.parser = { registerOscHandler: () => ({ dispose() {} }) };
+      this._core = {
+        coreService: { triggerDataEvent: (data) => this.listeners.data?.(data) },
+        _renderService: { dimensions: { css: { cell: { width: 8, height: 18 } } } },
+      };
+      this.buffer = { active: { viewportY: 0, baseY: 0, type: 'normal', getLine: () => null } };
+      this.modes = { mouseTrackingMode: 'none' };
+    }
+    open(host) {
+      this.element = win.document.createElement('div');
+      this.element.className = 'xterm';
+      const screen = win.document.createElement('div');
+      screen.className = 'xterm-screen';
+      screen.getBoundingClientRect = () => ({ left: 0, top: 0, width: 320, height: 360 });
+      this.element.append(screen);
+      this.textarea = win.document.createElement('textarea');
+      this.textarea.className = 'xterm-helper-textarea';
+      this.element.append(this.textarea);
+      host.append(this.element);
+    }
+    loadAddon() {}
+    attachCustomWheelEventHandler() {}
+    onData(fn) { this.listeners.data = fn; return { dispose() {} }; }
+    onBinary(fn) { this.listeners.binary = fn; return { dispose() {} }; }
+    onTitleChange(fn) { this.listeners.title = fn; return { dispose() {} }; }
+    onWriteParsed(fn) { this.writeParsedListeners.add(fn); return { dispose: () => this.writeParsedListeners.delete(fn) }; }
+    onScroll(fn) { this.scrollListeners.add(fn); return { dispose: () => this.scrollListeners.delete(fn) }; }
+    clearSelection() {}
+    write(_data, done) { done?.(); }
+    reset() {}
+    resize(cols, rows) { this.cols = cols; this.rows = rows; }
+    focus() { this.textarea?.focus(); }
+    dispose() { this.element?.remove(); }
+    refresh() {}
+    clearTextureAtlas() {}
+    getSelection() { return ''; }
+  }
+  class Socket {
+    constructor(url) { this.url = url; this.readyState = 0; this.sent = []; sockets.push(this); }
+    send(data) { this.sent.push(JSON.parse(data)); }
+    close() { this.readyState = 3; }
+  }
+  win.Terminal = Terminal;
+  win.WebSocket = Socket;
+  win.FitAddon = { FitAddon: class { fit() {} } };
+  win.ResizeObserver = class {
+    constructor(fn) { this.callback = fn; resizeObservers.push(this); }
+    observe() {}
+    disconnect() {}
+  };
+  win.TerminalFonts = { coreReady: () => Promise.resolve(true), ensure: () => Promise.resolve(false) };
+  win.Theme = { getTerminalTheme: () => ({ background: '#000' }), supportsTransparency: () => true };
+  win.Auth = { wsTokenParam: () => 'token=secret' };
+  win.Api = { nodeUrl: (server, path) => '/n/' + server + path, workspaceUrl: (server, path) => '/n/' + server + path };
+  win.MobileUI = { isMobile: () => false };
+  const host = win.document.getElementById('host');
+  let curWidth = width;
+  let curHeight = height;
+  Object.defineProperties(host, {
+    clientWidth: { configurable: true, get: () => curWidth },
+    clientHeight: { configurable: true, get: () => curHeight },
+  });
+  return {
+    dom,
+    win,
+    host,
+    sockets,
+    resizeObservers,
+    setWidth(w) { curWidth = w; },
+    close: () => dom.window.close(),
+  };
+}
+
+function makeMockEntry(doc, paneId, index, title) {
+  const el = doc.createElement('div');
+  el.className = 'seam-pane';
+  el.dataset.paneId = paneId;
+  const titleEl = doc.createElement('span');
+  titleEl.textContent = title;
+  return {
+    paneId,
+    el,
+    titleEl,
+    meta: { index, title, command: 'zsh', cwd: '/repo' },
+  };
+}
+
+function encodeSnapshotBinary({ paneId, seq, cols, rows, text }) {
+  const payload = new TextEncoder().encode(text);
+  const buf = new ArrayBuffer(21 + payload.byteLength);
+  const view = new DataView(buf);
+  view.setUint8(0, 0x02);
+  view.setUint32(1, Number(String(paneId).replace('%', '')), false);
+  view.setUint32(5, seq, false);
+  view.setUint16(9, cols, false);
+  view.setUint16(11, rows, false);
+  view.setUint32(13, 0, false);
+  view.setUint32(17, 0, false);
+  new Uint8Array(buf, 21).set(payload);
+  return buf;
+}
+
+function hydrateThreePanes(socket, { zoomed = false, activePaneId = '%1' } = {}) {
+  socket.readyState = 1;
+  socket.onopen?.();
+  socket.onmessage({ data: JSON.stringify({
+    type: 'ready',
+    protocol: 1,
+    instanceId: '42:123',
+    sessionId: '$1',
+    windowId: '@1',
+    windowCols: 120,
+    windowRows: 36,
+    zoomed,
+    sizeLease: 'owner',
+    inputAllowed: true,
+    foreignClient: false,
+  }) });
+  emitLayout(socket, { zoomed, activePaneId });
+  socket.onmessage({ data: encodeSnapshotBinary({ paneId: '%1', seq: 0, cols: 40, rows: 36, text: 'claude' }) });
+  socket.onmessage({ data: encodeSnapshotBinary({ paneId: '%2', seq: 0, cols: 40, rows: 36, text: 'codex' }) });
+  socket.onmessage({ data: encodeSnapshotBinary({ paneId: '%3', seq: 0, cols: 38, rows: 36, text: 'npm' }) });
+}
+
+function emitLayout(socket, { zoomed = false, activePaneId = '%1' } = {}) {
+  socket.onmessage({ data: JSON.stringify({
+    type: 'layout',
+    windowId: '@1',
+    windowCols: 120,
+    windowRows: 36,
+    zoomed,
+    activePaneId,
+    layoutString: 'mock',
+    tree: {
+      type: 'split',
+      dir: 'row',
+      width: 120,
+      height: 36,
+      children: [
+        { type: 'pane', paneId: '%1', width: 40, height: 36 },
+        { type: 'pane', paneId: '%2', width: 40, height: 36 },
+        { type: 'pane', paneId: '%3', width: 38, height: 36 },
+      ],
+    },
+    panes: [
+      { id: '%1', index: 0, active: activePaneId === '%1', width: 40, height: 36, cwd: '/app', command: 'claude' },
+      { id: '%2', index: 1, active: activePaneId === '%2', width: 40, height: 36, cwd: '/app', command: 'codex' },
+      { id: '%3', index: 2, active: activePaneId === '%3', width: 38, height: 36, cwd: '/app', command: 'npm' },
+    ],
+  }) });
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe('stage-view helpers and renderers', () => {
+  it('prioritizes background entries by status (needs_you > failed > working > done > idle)', () => {
+    const entries = [
+      { paneId: '%1', meta: { index: 0 }, status: 'idle' },
+      { paneId: '%2', meta: { index: 1 }, status: 'done' },
+      { paneId: '%3', meta: { index: 2 }, status: 'working' },
+      { paneId: '%4', meta: { index: 3 }, status: 'failed' },
+      { paneId: '%5', meta: { index: 4 }, status: 'needs_you' },
+      { paneId: '%6', meta: { index: 5 }, status: 'idle' },
+    ];
+    const sorted = sortBackgroundEntries(entries, (e) => e.status);
+    expect(sorted.map((e) => e.paneId)).toEqual(['%5', '%4', '%3', '%2', '%1', '%6']);
+  });
+
+  it('renders cockpit right, left, both, and edge variants while keeping active pane Z=0 flat', () => {
+    const dom = new JSDOM('<div id="stage"></div>');
+    const doc = dom.window.document;
+    const host = doc.getElementById('stage');
+    const activeEntry = makeMockEntry(doc, '%1', 0, 'claude');
+    const bgEntries = [makeMockEntry(doc, '%2', 1, 'codex'), makeMockEntry(doc, '%3', 2, 'git')];
+    const getStatus = (e) => (e.paneId === '%2' ? 'needs_you' : 'idle');
+    const onSelect = vi.fn();
+
+    renderCockpitView({ doc, host, activeEntry, bgEntries, cockpitLayout: 'right', edgeOpen: false, onSelect, getStatus });
+    expect(host.querySelector('.seam-cockpit-layout:not(.wing-left)')).not.toBeNull();
+    expect(host.querySelector('.seam-cockpit-stage')?.contains(activeEntry.el)).toBe(true);
+    expect(activeEntry.el.style.transform || '').toBe('');
+    expect(host.querySelectorAll('.seam-wing-card')).toHaveLength(2);
+
+    renderCockpitView({ doc, host, activeEntry, bgEntries, cockpitLayout: 'left', edgeOpen: false, onSelect, getStatus });
+    expect(host.querySelector('.seam-cockpit-layout.wing-left')).not.toBeNull();
+
+    renderCockpitView({ doc, host, activeEntry, bgEntries, cockpitLayout: 'both', edgeOpen: false, onSelect, getStatus });
+    expect(host.querySelectorAll('.seam-cockpit-wing.is-compact')).toHaveLength(2);
+    expect(host.querySelector('.seam-cockpit-wing.wing-side-left')).not.toBeNull();
+
+    renderCockpitView({ doc, host, activeEntry, bgEntries, cockpitLayout: 'edge', edgeOpen: false, onSelect, getStatus });
+    expect(host.querySelector('.seam-edge-strip')).not.toBeNull();
+    expect(host.querySelectorAll('.seam-edge-seg')).toHaveLength(2);
+    expect(host.querySelector('.seam-edge-drawer')).not.toBeNull();
+    host.querySelector('.seam-edge-seg[data-pane-id="%2"]').click();
+    expect(onSelect).toHaveBeenCalledWith('%2');
+    dom.window.close();
+  });
+
+  it('renders deck cascading cards with active pane in .seam-deck-front', () => {
+    const dom = new JSDOM('<div id="stage"></div>');
+    const doc = dom.window.document;
+    const host = doc.getElementById('stage');
+    const activeEntry = makeMockEntry(doc, '%1', 0, 'main');
+    const bgEntries = [makeMockEntry(doc, '%2', 1, 'back1'), makeMockEntry(doc, '%3', 2, 'back2')];
+    const onSelect = vi.fn();
+
+    renderDeckView({ doc, host, activeEntry, bgEntries, viewportWidth: 900, getStatus: () => 'working', onSelect });
+    expect(host.querySelector('.seam-deck-stage')).not.toBeNull();
+    expect(host.querySelectorAll('.seam-deck-back')).toHaveLength(2);
+    expect(host.querySelector('.seam-deck-front')?.contains(activeEntry.el)).toBe(true);
+    host.querySelector('.seam-deck-back[data-pane-id="%3"]').click();
+    expect(onSelect).toHaveBeenCalledWith('%3');
+    dom.window.close();
+  });
+
+  it('renders ribbon columns with configured width and minimap focus controls', () => {
+    const dom = new JSDOM('<div id="stage"></div>');
+    const doc = dom.window.document;
+    const host = doc.getElementById('stage');
+    const entries = [makeMockEntry(doc, '%1', 0, 'one'), makeMockEntry(doc, '%2', 1, 'two')];
+    const onSelect = vi.fn();
+
+    renderRibbonView({ doc, host, entries, activePaneId: '%1', ribbonWidthPct: 82, nativeMode: false, getStatus: () => 'idle', onSelect });
+    const cols = host.querySelectorAll('.seam-ribbon-col');
+    expect(cols).toHaveLength(2);
+    expect(cols[0].style.width).toBe('82%');
+    const miniItems = host.querySelectorAll('.seam-ribbon-mini-item');
+    expect(miniItems).toHaveLength(2);
+    expect(miniItems[0].classList.contains('is-active')).toBe(true);
+    miniItems[1].click();
+    expect(onSelect).toHaveBeenCalledWith('%2');
+    dom.window.close();
+  });
+
+  it('renders workplane viewport with sheets and focus action invoking onZoomPane', () => {
+    const dom = new JSDOM('<div id="stage"></div>');
+    const doc = dom.window.document;
+    const host = doc.getElementById('stage');
+    const entries = [makeMockEntry(doc, '%1', 0, 'one'), makeMockEntry(doc, '%2', 1, 'two')];
+    const onZoomPane = vi.fn();
+    const workplaneState = { panX: 10, panY: 20, zoom: 1, positions: new Map() };
+
+    renderWorkplaneView({
+      doc,
+      host,
+      entries,
+      activePaneId: '%1',
+      workplaneState,
+      getStatus: () => 'idle',
+      onZoomPane,
+      onZoomChange: vi.fn(),
+      onReset: vi.fn(),
+    });
+    expect(host.querySelector('.seam-workplane-viewport')).not.toBeNull();
+    expect(host.querySelectorAll('.seam-wp-sheet')).toHaveLength(2);
+    host.querySelector('.seam-wp-sheet[data-pane-id="%2"] .seam-wp-focus').click();
+    expect(onZoomPane).toHaveBeenCalledWith('%2');
+    dom.window.close();
+  });
+
+  it('formats NN% | NN% on createRatioBubble and removes node cleanly', () => {
+    const dom = new JSDOM('<div></div>');
+    const doc = dom.window.document;
+    const bubble = createRatioBubble(doc);
+    bubble.update(100, 200, 0.62);
+    const el = doc.querySelector('.seam-ratio-bubble');
+    expect(el).not.toBeNull();
+    expect(el.textContent).toBe('62% | 38%');
+    bubble.remove();
+    expect(doc.querySelector('.seam-ratio-bubble')).toBeNull();
+    dom.window.close();
+  });
+});
+
+describe('SeamWindowSession spatial stage integration', () => {
+  it('switches modes via setStageMode, guards in-flight layout unzoom, and promotes clicked wing/deck cards', async () => {
+    const f = createSessionFixture();
+    const stageEvents = [];
+    const session = new SeamWindowSession(f.win, {
+      container: f.host,
+      target,
+      onStageViewChange: (st) => stageEvents.push(st),
+    });
+    try {
+      await session.ready;
+      hydrateThreePanes(f.sockets[0], { zoomed: false, activePaneId: '%1' });
+      expect(session.stageMode).toBe('tile');
+
+      session.setStageMode('cockpit');
+      expect(session.stageMode).toBe('cockpit');
+      expect(stageEvents.at(-1)?.mode).toBe('cockpit');
+      expect(f.host.querySelectorAll('.seam-wing-card')).toHaveLength(2);
+      expect(f.host.querySelectorAll('.seam-pane')).toHaveLength(1);
+      expect(f.host.querySelector('.seam-pane')?.dataset.paneId).toBe('%1');
+
+      // In-flight stale layout with zoomed:false must not bounce cockpit back to tile
+      emitLayout(f.sockets[0], { zoomed: false, activePaneId: '%1' });
+      expect(session.stageMode).toBe('cockpit');
+      expect(session.zoomed).toBe(true);
+
+      // Clicking wing card immediately promotes clicked pane to Z=0 stage
+      f.host.querySelector('.seam-wing-card[data-pane-id="%2"]').click();
+      expect(session.activePaneId).toBe('%2');
+      expect(f.host.querySelector('.seam-pane')?.dataset.paneId).toBe('%2');
+
+      session.setCockpitLayout('edge');
+      expect(f.host.querySelector('.seam-edge-strip')).not.toBeNull();
+
+      session.setStageMode('deck');
+      expect(f.host.querySelectorAll('.seam-deck-back')).toHaveLength(2);
+      f.host.querySelector('.seam-deck-back[data-pane-id="%3"]').click();
+      expect(session.activePaneId).toBe('%3');
+      expect(f.host.querySelector('.seam-pane')?.dataset.paneId).toBe('%3');
+
+      session.setStageMode('ribbon');
+      expect(f.host.querySelectorAll('.seam-ribbon-col')).toHaveLength(3);
+
+      session.setStageMode('workplane');
+      expect(f.host.querySelector('.seam-workplane-viewport')).not.toBeNull();
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('auto-squeezes cockpit to deck below 440px and restores above 460px', async () => {
+    const f = createSessionFixture({ width: 900 });
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    try {
+      await session.ready;
+      hydrateThreePanes(f.sockets[0], { zoomed: false, activePaneId: '%1' });
+      session.setStageMode('cockpit');
+      expect(f.host.querySelector('.seam-cockpit-layout')).not.toBeNull();
+
+      f.setWidth(420);
+      f.resizeObservers.forEach((o) => o.callback());
+      expect(f.host.querySelector('.seam-deck-stage')).not.toBeNull();
+
+      f.setWidth(470);
+      f.resizeObservers.forEach((o) => o.callback());
+      expect(f.host.querySelector('.seam-cockpit-layout')).not.toBeNull();
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('opens tier menu and removes its document pointerdown listener after selection or disposal', async () => {
+    const f = createSessionFixture();
+    const removeSpy = vi.spyOn(f.win.document, 'removeEventListener');
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    try {
+      await session.ready;
+      hydrateThreePanes(f.sockets[0], { zoomed: false, activePaneId: '%1' });
+      session.setStageMode('cockpit');
+      const caret = f.host.querySelector('[data-pane-action="tier-menu"]');
+      expect(caret).not.toBeNull();
+      expect(caret.hidden).toBe(false);
+
+      caret.click();
+      const menu = f.host.querySelector('.seam-tier-menu');
+      expect(menu).not.toBeNull();
+      menu.querySelector('[aria-label="左翼"]').click();
+      expect(session.cockpitLayout).toBe('left');
+      expect(f.host.querySelector('.seam-tier-menu')).toBeNull();
+      expect(removeSpy.mock.calls.some(([type]) => type === 'pointerdown')).toBe(true);
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+});
+
+describe('LayoutPicker #lp-view-popover', () => {
+  it('renders pure-icon Layer 1, de-duplicated Layer 2, stays open across layer clicks, and saves views', () => {
+    const dom = new JSDOM('<!doctype html><html><body><button data-wb-quick="layout"></button></body></html>', {
+      url: 'https://panel.test',
+      runScripts: 'outside-only',
+    });
+    const win = dom.window;
+    let mode = 'tile';
+    let cockpitLayout = 'right';
+    const panes = [
+      { id: '%1', index: 0, title: 'claude', status: 'working', active: true },
+      { id: '%2', index: 1, title: 'codex', status: 'needs_you', active: false },
+    ];
+    const mockSession = {
+      setStageMode: vi.fn((m) => { mode = m; }),
+      setCockpitLayout: vi.fn((c) => { mode = 'cockpit'; cockpitLayout = c; }),
+      setRibbonWidthPct: vi.fn(),
+      setWorkplaneZoom: vi.fn(),
+      resetWorkplaneView: vi.fn(),
+      selectPane: vi.fn(),
+      getStageViewState: () => ({
+        mode,
+        cockpitLayout,
+        ribbonWidthPct: 68,
+        workplaneZoom: 1,
+        activePaneId: '%1',
+        paneCount: panes.length,
+        panes,
+      }),
+    };
+    win.Workbench = { focusedSession: () => mockSession };
+    win.TerminalTarget = { serverId: 'local', windowId: '@1' };
+    win.Api = {
+      workspaceUrl: (_id, p) => p,
+      get: vi.fn(async () => ({ panes: [], width: 120, height: 36 })),
+      post: vi.fn(async () => ({})),
+    };
+    win.escapeHtml = (s) => String(s ?? '');
+    win.eval(LAYOUT_PICKER_SRC);
+
+    const anchor = win.document.querySelector('[data-wb-quick="layout"]');
+    win.LayoutPicker.open(anchor);
+    const pop = win.document.getElementById('lp-view-popover');
+    expect(pop).not.toBeNull();
+    expect(pop.hidden).toBe(false);
+    expect(pop.getAttribute('role')).toBe('dialog');
+    expect(pop.hasAttribute('aria-modal')).toBe(false);
+    expect(pop.querySelectorAll('[data-vmode]')).toHaveLength(5);
+
+    // Tile starts with 5 preset buttons
+    expect(pop.querySelectorAll('[data-preset]')).toHaveLength(5);
+
+    // Switch to Cockpit -> popover stays open, Layer 2 has right/left/both/edge without duplicate wing/spine controls
+    pop.querySelector('[data-vmode="cockpit"]').click();
+    expect(pop.hidden).toBe(false);
+    expect(pop.querySelectorAll('[data-cockpit-layout]')).toHaveLength(4);
+    pop.querySelector('[data-cockpit-layout="both"]').click();
+    expect(mockSession.setCockpitLayout).toHaveBeenCalledWith('both');
+    expect(pop.hidden).toBe(false);
+
+    // Switch to Deck -> Layer 2 contains only save view button (no redundant controls)
+    pop.querySelector('[data-vmode="deck"]').click();
+    expect(pop.hidden).toBe(false);
+    const paramsRowButtons = pop.querySelectorAll('.lp-params-row button');
+    expect(paramsRowButtons).toHaveLength(1);
+    expect(paramsRowButtons[0].id).toBe('lp-save-view');
+
+    // Save current view -> persists to localStorage and renders saved pill
+    win.document.getElementById('lp-save-view').click();
+    expect(pop.querySelectorAll('[data-apply-sv]')).toHaveLength(1);
+
+    // Clicking outside closes, Escape closes
+    win.document.body.click();
+    expect(pop.hidden).toBe(true);
+    win.LayoutPicker.open(anchor);
+    expect(pop.hidden).toBe(false);
+    win.document.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(pop.hidden).toBe(true);
+    dom.window.close();
+  });
+});
+
+describe('native-bridge spatial obstructions', () => {
+  it('treats Stage View popovers/menus as non-obscuring obstructions and workplane as obscured modal', () => {
+    const dom = new JSDOM('<div id="stage"><div id="pane"></div></div><div id="overlay" hidden></div>');
+    const win = dom.window;
+    const doc = win.document;
+    const stage = doc.getElementById('stage');
+    const paneEl = doc.getElementById('pane');
+    const overlay = doc.getElementById('overlay');
+
+    stage.getBoundingClientRect = () => ({ x: 0, y: 0, width: 1000, height: 700 });
+    paneEl.getBoundingClientRect = () => ({ x: 0, y: 0, width: 1000, height: 700 });
+    overlay.getBoundingClientRect = () => ({ x: 500, y: 40, width: 420, height: 320 });
+    const panes = new Map([['%1', { paneId: '%1', nativePlaceholder: paneEl }]]);
+
+    for (const cls of ['lp-view-popover', 'seam-tier-menu', 'seam-edge-drawer is-open']) {
+      overlay.id = 'overlay';
+      overlay.className = cls;
+      overlay.hidden = false;
+      const geo = readNativeTerminalGeometry(win, stage, panes, () => true, { visible: true, dragging: false });
+      expect(geo.blocked).toBe(true);
+      expect(geo.obscured).toBe(false);
+      expect(geo.panes[0].occlusions).toEqual([{ x: 500, y: 40, width: 420, height: 320 }]);
+    }
+
+    overlay.className = '';
+    overlay.id = 'ms-server-popover';
+    overlay.hidden = false;
+    const srvGeo = readNativeTerminalGeometry(win, stage, panes, () => true, { visible: true, dragging: false });
+    expect(srvGeo.blocked).toBe(true);
+    expect(srvGeo.obscured).toBe(false);
+    expect(srvGeo.panes[0].occlusions).toHaveLength(1);
+
+    overlay.id = 'wp';
+    overlay.className = 'seam-workplane-viewport';
+    overlay.hidden = false;
+    const wpGeo = readNativeTerminalGeometry(win, stage, panes, () => true, { visible: true, dragging: false });
+    expect(wpGeo.blocked).toBe(true);
+    expect(wpGeo.obscured).toBe(true);
+    dom.window.close();
+  });
+});

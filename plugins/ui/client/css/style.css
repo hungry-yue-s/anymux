@@ -3553,6 +3553,14 @@ textarea:focus-visible {
   background: var(--bg-hover);
 }
 
+.server-option.is-current {
+  background: color-mix(in srgb, var(--accent-blue) 12%, transparent);
+}
+
+.server-option.is-current strong {
+  color: var(--accent-blue);
+}
+
 .server-option strong,
 .server-option small {
   display: block;

@@ -312,7 +312,7 @@ describe('AgentIcons & AgentStatus UI integration', () => {
 
   it('preserves working .agent-spinner DOM node across latency/updatedAt updates and phase-locks fresh spinners', () => {
     const w = bootSidebarDom();
-    w.document.body.insertAdjacentHTML('beforeend', '<div class="server-context" id="ms-server-context"></div>');
+    w.document.body.insertAdjacentHTML('beforeend', '<div class="crumbs"><div class="crumb" id="ms-crumb"></div></div><div class="server-context" id="ms-server-context"></div>');
     w.Store.setServers([{ id: 'local', name: 'local', kind: 'local' }]);
     w.Store.setHealth('local', { state: 'online', latencyMs: 12, capabilities: {} });
     const baseTs = Math.floor(Date.now() / 15000) * 15000 + 2000;
@@ -363,7 +363,11 @@ describe('AgentIcons & AgentStatus UI integration', () => {
 
     const sameSpinner = w.document.querySelector('#ms-server-context .agent-state-ico.is-working span.agent-spinner');
     expect(sameSpinner).toBe(spinner);
-    expect(w.document.querySelector('#ms-server-context .server-switcher small').textContent).toContain('48ms');
+    expect(w.document.querySelector('#ms-server-context .server-switcher')).toBeNull();
+    const topSwitcher = w.document.querySelector('#ms-crumb .server-switcher');
+    expect(topSwitcher).not.toBeNull();
+    expect(topSwitcher.dataset.latency).toBe('48ms');
+    expect(topSwitcher.title).toContain('48ms');
   });
 
   it('de-noises done checkmarks by hierarchy, fades read done after 30 minutes, and sorts unread first', () => {

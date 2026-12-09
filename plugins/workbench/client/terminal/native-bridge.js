@@ -50,8 +50,8 @@ export function createNativeTerminalSocket(global, url, onNativeEvent) {
   return socket;
 }
 
-const MODALS = '[aria-modal="true"], dialog[open], .modal-overlay, .fp-overlay:not(.fp-dock), .blk-dialog-overlay, .blk-picker-overlay';
-const MENUS = '.seam-context-menu, .context-menu, .workspace-terminal-menu, .wb-workbench-menu[open] > .wb-command-menu, .pane-git-popover, .fp-menu';
+const MODALS = '[aria-modal="true"], dialog[open], .modal-overlay, .fp-overlay:not(.fp-dock), .blk-dialog-overlay, .blk-picker-overlay, .seam-workplane-viewport';
+const MENUS = '.seam-context-menu, .context-menu, .workspace-terminal-menu, .wb-workbench-menu[open] > .wb-command-menu, .pane-git-popover, .fp-menu, #ms-server-popover:not([hidden]), .lp-view-popover:not([hidden]), .seam-tier-menu, .seam-edge-drawer.is-open';
 const OBSTRUCTIONS = [
   MENUS, '.blk-mode-float', '.blk-mode-max', '.blk-window-menu[open] > .blk-menu', '.fp-menu-scrim',
   '.seam-takeover-card', '.seam-takeover-chip', '.seam-chromeless-bar', '.seam-junction', '.wb-window-message', '.pane-rename-input', '.wb-history-pill',

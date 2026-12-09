@@ -234,20 +234,9 @@
         html = this._renderSettingsNav();
       } else {
         var serverId = this.activeServerId();
-        var server = this.server(serverId);
-        var health = this.health(serverId);
-        var stateTone = tone(health.state);
-
-        var switcher = '<button class="server-switcher" data-action="server-switcher" aria-label="切换服务器，当前 '
-          + esc(server ? server.name : serverId) + '" title="切换服务器">'
-          + '<span class="dot ' + stateTone.dot + '"></span>'
-          + '<span><strong>' + esc(server ? server.name : serverId) + '</strong>'
-          + '<small>' + esc(this._addressOf(server)) + ' · '
-          + esc(this._latencyOf(health)) + '</small></span>'
-          + '<span>⌄</span></button>';
-
         var treeHtml = this._renderTree(serverId, route);
-        if (context._sidebarMode === 'terminal' && context.childElementCount >= 2 && first && first.classList.contains('subnav')) {
+        this._syncHeaderHost(serverId);
+        if (context._sidebarMode === 'terminal' && first && first.classList.contains('subnav')) {
           var switchedServer = this._lastSidebarServerId && this._lastSidebarServerId !== serverId;
           if (switchedServer) {
             this._sidebarScrollByServer[this._lastSidebarServerId] = first.scrollTop;
@@ -262,23 +251,13 @@
               global.AgentIcons.syncSpinnerPhases(first);
             }
           }
-          if (context._lastSwitcherHtml !== switcher) {
-            context._lastSwitcherHtml = switcher;
-            var last = context.lastElementChild;
-            if (last && last !== first) {
-              var tmp = global.document.createElement('div');
-              tmp.innerHTML = switcher;
-              if (tmp.firstElementChild) context.replaceChild(tmp.firstElementChild, last);
-            }
-          }
           return;
         }
 
         this._lastSidebarServerId = serverId;
         context._sidebarMode = 'terminal';
         context._lastSidebarHtml = '';
-        context._lastSwitcherHtml = switcher;
-        context.innerHTML = '<div class="subnav">' + treeHtml + '</div>' + switcher;
+        context.innerHTML = '<div class="subnav">' + treeHtml + '</div>';
         if (context.firstElementChild) {
           context.firstElementChild._lastTreeHtml = treeHtml;
           context.firstElementChild.scrollTop = this._sidebarScrollByServer[serverId] || 0;
@@ -291,8 +270,58 @@
       if (context._sidebarMode === mode && context._lastSidebarHtml === html && context.childElementCount > 0) return;
       context._sidebarMode = mode;
       context._lastSidebarHtml = html;
-      context._lastSwitcherHtml = '';
       context.innerHTML = html;
+    },
+
+    _hostMeta: function (serverId) {
+      var server = this.server(serverId);
+      var health = this.health(serverId);
+      var stateTone = tone(health.state);
+      var hostName = server ? server.name : serverId;
+      var address = this._addressOf(server);
+      var latency = this._latencyOf(health);
+      var parts = [address, latency].filter(Boolean);
+      return {
+        text: hostName,
+        kind: 'host',
+        serverId: serverId,
+        dot: stateTone.dot,
+        latency: latency,
+        address: address,
+        title: parts.length ? (hostName + ' · ' + parts.join(' · ')) : hostName,
+      };
+    },
+
+    _applyHostButtonMeta: function (btn, meta) {
+      if (!btn || !meta) return;
+      btn.dataset.serverId = meta.serverId || '';
+      btn.dataset.latency = meta.latency || '';
+      btn.title = meta.title || meta.text;
+      btn.setAttribute('aria-label', '切换服务器，当前 ' + meta.text);
+      var dot = btn.querySelector('.dot');
+      if (dot) dot.className = 'dot ' + (meta.dot || 'checking');
+      var nameEl = btn.querySelector('.crumb-host-name');
+      if (nameEl) nameEl.textContent = meta.text;
+      var popover = el('ms-server-popover');
+      var open = Boolean(popover && !popover.hidden && this._serverPickerAnchor === btn);
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    },
+
+    _syncHeaderHost: function (serverId) {
+      var topbar = el('ms-topbar');
+      var crumb = el('ms-crumb');
+      if (!crumb) return;
+      if (topbar) topbar.classList.add('terminal-layout');
+      var meta = this._hostMeta(serverId);
+      var existing = crumb.querySelector('.crumb-host.server-switcher');
+      if (existing) {
+        this._applyHostButtonMeta(existing, meta);
+        return;
+      }
+      var hasSession = crumb.querySelector('.crumb-session');
+      if (!hasSession) {
+        this._renderCrumb(crumb, [meta]);
+      }
     },
 
     /**
@@ -1006,6 +1035,8 @@
       var items = (parts || []).filter(function (item) {
         return item && String(item.text || '');
       });
+      var popover = el('ms-server-popover');
+      var wasOpen = Boolean(popover && !popover.hidden && this._serverPickerAnchor && crumbEl.contains(this._serverPickerAnchor));
       crumbEl.textContent = '';
       for (var i = 0; i < items.length; i += 1) {
         if (i > 0) {
@@ -1015,11 +1046,42 @@
           sep.textContent = ' / ';
           crumbEl.appendChild(sep);
         }
-        var seg = doc.createElement('span');
         var kind = items[i].kind || 'segment';
-        seg.className = 'crumb-seg crumb-' + kind;
-        seg.textContent = String(items[i].text);
-        crumbEl.appendChild(seg);
+        if (kind === 'host') {
+          var btn = doc.createElement('button');
+          btn.type = 'button';
+          btn.className = 'crumb-seg crumb-host server-switcher';
+          btn.setAttribute('data-action', 'server-switcher');
+          btn.setAttribute('aria-haspopup', 'menu');
+          btn.setAttribute('aria-controls', 'ms-server-popover');
+          var dot = doc.createElement('span');
+          dot.className = 'dot ' + (items[i].dot || 'checking');
+          dot.setAttribute('aria-hidden', 'true');
+          var nameSpan = doc.createElement('span');
+          nameSpan.className = 'crumb-host-name';
+          nameSpan.textContent = String(items[i].text);
+          var chev = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          chev.setAttribute('class', 'crumb-host-chev');
+          chev.setAttribute('viewBox', '0 0 16 16');
+          chev.setAttribute('fill', 'none');
+          chev.setAttribute('stroke', 'currentColor');
+          chev.setAttribute('stroke-width', '1.6');
+          chev.setAttribute('stroke-linecap', 'round');
+          chev.setAttribute('stroke-linejoin', 'round');
+          chev.setAttribute('aria-hidden', 'true');
+          var path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
+          path.setAttribute('d', 'M4.5 6.5 8 10l3.5-3.5');
+          chev.appendChild(path);
+          btn.append(dot, nameSpan, chev);
+          if (wasOpen) this._serverPickerAnchor = btn;
+          this._applyHostButtonMeta(btn, items[i]);
+          crumbEl.appendChild(btn);
+        } else {
+          var seg = doc.createElement('span');
+          seg.className = 'crumb-seg crumb-' + kind;
+          seg.textContent = String(items[i].text);
+          crumbEl.appendChild(seg);
+        }
       }
     },
 
@@ -1031,45 +1093,54 @@
       if (!topbar || !crumb || !pageTitle) return;
       topbar.classList.add('terminal-layout');
 
-      var server = this.server(serverId);
+      var hostMeta = this._hostMeta(serverId);
       var session = this._findSession(workspace, params.sessionId);
       var win = this._findWindow(session, params.windowId);
-      var hostName = server ? server.name : serverId;
-      var parts = [{ text: hostName, kind: 'host' }];
+      var parts = [hostMeta];
       if (session) parts.push({ text: session.name, kind: 'session' });
       this._renderCrumb(crumb, parts);
       pageTitle.textContent = win ? win.name : (session ? session.name : '终端工作台');
-      this._setHeaderCopy(session && win ? [hostName, session.name, win.name].join(' / ') : null);
+      this._setHeaderCopy(session && win ? [hostMeta.text, session.name, win.name].join(' / ') : null);
     },
 
     _setHeaderCopy: function (text) {
       var context = el('ms-window-context');
       if (!context) return;
+      var copyBtn = el('ms-window-context-copy') || context.querySelector('.window-context-copy');
       var self = this;
       global.clearTimeout(this._headerCopyTimer);
       this._headerCopyTimer = null;
       context.classList.remove('is-copied');
       context.classList.toggle('copyable', Boolean(text));
-      context.onclick = text ? function () {
+      context.onclick = null;
+      context.onkeydown = null;
+      ['role', 'tabindex', 'title', 'aria-label'].forEach(function (name) { context.removeAttribute(name); });
+      if (!copyBtn) return;
+      copyBtn.classList.remove('is-copied');
+      copyBtn.hidden = !text;
+      copyBtn.onclick = text ? function (event) {
+        if (event && event.stopPropagation) event.stopPropagation();
         global._copyToClipboard(text);
         context.classList.add('is-copied');
+        copyBtn.classList.add('is-copied');
         global.clearTimeout(self._headerCopyTimer);
         self._headerCopyTimer = global.setTimeout(function () {
           context.classList.remove('is-copied');
+          copyBtn.classList.remove('is-copied');
         }, 1200);
       } : null;
-      context.onkeydown = text ? function (event) {
-        if (event.key !== 'Enter' && event.key !== ' ') return;
-        event.preventDefault();
-        if (!event.repeat) context.click();
+      copyBtn.onkeydown = text ? function (event) {
+        if (event.key === 'Enter' || event.key === ' ') {
+          event.preventDefault();
+          copyBtn.click();
+        }
       } : null;
       if (text) {
-        context.setAttribute('role', 'button');
-        context.tabIndex = 0;
-        context.title = '点击复制：' + text;
-        context.setAttribute('aria-label', '复制完整标题：' + text);
+        copyBtn.title = '复制：' + text;
+        copyBtn.setAttribute('aria-label', '复制完整标题：' + text);
       } else {
-        ['role', 'tabindex', 'title', 'aria-label'].forEach(function (name) { context.removeAttribute(name); });
+        copyBtn.removeAttribute('title');
+        copyBtn.setAttribute('aria-label', '复制路径');
       }
     },
 
@@ -1231,22 +1302,25 @@
       this._serverPickerAnchor = anchor;
       anchor.setAttribute('aria-expanded', 'true');
       var self = this;
-      popover.innerHTML = '<div class="ms-popover-title">选择服务器</div>'
-        + this.servers().map(function (server) {
-          var health = self.health(server.id);
-          var stateTone = tone(health.state);
-          var workspace = self.workspace(server.id);
-          var provider = workspace ? workspace.provider : null;
-          var summary = provider === 'tmux' ? 'tmux 工作区' : stateTone.label;
-          var route = health.state === 'offline' || health.state === 'auth_required' || health.state === 'host_key_error'
-            ? { name: 'server', params: { serverId: server.id, section: 'connection' } }
-            : { name: 'terminal', params: { serverId: server.id } };
-          return '<button class="server-option" data-route="' + esc(global.Router.serialize(route)) + '">'
-            + '<span class="dot ' + stateTone.dot + '"></span>'
-            + '<span><strong>' + esc(server.name) + '</strong>'
-            + '<small>' + esc(self._addressOf(server)) + ' · ' + esc(summary) + '</small></span>'
-            + '<span class="latency">' + esc(self._latencyOf(health)) + '</span></button>';
-        }).join('')
+      var activeId = this.activeServerId();
+      popover.setAttribute('role', 'menu');
+      popover.setAttribute('aria-label', '切换服务器');
+      popover.innerHTML = this.servers().map(function (server) {
+        var health = self.health(server.id);
+        var stateTone = tone(health.state);
+        var workspace = self.workspace(server.id);
+        var provider = workspace ? workspace.provider : null;
+        var summary = provider === 'tmux' ? 'tmux 工作区' : stateTone.label;
+        var route = health.state === 'offline' || health.state === 'auth_required' || health.state === 'host_key_error'
+          ? { name: 'server', params: { serverId: server.id, section: 'connection' } }
+          : { name: 'terminal', params: { serverId: server.id } };
+        var isCurrent = server.id === activeId;
+        return '<button class="server-option' + (isCurrent ? ' is-current' : '') + '" role="menuitemradio" aria-checked="' + (isCurrent ? 'true' : 'false') + '" data-route="' + esc(global.Router.serialize(route)) + '">'
+          + '<span class="dot ' + stateTone.dot + '"></span>'
+          + '<span><strong>' + esc(server.name) + '</strong>'
+          + '<small>' + esc(self._addressOf(server)) + ' · ' + esc(summary) + '</small></span>'
+          + '<span class="latency">' + esc(self._latencyOf(health)) + '</span></button>';
+      }).join('')
         + '<div style="padding:7px 8px 2px"><button class="ms-btn" style="width:100%" data-route="#/servers">状态</button></div>';
 
       var rect = anchor.getBoundingClientRect();
@@ -1353,7 +1427,7 @@
         var controls = Array.from(chrome.querySelectorAll('button,a,input,select,textarea,summary,[role="button"],[contenteditable="true"]'));
         var dockControls = Array.from(global.document.querySelectorAll('.fp-dock:not(.fp-side-maximized) .fp-dock-tabs button, .fp-dock:not(.fp-side-maximized) .fp-dock-tabs [role="tab"], .fp-dock:not(.fp-side-maximized) .fp-side-resizer'));
         if (dockControls.length) controls = controls.concat(dockControls);
-        var covered = global.document.querySelector('.fp-overlay:not(.fp-side):not(.fp-restoring),.fp-side-maximized,.fp-mermaid-dialog,.fp-share-overlay,.cmd-palette-overlay,.modal-overlay,.ms-modal-backdrop:not([hidden]),.notification-panel,#ms-server-popover:not([hidden]),dialog[open]');
+        var covered = global.document.querySelector('.fp-overlay:not(.fp-side):not(.fp-restoring),.fp-side-maximized,.fp-mermaid-dialog,.fp-share-overlay,.cmd-palette-overlay,.modal-overlay,.ms-modal-backdrop:not([hidden]),.notification-panel,#ms-server-popover:not([hidden]),#lp-view-popover:not([hidden]),dialog[open]');
         var height = covered ? 0 : rect.height;
         var exclusions = [];
         if (height > 0) {
