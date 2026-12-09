@@ -66,8 +66,7 @@
 }
 @container pane (max-width: 440px) {
   .seam-rail.has-team .pane-btn[data-pane-action="split-h"],
-  .seam-rail.has-team .pane-btn[data-pane-action="split-v"],
-  .seam-rail.has-team .pane-btn[data-pane-action="zoom"] { display: none; }
+  .seam-rail.has-team .pane-btn[data-pane-action="split-v"] { display: none; }
   .seam-rail.has-team .pane-btn.is-pane-menu { display: inline-flex; }
 }
 @container pane (max-width: 390px) {
