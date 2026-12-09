@@ -17,11 +17,11 @@ export const STAGE_MODE_LABELS = {
 };
 
 export const STAGE_MODE_ICONS = {
-  tile: '<svg class="vp-mode-thumb" viewBox="0 0 56 30" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="30" height="26" rx="2.5" fill="currentColor" fill-opacity="0.18"/><rect x="35" y="2" width="19" height="11.5" rx="2"/><rect x="35" y="16.5" width="19" height="11.5" rx="2"/></svg>',
-  cockpit: '<svg class="vp-mode-thumb" viewBox="0 0 56 30" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="34" height="26" rx="2.5" fill="currentColor" fill-opacity="0.18"/><path d="M40 4l13 2.5v8L40 16V4zM40 17.5l13 1.5v7.5L40 28.5v-11z"/></svg>',
-  deck: '<svg class="vp-mode-thumb" viewBox="0 0 56 30" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="12" y="2" width="32" height="14" rx="2.5"/><rect x="8" y="6.5" width="40" height="15" rx="2.5" fill="var(--workspace-panel, #1e202c)"/><rect x="4" y="11" width="48" height="17" rx="2.5" fill="var(--workspace-panel, #1e202c)"/><rect x="4" y="11" width="48" height="17" rx="2.5" fill="currentColor" fill-opacity="0.18"/></svg>',
-  ribbon: '<svg class="vp-mode-thumb" viewBox="0 0 56 30" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 5l10 2.5v15L2 25V5z"/><rect x="15" y="2" width="26" height="26" rx="2.5" fill="currentColor" fill-opacity="0.18"/><path d="M54 5l-10 2.5v15L54 25V5z"/></svg>',
-  workplane: '<svg class="vp-mode-thumb" viewBox="0 0 56 30" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="18" height="11" rx="2" fill="currentColor" fill-opacity="0.18"/><rect x="35" y="4" width="18" height="11" rx="2"/><rect x="18" y="17" width="20" height="11" rx="2"/><path d="M20 9h15M27 14v3" stroke-dasharray="2.5 2"/></svg>',
+  tile: '<svg class="wb-mode-thumb" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M13.5 4.5v15M13.5 12H21"/></svg>',
+  cockpit: '<svg class="wb-mode-thumb" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="12" height="15" rx="2.5"/><path d="M19.5 6v4.5M19.5 13.5V18"/></svg>',
+  deck: '<svg class="wb-mode-thumb" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 4.5h9M5.25 7.5h13.5"/><rect x="3" y="10.5" width="18" height="9" rx="2.2"/></svg>',
+  ribbon: '<svg class="wb-mode-thumb" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7.5" y="4.5" width="9" height="15" rx="2.2"/><path d="M3.75 7.5v9M20.25 7.5v9"/></svg>',
+  workplane: '<svg class="wb-mode-thumb" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="7.5" height="6" rx="1.6"/><rect x="13.5" y="4.5" width="7.5" height="6" rx="1.6"/><rect x="8.25" y="13.5" width="7.5" height="6" rx="1.6"/><path d="M10.5 7.5h3M12 7.5v6"/></svg>',
 };
 
 export const STAGE_PRESET_ICONS = {

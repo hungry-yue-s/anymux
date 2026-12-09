@@ -9,6 +9,7 @@ import {
   renderWorkplaneView,
   createRatioBubble,
   playFlip,
+  STAGE_MODE_ICONS,
 } from '../../plugins/workbench/client/stage-view.js';
 import { SeamWindowSession } from '../../plugins/workbench/client/seam-window-session.js';
 import { createWorkbench } from '../../plugins/workbench/client/index.js';
@@ -1040,5 +1041,21 @@ describe('native-bridge spatial obstructions', () => {
     expect(wpGeo.blocked).toBe(true);
     expect(wpGeo.obscured).toBe(true);
     dom.window.close();
+  });
+});
+
+describe('Topbar STAGE_MODE_ICONS 24x24 pixel-grid icon system', () => {
+  it('uses unified 24x24 stroke-1.75 wb-mode-thumb SVGs sized to 16x16 in CSS', () => {
+    const css = readFileSync(new URL('../../plugins/workbench/client/css/workbench.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/\.wb-mode-thumb\s*\{\s*width:\s*16px;\s*height:\s*16px;/);
+    expect(css).toMatch(/\.wb-icon-button\[aria-expanded="true"\]/);
+    for (const mode of ['tile', 'cockpit', 'deck', 'ribbon', 'workplane']) {
+      const svg = STAGE_MODE_ICONS[mode];
+      expect(svg).toContain('class="wb-mode-thumb"');
+      expect(svg).toContain('viewBox="0 0 24 24"');
+      expect(svg).toContain('stroke-width="1.75"');
+      expect(svg).toContain('aria-hidden="true"');
+      expect(svg).not.toContain('var(--workspace-panel');
+    }
   });
 });

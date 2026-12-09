@@ -114,7 +114,7 @@ export function createWorkbench(global, options = {}) {
     const label = '视图 · ' + (STAGE_MODE_LABELS[mode] || '平铺') + ' (⌘L)';
     owner.layoutBtn.title = label;
     owner.layoutBtn.setAttribute('aria-label', label);
-    owner.layoutBtn.innerHTML = (STAGE_MODE_ICONS[mode] || STAGE_MODE_ICONS.tile).replace('class="vp-mode-thumb"', 'class="wb-mode-thumb"');
+    owner.layoutBtn.innerHTML = STAGE_MODE_ICONS[mode] || STAGE_MODE_ICONS.tile;
     owner.layoutBtn.hidden = (st?.paneCount || 0) < 2 && mode === 'tile';
   }
   const emit = (name, detail) => global.dispatchEvent(new global.CustomEvent(name, { detail }));
@@ -802,7 +802,7 @@ export function createWorkbench(global, options = {}) {
         });
         return node;
       };
-      const quickLayout = quickIconBtn('layout', '视图 · 平铺 (⌘L)', STAGE_MODE_ICONS.tile.replace('class="vp-mode-thumb"', 'class="wb-mode-thumb"'), () => global.LayoutPicker?.toggle?.(quickLayout));
+      const quickLayout = quickIconBtn('layout', '视图 · 平铺 (⌘L)', STAGE_MODE_ICONS.tile, () => global.LayoutPicker?.toggle?.(quickLayout));
       quickLayout.hidden = true;
       quickLayout.setAttribute('aria-haspopup', 'dialog');
       quickLayout.setAttribute('aria-expanded', 'false');
