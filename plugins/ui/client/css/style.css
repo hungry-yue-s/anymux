@@ -1608,8 +1608,8 @@ html[data-backdrop-active] {
   --glass-specular-bottom: rgba(255, 255, 255, 0.12);
   --glass-specular-right: rgba(255, 255, 255, 0.09);
   --glass-specular-soft: rgba(255, 255, 255, 0.10);
-  --glass-rim-gradient: linear-gradient(135deg, rgba(255, 255, 255, 0.40) 0%, rgba(255, 255, 255, 0.15) 22%, rgba(255, 255, 255, 0.03) 48%, rgba(255, 255, 255, 0.09) 76%, rgba(255, 255, 255, 0.26) 100%);
-  --glass-rim-subtle: linear-gradient(135deg, rgba(255, 255, 255, 0.24) 0%, rgba(255, 255, 255, 0.09) 24%, rgba(255, 255, 255, 0.025) 50%, rgba(255, 255, 255, 0.06) 78%, rgba(255, 255, 255, 0.16) 100%);
+  --glass-rim-gradient: linear-gradient(135deg, rgba(255, 255, 255, 0.44) 0%, rgba(255, 255, 255, 0.17) 22%, rgba(255, 255, 255, 0.035) 48%, rgba(255, 255, 255, 0.10) 76%, rgba(255, 255, 255, 0.28) 100%);
+  --glass-rim-subtle: linear-gradient(135deg, rgba(255, 255, 255, 0.30) 0%, rgba(255, 255, 255, 0.11) 24%, rgba(255, 255, 255, 0.03) 50%, rgba(255, 255, 255, 0.075) 78%, rgba(255, 255, 255, 0.20) 100%);
   --glass-rim-active: linear-gradient(135deg, color-mix(in srgb, var(--workspace-accent, #edbd8b) 48%, rgba(255, 255, 255, 0.88)) 0%, rgba(255, 255, 255, 0.22) 26%, rgba(255, 255, 255, 0.045) 50%, color-mix(in srgb, var(--workspace-accent, #edbd8b) 24%, rgba(255, 255, 255, 0.20)) 78%, color-mix(in srgb, var(--workspace-accent, #edbd8b) 42%, rgba(255, 255, 255, 0.56)) 100%);
   --glass-rim-attention: linear-gradient(135deg, color-mix(in srgb, var(--accent-yellow, #e0af68) 76%, white) 0%, color-mix(in srgb, var(--accent-yellow, #e0af68) 32%, transparent) 28%, rgba(255, 255, 255, 0.04) 52%, color-mix(in srgb, var(--accent-yellow, #e0af68) 46%, white) 100%);
   --glass-pane-sheen: linear-gradient(142deg, rgba(255, 255, 255, 0.06) 0%, rgba(255, 255, 255, 0.014) 32%, rgba(0, 0, 0, 0.028) 72%, rgba(255, 255, 255, 0.03) 100%);
@@ -2842,15 +2842,15 @@ textarea:focus-visible {
   overflow: hidden auto;
 }
 
-.ms-app.sidebar-collapsed .server-switcher {
+.ms-app.sidebar-collapsed .ms-sidebar .server-switcher {
   grid-template-columns: 8px minmax(0, 1fr);
   gap: 8px;
   min-height: 40px;
   padding: 6px 8px;
 }
 
-.ms-app.sidebar-collapsed .server-switcher > :last-child,
-.ms-app.sidebar-collapsed .server-switcher small {
+.ms-app.sidebar-collapsed .ms-sidebar .server-switcher > :last-child,
+.ms-app.sidebar-collapsed .ms-sidebar .server-switcher small {
   display: none;
 }
 

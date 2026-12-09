@@ -1545,6 +1545,9 @@ html[data-backdrop-active] .seam-wing-tail {
 html[data-backdrop-active] :is(.seam-deck-spine, .seam-wp-head) {
   border-bottom-color: var(--glass-hairline-soft);
 }
+html[data-backdrop-active] .seam-deck-back .seam-deck-body {
+  opacity: 0.14;
+}
 html[data-backdrop-active] .seam-wp-head {
   background: var(--glass-pane-rail-bg);
 }
@@ -1552,6 +1555,9 @@ html[data-backdrop-active] .seam-edge-seg {
   background: var(--glass-hairline);
 }
 html:is([data-native-transparency], [data-wallpaper-active]) .seam-deck-front > .seam-pane {
+  background: var(--glass-pane-sheen), color-mix(in srgb, var(--workspace-bg, var(--bg-primary)) 82%, transparent) !important;
+  backdrop-filter: blur(var(--glass-card-blur, 22px)) saturate(var(--glass-card-sat, 175%)) brightness(var(--glass-card-bright, 1.07));
+  -webkit-backdrop-filter: blur(var(--glass-card-blur, 22px)) saturate(var(--glass-card-sat, 175%)) brightness(var(--glass-card-bright, 1.07));
   box-shadow: 0 -16px 40px -6px rgba(0, 0, 0, 0.44), var(--glass-pane-active-shadow);
 }
 html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-edge-drawer, .seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-tier-menu, .seam-ratio-bubble) {
