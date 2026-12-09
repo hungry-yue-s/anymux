@@ -102,11 +102,15 @@ export function createWorkbench(global, options = {}) {
     if (!st || typeof st !== 'object') return null;
     const mode = ['tile', 'cockpit', 'deck', 'ribbon', 'workplane'].includes(st.mode) ? st.mode : null;
     if (!mode) return null;
+    const stageGroups = Array.isArray(st.stageGroups) && st.stageGroups.length ? st.stageGroups : null;
+    const activeStageGroupId = typeof st.activeStageGroupId === 'string' && st.activeStageGroupId ? st.activeStageGroupId : null;
     return {
       mode,
       cockpitLayout: ['right', 'left', 'both', 'edge'].includes(st.cockpitLayout) ? st.cockpitLayout : 'right',
       ribbonWidthPct: [55, 68, 82].includes(Number(st.ribbonWidthPct)) ? Number(st.ribbonWidthPct) : 68,
       ...(st.stageGroup ? { stageGroup: st.stageGroup } : {}),
+      ...(stageGroups ? { stageGroups } : {}),
+      ...(activeStageGroupId ? { activeStageGroupId } : {}),
     };
   }
   function isStageViewsUnsupportedError(error) {
@@ -541,6 +545,8 @@ export function createWorkbench(global, options = {}) {
       cockpitLayout: savedStageView?.cockpitLayout || 'right',
       ribbonWidthPct: savedStageView?.ribbonWidthPct || 68,
       stageGroup: savedStageView?.stageGroup || null,
+      stageGroups: savedStageView?.stageGroups || null,
+      activeStageGroupId: savedStageView?.activeStageGroupId || null,
       hasSavedStageView: Boolean(savedStageView),
       fontDelta: Number.isFinite(view.fontDelta) ? view.fontDelta : 0,
       fontSize: Number.isFinite(view.fontDelta) ? undefined : view.fontSize,
@@ -568,6 +574,8 @@ export function createWorkbench(global, options = {}) {
             cockpitLayout: ['right', 'left', 'both', 'edge'].includes(st.cockpitLayout) ? st.cockpitLayout : 'right',
             ribbonWidthPct: [55, 68, 82].includes(Number(st.ribbonWidthPct)) ? Number(st.ribbonWidthPct) : 68,
             ...(st.stageGroup ? { stageGroup: st.stageGroup } : {}),
+            ...(st.stageGroups?.length ? { stageGroups: st.stageGroups } : {}),
+            ...(st.activeStageGroupId ? { activeStageGroupId: st.activeStageGroupId } : {}),
           };
           store.update(view.id, (saved) => {
             saved.stageView = nextStageView;

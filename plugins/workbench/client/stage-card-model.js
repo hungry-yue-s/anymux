@@ -1,4 +1,5 @@
 import { parseTilePayload } from './tile-registry.js';
+import { collectStagePaneIds, computeStageLayoutRects, countStagePanes } from './stage-group.js';
 
 export const DONE_FRESH_MS = 30 * 60 * 1000;
 
@@ -125,7 +126,11 @@ function richCardText(kind, raw, title) {
 }
 
 function paneIdOf(entry) {
-  return entry?.paneId ?? entry?.meta?.id ?? entry?.id;
+  return entry?.orderKey ?? entry?.groupId ?? entry?.paneId ?? entry?.meta?.id ?? entry?.id ?? entry;
+}
+
+function entryOrderIndex(entry) {
+  return Number.isInteger(entry?.minIndex) ? entry.minIndex : (entry?.meta?.index ?? entry?.index ?? 0);
 }
 
 export function buildPaneCardModel(entry, ctx = {}) {
@@ -227,6 +232,190 @@ export function buildPaneCardModel(entry, ctx = {}) {
   return { paneId, index, title, status, scenario, compact, staleDone, iconSvg, primaryText, primaryTone, progress, metaItems, spineSnippet, openUrl };
 }
 
+function defaultWorkerStatus(worker) {
+  if (!worker || typeof worker !== 'object') return 'idle';
+  if (worker.unread_attention) return 'needs_you';
+  const raw = String(worker.agentStatus?.status || worker.agentStatus?.state || worker.state || '').toLowerCase();
+  if (raw === 'waiting_attention' || raw === 'needs_you' || raw === 'needs-you' || raw === 'attention') return 'needs_you';
+  if (raw === 'failed' || raw === 'error' || worker.checkpoint_status === 'failed') return 'failed';
+  if (worker.checkpoint_status === 'blocked') return 'needs_you';
+  if (raw === 'agent_running' || raw === 'starting' || raw === 'monitoring') return 'working';
+  if (raw === 'agent_stopped' || worker.checkpoint_status === 'done') return 'done';
+  return normalizeStatus(raw);
+}
+
+function findWorkerPendingGate(worker, gates) {
+  if (!worker || !Array.isArray(gates)) return null;
+  return gates.find((g) => g && g.status === 'pending' && (g.dispatch_id === worker.id || (worker.pane_id && g.pane_id === worker.pane_id))) || null;
+}
+
+function shortWorkerWorktree(wtPath) {
+  if (!wtPath) return 'current';
+  const parts = String(wtPath).replace(/\/+$/, '').split('/').filter(Boolean);
+  return parts.length ? parts[parts.length - 1] : 'worktree';
+}
+
+function workerMemberExcerpt(worker, gate) {
+  const raw = gate?.question || cleanTerminalLines(worker.checkpoint_text || worker.agentStatus?.prompt || worker.agentStatus?.lastMessage, 1).join(' ');
+  const wt = shortWorkerWorktree(worker.worktree_path);
+  return [wt && (!raw || !raw.includes(wt)) ? wt : '', raw].filter(Boolean).join(' · ');
+}
+
+function selectVisibleMembers(members, limit = 4) {
+  if (members.length <= limit) return { visibleMembers: members, overflowCount: 0 };
+  const picked = new Set();
+  members.forEach((m, index) => {
+    if (picked.size < limit && (m.needsAttention || m.status === 'needs_you' || m.status === 'failed')) {
+      picked.add(index);
+    }
+  });
+  for (let i = 0; i < members.length && picked.size < limit; i += 1) {
+    picked.add(i);
+  }
+  const visibleMembers = [...picked].sort((a, b) => a - b).map((index) => members[index]);
+  return { visibleMembers, overflowCount: members.length - visibleMembers.length };
+}
+
+export function buildPaneGroupCardModel({
+  groupId,
+  root,
+  isImplicit = false,
+  entriesByPaneId = new Map(),
+  cardModelsByPaneId = new Map(),
+  workersByParent = new Map(),
+  workersByPaneId = new Map(),
+  gates = [],
+  resolveWorkerStatus = null,
+} = {}) {
+  const leafPaneIds = [...collectStagePaneIds(root)];
+  const rootSet = new Set(leafPaneIds);
+  const emittedWorkerIds = new Set();
+  const members = [];
+
+  const buildSubagentMember = (worker, parentPaneId, { isJoined, unparented }) => {
+    const resolved = typeof resolveWorkerStatus === 'function' ? resolveWorkerStatus(worker) : null;
+    const baseStatus = resolved ? normalizeStatus(resolved) : defaultWorkerStatus(worker);
+    const matchedGate = findWorkerPendingGate(worker, gates);
+    const needsAttention = baseStatus === 'needs_you' || Boolean(matchedGate);
+    const status = needsAttention ? 'needs_you' : baseStatus;
+    return {
+      key: 'worker:' + worker.id,
+      kind: 'subagent',
+      worker,
+      paneId: worker.pane_id || '',
+      parentPaneId: parentPaneId || '',
+      isJoined,
+      unparented,
+      title: worker.name || worker.id,
+      worktree: shortWorkerWorktree(worker.worktree_path),
+      status,
+      needsAttention,
+      matchedGate,
+      excerpt: workerMemberExcerpt(worker, matchedGate),
+      isSubagent: true,
+    };
+  };
+
+  for (const pid of leafPaneIds) {
+    const joinedWorker = workersByPaneId?.get?.(pid) || null;
+    if (joinedWorker && joinedWorker.parent_pane_id && rootSet.has(joinedWorker.parent_pane_id)) {
+      continue;
+    }
+    if (joinedWorker && !emittedWorkerIds.has(joinedWorker.id)) {
+      emittedWorkerIds.add(joinedWorker.id);
+      members.push(buildSubagentMember(joinedWorker, joinedWorker.parent_pane_id, { isJoined: true, unparented: true }));
+      continue;
+    }
+    const entry = entriesByPaneId?.get?.(pid) || null;
+    const model = cardModelsByPaneId?.get?.(pid) || (entry ? buildPaneCardModel(entry) : null);
+    const index = Number.isInteger(model?.index) ? model.index : (Number.isInteger(entry?.meta?.index) ? entry.meta.index : 0);
+    const paneTitle = model?.title || entry?.titleEl?.textContent?.trim() || entry?.meta?.title || pid;
+    members.push({
+      key: 'pane:' + pid,
+      kind: 'pane',
+      paneId: pid,
+      index,
+      title: '#' + (index + 1) + ' ' + paneTitle,
+      shortTitle: paneTitle,
+      iconSvg: model?.iconSvg || '',
+      status: model?.status || 'idle',
+      excerpt: model?.spineSnippet || '',
+      primaryTone: model?.primaryTone || 'default',
+      openUrl: model?.openUrl || null,
+      isSubagent: false,
+    });
+
+    const childWorkers = (workersByParent?.get?.(pid) || []).slice().sort((a, b) => {
+      const aJoined = a?.pane_id && rootSet.has(a.pane_id) ? 0 : 1;
+      const bJoined = b?.pane_id && rootSet.has(b.pane_id) ? 0 : 1;
+      return aJoined - bJoined;
+    });
+    for (const worker of childWorkers) {
+      if (!worker || emittedWorkerIds.has(worker.id)) continue;
+      emittedWorkerIds.add(worker.id);
+      const isJoined = Boolean(worker.pane_id && rootSet.has(worker.pane_id));
+      members.push(buildSubagentMember(worker, pid, { isJoined, unparented: false }));
+    }
+  }
+
+  let status = 'idle';
+  let bestRank = STATUS_RANK.idle + 1;
+  for (const m of members) {
+    const rank = STATUS_RANK[m.status] ?? STATUS_RANK.idle;
+    if (rank < bestRank) {
+      bestRank = rank;
+      status = m.status;
+    }
+  }
+
+  let minIndex = Infinity;
+  for (const pid of leafPaneIds) {
+    const idx = entriesByPaneId?.get?.(pid)?.meta?.index;
+    if (Number.isInteger(idx) && idx < minIndex) minIndex = idx;
+  }
+  if (!Number.isFinite(minIndex)) minIndex = 0;
+
+  const paneMembers = members.filter((m) => m.kind === 'pane');
+  const title = (paneMembers.length ? paneMembers : members).slice(0, 2).map((m) => m.title).join(' · ') || groupId;
+  const primaryPaneId = leafPaneIds[0] || '';
+  const memberStatusMap = new Map();
+  for (const m of members) {
+    if (m.paneId) memberStatusMap.set(m.paneId, m.status);
+  }
+  const minimapRects = computeStageLayoutRects(root).map((r) => ({
+    ...r,
+    status: memberStatusMap.get(r.paneId) || 'idle',
+  }));
+  const { visibleMembers, overflowCount } = selectVisibleMembers(members, 4);
+  const highestMember = members.slice().sort((a, b) => (STATUS_RANK[a.status] ?? 4) - (STATUS_RANK[b.status] ?? 4))[0];
+  const primaryAttentionMember = members.find((m) => m.needsAttention && m.worker) || null;
+  const hasBackgroundSubagents = members.some((m) => m.isSubagent && !m.isJoined);
+  const hasTeam = members.some((m) => m.isSubagent);
+  const canDissolve = !isImplicit && countStagePanes(root) >= 2;
+  const spineSnippet = highestMember?.excerpt || members.find((m) => m.excerpt)?.excerpt || '';
+
+  return {
+    groupId,
+    isImplicit,
+    orderKey: isImplicit ? ('team:' + primaryPaneId) : ('group:' + groupId),
+    primaryPaneId,
+    minIndex,
+    status,
+    hasNeedsYou: status === 'needs_you',
+    hasTeam,
+    hasBackgroundSubagents,
+    canDissolve,
+    title,
+    memberCount: members.length,
+    members,
+    visibleMembers,
+    overflowCount,
+    minimapRects,
+    primaryAttentionMember,
+    spineSnippet,
+  };
+}
+
 function sameOrder(left, right) {
   return left.length === right.length && left.every((item, index) => item === right[index]);
 }
@@ -250,7 +439,7 @@ export function createStableOrderController({ settleMs = 3000 } = {}) {
         visible = remaining.concat([...current.keys()].filter((id) => !known.has(id)));
       } else {
         const ranked = [...current].map(([id, entry]) => ({
-          id, rank: STATUS_RANK[normalizeStatus(getStatus(entry))], index: entry?.meta?.index ?? entry?.index ?? 0,
+          id, rank: STATUS_RANK[normalizeStatus(getStatus(entry))], index: entryOrderIndex(entry),
         })).sort((a, b) => a.rank - b.rank || a.index - b.index);
         const urgent = ranked.filter(({ rank }) => rank < STATUS_RANK.working).map(({ id }) => id);
         const candidate = ranked.filter(({ rank }) => rank >= STATUS_RANK.working).map(({ id }) => id);

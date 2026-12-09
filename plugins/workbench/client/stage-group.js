@@ -258,3 +258,188 @@ export function computeDropZone(rect, clientX, clientY, { railHeight = 30, edgeR
   }
   return zone;
 }
+
+const VALID_GROUP_ID = /^[A-Za-z0-9_-]{1,64}$/;
+
+export function createStageGroupId(prefix = 'sg') {
+  const rand = globalThis.crypto?.randomUUID?.().slice(0, 8)
+    || (Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 6));
+  return `${prefix}-${rand}`;
+}
+
+export function computeStageLayoutRects(root, { width = 24, height = 16, gap = 1.6, inset = 0.75 } = {}) {
+  const out = [];
+  if (!root || width <= 0 || height <= 0) return out;
+  const startX = inset;
+  const startY = inset;
+  const usableW = Math.max(2, width - inset * 2);
+  const usableH = Math.max(2, height - inset * 2);
+
+  function walk(node, x, y, w, h) {
+    if (!node) return;
+    if (isPane(node)) {
+      out.push({ paneId: node.paneId, x, y, width: Math.max(1, w), height: Math.max(1, h) });
+      return;
+    }
+    if (!isSplit(node) || !node.children.length) return;
+    if (node.children.length === 1) {
+      walk(node.children[0], x, y, w, h);
+      return;
+    }
+    const ratios = normalizeRatios(node.ratios, node.children.length);
+    if (node.dir === 'row') {
+      const innerW = Math.max(1, w - gap * (node.children.length - 1));
+      let curX = x;
+      node.children.forEach((child, i) => {
+        const cw = Math.max(1, innerW * ratios[i]);
+        walk(child, curX, y, cw, h);
+        curX += cw + gap;
+      });
+    } else {
+      const innerH = Math.max(1, h - gap * (node.children.length - 1));
+      let curY = y;
+      node.children.forEach((child, i) => {
+        const ch = Math.max(1, innerH * ratios[i]);
+        walk(child, x, curY, w, ch);
+        curY += ch + gap;
+      });
+    }
+  }
+
+  walk(root, startX, startY, usableW, usableH);
+  return out;
+}
+
+export function findStageGroupByPane(groups, paneId) {
+  if (!Array.isArray(groups) || typeof paneId !== 'string' || !paneId) return null;
+  return groups.find((g) => g?.root && containsStagePane(g.root, paneId)) || null;
+}
+
+export function dissolveStageGroupById(groups, groupId) {
+  if (!Array.isArray(groups) || !groupId) return Array.isArray(groups) ? groups.slice() : [];
+  return groups.filter((g) => g && g.id !== groupId);
+}
+
+export function removePaneFromStageGroups(groups, paneId) {
+  if (!Array.isArray(groups) || typeof paneId !== 'string' || !paneId) return Array.isArray(groups) ? groups.slice() : [];
+  const next = [];
+  for (const g of groups) {
+    if (!g?.root) continue;
+    if (!containsStagePane(g.root, paneId)) {
+      if (countStagePanes(g.root) >= 2) next.push(g);
+      continue;
+    }
+    const { root, nextActivePaneId } = removePaneFromStageGroup(g.root, paneId);
+    if (!root || countStagePanes(root) < 2) continue;
+    const activePaneId = g.activePaneId === paneId || !containsStagePane(root, g.activePaneId)
+      ? (nextActivePaneId && containsStagePane(root, nextActivePaneId) ? nextActivePaneId : leafIds(root).next().value)
+      : g.activePaneId;
+    next.push({ id: g.id, root, activePaneId });
+  }
+  return next;
+}
+
+function stripPanesFromGroupRoot(root, paneSet) {
+  let cur = root;
+  for (const pid of paneSet) {
+    if (!cur) break;
+    if (containsStagePane(cur, pid)) cur = removePaneFromStageGroup(cur, pid).root;
+  }
+  return cur;
+}
+
+export function upsertStageGroup(groups, { id = null, root, activePaneId = null } = {}) {
+  const list = Array.isArray(groups) ? groups : [];
+  const cleanRoot = serializeStageGroup(root);
+  if (!cleanRoot || countStagePanes(cleanRoot) < 2) {
+    const filtered = id ? dissolveStageGroupById(list, id) : list.slice();
+    return { groups: filtered, activeGroupId: null };
+  }
+  const claimed = collectStagePaneIds(cleanRoot);
+  const firstLeaf = leafIds(cleanRoot).next().value;
+  const resolvedActive = (activePaneId && containsStagePane(cleanRoot, activePaneId)) ? activePaneId : firstLeaf;
+  const targetId = typeof id === 'string' && VALID_GROUP_ID.test(id) ? id : null;
+  const nextId = targetId || createStageGroupId();
+  const next = [];
+  let replaced = false;
+
+  for (const g of list) {
+    if (!g?.root) continue;
+    if (targetId && g.id === targetId) {
+      next.push({ id: targetId, root: cleanRoot, activePaneId: resolvedActive });
+      replaced = true;
+      continue;
+    }
+    const stripped = stripPanesFromGroupRoot(g.root, claimed);
+    if (!stripped || countStagePanes(stripped) < 2) continue;
+    const gActive = containsStagePane(stripped, g.activePaneId)
+      ? g.activePaneId
+      : leafIds(stripped).next().value;
+    next.push({ id: g.id, root: stripped, activePaneId: gActive });
+  }
+
+  if (!replaced) {
+    next.push({ id: nextId, root: cleanRoot, activePaneId: resolvedActive });
+  }
+  return { groups: next, activeGroupId: nextId };
+}
+
+export function pruneStageGroups(groups, liveIds, { preferGroupId = null } = {}) {
+  if (!Array.isArray(groups) || !groups.length) return [];
+  const live = liveIds instanceof Set ? liveIds : (liveIds != null ? new Set(liveIds) : null);
+  const claimed = new Set();
+  const seenIds = new Set();
+
+  const normalizeEntry = (g) => {
+    if (!g || typeof g !== 'object' || !g.root) return null;
+    const rawId = typeof g.id === 'string' && VALID_GROUP_ID.test(g.id) ? g.id : createStageGroupId();
+    const id = seenIds.has(rawId) ? createStageGroupId() : rawId;
+    seenIds.add(id);
+    const cleaned = serializeStageGroup(g.root);
+    if (!cleaned) return null;
+    const available = new Set();
+    for (const pid of collectStagePaneIds(cleaned)) {
+      if ((live && !live.has(pid)) || claimed.has(pid)) continue;
+      available.add(pid);
+    }
+    if (available.size < 2) return null;
+    const prunedRoot = cleanTree(cleaned, available);
+    if (!prunedRoot || countStagePanes(prunedRoot) < 2) return null;
+    for (const pid of collectStagePaneIds(prunedRoot)) claimed.add(pid);
+    const activePaneId = (typeof g.activePaneId === 'string' && containsStagePane(prunedRoot, g.activePaneId))
+      ? g.activePaneId
+      : leafIds(prunedRoot).next().value;
+    return { id, root: prunedRoot, activePaneId };
+  };
+
+  // Claim preferred group's panes first so an active group wins if persisted state ever had duplicates.
+  let preferred = null;
+  let preferredIndex = -1;
+  if (preferGroupId) {
+    preferredIndex = groups.findIndex((g) => g?.id === preferGroupId);
+    if (preferredIndex >= 0) preferred = normalizeEntry(groups[preferredIndex]);
+  }
+
+  const out = [];
+  groups.forEach((g, idx) => {
+    if (idx === preferredIndex) {
+      if (preferred) out.push(preferred);
+      return;
+    }
+    const item = normalizeEntry(g);
+    if (item) out.push(item);
+  });
+  return out;
+}
+
+export function serializeStageGroups(groups) {
+  return pruneStageGroups(groups, null);
+}
+
+export function deserializeStageGroups(raw, liveIds = null, opts = {}) {
+  let list = raw;
+  if (typeof raw === 'string') {
+    try { list = JSON.parse(raw); } catch { list = []; }
+  }
+  return Array.isArray(list) ? pruneStageGroups(list, liveIds, opts) : [];
+}

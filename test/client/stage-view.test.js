@@ -11,6 +11,15 @@ import {
   playFlip,
   STAGE_MODE_ICONS,
 } from '../../plugins/workbench/client/stage-view.js';
+import {
+  computeStageLayoutRects,
+  upsertStageGroup,
+  pruneStageGroups,
+  removePaneFromStageGroups,
+  serializeStageGroups,
+  deserializeStageGroups,
+} from '../../plugins/workbench/client/stage-group.js';
+import { buildPaneGroupCardModel, createStableOrderController } from '../../plugins/workbench/client/stage-card-model.js';
 import { SeamWindowSession } from '../../plugins/workbench/client/seam-window-session.js';
 import { createWorkbench } from '../../plugins/workbench/client/index.js';
 import { createViewStore } from '../../plugins/workbench/client/model.js';
@@ -1409,10 +1418,12 @@ describe('StageGroup unlimited spatial splits & multi-scene cards', () => {
       expect(f.host.querySelector('.seam-wing-card[data-pane-id="%4"]')).not.toBeNull();
       expect(f.host.querySelector('.seam-cockpit-stage .seam-pane[data-pane-id="%5"]')).not.toBeNull();
 
-      // Rail double-click collapses to solo pane and re-zooms tmux
+      // Rail double-click no longer silently dissolves the group; explicit soloStagePane collapses & re-zooms
       socket.sent.length = 0;
       const pane2Rail = session.panes.get('%2').el.querySelector('.seam-rail');
       pane2Rail.dispatchEvent(new f.win.MouseEvent('dblclick', { bubbles: true }));
+      expect(f.host.querySelectorAll('.seam-cockpit-stage .seam-pane')).toHaveLength(4);
+      expect(session.soloStagePane('%2')).toBe(true);
       expect(f.host.querySelectorAll('.seam-cockpit-stage .seam-pane')).toHaveLength(1);
       expect(session.activePaneId).toBe('%2');
       expect(session.zoomed).toBe(true);
@@ -1791,5 +1802,296 @@ describe('StageGroup unlimited spatial splits & multi-scene cards', () => {
     wb1.unmount();
     wb2.unmount();
     dom.window.close();
+  });
+});
+
+describe('Spatial Pane Groups (Option A + Scheme 1)', () => {
+  it('enforces mutual exclusion, computes 24x16 minimap rects, and serializes stageGroups cleanly', () => {
+    const g1Root = {
+      type: 'split', dir: 'row', ratios: [0.6, 0.4],
+      children: [
+        { type: 'split', dir: 'col', ratios: [0.5, 0.5], children: [{ type: 'pane', paneId: '%1' }, { type: 'pane', paneId: '%4' }] },
+        { type: 'pane', paneId: '%3' },
+      ],
+    };
+    const rects = computeStageLayoutRects(g1Root);
+    expect(rects).toHaveLength(3);
+    expect(rects[0].x).toBeCloseTo(0.75, 2);
+    expect(rects[2].x).toBeGreaterThan(rects[0].x + rects[0].width);
+
+    let groups = [];
+    const r1 = upsertStageGroup(groups, { id: 'g1', root: g1Root, activePaneId: '%4' });
+    groups = r1.groups;
+    expect(groups).toHaveLength(1);
+    expect(groups[0].activePaneId).toBe('%4');
+
+    // Moving %4 into g2 removes %4 from g1 cleanly
+    const g2Root = { type: 'split', dir: 'row', ratios: [0.5, 0.5], children: [{ type: 'pane', paneId: '%2' }, { type: 'pane', paneId: '%4' }] };
+    const r2 = upsertStageGroup(groups, { id: 'g2', root: g2Root, activePaneId: '%2' });
+    groups = r2.groups;
+    expect(groups).toHaveLength(2);
+    expect(groups[0].root).toEqual({ type: 'split', dir: 'row', ratios: [0.6, 0.4], children: [{ type: 'pane', paneId: '%1' }, { type: 'pane', paneId: '%3' }] });
+
+    // Removing %2 from g2 dissolves g2 (<2 leaves)
+    groups = removePaneFromStageGroups(groups, '%2');
+    expect(groups.map((g) => g.id)).toEqual(['g1']);
+
+    // preferGroupId wins on corrupted duplicate imports
+    const dupes = [
+      { id: 'bg', root: { type: 'split', dir: 'row', ratios: [0.5, 0.5], children: [{ type: 'pane', paneId: '%1' }, { type: 'pane', paneId: '%2' }] } },
+      { id: 'active', root: { type: 'split', dir: 'row', ratios: [0.5, 0.5], children: [{ type: 'pane', paneId: '%1' }, { type: 'pane', paneId: '%3' }] } },
+    ];
+    const pruned = pruneStageGroups(dupes, new Set(['%1', '%2', '%3']), { preferGroupId: 'active' });
+    expect(pruned.map((g) => g.id)).toEqual(['active']);
+
+    const roundTrip = deserializeStageGroups(JSON.stringify(serializeStageGroups(pruned)));
+    expect(roundTrip).toEqual(pruned);
+  });
+
+  it('supports whole-group switching, Scheme 1 minimap/member clicks, inline subagent approval, dissolve, [↘] unstage, and legacy migration', async () => {
+    const f = createSessionFixture({ width: 1200, height: 760 });
+    const performAction = vi.fn().mockResolvedValue(true);
+    let workers = [
+      { id: 'w-bg', name: 'worker-auth', parent_pane_id: '%1', pane_id: '', worktree_path: '/repo/.worktrees/wt-auth', state: 'running', unread_attention: 1, checkpoint_text: 'Need approval for vitest' },
+      { id: 'w-bg2', name: 'worker-docs', parent_pane_id: '%5', pane_id: '', worktree_path: '/repo/.worktrees/wt-docs', state: 'running', checkpoint_text: 'Writing README' },
+    ];
+    f.win.AnymuxTeamDock = {
+      getSnapshot: () => ({ workers, gates: [] }),
+      getSnapshotForPane: (paneId) => ({ workers: workers.filter((w) => w.parent_pane_id === paneId), gates: [] }),
+      performAction,
+    };
+    const persisted = [];
+    const session = new SeamWindowSession(f.win, {
+      container: f.host,
+      target,
+      onStageViewChange: (st, meta) => { if (meta?.persist) persisted.push(st); },
+    });
+    try {
+      await session.ready;
+      const socket = f.sockets[0];
+      socket.readyState = 1;
+      socket.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 120, windowRows: 36, zoomed: false, sizeLease: 'owner', inputAllowed: true, soloClient: true, stageLayout: true,
+      }) });
+      socket.onmessage({ data: JSON.stringify({
+        type: 'layout',
+        windowCols: 120,
+        windowRows: 36,
+        zoomed: false,
+        activePaneId: '%1',
+        panes: [1, 2, 3, 4, 5].map((n) => ({
+          id: '%' + n, index: n - 1, active: n === 1, width: 24, height: 36, title: 'Pane ' + n, command: n === 1 ? 'agy' : 'zsh', cwd: '/repo',
+        })),
+        tree: { type: 'pane', paneId: '%1' },
+      }) });
+      for (const n of [1, 2, 3, 4, 5]) {
+        socket.onmessage({ data: encodeSnapshotBinary({ paneId: '%' + n, seq: 0, cols: 24, rows: 36, text: 'pane-' + n }) });
+        const body = session.panes.get('%' + n).body;
+        Object.defineProperties(body, {
+          clientWidth: { configurable: true, get: () => 500 },
+          clientHeight: { configurable: true, get: () => 660 },
+        });
+      }
+      session._hasMeasuredCellMetrics = () => true;
+      session._cellMetrics = () => ({ width: 8, height: 16 });
+
+      // Build Group 1 (%1 + %2) and custom-drag divider so ratio persists
+      session.setStageMode('cockpit');
+      session.splitPaneIntoStage('%2', 'right');
+      const div = f.host.querySelector('.seam-stage-divider.is-v');
+      div.previousElementSibling.getBoundingClientRect = () => ({ left: 0, top: 0, width: 500, height: 660 });
+      div.nextElementSibling.getBoundingClientRect = () => ({ left: 508, top: 0, width: 500, height: 660 });
+      div.dispatchEvent(new f.win.MouseEvent('pointerdown', { button: 0, clientX: 500, clientY: 100, bubbles: true }));
+      f.win.dispatchEvent(new f.win.MouseEvent('pointermove', { clientX: 600, clientY: 100, bubbles: true }));
+      f.win.dispatchEvent(new f.win.MouseEvent('pointerup', { clientX: 600, clientY: 100, bubbles: true }));
+      const g1Id = session.activeStageGroupId;
+      expect(g1Id).toBeTruthy();
+
+      // Switch to outside solo pane %3 -> Group 1 folds into a Scheme 1 Group Card (%1 + worker-auth + %2 = 3 members)
+      socket.sent.length = 0;
+      session.selectPane('%3');
+      expect(session.zoomed).toBe(true);
+      expect(session.activeStageGroupId).toBeNull();
+      const g1Card = f.host.querySelector(`.seam-wing-card.is-pane-group[data-group-id="${g1Id}"]`);
+      expect(g1Card).not.toBeNull();
+      expect(g1Card.querySelector('.seam-group-minimap rect')).not.toBeNull();
+      expect(g1Card.querySelector('.seam-group-count')?.textContent).toBe('3');
+
+      // %5 with background subagent worker-docs renders as implicit team group card with split actions intact
+      const implicitCard = f.host.querySelector('.seam-wing-card.is-pane-group.is-implicit-group[data-group-id="team:%5"]');
+      expect(implicitCard).not.toBeNull();
+      expect(implicitCard.querySelector('[data-wing-action="split-right"]')).not.toBeNull();
+
+      // Inline [允许] on worker-auth approves without changing the active solo stage (%3)
+      const g1ApproveBtn = g1Card.querySelector('.seam-group-member-row .am-btn.is-primary');
+      expect(g1ApproveBtn?.textContent).toBe('允许');
+      g1ApproveBtn.click();
+      expect(performAction).toHaveBeenCalledWith('approve', expect.objectContaining({ worker: expect.objectContaining({ id: 'w-bg' }), allow: true }));
+      expect(session.activePaneId).toBe('%3');
+
+      // Split %4 into %3 -> creates Group 2 (%3 + %4)
+      session.splitPaneIntoStage('%4', 'right');
+      const g2Id = session.activeStageGroupId;
+      expect(g2Id).toBeTruthy();
+      expect(g2Id).not.toBe(g1Id);
+
+      // Click Group 1's %1 member row -> reopens Group 1 WHOLE (%1 + %2), focuses %1, preserves dragged ratio, folds Group 2 into wing!
+      socket.sent.length = 0;
+      const g1Member1 = f.host.querySelector(`.seam-wing-card[data-group-id="${g1Id}"] .seam-group-member-row[data-pane-id="%1"]`);
+      g1Member1.click();
+      expect(session.activeStageGroupId).toBe(g1Id);
+      expect(session.activePaneId).toBe('%1');
+      expect(f.host.querySelectorAll('.seam-cockpit-stage .seam-pane')).toHaveLength(2);
+      expect(parseFloat(f.host.querySelector('.seam-stage-divider.is-v').previousElementSibling.style.flex)).toBeGreaterThan(0.55);
+      expect(f.host.querySelector(`.seam-wing-card.is-pane-group[data-group-id="${g2Id}"]`)).not.toBeNull();
+      await new Promise((r) => setTimeout(r, 60));
+      expect(socket.sent.some((m) => m.type === 'sync-stage-panes' && Array.isArray(m.panes) && m.panes.length === 2)).toBe(true);
+
+      // Deck back cards include Group 2 spine, Edge mode includes group segment
+      session.setStageMode('deck');
+      expect(f.host.querySelector(`.seam-deck-back.is-pane-group[data-group-id="${g2Id}"]`)).not.toBeNull();
+      session.setStageMode('cockpit');
+      session.setCockpitLayout('edge');
+      expect(f.host.querySelector(`.seam-edge-seg[data-group-id="${g2Id}"]`)).not.toBeNull();
+      session.setCockpitLayout('both');
+      expect(f.host.querySelectorAll('.seam-cockpit-wing')).toHaveLength(2);
+      session.setCockpitLayout('right');
+
+      // Clicking background subagent row inside Group 1's own background card calls join after opening parent group
+      session.selectPane('%3');
+      performAction.mockClear();
+      const subRow = f.host.querySelector(`.seam-wing-card[data-group-id="${g1Id}"] .seam-group-member-row[data-worker-id="w-bg"]`);
+      subRow.click();
+      expect(session.activeStageGroupId).toBe(g1Id);
+      expect(performAction).toHaveBeenCalledWith('join', expect.objectContaining({
+        worker: expect.objectContaining({ id: 'w-bg' }),
+        targetPaneId: '%1',
+      }));
+
+      // Dissolve background Group 2 via card [解散] button -> keeps active stage DOM intact and returns %3 & %4 as single cards
+      const stagePaneBeforeDissolve = f.host.querySelector('.seam-cockpit-stage .seam-pane[data-pane-id="%1"]');
+      const dissolveBtn = f.host.querySelector(`.seam-wing-card[data-group-id="${g2Id}"] [data-wing-action="dissolve"]`);
+      dissolveBtn.click();
+      expect(f.host.querySelector('.seam-cockpit-stage .seam-pane[data-pane-id="%1"]')).toBe(stagePaneBeforeDissolve);
+      expect(f.host.querySelector(`.seam-wing-card.is-pane-group[data-group-id="${g2Id}"]`)).toBeNull();
+      expect(f.host.querySelector('.seam-wing-card[data-pane-id="%3"]')).not.toBeNull();
+
+      // Switch to tile then back to cockpit -> Group 1 still restores cleanly by activePaneId!
+      session.setStageMode('tile');
+      expect(session.stageMode).toBe('tile');
+      session.setStageMode('cockpit');
+      expect(session.activeStageGroupId).toBe(g1Id);
+      expect(f.host.querySelectorAll('.seam-cockpit-stage .seam-pane')).toHaveLength(2);
+
+      // Unstage %2 -> exits Group 1 cleanly, Group 1 dissolves, single pane %1 zooms
+      session.unstagePane('%2');
+      expect(session.activeStageGroupId).toBeNull();
+      expect(session.zoomed).toBe(true);
+      expect(session.stageGroups).toHaveLength(0);
+
+      // Test createViewStore round-trip + legacy stageGroup migration
+      const storeDom = new JSDOM('<!doctype html><html></html>', { url: 'https://panel.test' });
+      const store = createViewStore(storeDom.window.localStorage, 'pg-persist');
+      const view = store.create({ serverId: 'dev', instanceId: '42:123', sessionId: '$1', windowId: '@1' });
+      store.update(view.id, (v) => {
+        v.stageView = {
+          mode: 'cockpit', cockpitLayout: 'right', ribbonWidthPct: 68,
+          stageGroups: [{ id: 'g-saved', activePaneId: '%1', root: { type: 'split', dir: 'row', ratios: [0.4, 0.6], children: [{ type: 'pane', paneId: '%1' }, { type: 'pane', paneId: '%2' }] } }],
+          activeStageGroupId: 'g-saved',
+        };
+      });
+      const reloaded = store.get(view.id);
+      expect(reloaded.stageView.activeStageGroupId).toBe('g-saved');
+      expect(reloaded.stageView.stageGroups).toHaveLength(1);
+      storeDom.window.close();
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('auto-breaks joined subagents when exiting/dissolving/center-replacing their parent pane and sorts mixed group+pane cards uniformly', async () => {
+    const f = createSessionFixture({ width: 1200, height: 760 });
+    const performAction = vi.fn().mockResolvedValue(true);
+    const workers = [
+      { id: 'w-joined', name: 'sub-worker', parent_pane_id: '%1', pane_id: '%3', worktree_path: '/wt/sub', state: 'running', place_mode: 'split-right', checkpoint_text: 'Editing code' },
+    ];
+    f.win.AnymuxTeamDock = {
+      getSnapshot: () => ({ workers, gates: [] }),
+      getSnapshotForPane: (paneId) => ({ workers: workers.filter((w) => w.parent_pane_id === paneId), gates: [] }),
+      performAction,
+    };
+    const session = new SeamWindowSession(f.win, {
+      container: f.host,
+      target,
+      stageMode: 'cockpit',
+      stageGroup: {
+        type: 'split', dir: 'row', ratios: [0.5, 0.5],
+        children: [{ type: 'pane', paneId: '%1' }, { type: 'pane', paneId: '%2' }],
+      },
+    });
+    try {
+      await session.ready;
+      const socket = f.sockets[0];
+      socket.readyState = 1;
+      socket.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 120, windowRows: 36, zoomed: false, sizeLease: 'owner', inputAllowed: true, soloClient: true, stageLayout: true,
+      }) });
+      socket.onmessage({ data: JSON.stringify({
+        type: 'layout',
+        windowCols: 120,
+        windowRows: 36,
+        zoomed: false,
+        activePaneId: '%1',
+        panes: [
+          { id: '%1', index: 0, active: true, width: 40, height: 36, title: 'Coord', command: 'agy', cwd: '/repo' },
+          { id: '%2', index: 1, active: false, width: 40, height: 36, title: 'Tests', command: 'zsh', cwd: '/repo' },
+          { id: '%3', index: 2, active: false, width: 40, height: 36, title: 'sub-worker', command: 'codex', cwd: '/wt/sub' },
+          { id: '%4', index: 3, active: false, width: 40, height: 36, title: 'Shell', command: 'zsh', cwd: '/repo' },
+        ],
+        tree: { type: 'pane', paneId: '%1' },
+      }) });
+
+      // Legacy 2+ pane stageGroup migrated automatically into stageGroups!
+      expect(session.stageGroups).toHaveLength(1);
+      expect(session.activeStageGroupId).toBeTruthy();
+
+      // Join %3 (sub-worker) to make 3-pane [%1, %2, %3]
+      expect(session.splitPaneIntoStage('%3', 'right', '%1')).toBe(true);
+      expect(f.host.querySelectorAll('.seam-cockpit-stage .seam-pane')).toHaveLength(3);
+
+      // Unstaging parent %1 also auto-breaks its joined child %3 back to background
+      expect(session.unstagePane('%1')).toBe(true);
+      expect(performAction).toHaveBeenCalledWith('break', expect.objectContaining({ worker: expect.objectContaining({ id: 'w-joined' }) }));
+      expect(f.host.querySelectorAll('.seam-cockpit-stage .seam-pane')).toHaveLength(1);
+      expect(session.activePaneId).toBe('%2');
+
+      // Re-join %3 alongside %2 and center-drop %4 over %3 -> calls break on %3
+      performAction.mockClear();
+      session.splitPaneIntoStage('%3', 'right', '%2');
+      expect(session.handleStageDrop({ sourcePaneId: '%4', targetPaneId: '%3', zone: 'center' })).toBe(true);
+      expect(performAction).toHaveBeenCalledWith('break', expect.objectContaining({ worker: expect.objectContaining({ id: 'w-joined' }) }));
+
+      // Verify unified stable order controller mixes group + single pane by status urgency
+      const ctrl = createStableOrderController({ settleMs: 3000 });
+      const ordered = ctrl.sort([
+        { orderKey: 'group:g-idle', minIndex: 0, status: 'idle' },
+        { orderKey: 'pane:%9', minIndex: 4, status: 'needs_you' },
+      ], (x) => x.status, 1000);
+      expect(ordered.map((x) => x.orderKey)).toEqual(['pane:%9', 'group:g-idle']);
+
+      // Verify unparented fallback member never drops orphaned joined leaf
+      const orphanModel = buildPaneGroupCardModel({
+        groupId: 'g-orphan',
+        root: { type: 'split', dir: 'row', ratios: [0.5, 0.5], children: [{ type: 'pane', paneId: '%2' }, { type: 'pane', paneId: '%3' }] },
+        workersByPaneId: new Map([['%3', workers[0]]]),
+      });
+      expect(orphanModel.members.map((m) => m.key)).toEqual(['pane:%2', 'worker:w-joined']);
+    } finally {
+      session.dispose();
+      f.close();
+    }
   });
 });

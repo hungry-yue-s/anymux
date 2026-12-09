@@ -1,4 +1,4 @@
-import { deserializeStageGroup, serializeStageGroup } from './stage-group.js';
+import { deserializeStageGroup, deserializeStageGroups, serializeStageGroup, serializeStageGroups } from './stage-group.js';
 
 // The browser remembers a native tmux client, never a second pane layout.
 const VERSION = 2;
@@ -23,7 +23,18 @@ function cleanStageView(raw) {
   const cockpitLayout = ['right', 'left', 'both', 'edge'].includes(raw.cockpitLayout) ? raw.cockpitLayout : 'right';
   const ribbonWidthPct = [55, 68, 82].includes(Number(raw.ribbonWidthPct)) ? Number(raw.ribbonWidthPct) : 68;
   const stageGroup = raw.stageGroup ? serializeStageGroup(deserializeStageGroup(raw.stageGroup)) : null;
-  return { mode, cockpitLayout, ribbonWidthPct, ...(stageGroup ? { stageGroup } : {}) };
+  const stageGroups = raw.stageGroups ? serializeStageGroups(deserializeStageGroups(raw.stageGroups)) : [];
+  const activeStageGroupId = typeof raw.activeStageGroupId === 'string' && stageGroups.some((g) => g.id === raw.activeStageGroupId)
+    ? raw.activeStageGroupId
+    : null;
+  return {
+    mode,
+    cockpitLayout,
+    ribbonWidthPct,
+    ...(stageGroup ? { stageGroup } : {}),
+    ...(stageGroups.length ? { stageGroups } : {}),
+    ...(activeStageGroupId ? { activeStageGroupId } : {}),
+  };
 }
 function cleanView(raw) {
   if (!plain(raw) || !validId(raw.id) || !text(raw.serverId) || !text(raw.instanceId) || !/^\$\d+$/.test(raw.sessionId) || !validId(raw.clientId) || !validId(raw.requestId)) return null;
