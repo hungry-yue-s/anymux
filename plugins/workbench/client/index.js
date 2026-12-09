@@ -22,7 +22,30 @@ const LOCK_PREFIX = 'anymux_native_';
 // under the old prefix.
 const LEGACY_TAB_KEY = 'twp_native_tab';
 const LEGACY_LOCK_PREFIX = 'twp_native_';
+const STAGE_VIEW_PREFS_KEY = 'anymux_stage_view_prefs_v1';
 const VISIBILITY_HIDE_DELAY_MS = 10_000;
+
+function loadStageViewPrefs(global) {
+  const defaults = { mode: 'tile', cockpitLayout: 'right', ribbonWidthPct: 68 };
+  try {
+    const raw = global.localStorage?.getItem?.(STAGE_VIEW_PREFS_KEY);
+    if (!raw) return defaults;
+    const parsed = JSON.parse(raw);
+    return {
+      mode: ['tile', 'cockpit', 'deck', 'ribbon', 'workplane'].includes(parsed?.mode) ? parsed.mode : 'tile',
+      cockpitLayout: ['right', 'left', 'both', 'edge'].includes(parsed?.cockpitLayout) ? parsed.cockpitLayout : 'right',
+      ribbonWidthPct: [55, 68, 82].includes(Number(parsed?.ribbonWidthPct)) ? Number(parsed.ribbonWidthPct) : 68,
+    };
+  } catch {
+    return defaults;
+  }
+}
+
+function saveStageViewPrefs(global, prefs) {
+  try {
+    global.localStorage?.setItem?.(STAGE_VIEW_PREFS_KEY, JSON.stringify(prefs));
+  } catch { /* ignore storage quota/privacy mode */ }
+}
 
 /**
  * Asks for a Web Lock without waiting: true when it was free (and, with
@@ -83,6 +106,16 @@ export function createWorkbench(global, options = {}) {
     }
   }
   const mobile = () => global.MobileUI?.isMobile() ?? global.innerWidth < 768;
+  let stageViewPrefs = loadStageViewPrefs(global);
+  function syncLayoutBtn(owner, st) {
+    if (mounted !== owner || !owner?.layoutBtn) return;
+    const mode = st?.mode || 'tile';
+    const label = '视图 · ' + (STAGE_MODE_LABELS[mode] || '平铺') + ' (⌘L)';
+    owner.layoutBtn.title = label;
+    owner.layoutBtn.setAttribute('aria-label', label);
+    owner.layoutBtn.innerHTML = (STAGE_MODE_ICONS[mode] || STAGE_MODE_ICONS.tile).replace('class="vp-mode-thumb"', 'class="wb-mode-thumb"');
+    owner.layoutBtn.hidden = (st?.paneCount || 0) < 2 && mode === 'tile';
+  }
   const emit = (name, detail) => global.dispatchEvent(new global.CustomEvent(name, { detail }));
   const changed = () => emit('workbench-views-changed', {});
   const nodeUrl = (serverId, path) => global.Api.nodeUrl(serverId, path);
@@ -407,6 +440,9 @@ export function createWorkbench(global, options = {}) {
     if (!view?.windowId || mounted !== owner || owner.session) return;
     const target = validateWindowTarget({ ...view, clientId: view.clientId + '-' + tabId });
     owner.session = new Session(global, { container: owner.terminal, target,
+      stageMode: stageViewPrefs.mode,
+      cockpitLayout: stageViewPrefs.cockpitLayout,
+      ribbonWidthPct: stageViewPrefs.ribbonWidthPct,
       fontDelta: Number.isFinite(view.fontDelta) ? view.fontDelta : 0,
       fontSize: Number.isFinite(view.fontDelta) ? undefined : view.fontSize,
       onFontDelta: (fontDelta) => {
@@ -425,14 +461,16 @@ export function createWorkbench(global, options = {}) {
           owner.layoutBtn.hidden = count < 2 && (!st || st.mode === 'tile');
         }
       },
-      onStageViewChange: (st) => {
-        if (mounted !== owner || !owner.layoutBtn) return;
-        const mode = st?.mode || 'tile';
-        const label = '视图 · ' + (STAGE_MODE_LABELS[mode] || '平铺') + ' (⌘L)';
-        owner.layoutBtn.title = label;
-        owner.layoutBtn.setAttribute('aria-label', label);
-        owner.layoutBtn.innerHTML = (STAGE_MODE_ICONS[mode] || STAGE_MODE_ICONS.tile).replace('class="vp-mode-thumb"', 'class="wb-mode-thumb"');
-        owner.layoutBtn.hidden = (st?.paneCount || 0) < 2 && mode === 'tile';
+      onStageViewChange: (st, meta) => {
+        if (meta?.persist && st) {
+          stageViewPrefs = {
+            mode: ['tile', 'cockpit', 'deck', 'ribbon', 'workplane'].includes(st.mode) ? st.mode : 'tile',
+            cockpitLayout: ['right', 'left', 'both', 'edge'].includes(st.cockpitLayout) ? st.cockpitLayout : 'right',
+            ribbonWidthPct: [55, 68, 82].includes(Number(st.ribbonWidthPct)) ? Number(st.ribbonWidthPct) : 68,
+          };
+          saveStageViewPrefs(global, stageViewPrefs);
+        }
+        syncLayoutBtn(owner, st);
       },
       onContext: (confirmed) => {
         if (mounted !== owner || !store.get(view.id)) return;
@@ -539,6 +577,7 @@ export function createWorkbench(global, options = {}) {
     });
     // A pasted image (or a dropped file) goes to this window's machine; its path is pasted.
     const session = owner.session;
+    syncLayoutBtn(owner, session.getStageViewState?.());
     owner.uploadCleanup = global.TerminalUpload?.install(owner.terminal, {
       serverId: () => (hasPlugin('upload', owner.serverId) ? owner.serverId : null),
       resolvePaneId: (event) => event.target?.closest?.('.seam-pane')?.dataset.paneId || session.activePaneId,
@@ -700,9 +739,11 @@ export function createWorkbench(global, options = {}) {
           placeToolbar(cached);
           bindOwnerEvents(cached);
           cached.session.setParked?.(false);
+          cached.session.applyStageViewPrefs?.(stageViewPrefs);
           if (pendingFocusPane && cached.session.selectPane?.(pendingFocusPane)) {
             pendingFocusPane = null;
           }
+          syncLayoutBtn(cached, cached.session.getStageViewState?.());
           announceFocus();
           if (!mobile() && (doc.activeElement === doc.body || cached.root.contains(doc.activeElement))) {
             cached.session.focus();

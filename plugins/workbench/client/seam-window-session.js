@@ -456,25 +456,28 @@ const PANE_MIN_PAD_X = 8; // left padding before canvas; right 8px is compressib
 const PANE_MIN_PAD_Y = 4; // top padding before canvas; bottom 6px is compressible breathing room
 const DIVIDER_PX = 1;
 
-function measureLayoutMetrics(node, panes, cell, railPx = PANE_RAIL_PX) {
+function measureLayoutMetrics(node, panes, cell, railPx = PANE_RAIL_PX, extra = null) {
+  const dividerPx = extra?.dividerPx ?? DIVIDER_PX;
+  const paneBorderX = extra?.paneBorderX ?? 0;
+  const paneBorderY = extra?.paneBorderY ?? 0;
   const fallback = {
-    chromeW: PANE_PAD_X,
-    chromeH: railPx + PANE_PAD_Y,
+    chromeW: PANE_PAD_X + paneBorderX,
+    chromeH: railPx + PANE_PAD_Y + paneBorderY,
     contentCols: 1,
     contentRows: 1,
-    netWidthPx: PANE_PAD_X,
-    netHeightPx: railPx + PANE_PAD_Y,
-    minNetWidthPx: PANE_MIN_PAD_X,
-    minNetHeightPx: railPx + PANE_MIN_PAD_Y,
+    netWidthPx: PANE_PAD_X + paneBorderX,
+    netHeightPx: railPx + PANE_PAD_Y + paneBorderY,
+    minNetWidthPx: PANE_MIN_PAD_X + paneBorderX,
+    minNetHeightPx: railPx + PANE_MIN_PAD_Y + paneBorderY,
   };
   if (!node) return fallback;
   if (node.type === 'pane') {
     const entry = panes?.get(node.paneId);
     const isRich = Boolean(entry?.isRich);
-    const chromeW = isRich ? 0 : PANE_PAD_X;
-    const chromeH = railPx + (isRich ? 0 : PANE_PAD_Y);
-    const minChromeW = isRich ? 0 : PANE_MIN_PAD_X;
-    const minChromeH = railPx + (isRich ? 0 : PANE_MIN_PAD_Y);
+    const chromeW = (isRich ? 0 : PANE_PAD_X) + paneBorderX;
+    const chromeH = railPx + (isRich ? 0 : PANE_PAD_Y) + paneBorderY;
+    const minChromeW = (isRich ? 0 : PANE_MIN_PAD_X) + paneBorderX;
+    const minChromeH = railPx + (isRich ? 0 : PANE_MIN_PAD_Y) + paneBorderY;
     const layoutW = node.width || entry?.meta?.width || 1;
     const layoutH = node.height || entry?.meta?.height || 1;
     const contentCols = Math.max(1, entry?.meta?.width || layoutW);
@@ -496,28 +499,28 @@ function measureLayoutMetrics(node, panes, cell, railPx = PANE_RAIL_PX) {
   }
   const children = (node.children || []).filter((child) => child && (child.type !== 'pane' || !panes || panes.has(child.paneId)));
   if (!children.length) return fallback;
-  const childMetrics = children.map((child) => measureLayoutMetrics(child, panes, cell, railPx));
+  const childMetrics = children.map((child) => measureLayoutMetrics(child, panes, cell, railPx, extra));
   const dividerCount = Math.max(0, children.length - 1);
   if (node.dir === 'row') {
     return {
-      chromeW: childMetrics.reduce((sum, item) => sum + item.chromeW, 0) + dividerCount * DIVIDER_PX,
+      chromeW: childMetrics.reduce((sum, item) => sum + item.chromeW, 0) + dividerCount * dividerPx,
       chromeH: Math.max(...childMetrics.map((item) => item.chromeH)),
       contentCols: Math.max(1, childMetrics.reduce((sum, item) => sum + item.contentCols, 0)),
       contentRows: Math.max(1, Math.min(...childMetrics.map((item) => item.contentRows))),
-      netWidthPx: childMetrics.reduce((sum, item) => sum + item.netWidthPx, 0) + dividerCount * (DIVIDER_PX - cell.width),
+      netWidthPx: childMetrics.reduce((sum, item) => sum + item.netWidthPx, 0) + dividerCount * (dividerPx - cell.width),
       netHeightPx: Math.max(...childMetrics.map((item) => item.netHeightPx)),
-      minNetWidthPx: childMetrics.reduce((sum, item) => sum + item.minNetWidthPx, 0) + dividerCount * (DIVIDER_PX - cell.width),
+      minNetWidthPx: childMetrics.reduce((sum, item) => sum + item.minNetWidthPx, 0) + dividerCount * (dividerPx - cell.width),
       minNetHeightPx: Math.max(...childMetrics.map((item) => item.minNetHeightPx)),
     };
   }
   return {
-    chromeH: childMetrics.reduce((sum, item) => sum + item.chromeH, 0) + dividerCount * DIVIDER_PX,
+    chromeH: childMetrics.reduce((sum, item) => sum + item.chromeH, 0) + dividerCount * dividerPx,
     chromeW: Math.max(...childMetrics.map((item) => item.chromeW)),
     contentRows: Math.max(1, childMetrics.reduce((sum, item) => sum + item.contentRows, 0)),
     contentCols: Math.max(1, Math.min(...childMetrics.map((item) => item.contentCols))),
-    netHeightPx: childMetrics.reduce((sum, item) => sum + item.netHeightPx, 0) + dividerCount * (DIVIDER_PX - cell.height),
+    netHeightPx: childMetrics.reduce((sum, item) => sum + item.netHeightPx, 0) + dividerCount * (dividerPx - cell.height),
     netWidthPx: Math.max(...childMetrics.map((item) => item.netWidthPx)),
-    minNetHeightPx: childMetrics.reduce((sum, item) => sum + item.minNetHeightPx, 0) + dividerCount * (DIVIDER_PX - cell.height),
+    minNetHeightPx: childMetrics.reduce((sum, item) => sum + item.minNetHeightPx, 0) + dividerCount * (dividerPx - cell.height),
     minNetWidthPx: Math.max(...childMetrics.map((item) => item.minNetWidthPx)),
   };
 }
@@ -744,6 +747,9 @@ export class SeamWindowSession {
     onStickyModifierChange = () => {},
     onStickyStateChange = () => {},
     visible = true,
+    stageMode = 'tile',
+    cockpitLayout = 'right',
+    ribbonWidthPct = 68,
     fontSize,
     fontDelta,
     webglRetentionRegistry = null,
@@ -781,16 +787,17 @@ export class SeamWindowSession {
     this._leasePending = false;
     this._lastLeaseMode = 'owner';
     this.zoomed = false;
-    this.stageMode = 'tile';
-    this.cockpitLayout = 'right';
-    this.ribbonWidthPct = 68;
+    this.stageMode = ['tile', 'cockpit', 'deck', 'ribbon', 'workplane'].includes(stageMode) ? stageMode : 'tile';
+    this.cockpitLayout = ['right', 'left', 'both', 'edge'].includes(cockpitLayout) ? cockpitLayout : 'right';
+    this.ribbonWidthPct = [55, 68, 82].includes(Number(ribbonWidthPct)) ? Number(ribbonWidthPct) : 68;
     this.workplaneState = { panX: 0, panY: 0, zoom: 1, positions: new Map() };
-    this._prevNonZoomMode = 'tile';
+    this._prevNonZoomMode = this.stageMode === 'cockpit' || this.stageMode === 'deck' ? 'tile' : this.stageMode;
     this._autoSqueezedToDeck = false;
     this._edgeDrawerOpen = false;
     this._tierMenuOpenFor = null;
     this._tierMenuDismiss = null;
     this._pendingZoomTarget = null;
+    this._pendingPaneExit = false;
     this._draggingPaneId = null;
     this.activePaneId = null;
     this._localActivePaneId = null;
@@ -1141,7 +1148,10 @@ export class SeamWindowSession {
         } else if (message.type === 'layout') {
           this._handleLayoutMessage(message);
         } else if (message.type === 'pane-exit') {
-          if (this.panes.has(message.paneId)) this._pendingPanesChanged = true;
+          if (this.panes.has(message.paneId)) {
+            this._pendingPanesChanged = true;
+            this._pendingPaneExit = true;
+          }
           this._disposePane(message.paneId);
         } else if (message.type === 'input-ack') {
           /* idempotent input ACK acknowledged */
@@ -1349,7 +1359,12 @@ export class SeamWindowSession {
     this._lastLeaseMode = this.sizeLease;
     const nextCols = Number.isInteger(message.windowCols) ? message.windowCols : this.windowCols;
     const nextRows = Number.isInteger(message.windowRows) ? message.windowRows : this.windowRows;
-    const nextZoomed = typeof message.zoomed === 'boolean' ? message.zoomed : this.zoomed;
+    let nextZoomed = typeof message.zoomed === 'boolean' ? message.zoomed : this.zoomed;
+    if (this._pendingZoomTarget && Date.now() < this._pendingZoomTarget.until) {
+      nextZoomed = this._pendingZoomTarget.value;
+    } else if (this._pendingPaneExit && !nextZoomed && this.zoomed && (this.stageMode === 'cockpit' || this.stageMode === 'deck')) {
+      nextZoomed = true;
+    }
     const geometryChanged = this.layoutReceived && (
       nextCols !== this.layoutCols
       || nextRows !== this.layoutRows
@@ -1379,6 +1394,7 @@ export class SeamWindowSession {
   }
 
   _handleLayoutMessage(message) {
+    const isFirstLayout = !this.layoutReceived;
     this.layoutReceived = true;
     this._layoutSyncPending = false;
     if (this._dragCommitGuardTimer != null) {
@@ -1394,8 +1410,14 @@ export class SeamWindowSession {
       this.layoutRows = message.windowRows;
     }
     const panes = Array.isArray(message.panes) ? message.panes : [];
+    const liveIds = new Set(panes.map((item) => item.id));
+    const paneRemoved = Boolean(this._pendingPaneExit) || [...this.panes.keys()].some((id) => !liveIds.has(id));
+    const paneAdded = panes.some((item) => !this.panes.has(item.id));
+    this._pendingPaneExit = false;
     const hadSpatial = this.stageMode === 'cockpit' || this.stageMode === 'deck';
     let nextZoomed = Boolean(message.zoomed);
+    let shouldRezoomActive = false;
+    let explicitUnzoom = false;
     if (this._pendingZoomTarget) {
       if (Date.now() >= this._pendingZoomTarget.until || nextZoomed === this._pendingZoomTarget.value) {
         this._pendingZoomTarget = null;
@@ -1403,18 +1425,25 @@ export class SeamWindowSession {
         nextZoomed = this._pendingZoomTarget.value;
       }
     }
-    if (nextZoomed && !this.zoomed && panes.length > 1 && !hadSpatial) {
+    if (hadSpatial && (isFirstLayout || paneRemoved || paneAdded) && !nextZoomed) {
+      // tmux clears window_zoomed_flag automatically on kill-pane / split-window (or on a newly opened window);
+      // preserve the user's spatial stageMode and re-zoom the surviving active pane when >= 2 panes remain.
+      if (panes.length > 1) {
+        nextZoomed = true;
+        shouldRezoomActive = true;
+      }
+    } else if (nextZoomed && !this.zoomed && panes.length > 1 && !hadSpatial) {
       this._prevNonZoomMode = this.stageMode;
       this.stageMode = 'cockpit';
     } else if (!nextZoomed && this.zoomed && hadSpatial) {
       this.stageMode = this._prevNonZoomMode || 'tile';
+      explicitUnzoom = true;
     }
     this.zoomed = nextZoomed;
     this.layoutZoomed = this.zoomed;
     this._autoSqueezedToDeck = this._shouldSqueezeDeck();
     this.layoutString = message.layoutString || '';
     this.layoutTree = message.tree || null;
-    const liveIds = new Set(panes.map((item) => item.id));
     const activeFromPanes = panes.find((item) => item.active)?.id;
     if (this._localActivePaneId && !liveIds.has(this._localActivePaneId)) {
       this._localActivePaneId = null;
@@ -1440,7 +1469,11 @@ export class SeamWindowSession {
       if (!existed || prevCwd !== (meta.cwd || '')) panesTopologyChanged = true;
     }
 
-    this._renderTree();
+    if (shouldRezoomActive && this.activePaneId && this.panes.has(this.activePaneId)) {
+      this._pendingZoomTarget = { value: true, until: Date.now() + 800 };
+      this.zoomPane(this.activePaneId, true);
+    }
+    this._renderTree({ animate: Boolean(paneRemoved && hadSpatial && panes.length > 1) });
     if (panesTopologyChanged) this._emitPanesChanged();
     for (const meta of panes) {
       const entry = this.panes.get(meta.id);
@@ -1462,7 +1495,10 @@ export class SeamWindowSession {
     this.syncAttention();
     this._becameReady();
     this._reportPaneFocus();
-    this._notifyStageView();
+    this._notifyStageView({ persist: explicitUnzoom });
+    if (!this._draggingDivider && this.status === 'live' && (this.stageMode === 'cockpit' || this.stageMode === 'deck') && this.panes.size > 1) {
+      this.fit();
+    }
   }
 
   _handleBinaryFrame(frame, epoch) {
@@ -2786,8 +2822,46 @@ export class SeamWindowSession {
     return this._autoSqueezedToDeck ? w < 460 : w < 440;
   }
 
-  _notifyStageView() {
-    this.onStageViewChange(this.getStageViewState());
+  _notifyStageView(meta = null) {
+    this.onStageViewChange(this.getStageViewState(), meta || { persist: false });
+  }
+
+  applyStageViewPrefs(prefs) {
+    if (!prefs || typeof prefs !== 'object') return;
+    const nextMode = ['tile', 'cockpit', 'deck', 'ribbon', 'workplane'].includes(prefs.mode) ? prefs.mode : this.stageMode;
+    const nextCockpit = ['right', 'left', 'both', 'edge'].includes(prefs.cockpitLayout) ? prefs.cockpitLayout : this.cockpitLayout;
+    const nextRibbon = [55, 68, 82].includes(Number(prefs.ribbonWidthPct)) ? Number(prefs.ribbonWidthPct) : this.ribbonWidthPct;
+    const changed = nextMode !== this.stageMode || nextCockpit !== this.cockpitLayout || nextRibbon !== this.ribbonWidthPct;
+    this.cockpitLayout = nextCockpit;
+    this.ribbonWidthPct = nextRibbon;
+    if (!changed) {
+      this._notifyStageView({ persist: false });
+      return;
+    }
+    this._tierMenuOpenFor = null;
+    this._clearTierMenuDismiss();
+    if (nextMode === 'cockpit' || nextMode === 'deck') {
+      if (this.stageMode !== 'cockpit' && this.stageMode !== 'deck') this._prevNonZoomMode = this.stageMode;
+      this.stageMode = nextMode;
+      this._autoSqueezedToDeck = this._shouldSqueezeDeck();
+      if (!this.zoomed && this.panes.size > 1) {
+        this.zoomed = true;
+        this._pendingZoomTarget = { value: true, until: Date.now() + 800 };
+        this.zoomPane(this.activePaneId, true);
+      }
+    } else {
+      this.stageMode = nextMode;
+      this._autoSqueezedToDeck = false;
+      if (this.zoomed) {
+        this.zoomed = false;
+        this._pendingZoomTarget = { value: false, until: Date.now() + 800 };
+        this.zoomPane(this.activePaneId, false);
+      }
+    }
+    this._renderTree({ animate: false });
+    this._syncActivePaneState();
+    this.fit();
+    this._notifyStageView({ persist: false });
   }
 
   getStageViewState() {
@@ -2840,7 +2914,7 @@ export class SeamWindowSession {
     this._renderTree({ animate: true });
     this._syncActivePaneState();
     this.fit();
-    this._notifyStageView();
+    this._notifyStageView({ persist: true });
   }
 
   setCockpitLayout(layout) {
@@ -2853,7 +2927,7 @@ export class SeamWindowSession {
     this._autoSqueezedToDeck = this._shouldSqueezeDeck();
     this._renderTree({ animate: true });
     this.fit();
-    this._notifyStageView();
+    this._notifyStageView({ persist: true });
   }
 
   setRibbonWidthPct(pct) {
@@ -2864,7 +2938,7 @@ export class SeamWindowSession {
       this._renderTree({ animate: true });
       this.fit();
     }
-    this._notifyStageView();
+    this._notifyStageView({ persist: true });
   }
 
   setWorkplaneZoom(z) {
@@ -3611,10 +3685,7 @@ export class SeamWindowSession {
           [...this.panes.values()].filter((e) => e.paneId !== targetEntry.paneId),
           getStatus,
         );
-        const onSelect = (paneId) => {
-          this.selectPane(paneId);
-          if (this.zoomed) this.zoomPane(paneId, true);
-        };
+        const onSelect = (paneId) => { this.selectPane(paneId); };
         const useDeck = this.stageMode === 'deck' || this._autoSqueezedToDeck;
         if (useDeck) {
           renderDeckView({ doc, host, activeEntry: targetEntry, bgEntries, viewportWidth: host.clientWidth || 0, getStatus, onSelect });
@@ -4561,11 +4632,21 @@ export class SeamWindowSession {
       }
     }
     if (prev !== paneId) {
+      const keepSpatialZoom = (this.stageMode === 'cockpit' || this.stageMode === 'deck') && !this._isMobile() && this.panes.size > 1;
       if (this.status === 'live') {
         this._pendingSelectPane = null;
         this._send({ type: 'select-pane', paneId });
+        if (keepSpatialZoom) {
+          this.zoomed = true;
+          this._pendingZoomTarget = { value: true, until: Date.now() + 800 };
+          this.zoomPane(paneId, true);
+        }
       } else {
         this._pendingSelectPane = paneId;
+        if (keepSpatialZoom) {
+          this.zoomed = true;
+          this._pendingZoomTarget = { value: true, until: Date.now() + 800 };
+        }
       }
     }
     this._reportPaneFocus();
@@ -4653,6 +4734,13 @@ export class SeamWindowSession {
       : (this._isMobile() ? 'ms' : 'd');
     const chromeless = !this._isMobile() && this.panes.size === 1
       && this._isPaneChromeless(this.panes.values().next().value) ? 1 : 0;
+    let stageBox = '';
+    if (!this._isMobileSinglePane() && (this.stageMode === 'cockpit' || this.stageMode === 'deck') && this.panes.size > 1) {
+      const active = (this.activePaneId && this.panes.get(this.activePaneId)) || this.panes.values().next().value;
+      if (active?.el?.clientWidth > 0 && active?.el?.clientHeight > 0) {
+        stageBox = active.el.clientWidth + 'x' + active.el.clientHeight;
+      }
+    }
     return [
       this.treeHost.clientWidth,
       this.treeHost.clientHeight,
@@ -4662,6 +4750,9 @@ export class SeamWindowSession {
       this.zoomed ? 1 : 0,
       mode,
       chromeless,
+      this.stageMode,
+      this.stageMode === 'cockpit' ? this.cockpitLayout : '',
+      stageBox,
     ].join('|');
   }
 
@@ -4709,9 +4800,35 @@ export class SeamWindowSession {
     return { width: 8.4, height: Math.max(14, Math.round(this.fontSize * 1.35)) };
   }
 
+  _tileChromeMetrics() {
+    const win = this.global;
+    let hostPadX = 0;
+    let hostPadY = 0;
+    let paneBorderX = 0;
+    let paneBorderY = 0;
+    let dividerPx = DIVIDER_PX;
+    if (typeof win?.getComputedStyle === 'function' && this.treeHost?.isConnected) {
+      const hcs = win.getComputedStyle(this.treeHost);
+      hostPadX = (parseFloat(hcs?.paddingLeft) || 0) + (parseFloat(hcs?.paddingRight) || 0);
+      hostPadY = (parseFloat(hcs?.paddingTop) || 0) + (parseFloat(hcs?.paddingBottom) || 0);
+      const samplePane = this.treeHost.querySelector('.seam-pane');
+      if (samplePane && (samplePane.offsetWidth > 0 || samplePane.clientWidth > 0)) {
+        const pcs = win.getComputedStyle(samplePane);
+        paneBorderX = (parseFloat(pcs?.borderLeftWidth) || 0) + (parseFloat(pcs?.borderRightWidth) || 0);
+        paneBorderY = (parseFloat(pcs?.borderTopWidth) || 0) + (parseFloat(pcs?.borderBottomWidth) || 0);
+      }
+      const sampleV = this.treeHost.querySelector('.seam-divider.is-v');
+      const sampleH = this.treeHost.querySelector('.seam-divider.is-h');
+      const measuredDiv = (sampleV?.offsetWidth > 0 ? sampleV.offsetWidth : 0)
+        || (sampleH?.offsetHeight > 0 ? sampleH.offsetHeight : 0);
+      if (measuredDiv > 0) dividerPx = measuredDiv;
+    }
+    return { hostPadX, hostPadY, paneBorderX, paneBorderY, dividerPx };
+  }
+
   _measureWindowGrid() {
-    const w = this.treeHost.clientWidth;
-    const h = this.treeHost.clientHeight;
+    let w = this.treeHost.clientWidth;
+    let h = this.treeHost.clientHeight;
     if (!w || !h) return { cols: 0, rows: 0 };
     const cell = this._cellMetrics();
     const railPx = this._effectiveRailPx();
@@ -4752,6 +4869,23 @@ export class SeamWindowSession {
     let netHeightPx;
     if (this.zoomed) {
       const activeEntry = (this.activePaneId && this.panes.get(this.activePaneId)) || this.panes.values().next().value;
+      if (!this._isMobileSinglePane() && (this.stageMode === 'cockpit' || this.stageMode === 'deck')) {
+        const paneEl = activeEntry?.el;
+        if (paneEl?.clientWidth > 0 && paneEl?.clientHeight > 0) {
+          w = paneEl.clientWidth;
+          h = paneEl.clientHeight;
+        } else {
+          const stageEl = this.treeHost.querySelector?.('.seam-cockpit-stage, .seam-deck-front');
+          if (stageEl?.clientWidth > 0 && stageEl?.clientHeight > 0) {
+            const win = this.global;
+            const pcs = paneEl && typeof win?.getComputedStyle === 'function' ? win.getComputedStyle(paneEl) : null;
+            const bx = pcs ? ((parseFloat(pcs.borderLeftWidth) || 0) + (parseFloat(pcs.borderRightWidth) || 0)) : 0;
+            const by = pcs ? ((parseFloat(pcs.borderTopWidth) || 0) + (parseFloat(pcs.borderBottomWidth) || 0)) : 0;
+            w = Math.max(cell.width * 2, stageEl.clientWidth - bx);
+            h = Math.max(cell.height * 2, stageEl.clientHeight - by);
+          }
+        }
+      }
       const isRich = Boolean(activeEntry?.isRich);
       const chromeW = isRich ? 0 : PANE_PAD_X;
       const chromeH = railPx + (isRich ? 0 : PANE_PAD_Y);
@@ -4761,7 +4895,10 @@ export class SeamWindowSession {
       netWidthPx = chromeW;
       netHeightPx = chromeH - borderRows * cell.height;
     } else {
-      ({ netWidthPx, netHeightPx } = measureLayoutMetrics(this.layoutTree, this.panes, cell, railPx));
+      const tileChrome = this._tileChromeMetrics();
+      w = Math.max(cell.width * 2, w - tileChrome.hostPadX);
+      h = Math.max(cell.height * 2, h - tileChrome.hostPadY);
+      ({ netWidthPx, netHeightPx } = measureLayoutMetrics(this.layoutTree, this.panes, cell, railPx, tileChrome));
     }
     const usableW = Math.max(cell.width * 2, w - netWidthPx);
     const usableH = Math.max(cell.height * 2, h - netHeightPx);
@@ -4862,9 +4999,10 @@ export class SeamWindowSession {
     // Preserve an already-fitting tmux window within compressible padding on
     // initial mount/refresh and local splits unless a real viewport change occurs.
     if (!this._isMobileSinglePane() && !this.zoomed && this.stageMode === 'tile' && this.layoutTree && (!this._settledViewportEnv || this._settledViewportEnv === viewportEnv)) {
-      const metrics = measureLayoutMetrics(this.layoutTree, this.panes, cell, this._effectiveRailPx());
-      const maxCols = Math.max(2, Math.floor(Math.max(cell.width * 2, this.treeHost.clientWidth - metrics.minNetWidthPx) / cell.width));
-      const maxRows = Math.max(2, Math.floor(Math.max(cell.height * 2, this.treeHost.clientHeight - metrics.minNetHeightPx) / cell.height));
+      const tileChrome = this._tileChromeMetrics();
+      const metrics = measureLayoutMetrics(this.layoutTree, this.panes, cell, this._effectiveRailPx(), tileChrome);
+      const maxCols = Math.max(2, Math.floor(Math.max(cell.width * 2, (this.treeHost.clientWidth - tileChrome.hostPadX) - metrics.minNetWidthPx) / cell.width));
+      const maxRows = Math.max(2, Math.floor(Math.max(cell.height * 2, (this.treeHost.clientHeight - tileChrome.hostPadY) - metrics.minNetHeightPx) / cell.height));
       if (Number.isInteger(this.windowCols) && this.windowCols <= maxCols && this.windowCols >= idealCols - 2) {
         cols = this.windowCols;
       }

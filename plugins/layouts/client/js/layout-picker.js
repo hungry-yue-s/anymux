@@ -491,7 +491,6 @@ var LayoutPicker = (function () {
       var session = focusedSession();
       if (session) {
         session.selectPane?.(p.id);
-        if (session.zoomed) session.zoomPane?.(p.id, true);
         renderPopover();
       }
     });
@@ -499,7 +498,6 @@ var LayoutPicker = (function () {
       var session = focusedSession();
       if (session) {
         session.selectPane?.(p.id);
-        if (session.zoomed) session.zoomPane?.(p.id, true);
       }
       close();
     });
@@ -554,7 +552,6 @@ var LayoutPicker = (function () {
             e.stopPropagation();
             if (ctx.session) {
               ctx.session.selectPane?.(p.id);
-              if (ctx.session.zoomed) ctx.session.zoomPane?.(p.id, true);
               renderPopover();
             }
           });

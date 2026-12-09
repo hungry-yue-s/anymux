@@ -10,6 +10,7 @@ import {
   createRatioBubble,
 } from '../../plugins/workbench/client/stage-view.js';
 import { SeamWindowSession } from '../../plugins/workbench/client/seam-window-session.js';
+import { createWorkbench } from '../../plugins/workbench/client/index.js';
 import { readNativeTerminalGeometry } from '../../plugins/workbench/client/terminal/native-bridge.js';
 
 const LAYOUT_PICKER_SRC = readFileSync(new URL('../../plugins/layouts/client/js/layout-picker.js', import.meta.url), 'utf8');
@@ -402,6 +403,343 @@ describe('SeamWindowSession spatial stage integration', () => {
       session.dispose();
       f.close();
     }
+  });
+
+  it('preserves cockpit mode across pane-exit + unzoomed ready/layout and re-zooms surviving pane', async () => {
+    const f = createSessionFixture();
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    try {
+      await session.ready;
+      hydrateThreePanes(f.sockets[0], { zoomed: false, activePaneId: '%1' });
+      const socket = f.sockets[0];
+
+      session.setStageMode('cockpit');
+      // Confirm initial zoom settled before killing active pane %1
+      emitLayout(socket, { zoomed: true, activePaneId: '%1' });
+      socket.sent.length = 0;
+
+      // Kill active pane %1: pane-exit -> ready(zoomed:false) -> layout(zoomed:false, remaining %2+%3)
+      socket.onmessage({ data: JSON.stringify({ type: 'pane-exit', paneId: '%1', reason: 'pane_closed' }) });
+      socket.onmessage({ data: JSON.stringify({
+        type: 'ready',
+        protocol: 1,
+        instanceId: '42:123',
+        sessionId: '$1',
+        windowId: '@1',
+        windowCols: 120,
+        windowRows: 36,
+        zoomed: false,
+        sizeLease: 'owner',
+        inputAllowed: true,
+        foreignClient: false,
+      }) });
+      socket.onmessage({ data: JSON.stringify({
+        type: 'layout',
+        windowId: '@1',
+        windowCols: 120,
+        windowRows: 36,
+        zoomed: false,
+        activePaneId: '%2',
+        layoutString: 'mock-2',
+        tree: {
+          type: 'split',
+          dir: 'row',
+          width: 120,
+          height: 36,
+          children: [
+            { type: 'pane', paneId: '%2', width: 60, height: 36 },
+            { type: 'pane', paneId: '%3', width: 59, height: 36 },
+          ],
+        },
+        panes: [
+          { id: '%2', index: 0, active: true, width: 60, height: 36, cwd: '/app', command: 'codex' },
+          { id: '%3', index: 1, active: false, width: 59, height: 36, cwd: '/app', command: 'npm' },
+        ],
+      }) });
+
+      expect(session.stageMode).toBe('cockpit');
+      expect(session.zoomed).toBe(true);
+      expect(session.activePaneId).toBe('%2');
+      expect(f.host.querySelector('.seam-pane')?.dataset.paneId).toBe('%2');
+      expect(f.host.querySelectorAll('.seam-wing-card')).toHaveLength(1);
+      expect(f.host.querySelector('.seam-wing-card')?.dataset.paneId).toBe('%3');
+      expect(socket.sent).toContainEqual({ type: 'zoom-pane', paneId: '%2', zoomed: true });
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('preserves deck mode on direct layout pane removal, handles 2->1 collapse, and still allows explicit unzoom', async () => {
+    const f = createSessionFixture();
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    try {
+      await session.ready;
+      hydrateThreePanes(f.sockets[0], { zoomed: false, activePaneId: '%1' });
+      const socket = f.sockets[0];
+
+      session.setStageMode('deck');
+      emitLayout(socket, { zoomed: true, activePaneId: '%1' });
+      socket.sent.length = 0;
+
+      // Direct layout removal without prior pane-exit (3 -> 2 panes)
+      socket.onmessage({ data: JSON.stringify({
+        type: 'layout',
+        windowId: '@1',
+        windowCols: 120,
+        windowRows: 36,
+        zoomed: false,
+        activePaneId: '%2',
+        layoutString: 'mock-2',
+        tree: {
+          type: 'split',
+          dir: 'row',
+          width: 120,
+          height: 36,
+          children: [
+            { type: 'pane', paneId: '%2', width: 60, height: 36 },
+            { type: 'pane', paneId: '%3', width: 59, height: 36 },
+          ],
+        },
+        panes: [
+          { id: '%2', index: 0, active: true, width: 60, height: 36, cwd: '/app', command: 'codex' },
+          { id: '%3', index: 1, active: false, width: 59, height: 36, cwd: '/app', command: 'npm' },
+        ],
+      }) });
+
+      expect(session.stageMode).toBe('deck');
+      expect(session.activePaneId).toBe('%2');
+      expect(f.host.querySelector('.seam-pane')?.dataset.paneId).toBe('%2');
+      expect(f.host.querySelectorAll('.seam-deck-back')).toHaveLength(1);
+      expect(socket.sent).toContainEqual({ type: 'zoom-pane', paneId: '%2', zoomed: true });
+
+      // Settle zoom on 2 panes, then explicitly unzoom with same panes -> returns to tile
+      socket.onmessage({ data: JSON.stringify({
+        type: 'layout',
+        windowId: '@1',
+        windowCols: 120,
+        windowRows: 36,
+        zoomed: true,
+        activePaneId: '%2',
+        layoutString: 'mock-2',
+        tree: {
+          type: 'split',
+          dir: 'row',
+          width: 120,
+          height: 36,
+          children: [
+            { type: 'pane', paneId: '%2', width: 60, height: 36 },
+            { type: 'pane', paneId: '%3', width: 59, height: 36 },
+          ],
+        },
+        panes: [
+          { id: '%2', index: 0, active: true, width: 60, height: 36, cwd: '/app', command: 'codex' },
+          { id: '%3', index: 1, active: false, width: 59, height: 36, cwd: '/app', command: 'npm' },
+        ],
+      }) });
+      socket.onmessage({ data: JSON.stringify({
+        type: 'layout',
+        windowId: '@1',
+        windowCols: 120,
+        windowRows: 36,
+        zoomed: false,
+        activePaneId: '%2',
+        layoutString: 'mock-2',
+        tree: {
+          type: 'split',
+          dir: 'row',
+          width: 120,
+          height: 36,
+          children: [
+            { type: 'pane', paneId: '%2', width: 60, height: 36 },
+            { type: 'pane', paneId: '%3', width: 59, height: 36 },
+          ],
+        },
+        panes: [
+          { id: '%2', index: 0, active: true, width: 60, height: 36, cwd: '/app', command: 'codex' },
+          { id: '%3', index: 1, active: false, width: 59, height: 36, cwd: '/app', command: 'npm' },
+        ],
+      }) });
+      expect(session.stageMode).toBe('tile');
+      expect(session.zoomed).toBe(false);
+
+      // Re-enter cockpit then delete down to 1 pane (2 -> 1) -> keeps stageMode without invalid zoom-pane
+      session.setStageMode('cockpit');
+      socket.sent.length = 0;
+      socket.onmessage({ data: JSON.stringify({
+        type: 'layout',
+        windowId: '@1',
+        windowCols: 120,
+        windowRows: 36,
+        zoomed: false,
+        activePaneId: '%2',
+        layoutString: 'mock-1',
+        tree: { type: 'pane', paneId: '%2', width: 120, height: 36 },
+        panes: [{ id: '%2', index: 0, active: true, width: 120, height: 36, cwd: '/app', command: 'codex' }],
+      }) });
+      expect(session.stageMode).toBe('cockpit');
+      expect(socket.sent.some((m) => m.type === 'zoom-pane')).toBe(false);
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('styles desktop tile panes as 12px rounded cards with 8px transparent divider gutters while keeping mobile full-bleed', () => {
+    const css = readFileSync(new URL('../../plugins/workbench/client/css/workbench.css', import.meta.url), 'utf8');
+    expect(css).toMatch(/\.wb-stage:not\(\.wb-mobile\)\s+\.seam-pane\s*\{[\s\S]*border-radius:\s*12px;/);
+    expect(css).toMatch(/\.wb-stage:not\(\.wb-mobile\)\s+\.seam-divider\s*\{[\s\S]*flex:\s*0\s+0\s+8px;[\s\S]*background:\s*transparent;/);
+  });
+
+  it('keeps cockpit/deck spatial mode across sidebar selectPane without bouncing back to tile', async () => {
+    const f = createSessionFixture();
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    try {
+      await session.ready;
+      hydrateThreePanes(f.sockets[0], { zoomed: false, activePaneId: '%1' });
+      const socket = f.sockets[0];
+
+      session.setStageMode('cockpit');
+      emitLayout(socket, { zoomed: true, activePaneId: '%1' });
+      socket.sent.length = 0;
+
+      // Simulate sidebar .tree-agent-btn click switching from %1 to %2
+      session.selectPane('%2');
+      expect(socket.sent).toContainEqual({ type: 'select-pane', paneId: '%2' });
+      expect(socket.sent).toContainEqual({ type: 'zoom-pane', paneId: '%2', zoomed: true });
+
+      // Tmux intermediate unzoomed layout during select-pane must keep cockpit mode
+      emitLayout(socket, { zoomed: false, activePaneId: '%2' });
+      expect(session.stageMode).toBe('cockpit');
+      expect(session.zoomed).toBe(true);
+      expect(session.activePaneId).toBe('%2');
+      expect(f.host.querySelector('.seam-pane')?.dataset.paneId).toBe('%2');
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('measures cockpit/deck active stage inner box instead of full treeHost to prevent right/bottom overflow', async () => {
+    const f = createSessionFixture({ width: 1400, height: 700 });
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    try {
+      await session.ready;
+      hydrateThreePanes(f.sockets[0], { zoomed: false, activePaneId: '%1' });
+      const socket = f.sockets[0];
+
+      // Provide real host and cell metrics
+      Object.defineProperties(session.treeHost, {
+        clientWidth: { configurable: true, get: () => 1400 },
+        clientHeight: { configurable: true, get: () => 700 },
+      });
+      const entry = session.panes.get('%1');
+      entry.term._core._renderService.dimensions.css.cell = { width: 8, height: 18 };
+
+      // In cockpit mode, active pane el occupies left stage (e.g., 1120px vs 1400px treeHost)
+      session.setStageMode('cockpit');
+      Object.defineProperties(entry.el, {
+        clientWidth: { configurable: true, get: () => 1120 },
+        clientHeight: { configurable: true, get: () => 680 },
+      });
+
+      const cockpitGrid = session._measureWindowGrid();
+      // Expected cols = floor((1120 - 16) / 8) = 138 (NOT floor((1400 - 16) / 8) = 173!)
+      expect(cockpitGrid.cols).toBe(Math.floor((1120 - 16) / 8));
+      expect(cockpitGrid.cols).toBeLessThan(150);
+
+      socket.sent.length = 0;
+      vi.useFakeTimers();
+      emitLayout(socket, { zoomed: true, activePaneId: '%1', windowCols: 173, windowRows: 36 });
+      vi.advanceTimersByTime(100);
+      vi.useRealTimers();
+      const resizeMsg = socket.sent.find((m) => m.type === 'resize-window');
+      expect(resizeMsg).toEqual({ type: 'resize-window', cols: cockpitGrid.cols, rows: cockpitGrid.rows });
+
+      // In deck mode, active card sits lower so its height is smaller (e.g. 520px vs 700px treeHost)
+      session.setStageMode('deck');
+      Object.defineProperties(entry.el, {
+        clientWidth: { configurable: true, get: () => 1384 },
+        clientHeight: { configurable: true, get: () => 520 },
+      });
+      const deckGrid = session._measureWindowGrid();
+      expect(deckGrid.rows).toBe(Math.floor((520 - (30 + 10)) / 18));
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('persists and applies Stage View prefs across fresh window mounts and warmCache restores in createWorkbench', async () => {
+    const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>', {
+      url: 'https://panel.test',
+      runScripts: 'outside-only',
+    });
+    const win = dom.window;
+    win.Api = {
+      nodeUrl: (s, p) => '/n/' + s + p,
+      workspaceUrl: (s, p) => '/n/' + s + p,
+      get: async () => ({ available: true, protocol: 1 }),
+    };
+    win.MobileUI = { isMobile: () => false };
+
+    const constructed = [];
+    class FakeSession {
+      constructor(_global, opts) {
+        this.opts = opts;
+        this.target = opts.target;
+        this.status = 'live';
+        this.disposed = false;
+        this.mode = opts.stageMode || 'tile';
+        this.cockpitLayout = opts.cockpitLayout || 'right';
+        this.ribbonWidthPct = opts.ribbonWidthPct || 68;
+        this.ready = Promise.resolve();
+        this.appliedPrefs = [];
+        constructed.push(this);
+      }
+      getStageViewState() {
+        return { mode: this.mode, cockpitLayout: this.cockpitLayout, ribbonWidthPct: this.ribbonWidthPct, paneCount: 2, activePaneId: '%1', panes: [] };
+      }
+      applyStageViewPrefs(prefs) {
+        this.appliedPrefs.push(prefs);
+        if (prefs?.mode) this.mode = prefs.mode;
+        if (prefs?.cockpitLayout) this.cockpitLayout = prefs.cockpitLayout;
+        if (prefs?.ribbonWidthPct) this.ribbonWidthPct = prefs.ribbonWidthPct;
+      }
+      fit() {}
+      focus() {}
+      setParked() {}
+      dispose() { this.disposed = true; }
+    }
+
+    const wb = createWorkbench(win, { Session: FakeSession, storageScope: 'stage-prefs-test' });
+    const host = win.document.getElementById('host');
+    const v1 = await wb.create({ serverId: 'local', instanceId: '42:123', sessionId: '$1', windowId: '@1', title: 'W1' });
+    const v2 = await wb.create({ serverId: 'local', instanceId: '42:123', sessionId: '$1', windowId: '@2', title: 'W2' });
+
+    await wb.render('local', v1.id, { container: host });
+    const s1 = constructed[0];
+    expect(s1.mode).toBe('tile');
+
+    // User switches v1 to cockpit left wing -> persisted
+    s1.mode = 'cockpit';
+    s1.cockpitLayout = 'left';
+    s1.opts.onStageViewChange(s1.getStageViewState(), { persist: true });
+
+    // Switching to another window v2 initializes fresh session with cockpit + left wing
+    await wb.render('local', v2.id, { container: host });
+    const s2 = constructed[1];
+    expect(s2.opts.stageMode).toBe('cockpit');
+    expect(s2.opts.cockpitLayout).toBe('left');
+
+    // User switches v2 to deck -> switching back to cached v1 applies deck via warmCache restore!
+    s2.mode = 'deck';
+    s2.opts.onStageViewChange(s2.getStageViewState(), { persist: true });
+    await wb.render('local', v1.id, { container: host });
+    expect(s1.appliedPrefs.at(-1)).toMatchObject({ mode: 'deck', cockpitLayout: 'left' });
+
+    wb.unmount();
+    dom.window.close();
   });
 });
 
