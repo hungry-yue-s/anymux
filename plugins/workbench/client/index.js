@@ -22,30 +22,7 @@ const LOCK_PREFIX = 'anymux_native_';
 // under the old prefix.
 const LEGACY_TAB_KEY = 'twp_native_tab';
 const LEGACY_LOCK_PREFIX = 'twp_native_';
-const STAGE_VIEW_PREFS_KEY = 'anymux_stage_view_prefs_v1';
 const VISIBILITY_HIDE_DELAY_MS = 10_000;
-
-function loadStageViewPrefs(global) {
-  const defaults = { mode: 'tile', cockpitLayout: 'right', ribbonWidthPct: 68 };
-  try {
-    const raw = global.localStorage?.getItem?.(STAGE_VIEW_PREFS_KEY);
-    if (!raw) return defaults;
-    const parsed = JSON.parse(raw);
-    return {
-      mode: ['tile', 'cockpit', 'deck', 'ribbon', 'workplane'].includes(parsed?.mode) ? parsed.mode : 'tile',
-      cockpitLayout: ['right', 'left', 'both', 'edge'].includes(parsed?.cockpitLayout) ? parsed.cockpitLayout : 'right',
-      ribbonWidthPct: [55, 68, 82].includes(Number(parsed?.ribbonWidthPct)) ? Number(parsed.ribbonWidthPct) : 68,
-    };
-  } catch {
-    return defaults;
-  }
-}
-
-function saveStageViewPrefs(global, prefs) {
-  try {
-    global.localStorage?.setItem?.(STAGE_VIEW_PREFS_KEY, JSON.stringify(prefs));
-  } catch { /* ignore storage quota/privacy mode */ }
-}
 
 /**
  * Asks for a Web Lock without waiting: true when it was free (and, with
@@ -106,8 +83,6 @@ export function createWorkbench(global, options = {}) {
     }
   }
   const mobile = () => global.MobileUI?.isMobile() ?? global.innerWidth < 768;
-  let stageViewPrefs = loadStageViewPrefs(global);
-  let stageViewPrefsVersion = 0;
   function syncLayoutBtn(owner, st) {
     if (mounted !== owner || !owner?.layoutBtn) return;
     const mode = st?.mode || 'tile';
@@ -440,11 +415,11 @@ export function createWorkbench(global, options = {}) {
   function mountSession(owner, view, tabId) {
     if (!view?.windowId || mounted !== owner || owner.session) return;
     const target = validateWindowTarget({ ...view, clientId: view.clientId + '-' + tabId });
-    owner.appliedPrefsVersion = stageViewPrefsVersion;
+    const savedStageView = view.stageView || null;
     owner.session = new Session(global, { container: owner.terminal, target,
-      stageMode: stageViewPrefs.mode,
-      cockpitLayout: stageViewPrefs.cockpitLayout,
-      ribbonWidthPct: stageViewPrefs.ribbonWidthPct,
+      stageMode: savedStageView?.mode || 'tile',
+      cockpitLayout: savedStageView?.cockpitLayout || 'right',
+      ribbonWidthPct: savedStageView?.ribbonWidthPct || 68,
       fontDelta: Number.isFinite(view.fontDelta) ? view.fontDelta : 0,
       fontSize: Number.isFinite(view.fontDelta) ? undefined : view.fontSize,
       onFontDelta: (fontDelta) => {
@@ -464,15 +439,14 @@ export function createWorkbench(global, options = {}) {
         }
       },
       onStageViewChange: (st, meta) => {
-        if (meta?.persist && st) {
-          stageViewPrefs = {
-            mode: ['tile', 'cockpit', 'deck', 'ribbon', 'workplane'].includes(st.mode) ? st.mode : 'tile',
-            cockpitLayout: ['right', 'left', 'both', 'edge'].includes(st.cockpitLayout) ? st.cockpitLayout : 'right',
-            ribbonWidthPct: [55, 68, 82].includes(Number(st.ribbonWidthPct)) ? Number(st.ribbonWidthPct) : 68,
-          };
-          stageViewPrefsVersion += 1;
-          owner.appliedPrefsVersion = stageViewPrefsVersion;
-          saveStageViewPrefs(global, stageViewPrefs);
+        if (meta?.persist && st && store.get(view.id)) {
+          store.update(view.id, (saved) => {
+            saved.stageView = {
+              mode: ['tile', 'cockpit', 'deck', 'ribbon', 'workplane'].includes(st.mode) ? st.mode : 'tile',
+              cockpitLayout: ['right', 'left', 'both', 'edge'].includes(st.cockpitLayout) ? st.cockpitLayout : 'right',
+              ribbonWidthPct: [55, 68, 82].includes(Number(st.ribbonWidthPct)) ? Number(st.ribbonWidthPct) : 68,
+            };
+          });
         }
         syncLayoutBtn(owner, st);
       },
@@ -743,10 +717,6 @@ export function createWorkbench(global, options = {}) {
           placeToolbar(cached);
           bindOwnerEvents(cached);
           cached.session.setParked?.(false);
-          if (cached.appliedPrefsVersion !== stageViewPrefsVersion) {
-            cached.appliedPrefsVersion = stageViewPrefsVersion;
-            cached.session.applyStageViewPrefs?.(stageViewPrefs);
-          }
           if (pendingFocusPane && cached.session.selectPane?.(pendingFocusPane)) {
             pendingFocusPane = null;
           }

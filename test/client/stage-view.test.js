@@ -839,7 +839,7 @@ describe('SeamWindowSession spatial stage integration', () => {
     }
   });
 
-  it('persists and applies Stage View prefs across fresh window mounts and warmCache restores in createWorkbench', async () => {
+  it('binds and persists Stage View strictly per window with full isolation across switches and reloads in createWorkbench', async () => {
     const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>', {
       url: 'https://panel.test',
       runScripts: 'outside-only',
@@ -890,32 +890,37 @@ describe('SeamWindowSession spatial stage integration', () => {
     const s1 = constructed[0];
     expect(s1.mode).toBe('tile');
 
-    // User switches v1 to cockpit left wing -> persisted
+    // User switches v1 to cockpit left wing -> persisted strictly on v1
     s1.mode = 'cockpit';
     s1.cockpitLayout = 'left';
     s1.opts.onStageViewChange(s1.getStageViewState(), { persist: true });
+    expect(wb.get(v1.id).stageView).toEqual({ mode: 'cockpit', cockpitLayout: 'left', ribbonWidthPct: 68 });
 
-    // Switching to another window v2 initializes fresh session with cockpit + left wing
+    // Opening window v2 must start isolated in tile/right, unaffected by v1
     await wb.render('local', v2.id, { container: host });
     const s2 = constructed[1];
-    expect(s2.opts.stageMode).toBe('cockpit');
-    expect(s2.opts.cockpitLayout).toBe('left');
+    expect(s2.opts.stageMode).toBe('tile');
+    expect(s2.opts.cockpitLayout).toBe('right');
+    expect(wb.get(v2.id).stageView).toBeUndefined();
 
-    // User switches v2 to deck -> switching back to cached v1 applies deck via warmCache restore!
+    // User switches v2 to deck -> switching back to cached v1 must keep v1 in cockpit/left with 0 cross-window overwrites
     s2.mode = 'deck';
     s2.opts.onStageViewChange(s2.getStageViewState(), { persist: true });
-    await wb.render('local', v1.id, { container: host });
-    expect(s1.appliedPrefs.at(-1)).toMatchObject({ mode: 'deck', cockpitLayout: 'left' });
-
-    // Non-persisted spatial state on v1 (e.g. from zoomed startup / internal sync) stays intact across v1 -> v2 -> v1
-    s1.appliedPrefs.length = 0;
-    s1.mode = 'cockpit';
-    await wb.render('local', v2.id, { container: host });
+    expect(wb.get(v2.id).stageView).toEqual({ mode: 'deck', cockpitLayout: 'right', ribbonWidthPct: 68 });
     await wb.render('local', v1.id, { container: host });
     expect(s1.appliedPrefs).toHaveLength(0);
     expect(s1.mode).toBe('cockpit');
-
+    expect(s1.cockpitLayout).toBe('left');
     wb.unmount();
+
+    // Simulate reload / fresh createWorkbench instance over same localStorage -> both windows restore independently
+    const wbReloaded = createWorkbench(win, { Session: FakeSession, storageScope: 'stage-prefs-test' });
+    await wbReloaded.render('local', v1.id, { container: host });
+    expect(constructed.at(-1).opts).toMatchObject({ stageMode: 'cockpit', cockpitLayout: 'left', ribbonWidthPct: 68 });
+    await wbReloaded.render('local', v2.id, { container: host });
+    expect(constructed.at(-1).opts).toMatchObject({ stageMode: 'deck', cockpitLayout: 'right', ribbonWidthPct: 68 });
+
+    wbReloaded.unmount();
     dom.window.close();
   });
 });

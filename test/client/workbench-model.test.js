@@ -69,4 +69,20 @@ describe('native window view identities', () => {
     expect(createViewStore(disk, 'scope').get(view.id)).toBeNull();
     expect(disk.getItem('twp_workbench_v1:scope')).toBe(old);
   });
+
+  it('sanitizes and isolates per-window stageView metadata across view records', () => {
+    const disk = storage();
+    const store = createViewStore(disk, 'scope');
+    const one = store.create({ ...target, windowId: '@1', title: 'one' });
+    const two = store.create({ ...target, windowId: '@2', title: 'two' });
+    store.update(one.id, (saved) => {
+      saved.stageView = { mode: 'cockpit', cockpitLayout: 'left', ribbonWidthPct: 82 };
+    });
+    store.update(two.id, (saved) => {
+      saved.stageView = { mode: 'invalid-mode', cockpitLayout: 'bad', ribbonWidthPct: 99 };
+    });
+    const reloaded = createViewStore(disk, 'scope');
+    expect(reloaded.get(one.id).stageView).toEqual({ mode: 'cockpit', cockpitLayout: 'left', ribbonWidthPct: 82 });
+    expect(reloaded.get(two.id).stageView).toBeUndefined();
+  });
 });

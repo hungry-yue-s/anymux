@@ -14,15 +14,25 @@ export function validateWindowTarget(value) {
   if (!plain(value) || !text(value.serverId) || !text(value.instanceId) || !/^\$\d+$/.test(value.sessionId) || !/^@\d+$/.test(value.windowId) || !validId(value.clientId)) return null;
   return Object.freeze(Object.fromEntries(['serverId', 'instanceId', 'sessionId', 'windowId', 'clientId'].map((key) => [key, value[key]])));
 }
+function cleanStageView(raw) {
+  if (!plain(raw)) return null;
+  const mode = ['tile', 'cockpit', 'deck', 'ribbon', 'workplane'].includes(raw.mode) ? raw.mode : null;
+  if (!mode) return null;
+  const cockpitLayout = ['right', 'left', 'both', 'edge'].includes(raw.cockpitLayout) ? raw.cockpitLayout : 'right';
+  const ribbonWidthPct = [55, 68, 82].includes(Number(raw.ribbonWidthPct)) ? Number(raw.ribbonWidthPct) : 68;
+  return { mode, cockpitLayout, ribbonWidthPct };
+}
 function cleanView(raw) {
   if (!plain(raw) || !validId(raw.id) || !text(raw.serverId) || !text(raw.instanceId) || !/^\$\d+$/.test(raw.sessionId) || !validId(raw.clientId) || !validId(raw.requestId)) return null;
   if (raw.windowId != null && !/^@\d+$/.test(raw.windowId)) return null;
   const create = { cols: Math.max(2, Math.min(500, Math.round(Number(raw.create?.cols) || 100))), rows: Math.max(2, Math.min(300, Math.round(Number(raw.create?.rows) || 30))) };
   if (text(raw.create?.cwd, 4096)) create.cwd = raw.create.cwd;
+  const stageView = cleanStageView(raw.stageView);
   return { version: VERSION, id: raw.id, title: text(raw.title, 120) ? raw.title : '工作台', serverId: raw.serverId,
     instanceId: raw.instanceId, sessionId: raw.sessionId, windowId: raw.windowId || null, clientId: raw.clientId, requestId: raw.requestId, create,
     ...(Number.isFinite(raw.fontDelta) ? { fontDelta: Math.max(-8, Math.min(8, Math.round(raw.fontDelta))) } : {}),
-    ...(Number.isFinite(raw.fontSize) ? { fontSize: Math.max(8, Math.min(22, Math.round(raw.fontSize))) } : {}), updatedAt: Number(raw.updatedAt) || Date.now() };
+    ...(Number.isFinite(raw.fontSize) ? { fontSize: Math.max(8, Math.min(22, Math.round(raw.fontSize))) } : {}),
+    ...(stageView ? { stageView } : {}), updatedAt: Number(raw.updatedAt) || Date.now() };
 }
 export function createViewStore(storage, scope = 'local') {
   const key = 'anymux_workbench_v2:' + encodeURIComponent(scope);
