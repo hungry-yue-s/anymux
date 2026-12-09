@@ -1372,7 +1372,9 @@ export class SeamWindowSession {
     );
     this.windowCols = nextCols;
     this.windowRows = nextRows;
-    this.zoomed = nextZoomed;
+    if (this.layoutReceived) {
+      this.zoomed = nextZoomed;
+    }
     if (geometryChanged) {
       this._layoutSyncPending = true;
       this._cancelResizeTimer();
@@ -1432,7 +1434,7 @@ export class SeamWindowSession {
         nextZoomed = true;
         shouldRezoomActive = true;
       }
-    } else if (nextZoomed && !this.zoomed && panes.length > 1 && !hadSpatial) {
+    } else if (nextZoomed && panes.length > 1 && !hadSpatial) {
       this._prevNonZoomMode = this.stageMode;
       this.stageMode = 'cockpit';
     } else if (!nextZoomed && this.zoomed && hadSpatial) {
@@ -1496,7 +1498,7 @@ export class SeamWindowSession {
     this._becameReady();
     this._reportPaneFocus();
     this._notifyStageView({ persist: explicitUnzoom });
-    if (!this._draggingDivider && this.status === 'live' && (this.stageMode === 'cockpit' || this.stageMode === 'deck') && this.panes.size > 1) {
+    if (!this._draggingDivider && this.status === 'live' && (hadSpatial || this.stageMode === 'cockpit' || this.stageMode === 'deck' || explicitUnzoom)) {
       this.fit();
     }
   }
@@ -4735,7 +4737,7 @@ export class SeamWindowSession {
     const chromeless = !this._isMobile() && this.panes.size === 1
       && this._isPaneChromeless(this.panes.values().next().value) ? 1 : 0;
     let stageBox = '';
-    if (!this._isMobileSinglePane() && (this.stageMode === 'cockpit' || this.stageMode === 'deck') && this.panes.size > 1) {
+    if (!this._isMobileSinglePane() && (this.stageMode === 'cockpit' || this.stageMode === 'deck' || this.zoomed) && this.panes.size > 1) {
       const active = (this.activePaneId && this.panes.get(this.activePaneId)) || this.panes.values().next().value;
       if (active?.el?.clientWidth > 0 && active?.el?.clientHeight > 0) {
         stageBox = active.el.clientWidth + 'x' + active.el.clientHeight;
@@ -4869,7 +4871,7 @@ export class SeamWindowSession {
     let netHeightPx;
     if (this.zoomed) {
       const activeEntry = (this.activePaneId && this.panes.get(this.activePaneId)) || this.panes.values().next().value;
-      if (!this._isMobileSinglePane() && (this.stageMode === 'cockpit' || this.stageMode === 'deck')) {
+      if (!this._isMobileSinglePane() && (this.stageMode === 'cockpit' || this.stageMode === 'deck' || this.zoomed)) {
         const paneEl = activeEntry?.el;
         if (paneEl?.clientWidth > 0 && paneEl?.clientHeight > 0) {
           w = paneEl.clientWidth;
@@ -4887,8 +4889,17 @@ export class SeamWindowSession {
         }
       }
       const isRich = Boolean(activeEntry?.isRich);
-      const chromeW = isRich ? 0 : PANE_PAD_X;
-      const chromeH = railPx + (isRich ? 0 : PANE_PAD_Y);
+      let padX = isRich ? 0 : PANE_PAD_X;
+      let padY = isRich ? 0 : PANE_PAD_Y;
+      if (!isRich && activeEntry?.body?.isConnected && typeof this.global?.getComputedStyle === 'function') {
+        const bcs = this.global.getComputedStyle(activeEntry.body);
+        const measuredX = (parseFloat(bcs?.paddingLeft) || 0) + (parseFloat(bcs?.paddingRight) || 0);
+        const measuredY = (parseFloat(bcs?.paddingTop) || 0) + (parseFloat(bcs?.paddingBottom) || 0);
+        if (measuredX > 0) padX = Math.max(padX, Math.ceil(measuredX));
+        if (measuredY > 0) padY = Math.max(padY, Math.ceil(measuredY));
+      }
+      const chromeW = padX;
+      const chromeH = railPx + padY;
       const paneH = activeEntry?.meta?.height;
       const borderRows = (Number.isInteger(paneH) && Number.isInteger(this.windowRows) && this.windowRows > paneH)
         ? Math.min(2, this.windowRows - paneH) : 0;

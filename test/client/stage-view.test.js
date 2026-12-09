@@ -670,6 +670,65 @@ describe('SeamWindowSession spatial stage integration', () => {
     }
   });
 
+  it('syncs zoomed-startup ready+layout race to cockpit and fits narrower stage cols instead of full treeHost', async () => {
+    const f = createSessionFixture({ width: 1000, height: 700 });
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    try {
+      await session.ready;
+      const socket = f.sockets[0];
+      Object.defineProperties(session.treeHost, {
+        clientWidth: { configurable: true, get: () => 1000 },
+        clientHeight: { configurable: true, get: () => 700 },
+      });
+
+      socket.readyState = 1;
+      socket.onopen?.();
+      socket.onmessage({ data: JSON.stringify({
+        type: 'ready',
+        protocol: 1,
+        instanceId: '42:123',
+        sessionId: '$1',
+        windowId: '@1',
+        windowCols: 120,
+        windowRows: 36,
+        zoomed: true,
+        sizeLease: 'owner',
+        inputAllowed: true,
+        foreignClient: false,
+      }) });
+      emitLayout(socket, { zoomed: true, activePaneId: '%1' });
+
+      expect(session.stageMode).toBe('cockpit');
+      expect(session.zoomed).toBe(true);
+      expect(f.host.querySelector('.seam-cockpit-layout')).not.toBeNull();
+
+      const entry = session.panes.get('%1');
+      entry.term._core._renderService.dimensions.css.cell = { width: 8, height: 18 };
+      Object.defineProperties(entry.el, {
+        clientWidth: { configurable: true, get: () => 720 },
+        clientHeight: { configurable: true, get: () => 684 },
+      });
+
+      const grid = session._measureWindowGrid();
+      expect(grid.cols).toBe(Math.floor((720 - 16) / 8));
+      expect(grid.cols).toBe(88);
+
+      socket.sent.length = 0;
+      vi.useFakeTimers();
+      socket.onmessage({ data: encodeSnapshotBinary({ paneId: '%1', seq: 0, cols: 120, rows: 36, text: 'claude' }) });
+      socket.onmessage({ data: encodeSnapshotBinary({ paneId: '%2', seq: 0, cols: 40, rows: 36, text: 'codex' }) });
+      socket.onmessage({ data: encodeSnapshotBinary({ paneId: '%3', seq: 0, cols: 38, rows: 36, text: 'npm' }) });
+      vi.advanceTimersByTime(100);
+      vi.useRealTimers();
+
+      expect(socket.sent).toContainEqual({ type: 'resize-window', cols: 88, rows: Math.floor((684 - 40) / 18) });
+    } finally {
+      vi.useRealTimers();
+      session.dispose();
+      f.close();
+    }
+  });
+
   it('persists and applies Stage View prefs across fresh window mounts and warmCache restores in createWorkbench', async () => {
     const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>', {
       url: 'https://panel.test',
