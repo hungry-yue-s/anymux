@@ -177,7 +177,8 @@
     if (action === 'clear-done') {
       var doneList = (payload.workers || []).filter(function (w) { return Model.normalizeWorkerStatus(w) === 'done'; });
       return Promise.all(doneList.map(function (w) {
-        return requestJson('POST', '/api/orchestration/workers/' + encodeURIComponent(w.id) + '/stop', { killPane: false }).catch(function () {});
+        var inSplit = w.place_mode === 'split-right' || w.place_mode === 'split-bottom';
+        return requestJson('POST', '/api/orchestration/workers/' + encodeURIComponent(w.id) + '/stop', { killPane: !inSplit }).catch(function () {});
       })).then(function () { return refresh(); });
     }
     if (action === 'stop-all') {

@@ -166,4 +166,21 @@ describe('command palette destinations and focus', () => {
     expect(doc.querySelector('.cmd-palette-overlay')).toBeNull();
     palette.close();
   });
+
+  it('omits internal sessions from command palette window results', () => {
+    const { win, doc, palette } = setup();
+    win.eval(router);
+    win.eval(store);
+    win.Store.setServers([{ id: 'local', name: '本机' }]);
+    win.Store.setWorkspace('local', {
+      sessions: [
+        { id: '$0', name: 'DataAnt', windows: [{ id: '@0', name: 'Windows', panes: [{ id: '%1', command: 'zsh' }] }] },
+        { id: '$99', name: '_anymux-internal', internal: true, windows: [{ id: '@99', name: 'team-run_hidden', panes: [{ id: '%99', command: 'codex' }] }] },
+      ],
+    });
+    palette.open(doc.getElementById('opener'));
+    search(win, doc, 'team-run_hidden');
+    expect(doc.querySelectorAll('[role="option"]')).toHaveLength(0);
+    palette.close();
+  });
 });

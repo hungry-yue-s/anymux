@@ -266,4 +266,29 @@ describe('session protection pane_label persistence and restore', () => {
     await svc.tick();
     expect(setOptions).toHaveLength(1);
   });
+
+  it('excludes _anymux-internal and @anymux_internal=1 sessions from snapshots and session listing', async () => {
+    const parsed = parseSnapshot([
+      'pane\twork\t1\t1\t:*\t1\tzsh\t:/repo\t1\tzsh\t:zsh',
+      'pane\t_anymux-internal\t1\t0\t:-\t1\tcodex\t:/repo\t1\tcodex\t:codex',
+      'window\twork\t1\t:dev\t1\t:*\tlay\t:',
+      'window\t_anymux-internal\t1\t:team-run_1\t0\t:-\tlay\t:',
+      'pane_label\t_anymux-internal\t1\t1\t:bg-worker',
+      'state\t_anymux-internal\twork',
+    ].join('\n'));
+    expect(parsed.sessions.map((s) => s.name)).toEqual(['work']);
+    expect(parsed.activeSession).toBeNull();
+
+    const svc = new SessionProtection({
+      configDir: makeTemp(),
+      projectDir: '.',
+      exec: async (_bin, args) => {
+        if (args[0] === 'list-sessions') {
+          return { stdout: 'work\t\n_anymux-internal\t1\nephemeral-flagged\t1\n', stderr: '' };
+        }
+        return { stdout: '', stderr: '' };
+      },
+    });
+    expect(await svc._sessions()).toEqual(['work']);
+  });
 });

@@ -192,6 +192,7 @@ var CommandPalette = (function () {
           keywords: id + ' 工作区 terminal', route: { name: 'terminal', params: { serverId: id } } });
         var workspace = entities.workspaceByServerId[id];
         (workspace && workspace.sessions || []).forEach(function (session) {
+          if (!session || session.internal || session.name === '_anymux-internal') return;
           (session.windows || []).forEach(function (win) {
             var panes = win.panes || [], pane = panes.find(function (item) { return item.active; }) || panes[0];
             var command = pane && pane.command ? commandLabel(pane.command) : '';

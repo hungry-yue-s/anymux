@@ -38,7 +38,7 @@ ANYMUX gate resolve --id gate_xxx --choice apply --rationale "Reviewed SQL"
 
 ## 3. Worker Placement Defaults & Team Lifecycle (`worker`, `team`)
 
-- **Default lightweight worker**: spawns in the background (`--place background`) and appears in the top-rail Team Pill (`team-<group>` window). Do not split the coordinator's pane unless asked or debugging.
+- **Default lightweight worker**: spawns in the hidden `_anymux-internal` tmux session (`--place background`), staying invisible in the sidebar while appearing in the top-rail Team Pill (`team-<group>` window inside `_anymux-internal`). Do not split the coordinator's pane unless asked or debugging. Background panes auto-reclaim after completion/idle (10m after `stop --keep-pane`, 30m idle after `done`, immediate on orphan/clear-done; joined panes or `working`/`permission`/`keepOpen` panes are never killed).
 - **Explicit split placement**: pass `--place split-right`, `--place split-bottom`, or `--place window`.
 - **Parallel code editing**: pass `--worktree new-child` so each worker runs in its own isolated Git worktree with `anymux.yaml` / `.worktreeinclude` setup.
 - **Automatic escalation**: workers launched with `worker start` report `waiting_attention` / `permission` / `failed` states back to `parent_pane_id`'s mailbox and mark `unread_attention`.

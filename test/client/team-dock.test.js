@@ -199,6 +199,23 @@ describe('AnymuxTeamModel & AnymuxTeamDock zero-occlusion Team UI', () => {
     await new Promise((r) => setTimeout(r, 10));
     expect(fetchCalls.some((c) => c.url === '/api/orchestration/mail/send' && c.body.to === '@all' && c.body.body === 'Check migration SQL' && c.body.from === 'pane:%94')).toBe(true);
 
+    // clear-done stops background done workers with killPane=true and joined split done workers with killPane=false
+    const wDoneBg = { id: 'd_bg', name: 'bg-done', parent_pane_id: '%94', pane_id: '%106', place_mode: 'background', state: 'done', checkpoint_status: 'done' };
+    const wDoneSplit = { id: 'd_sp', name: 'sp-done', parent_pane_id: '%94', pane_id: '%107', place_mode: 'split-right', state: 'done', checkpoint_status: 'done' };
+    setServerState([wDoneBg, wDoneSplit], []);
+    win.AnymuxTeamDock.setSnapshot({ workers: [wDoneBg, wDoneSplit], gates: [] });
+    if (!pane.querySelector('.am-roster-popover')) {
+      rail.querySelector('.am-header-pill').click();
+    }
+    const popDone = pane.querySelector('.am-roster-popover');
+    fetchCalls.length = 0;
+    const clearDoneBtn = [...popDone.querySelectorAll('button')].find((b) => b.textContent === '清已完');
+    expect(clearDoneBtn).toBeTruthy();
+    clearDoneBtn.click();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(fetchCalls.some((c) => c.url === '/api/orchestration/workers/d_bg/stop' && c.body.killPane === true)).toBe(true);
+    expect(fetchCalls.some((c) => c.url === '/api/orchestration/workers/d_sp/stop' && c.body.killPane === false)).toBe(true);
+
     // Clear all workers -> zero chrome restored
     win.AnymuxTeamDock.setSnapshot({ workers: [], gates: [] });
     expect(pane.querySelector('.am-header-pill')).toBeNull();

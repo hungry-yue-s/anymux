@@ -320,7 +320,9 @@
 
   function hostStatus(server, health, current) {
     var workspace = AppShell.workspace(server.id);
-    var sessions = workspace && Array.isArray(workspace.sessions) ? workspace.sessions.length : null;
+    var sessions = workspace && Array.isArray(workspace.sessions)
+      ? workspace.sessions.filter(function (s) { return s && !s.internal && s.name !== '_anymux-internal'; }).length
+      : null;
     var sessionText = sessions == null ? '' : sessions + ' 个会话';
     var latency = health.latencyMs != null ? health.latencyMs + 'ms' : '';
     var stateText;

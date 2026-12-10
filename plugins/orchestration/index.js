@@ -610,8 +610,10 @@ export function apply(ctx) {
       configDir: ctx.launch.configDir,
       onEvent: (ev) => ctx.emit?.('status/event', ev),
     });
+    launcher.startReaper();
 
     return () => {
+      launcher?.dispose();
       notifier?.dispose();
       pointerDelivery?.dispose();
       awakeLease?.dispose();

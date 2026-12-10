@@ -203,6 +203,25 @@ describe('parseSessions', () => {
   it('returns empty array for empty input', () => {
     expect(parseSessions('')).toEqual([]);
   });
+
+  it('parses optional internal= flag and recognizes _anymux-internal without breaking legacy shapes', () => {
+    const output = [
+      ['$0', 'main', '2', '1', '1700000000', 'internal='].join(SEP),
+      ['$9', '_anymux-internal', '1', '0', '1700000010', 'internal=1'].join(SEP),
+      ['$10', 'custom-internal', '1', '0', '1700000020', 'internal=1'].join(SEP),
+    ].join('\n');
+
+    expect(parseSessions(output)).toEqual([
+      { id: '$0', name: 'main', windows: 2, attached: true, lastActivity: '1700000000' },
+      { id: '$9', name: '_anymux-internal', windows: 1, attached: false, lastActivity: '1700000010', internal: true },
+      { id: '$10', name: 'custom-internal', windows: 1, attached: false, lastActivity: '1700000020', internal: true },
+    ]);
+
+    const legacyInternal = ['$8', '_anymux-internal', '1', '0', '1700000000'].join(SEP);
+    expect(parseSessions(legacyInternal)).toEqual([
+      { id: '$8', name: '_anymux-internal', windows: 1, attached: false, lastActivity: '1700000000', internal: true },
+    ]);
+  });
 });
 
 describe('parseWindows', () => {
@@ -449,5 +468,10 @@ describe('by-id tmux helpers', () => {
     expect(calls.at(-1)).toContain('35%');
     await expect(api.joinPane('%10', '%10')).rejects.toThrow(/cannot be the same/i);
     await expect(api.joinPane('%20', '%10', { size: ';rm -rf' })).rejects.toThrow(/Invalid pane join size/i);
+
+    await api.breakPane('%21', { targetSession: '$9', windowName: 'team-run_1' });
+    expect(calls.at(-1)).toEqual([
+      'break-pane', '-d', '-P', '-F', '#{window_id}=:=#{pane_id}', '-s', '%21', '-t', '$9:', '-n', 'team-run_1',
+    ]);
   });
 });

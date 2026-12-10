@@ -432,7 +432,7 @@
 
       if (workspace.provider === 'unavailable') return this._renderUnavailableTree(serverId, health);
 
-      var sessions = workspace.sessions || [];
+      var sessions = this._visibleSessions(workspace);
       var actions = workspace.actions || {};
       var localViews = terminalViews().map(function (entry) {
         return entry.renderNavigation ? entry.renderNavigation(serverId, route, workspace) : '';
@@ -1165,6 +1165,17 @@
       if (actions) actions.innerHTML = html || '';
     },
 
+    _isInternalSession: function (session) {
+      return Boolean(session && (session.internal || session.name === '_anymux-internal'));
+    },
+
+    _visibleSessions: function (workspace) {
+      var self = this;
+      return ((workspace && workspace.sessions) || []).filter(function (s) {
+        return !self._isInternalSession(s);
+      });
+    },
+
     _findSession: function (workspace, sessionId) {
       if (!workspace || !sessionId) return null;
       var sessions = workspace.sessions || [];
@@ -1191,7 +1202,7 @@
       var workspace = this.workspace(serverId);
       if (!workspace) return null;
       var recents = this._recentAll();
-      var sessions = workspace.sessions || [];
+      var sessions = this._visibleSessions(workspace);
       var i;
       var j;
       var k;

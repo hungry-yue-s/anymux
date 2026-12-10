@@ -1672,4 +1672,47 @@ describe('native titlebar drag regions', () => {
     expect(ctx.document.querySelector('#ms-server-context .subnav').scrollTop).toBe(145);
     ctx.win.close();
   });
+
+  it('hides internal sessions from sidebar trees and default target resolution while keeping lookup by id intact', () => {
+    const ctx = loadShell();
+    seedLocalTmux(ctx.Store, {
+      sessions: [
+        {
+          id: '$99',
+          name: '_anymux-internal',
+          internal: true,
+          active: false,
+          windows: [
+            { id: '@99', index: 1, name: 'team-run_1', active: false, panes: [{ id: '%999', command: 'codex', cwd: '/repo' }] },
+          ],
+        },
+        {
+          id: '$0',
+          name: 'DataAnt',
+          active: true,
+          windows: [
+            { id: '@0', index: 1, name: 'Windows', active: true, panes: [{ id: '%95', command: 'agy', cwd: '/repo' }] },
+          ],
+        },
+      ],
+    });
+    ctx.Shell.render();
+
+    const treeText = ctx.document.querySelector('#ms-server-context').textContent;
+    expect(treeText).toContain('DataAnt');
+    expect(treeText).not.toContain('_anymux-internal');
+    expect(treeText).not.toContain('team-run_1');
+
+    ctx.Shell.setWorktreeGrouping(true);
+    const groupedText = ctx.document.querySelector('#ms-server-context').textContent;
+    expect(groupedText).toContain('Windows');
+    expect(groupedText).not.toContain('team-run_1');
+    expect(groupedText).not.toContain('_anymux-internal');
+
+    const fallbackTarget = ctx.Shell.resolveDefaultTarget('local');
+    expect(fallbackTarget?.params?.sessionId).toBe('$0');
+    expect(fallbackTarget?.params?.windowId).toBe('@0');
+    expect(ctx.Shell._findSession(ctx.Shell.workspace('local'), '$99')?.name).toBe('_anymux-internal');
+    ctx.win.close();
+  });
 });

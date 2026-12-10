@@ -13,11 +13,18 @@ afterEach(() => {
 function makeMockTmux() {
   let paneSeq = 20;
   let winSeq = 50;
+  let sessSeq = 90;
   const calls = [];
   const tmux = {
     calls,
     async run(args) {
       calls.push(args);
+      if (args[0] === 'new-session') {
+        const sessId = `$${sessSeq += 1}`;
+        const winId = `@${winSeq += 1}`;
+        const paneId = `%${paneSeq += 1}`;
+        return `${sessId}|${winId}|${paneId}\n`;
+      }
       if (args[0] === 'new-window') {
         const winId = `@${winSeq += 1}`;
         const paneId = `%${paneSeq += 1}`;
@@ -34,9 +41,9 @@ function makeMockTmux() {
     setPaneLabel: vi.fn(async () => {}),
     sendKeys: vi.fn(async (paneId, cmd) => { calls.push(['send-keys', paneId, cmd]); }),
     joinPane: vi.fn(async (src, dst, opts) => { calls.push(['join-pane', src, dst, opts]); }),
-    breakPane: vi.fn(async (paneId) => {
+    breakPane: vi.fn(async (paneId, opts) => {
       const winId = `@${winSeq += 1}`;
-      calls.push(['break-pane', paneId, winId]);
+      calls.push(['break-pane', paneId, winId, opts]);
       return { windowId: winId, paneId };
     }),
     capturePane: vi.fn(async () => 'line1\nline2\nREADY>\n'),
@@ -249,5 +256,228 @@ describe('WorkerOrchestrator & HTTP Worker API', () => {
       state: 'agent_running',
     });
     expect(svc.getDispatch(w2.dispatch.id).unread_attention).toBe(0);
+  });
+
+  it('spawns and breaks background workers into hidden _anymux-internal session and reaps finished/orphan panes safely', async () => {
+    let fakeNow = 1_000_000;
+    const svc = new OrchestrationService({ dbPath: ':memory:', now: () => fakeNow });
+    svcs.push(svc);
+    const tmux = makeMockTmux();
+    tmux.capturePane = vi.fn(async (paneId) => `output for ${paneId}\nfinal summary line\nREADY>\n`);
+
+    const tree = {
+      sessions: [
+        {
+          id: '$1',
+          name: 'DataAnt',
+          windows: [
+            {
+              id: '@1',
+              name: 'Windows',
+              panes: [{ id: '%10', cwd: '/repo', command: 'agy', geometry: { x: 0, y: 0, width: 160, height: 48 } }],
+            },
+            {
+              id: '@90',
+              name: 'team-run_legacy',
+              panes: [{ id: '%901', cwd: '/repo', command: 'fish', geometry: { x: 0, y: 0, width: 120, height: 30 } }],
+            },
+          ],
+        },
+        {
+          id: '$99',
+          name: '_anymux-internal',
+          internal: true,
+          windows: [
+            {
+              id: '@91',
+              name: 'team-run_active',
+              panes: [
+                { id: '%201', cwd: '/repo', command: 'fish', geometry: { x: 0, y: 0, width: 120, height: 30 } },
+                { id: '%202', cwd: '/repo', command: 'codex', geometry: { x: 0, y: 31, width: 120, height: 30 } },
+                { id: '%203', cwd: '/repo', command: 'fish', geometry: { x: 0, y: 62, width: 120, height: 30 } },
+                { id: '%204', cwd: '/repo', command: 'fish', geometry: { x: 0, y: 93, width: 120, height: 30 } },
+                { id: '%205', cwd: '/repo', command: 'fish', geometry: { x: 0, y: 124, width: 120, height: 30 } },
+              ],
+            },
+          ],
+        },
+      ],
+    };
+
+    const statuses = {
+      '%201': { status: 'done', state: 'done', updatedAt: fakeNow },
+      '%202': { status: 'working', state: 'agent_running', updatedAt: fakeNow },
+      '%203': { status: 'done', state: 'done', updatedAt: fakeNow },
+      '%204': { status: 'done', state: 'done', updatedAt: fakeNow },
+      '%205': { status: 'done', state: 'done', updatedAt: fakeNow },
+      '%206': { status: 'done', state: 'done', updatedAt: fakeNow },
+    };
+
+    const workspace = { invalidate: vi.fn(), getWorkspace: async () => tree };
+    const launcher = new WorkerOrchestrator({
+      service: svc,
+      tmux,
+      workspace,
+      getPaneStatuses: () => statuses,
+      now: () => fakeNow,
+      stoppedTtlMs: 10_000,
+      doneTtlMs: 30_000,
+    });
+
+    // 1) Spawning a background worker targets `_anymux-internal` (and tags @anymux_internal=1), never DataAnt
+    const spawned = await launcher.startWorker({
+      parentPaneId: '%10',
+      name: 'bg-check',
+      agentType: 'shell',
+      placeMode: 'background',
+    });
+    expect(tmux.calls.some((c) => c[0] === 'new-window' && c.includes('$99:'))).toBe(true);
+    expect(tmux.calls.some((c) => c[0] === 'set-option' && c.includes('@anymux_internal') && c.includes('1'))).toBe(true);
+    tree.sessions[1].windows[0].panes.push({
+      id: spawned.dispatch.pane_id,
+      cwd: '/repo',
+      command: 'fish',
+      geometry: { x: 0, y: 155, width: 120, height: 30 },
+    });
+    statuses[spawned.dispatch.pane_id] = { status: 'working', state: 'agent_running', updatedAt: fakeNow };
+
+    // Also test breaking a split worker into `_anymux-internal` even when internal session does not exist yet
+    const soloTree = {
+      sessions: [{
+        id: '$1',
+        name: 'DataAnt',
+        windows: [{
+          id: '@1',
+          name: 'Windows',
+          panes: [
+            { id: '%10', cwd: '/repo', geometry: { x: 0, y: 0, width: 80, height: 48 } },
+            { id: '%77', cwd: '/repo', geometry: { x: 80, y: 0, width: 80, height: 48 } },
+          ],
+        }],
+      }],
+    };
+    const soloLauncher = new WorkerOrchestrator({
+      service: svc,
+      tmux,
+      workspace: { invalidate: vi.fn(), getWorkspace: async () => soloTree },
+      now: () => fakeNow,
+    });
+    const dSplit = svc.createDispatch({
+      name: 'joined-split',
+      parentPaneId: '%10',
+      paneId: '%77',
+      placeMode: 'split-right',
+      state: 'running',
+    });
+    await soloLauncher.breakWorker(dSplit.id);
+    expect(tmux.calls.some((c) => c[0] === 'new-session' && c.includes('_anymux-internal') && c.includes('_seed'))).toBe(true);
+    expect(tmux.breakPane).toHaveBeenCalledWith('%77', expect.objectContaining({ windowName: expect.stringContaining('team-') }));
+
+    // 2) Set up dispatches for all reap scenarios + run status convergence
+    const run = svc.createRun({
+      title: 'Team run',
+      tasks: [{ id: 't1', title: 'Task 1', agentType: 'codex' }],
+    });
+
+    // a) Done worker inside _anymux-internal (in run) -> idle past doneTtlMs -> auto-stopped + pane killed + fallback checkpoint captured
+    const dDone = svc.createDispatch({
+      runId: run.run.id,
+      name: 'done-idle',
+      parentPaneId: '%10',
+      paneId: '%201',
+      placeMode: 'background',
+      state: 'running',
+      checkpointStatus: 'done',
+    });
+    // b) Working worker inside _anymux-internal -> MUST NOT be killed
+    const dWorking = svc.createDispatch({
+      name: 'still-working',
+      parentPaneId: '%10',
+      paneId: '%202',
+      placeMode: 'background',
+      state: 'running',
+    });
+    // c) Keep-open worker -> MUST NOT be killed
+    const dKeepOpen = svc.createDispatch({
+      name: 'daemon-worker',
+      parentPaneId: '%10',
+      paneId: '%203',
+      placeMode: 'background',
+      keepOpen: true,
+      state: 'running',
+      checkpointStatus: 'done',
+    });
+    // d) Stopped (--keep-pane) inside _anymux-internal -> killed after stoppedTtlMs
+    const dStoppedKeep = svc.createDispatch({
+      runId: run.run.id,
+      name: 'kept-stopped',
+      parentPaneId: '%10',
+      paneId: '%204',
+      placeMode: 'background',
+      state: 'stopped',
+      checkpointText: 'Already summarized',
+    });
+    svc.updateDispatch(dStoppedKeep.id, { settledAt: fakeNow });
+    // e) Orphan worker whose parent %999 no longer exists -> killed without waiting full doneTtlMs
+    const dOrphan = svc.createDispatch({
+      name: 'orphan-worker',
+      parentPaneId: '%999',
+      paneId: '%205',
+      placeMode: 'background',
+      state: 'running',
+      checkpointStatus: 'done',
+    });
+    // f) Legacy stopped team-* window pane -> cleaned up
+    const dLegacy = svc.createDispatch({
+      runId: run.run.id,
+      name: 'legacy-pane',
+      parentPaneId: '%10',
+      paneId: '%901',
+      placeMode: 'background',
+      state: 'stopped',
+    });
+    svc.updateDispatch(dLegacy.id, { settledAt: fakeNow });
+    // g) Done worker joined into user's visible DataAnt/Windows window -> MUST NOT be killed
+    tree.sessions[0].windows[0].panes.push({ id: '%206', cwd: '/repo', command: 'fish', geometry: { x: 80, y: 0, width: 80, height: 48 } });
+    const dVisibleSplit = svc.createDispatch({
+      name: 'visible-split',
+      parentPaneId: '%10',
+      paneId: '%206',
+      placeMode: 'split-right',
+      state: 'running',
+      checkpointStatus: 'done',
+    });
+    // h) Vanished pane -> settled automatically
+    const dMissing = svc.createDispatch({
+      name: 'missing-pane',
+      parentPaneId: '%10',
+      paneId: '%888',
+      placeMode: 'background',
+      state: 'running',
+    });
+
+    // Advance clock 35s (> doneTtlMs 30s and > stoppedTtlMs 10s, > orphan 15s grace)
+    fakeNow += 35_000;
+    tmux.killPane.mockClear();
+
+    const res = await launcher.reapWorkers({ nowMs: fakeNow });
+    expect(res.settled).toContain(dMissing.id);
+    expect(res.reaped).toEqual(expect.arrayContaining([dDone.id, dStoppedKeep.id, dOrphan.id, dLegacy.id]));
+    expect(res.reaped).not.toContain(dWorking.id);
+    expect(res.reaped).not.toContain(dKeepOpen.id);
+    expect(res.reaped).not.toContain(dVisibleSplit.id);
+
+    expect(tmux.killPane).toHaveBeenCalledWith('%201');
+    expect(tmux.killPane).toHaveBeenCalledWith('%204');
+    expect(tmux.killPane).toHaveBeenCalledWith('%205');
+    expect(tmux.killPane).toHaveBeenCalledWith('%901');
+    expect(tmux.killPane).not.toHaveBeenCalledWith('%202');
+    expect(tmux.killPane).not.toHaveBeenCalledWith('%203');
+    expect(tmux.killPane).not.toHaveBeenCalledWith('%206');
+
+    expect(svc.getDispatch(dDone.id).state).toBe('stopped');
+    expect(svc.getDispatch(dDone.id).checkpoint_text).toContain('final summary line');
+    expect(svc.getRun(run.run.id).run.status).toBe('completed');
+    expect(svc.getDispatch(spawned.dispatch.id).state).toBe('running');
   });
 });
