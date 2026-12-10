@@ -3,7 +3,7 @@
 export function registerWorkbenchShell(global, api) {
   const slots = global.PanelSlots;
   if (!slots) return () => {};
-  let mountKey = null, mountedHost = null, lastContext = null, lastNotedKey = null;
+  let mountKey = null, mountedHost = null, lastContext = null, lastNotedKey = null, lastSyncedSig = null;
   const routeNow = () => global.Store?.getState().route || global.Router?.current();
   function noteRecentWindow(serverId, sessionId, windowId, paneId) {
     if (!serverId || !windowId || typeof global.AppShell?.noteRecent !== 'function') return;
@@ -48,6 +48,17 @@ export function registerWorkbenchShell(global, api) {
   }
   function sync(context) {
     if (!matches(routeNow(), context)) return;
+    const syncSig = context?.key
+      ? [
+        context.key,
+        context.sessionId || '',
+        context.windowId || '',
+        context.paneId || '',
+        context.paneTitle || '',
+        context.label || '',
+      ].join('\u0000')
+      : null;
+    if (syncSig && syncSig === lastSyncedSig) return;
     const workspace = global.AppShell?.workspace(context.serverId);
     const session = workspace?.sessions?.find(item => item.id === context.sessionId);
     const win = session?.windows?.find(item => item.id === context.windowId);
@@ -68,6 +79,7 @@ export function registerWorkbenchShell(global, api) {
       context.paneId || null,
     );
     syncHeader(context.serverId, context, saved);
+    lastSyncedSig = syncSig;
     global.AppShell?.render();
   }
   async function openOrCreate({ serverId, instanceId, session, win = null, paneId = null, replace = false, isCurrent = () => true }) {
@@ -160,16 +172,16 @@ export function registerWorkbenchShell(global, api) {
       }
       // Reserve restored dock width before xterm measures its first grid.
       global.FilePreview?.switchDockContext(serverId, saved.windowId, saved.instanceId);
-      mountKey = key; mountedHost = host;
+      mountKey = key; mountedHost = host; lastSyncedSig = null;
       await api.render(serverId, viewId, { container: host });
       if (isCurrent()) sync(api.currentContext());
     },
     park() {
-      mountKey = null; mountedHost = null; lastContext = null; lastNotedKey = null;
+      mountKey = null; mountedHost = null; lastContext = null; lastNotedKey = null; lastSyncedSig = null;
       if (typeof api.park === 'function') api.park();
       else api.unmount();
     },
-    unmount() { mountKey = null; mountedHost = null; lastContext = null; lastNotedKey = null; api.unmount(); },
+    unmount() { mountKey = null; mountedHost = null; lastContext = null; lastNotedKey = null; lastSyncedSig = null; api.unmount(); },
     reconcileWorkspace: (serverId, workspace) => {
       api.reconcileWorkspace?.(serverId, workspace);
       const ctx = currentContext();
@@ -187,6 +199,7 @@ export function registerWorkbenchShell(global, api) {
   const titleChanged = (event) => {
     const ctx = event.detail;
     if (!matches(routeNow(), ctx)) return;
+    lastSyncedSig = null;
     syncHeader(ctx.serverId, ctx, api.get?.(ctx.viewId));
   };
   const changed = () => {

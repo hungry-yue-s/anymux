@@ -3444,4 +3444,114 @@ describe('collapsed pane close actions across spatial views', () => {
       f.close();
     }
   });
+
+  it('batches agent-status wing rebuilds, skips parked background churn, and flushes updates on unpark', async () => {
+    const f = createSessionFixture();
+    const session = new SeamWindowSession(f.win, {
+      container: f.host,
+      target,
+      stageMode: 'cockpit',
+    });
+    try {
+      await session.ready;
+      const socket = f.sockets[0];
+      socket.readyState = 1;
+      socket.onopen?.();
+      socket.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 120, windowRows: 36, zoomed: true, sizeLease: 'owner', inputAllowed: true, foreignClient: false, soloClient: true,
+      }) });
+      const fivePanes = Array.from({ length: 5 }, (_, i) => ({
+        id: '%' + (i + 1), index: i, width: 120, height: 36, cwd: '/app', command: 'zsh', active: i === 0,
+      }));
+      socket.onmessage({ data: JSON.stringify({
+        type: 'layout', windowId: '@1', windowCols: 120, windowRows: 36, zoomed: true, activePaneId: '%1',
+        layoutString: 'mock-5',
+        tree: { type: 'split', dir: 'row', width: 120, height: 36, children: fivePanes.map((p) => ({ type: 'pane', paneId: p.id, width: p.width, height: p.height })) },
+        panes: fivePanes,
+      }) });
+      socket.onmessage({ data: encodeSnapshotBinary({ paneId: '%1', seq: 0, cols: 120, rows: 36, text: 'ready' }) });
+
+      const wing = f.host.querySelector('.seam-cockpit-wing');
+      expect(wing).not.toBeNull();
+      let wingRebuilds = 0;
+      const origReplaceChildren = wing.replaceChildren.bind(wing);
+      wing.replaceChildren = (...nodes) => {
+        wingRebuilds += 1;
+        return origReplaceChildren(...nodes);
+      };
+
+      // One agent-status-changed event must batch all 5 pane updates into a single wing rebuild
+      f.win.dispatchEvent(new f.win.CustomEvent('agent-status-changed'));
+      expect(wingRebuilds).toBe(1);
+
+      // While parked, background agent-status-changed and pane-summary skip wing DOM rebuilds
+      wingRebuilds = 0;
+      session.setParked(true);
+      f.win.dispatchEvent(new f.win.CustomEvent('agent-status-changed'));
+      f.win.document.dispatchEvent(new f.win.CustomEvent('agent-status-changed'));
+      socket.onmessage({ data: JSON.stringify({
+        type: 'pane-summary',
+        summaries: { '%2': { text: 'parked-summary-line', kindHint: 'output', updatedAt: Date.now() } },
+      }) });
+      expect(wingRebuilds).toBe(0);
+      expect(session._dirtyAgentVisualsWhileParked).toBe(true);
+      expect(session._dirtySpatialCardsWhileParked).toBe(true);
+
+      // Returning to foreground flushes the latest agent visuals and pane summary
+      session.setParked(false);
+      expect(wingRebuilds).toBe(1);
+      expect(session._dirtyAgentVisualsWhileParked).toBe(false);
+      expect(session._dirtySpatialCardsWhileParked).toBe(false);
+      expect(wing.querySelector('.seam-wing-card[data-pane-id="%2"]')?.textContent || '').toContain('parked-summary-line');
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('dispatches tmux pane-focus and zoom-pane before onContext publishes sidebar updates on selectPane', async () => {
+    const f = createSessionFixture();
+    let sentDuringContext = [];
+    const session = new SeamWindowSession(f.win, {
+      container: f.host,
+      target,
+      stageMode: 'cockpit',
+      onContext: () => {
+        sentDuringContext = f.sockets[0]?.sent?.slice() || [];
+      },
+    });
+    try {
+      await session.ready;
+      const socket = f.sockets[0];
+      socket.readyState = 1;
+      socket.onopen?.();
+      socket.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 120, windowRows: 36, zoomed: true, sizeLease: 'owner', inputAllowed: true, foreignClient: false, soloClient: true,
+      }) });
+      socket.onmessage({ data: JSON.stringify({
+        type: 'layout', windowId: '@1', windowCols: 120, windowRows: 36, zoomed: true, activePaneId: '%1',
+        layoutString: 'mock-2',
+        tree: { type: 'split', dir: 'row', width: 120, height: 36, children: [
+          { type: 'pane', paneId: '%1', width: 60, height: 36 },
+          { type: 'pane', paneId: '%2', width: 60, height: 36 },
+        ] },
+        panes: [
+          { id: '%1', index: 0, width: 60, height: 36, cwd: '/app', command: 'zsh', active: true },
+          { id: '%2', index: 1, width: 60, height: 36, cwd: '/app', command: 'zsh', active: false },
+        ],
+      }) });
+      socket.onmessage({ data: encodeSnapshotBinary({ paneId: '%1', seq: 0, cols: 120, rows: 36, text: 'ready' }) });
+
+      socket.sent.length = 0;
+      sentDuringContext = [];
+      session.selectPane('%2');
+      expect(sentDuringContext.some((m) => m.type === 'pane-focus' && m.paneId === '%2' && m.deferSnapshot === true)).toBe(true);
+      expect(sentDuringContext.some((m) => m.type === 'zoom-pane' && m.paneId === '%2' && m.zoomed === true)).toBe(true);
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
 });

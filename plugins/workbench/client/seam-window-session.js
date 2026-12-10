@@ -863,6 +863,8 @@ export class SeamWindowSession {
     this._wingPointerSafetyTimer = null;
     this._wingPointerCleanup = null;
     this._deferredCardRefreshPending = false;
+    this._dirtyAgentVisualsWhileParked = false;
+    this._dirtySpatialCardsWhileParked = false;
     this._zoomBorderRows = null;
     this.workplaneState = { panX: 0, panY: 0, zoom: 1, positions: new Map() };
     this._prevNonZoomMode = this.stageMode === 'cockpit' || this.stageMode === 'deck' ? 'tile' : this.stageMode;
@@ -1802,9 +1804,10 @@ export class SeamWindowSession {
       const existed = this.panes.has(meta.id);
       const prevCwd = this.panes.get(meta.id)?.meta?.cwd || '';
       const entry = this._ensurePane(meta);
-      this._updatePaneMeta(entry, meta);
+      this._updatePaneMeta(entry, meta, { skipSpatialRefresh: true });
       if (!existed || prevCwd !== (meta.cwd || '')) panesTopologyChanged = true;
     }
+    this._syncChromelessState();
 
     if (shouldUnzoomForStageSplit && this.activePaneId && this.panes.has(this.activePaneId)) {
       this._pendingZoomTarget = { value: false, until: Date.now() + 2000 };
@@ -3006,6 +3009,20 @@ export class SeamWindowSession {
     }
   }
 
+  _scheduleDeferredPaneRefresh(pane) {
+    if (!pane || pane._deferredRefreshScheduled || !pane.term) return;
+    pane._deferredRefreshScheduled = true;
+    const schedule = typeof this.global.requestAnimationFrame === 'function'
+      ? (fn) => this.global.requestAnimationFrame(fn)
+      : (fn) => this.global.setTimeout(fn, 0);
+    schedule(() => {
+      pane._deferredRefreshScheduled = false;
+      if (this.disposed || this.parked || !this.visible) return;
+      if (this.panes.get(pane.paneId) !== pane || pane.isRich || !pane.term || !pane.el?.isConnected) return;
+      pane.term.refresh?.(0, Math.max(0, pane.term.rows - 1));
+    });
+  }
+
   _restorePaneWebglIfRetained(pane) {
     if (!pane || pane.isRich || !pane.term || !pane.body?.isConnected) return;
     const key = pane._retainedWebglKey || this._webglRetentionKey(pane);
@@ -3014,13 +3031,13 @@ export class SeamWindowSession {
     pane._retainedWebglKey = null;
     const restoredCanvas = restoreReleasedPaneWebglCanvas(pane.term);
     if (!pane.webglAddon && pane.paneId === this.activePaneId) {
-      this._attachWebglAddon(pane);
+      this._scheduleWebglAddons();
     }
     if (taken || hadRetained || restoredCanvas) {
-      repairPaneWebglCanvasDpr(pane.term);
+      const dprState = repairPaneWebglCanvasDpr(pane.term);
       if (pane.el?.isConnected) syncXtermViewportScroll(pane.term);
-      if (!forceRepaintThroughRenderPause(pane.term)) {
-        pane.term.refresh?.(0, Math.max(0, pane.term.rows - 1));
+      if (!forceRepaintThroughRenderPause(pane.term) && !restoredCanvas && dprState !== 'repaired') {
+        this._scheduleDeferredPaneRefresh(pane);
       }
     } else {
       forceRepaintThroughRenderPause(pane.term);
@@ -3033,14 +3050,11 @@ export class SeamWindowSession {
       const key = pane._retainedWebglKey || this._webglRetentionKey(pane);
       this._webglRetentionRegistry.take(key);
       pane._retainedWebglKey = null;
-      restoreReleasedPaneWebglCanvas(pane.term);
-      if (!pane.webglAddon && pane.paneId === this.activePaneId) {
-        this._attachWebglAddon(pane);
-      }
-      repairPaneWebglCanvasDpr(pane.term);
+      const restoredCanvas = restoreReleasedPaneWebglCanvas(pane.term);
+      const dprState = repairPaneWebglCanvasDpr(pane.term);
       syncXtermViewportScroll(pane.term);
-      if (!forceRepaintThroughRenderPause(pane.term)) {
-        pane.term.refresh?.(0, Math.max(0, pane.term.rows - 1));
+      if (!forceRepaintThroughRenderPause(pane.term) && !restoredCanvas && dprState !== 'repaired') {
+        this._scheduleDeferredPaneRefresh(pane);
       }
     }
     this._scheduleWebglAddons();
@@ -3152,7 +3166,7 @@ export class SeamWindowSession {
     }
   }
 
-  _updatePaneMeta(entry, meta) {
+  _updatePaneMeta(entry, meta, { skipSpatialRefresh = false } = {}) {
     const prevCwd = entry.meta?.cwd;
     entry.meta = meta && meta !== entry.meta && 'id' in meta
       ? { ...entry.meta, ...meta, label: meta.label ?? null }
@@ -3231,6 +3245,7 @@ export class SeamWindowSession {
     if (!isRich && entry.opened && prevCwd !== entry.meta.cwd) {
       this._attachPaneLinkProvider(entry);
     }
+    if (skipSpatialRefresh) return;
     this._syncChromelessState();
     if (this._isSpatialFocusMode() && !this._wingHoverFrozen && !containsStagePane(this.stageGroup, entry.paneId)) {
       this._refreshSpatialCards({ deferDuringFlip: true });
@@ -3239,10 +3254,16 @@ export class SeamWindowSession {
 
   _syncAgentVisuals() {
     if (this.disposed) return;
+    if (this.parked || !this.visible) {
+      this._dirtyAgentVisualsWhileParked = true;
+      return;
+    }
+    this._dirtyAgentVisualsWhileParked = false;
     for (const entry of this.panes.values()) {
       if (entry.titleEl.hidden) continue; // preserve active inline rename input
-      this._updatePaneMeta(entry, entry.meta);
+      this._updatePaneMeta(entry, entry.meta, { skipSpatialRefresh: true });
     }
+    this._syncChromelessState();
     this._renderMobilePaneBar();
     this._refreshSpatialCards({ deferDuringFlip: true });
   }
@@ -3787,6 +3808,10 @@ export class SeamWindowSession {
   _refreshSpatialCards({ deferDuringFlip = false } = {}) {
     if (this.disposed || this._isMobileSinglePane() || this.panes.size <= 1) return false;
     if (!this._isSpatialFocusMode() && !(this.soloClient && this.zoomed)) return false;
+    if (this.parked || !this.visible) {
+      this._dirtySpatialCardsWhileParked = true;
+      return false;
+    }
     if (this._wingPointerActive) {
       this._deferredCardRefreshPending = true;
       return false;
@@ -3805,6 +3830,7 @@ export class SeamWindowSession {
       this.global.clearTimeout(this._deferredCardRefreshTimer);
       this._deferredCardRefreshTimer = null;
     }
+    this._dirtySpatialCardsWhileParked = false;
     const activeEntry = (this.activePaneId && this.panes.get(this.activePaneId)) || this.panes.values().next().value;
     if (!activeEntry) return false;
     const getStatus = (entry) => resolvePaneStatus(this.global, this.target.serverId, entry.paneId);
@@ -6532,27 +6558,7 @@ export class SeamWindowSession {
       this.fit();
       this._notifyStageView({ persist: shouldSwapStage });
     }
-    this._renderMobilePaneBar();
-    this._syncInputGates();
-    this._publishContext();
-    if (!this._isMobile()) {
-      const targetEntry = this.panes.get(paneId);
-      targetEntry?.term?.focus();
-      if (targetEntry?.nativePlaceholder && focusNative) {
-        this.nativeFocusRequest = paneId;
-        this._syncNativeGeometry();
-      }
-      if (prev && prev !== paneId && this.panes.size > 1 && targetEntry?.el && this.stageMode !== 'cockpit' && this.stageMode !== 'deck' && !this.zoomed) {
-        this.global.clearTimeout(targetEntry._locateTimer);
-        targetEntry.el.classList.remove('is-locate-flash');
-        void targetEntry.el.offsetWidth;
-        targetEntry.el.classList.add('is-locate-flash');
-        targetEntry._locateTimer = this.global.setTimeout(() => {
-          targetEntry._locateTimer = null;
-          targetEntry.el?.classList?.remove('is-locate-flash');
-        }, 1200);
-      }
-    }
+    // Dispatch tmux switch/zoom immediately before rebuilding sidebar/mobile rails and focusing xterm.
     if (prev !== paneId) {
       const canSendSelectPane = this.soloClient || this._isMobile() || this.sizeLease === 'owner';
       if (this.status === 'live') {
@@ -6576,6 +6582,27 @@ export class SeamWindowSession {
       }
     } else {
       this._reportPaneFocus();
+    }
+    this._renderMobilePaneBar();
+    this._syncInputGates();
+    this._publishContext();
+    if (!this._isMobile()) {
+      const targetEntry = this.panes.get(paneId);
+      targetEntry?.term?.focus();
+      if (targetEntry?.nativePlaceholder && focusNative) {
+        this.nativeFocusRequest = paneId;
+        this._syncNativeGeometry();
+      }
+      if (prev && prev !== paneId && this.panes.size > 1 && targetEntry?.el && this.stageMode !== 'cockpit' && this.stageMode !== 'deck' && !this.zoomed) {
+        this.global.clearTimeout(targetEntry._locateTimer);
+        targetEntry.el.classList.remove('is-locate-flash');
+        void targetEntry.el.offsetWidth;
+        targetEntry.el.classList.add('is-locate-flash');
+        targetEntry._locateTimer = this.global.setTimeout(() => {
+          targetEntry._locateTimer = null;
+          targetEntry.el?.classList?.remove('is-locate-flash');
+        }, 1200);
+      }
     }
     return true;
   }
@@ -7284,6 +7311,21 @@ export class SeamWindowSession {
     return false;
   }
 
+  _flushDirtyParkedVisuals() {
+    if (this.disposed || this.parked || !this.visible) return;
+    const dirtyAgent = this._dirtyAgentVisualsWhileParked;
+    const dirtyCards = this._dirtySpatialCardsWhileParked;
+    this._dirtyAgentVisualsWhileParked = false;
+    this._dirtySpatialCardsWhileParked = false;
+    if (dirtyAgent) {
+      this._syncAgentVisuals();
+      return;
+    }
+    if (dirtyCards) {
+      this._refreshSpatialCards({ deferDuringFlip: true });
+    }
+  }
+
   setParked(parked) {
     const next = Boolean(parked);
     if (this.disposed || this.parked === next) return;
@@ -7318,6 +7360,7 @@ export class SeamWindowSession {
     this._fitOnReveal();
     this._restoreParkedScroll();
     this._emitPanesChanged();
+    this._flushDirtyParkedVisuals();
     if (this.status === 'live' && this._isSpatialFocusMode()) {
       this._syncStageZoom();
       if (this._isStageSplit()) this._scheduleStageLayoutSync({ immediate: true });
@@ -7350,6 +7393,7 @@ export class SeamWindowSession {
       this._restoreRetainedWebglAndRepaint();
       this._fitOnReveal();
       this._restoreParkedScroll();
+      this._flushDirtyParkedVisuals();
       if (this.status === 'live' && this._isSpatialFocusMode()) {
         this._syncStageZoom();
         if (this._isStageSplit()) this._scheduleStageLayoutSync({ immediate: true });

@@ -2018,6 +2018,12 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     expect(s1.panes.get('%2').webglAddon).toBeNull();
     expect(s2.panes.get('%1').webglAddon).not.toBeNull();
 
+    // Unparking an LRU-evicted session defers WebglAddon construction instead of blocking the reveal frame
+    s1.setParked(false);
+    expect(s1.panes.get('%1').webglAddon).toBeNull();
+    await new Promise((r) => setTimeout(r, 15));
+    expect(s1.panes.get('%1').webglAddon).not.toBeNull();
+
     s1.dispose();
     s2.dispose();
     s3.dispose();
