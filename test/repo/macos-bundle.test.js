@@ -68,6 +68,54 @@ sign_runtime_binary "$1" --entitlements "$2"
     } finally { rmSync(temp, { recursive: true, force: true }); }
   });
 
+  it.skipIf(process.platform === 'win32')('refreshes inode and uses local timestamp flags when bundle-macos-runtime signs tmux', () => {
+    const source = readFileSync('scripts/bundle-macos-runtime.sh', 'utf8');
+    const helper = source.match(/^sign_runtime_binary\(\) \{[\s\S]*?^\}/m);
+    expect(helper, 'bundle-macos-runtime.sh must define sign_runtime_binary').not.toBeNull();
+    expect(source).toContain('sign_runtime_binary "$RUNTIME/bin/tmux" --identifier com.anymux.app');
+
+    const temp = mkdtempSync(join(tmpdir(), 'tmux-bundle-sign-'));
+    try {
+      const binary = join(temp, 'tmux binary');
+      const argv = join(temp, 'signing-arguments');
+      const runSign = (identity) => {
+        writeFileSync(binary, 'unsigned tmux fixture\n', { mode: 0o755 });
+        const originalInode = statSync(binary).ino;
+        const result = spawnSync('bash', ['-c', `set -euo pipefail
+codesign() {
+  printf '%s\\n' "$@" > "$ANYMUX_TEST_SIGN_ARGS"
+  printf 'signed tmux fixture\\n' > "\${!#}"
+}
+${helper[0]}
+sign_runtime_binary "$1" --identifier com.anymux.app
+`, 'bundle-signing-test', binary], {
+          encoding: 'utf8',
+          env: {
+            ...process.env,
+            ANYMUX_CODESIGN_IDENTITY: identity,
+            ANYMUX_TEST_SIGN_ARGS: argv,
+          },
+          timeout: 5000,
+        });
+        expect(result.status, result.stderr).toBe(0);
+        expect(readFileSync(binary, 'utf8')).toBe('signed tmux fixture\n');
+        expect(statSync(binary).ino).not.toBe(originalInode);
+        expect(statSync(binary).mode & 0o777).toBe(0o755);
+        return readFileSync(argv, 'utf8').trimEnd().split('\n');
+      };
+
+      expect(runSign('Anymux Dev')).toEqual([
+        '--force', '--sign', 'Anymux Dev', '--timestamp=none', '--identifier', 'com.anymux.app', binary,
+      ]);
+      expect(runSign('-')).toEqual([
+        '--force', '--sign', '-', '--identifier', 'com.anymux.app', binary,
+      ]);
+      expect(runSign('Developer ID Application: Example')).toEqual([
+        '--force', '--sign', 'Developer ID Application: Example', '--timestamp', '--identifier', 'com.anymux.app', binary,
+      ]);
+    } finally { rmSync(temp, { recursive: true, force: true }); }
+  });
+
   it.skipIf(process.platform === 'win32')('keeps Hardened Runtime for distribution and notarization while supporting local certificate development builds', () => {
     const source = readFileSync('scripts/build-macos-app.sh', 'utf8');
     const setup = source.match(/^SIGN_FLAGS=\([\s\S]*?(?=^cat >)/m);

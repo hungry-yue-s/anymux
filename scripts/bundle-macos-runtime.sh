@@ -63,6 +63,26 @@ fetch_checked() {
   printf '%s\n' "$output"
 }
 
+# Install freshly signed bytes onto a new inode so macOS does not reject the
+# executable due to a stale vnode code-signature cache after strip/re-sign.
+sign_runtime_binary() {
+  local binary="$1"
+  shift
+  local identity="${ANYMUX_CODESIGN_IDENTITY:--}"
+  local sign_flags=(--force --sign "$identity")
+  if [[ "$identity" != - ]]; then
+    if [[ "$identity" == 'Developer ID Application:'* || -n "${ANYMUX_NOTARY_PROFILE:-}" || "${ANYMUX_DISTRIBUTION:-0}" == 1 ]]; then
+      sign_flags+=(--timestamp)
+    else
+      sign_flags+=(--timestamp=none)
+    fi
+  fi
+  codesign "${sign_flags[@]}" "$@" "$binary"
+  local signed_copy="${binary}.signed.$$"
+  cp -p "$binary" "$signed_copy"
+  mv -f "$signed_copy" "$binary"
+}
+
 # Official Node archives are self-contained; do not ship Homebrew's libnode.
 NODE_ARCHIVE="node-v$NODE_VERSION-darwin-$ARCH.tar.gz"
 NODE_BASE="https://nodejs.org/dist/v$NODE_VERSION"
@@ -140,7 +160,7 @@ for name in libevent_core.pc libutf8proc.pc; do cp "$PREFIX/lib/pkgconfig/$name"
 )
 install -m 755 "$WORK/tmux/tmux" "$RUNTIME/bin/tmux"
 /usr/bin/strip -S "$RUNTIME/bin/tmux"
-/usr/bin/codesign --force --sign "${ANYMUX_CODESIGN_IDENTITY:--}" --identifier com.anymux.app "$RUNTIME/bin/tmux"
+sign_runtime_binary "$RUNTIME/bin/tmux" --identifier com.anymux.app
 cp "$PROJECT_DIR/vendor/tmux/COPYING" "$RUNTIME/licenses/tmux-COPYING.txt"
 
 if [[ -f "$SCRIPT_DIR/macos-helper-bundle.mjs" && -f "$PROJECT_DIR/macos/Anymux/Resources/Info.plist" ]]; then
