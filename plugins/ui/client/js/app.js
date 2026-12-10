@@ -16,6 +16,8 @@ function showPrompt(opts) {
   return new Promise(function (resolve) {
     var overlay = document.createElement('div');
     overlay.className = 'modal-overlay';
+    overlay.setAttribute('role', 'dialog');
+    overlay.setAttribute('aria-modal', 'true');
 
     var box = document.createElement('div');
     box.className = 'modal-box';
@@ -30,17 +32,22 @@ function showPrompt(opts) {
     input.type = opts.type || 'text';
     input.placeholder = opts.placeholder || '';
     input.value = opts.value || '';
+    if (Number.isInteger(opts.maxLength) && opts.maxLength > 0) {
+      input.maxLength = opts.maxLength;
+    }
     box.appendChild(input);
 
     var actions = document.createElement('div');
     actions.className = 'modal-actions';
 
     var cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
     cancelBtn.className = 'modal-btn modal-cancel';
     cancelBtn.textContent = opts.cancelText || '取消';
     actions.appendChild(cancelBtn);
 
     var confirmBtn = document.createElement('button');
+    confirmBtn.type = 'button';
     confirmBtn.className = 'modal-btn modal-btn-primary modal-confirm';
     confirmBtn.textContent = opts.confirmText || '确定';
     actions.appendChild(confirmBtn);
@@ -48,7 +55,18 @@ function showPrompt(opts) {
     box.appendChild(actions);
     overlay.appendChild(box);
 
+    var settled = false;
+    function onDocKeyDown(e) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        close(null);
+      }
+    }
     function close(val) {
+      if (settled) return;
+      settled = true;
+      document.removeEventListener('keydown', onDocKeyDown, true);
       overlay.remove();
       resolve(val);
     }
@@ -59,10 +77,19 @@ function showPrompt(opts) {
       if (e.target === overlay) close(null);
     });
     input.addEventListener('keydown', function (e) {
-      if (e.key === 'Enter') close(input.value);
-      if (e.key === 'Escape') close(null);
+      if (e.key === 'Enter') {
+        if (e.isComposing || e.keyCode === 229) return;
+        e.preventDefault();
+        e.stopPropagation();
+        close(input.value);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        close(null);
+      }
     });
 
+    document.addEventListener('keydown', onDocKeyDown, true);
     document.body.appendChild(overlay);
     input.focus();
     input.select();

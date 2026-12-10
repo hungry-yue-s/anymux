@@ -2404,4 +2404,65 @@ describe('Spatial Pane Groups (Option A + Scheme 1)', () => {
       f.close();
     }
   });
+
+  it('keeps Option A add-pane intent alive after a >5s naming prompt and ignores null cancellation', async () => {
+    vi.useFakeTimers();
+    try {
+      let resolveAddPane = null;
+      const onAction = vi.fn((action) => {
+        if (action === 'add-pane') {
+          return new Promise((resolve) => { resolveAddPane = resolve; });
+        }
+      });
+      const f = createSessionFixture();
+      const session = new SeamWindowSession(f.win, { container: f.host, target, onAction });
+      try {
+        await session.ready;
+        hydrateThreePanes(f.sockets[0], { zoomed: false, activePaneId: '%1' });
+        session.setStageMode('cockpit');
+        session.splitPaneIntoStage('%2', 'right', '%1');
+        expect(session.stageGroups).toHaveLength(1);
+        const origGroupId = session.activeStageGroupId;
+
+        // Trigger + in cockpit -> simulates user spending 8 seconds typing a label
+        f.host.querySelector('.seam-wing-add-slot').click();
+        await vi.advanceTimersByTimeAsync(8000);
+        // Server creates %4 while prompt just confirmed
+        f.sockets[0].onmessage({ data: JSON.stringify({
+          type: 'layout',
+          windowCols: 120,
+          windowRows: 36,
+          zoomed: false,
+          activePaneId: '%2',
+          panes: [
+            { id: '%1', index: 0, active: false, width: 40, height: 36, command: 'zsh', cwd: '/repo' },
+            { id: '%2', index: 1, active: true, width: 40, height: 36, command: 'zsh', cwd: '/repo' },
+            { id: '%3', index: 2, active: false, width: 40, height: 36, command: 'zsh', cwd: '/repo' },
+            { id: '%4', index: 3, active: false, width: 40, height: 36, command: 'zsh', cwd: '/repo', label: '日志' },
+          ],
+          tree: { type: 'pane', paneId: '%1' },
+        }) });
+        resolveAddPane({ id: '%4' });
+        await Promise.resolve();
+        await Promise.resolve();
+
+        expect(session.activePaneId).toBe('%4');
+        expect(session.activeStageGroupId).toBeNull();
+        expect(session.stageGroups.some((g) => g.id === origGroupId)).toBe(true);
+        expect(f.host.querySelectorAll('.seam-cockpit-stage .seam-pane')).toHaveLength(1);
+        expect(f.host.querySelector('.seam-cockpit-stage .seam-pane').dataset.paneId).toBe('%4');
+
+        // Cancelling (null) keeps stage untouched
+        f.host.querySelector('.seam-wing-add-slot').click();
+        resolveAddPane(null);
+        await Promise.resolve();
+        expect(session.activePaneId).toBe('%4');
+      } finally {
+        session.dispose();
+        f.close();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

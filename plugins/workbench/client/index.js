@@ -23,6 +23,14 @@ const LOCK_PREFIX = 'anymux_native_';
 const LEGACY_TAB_KEY = 'twp_native_tab';
 const LEGACY_LOCK_PREFIX = 'twp_native_';
 const VISIBILITY_HIDE_DELAY_MS = 10_000;
+const PANE_LABEL_MAX_LEN = 32;
+
+function richPanePromptTitle(kind) {
+  if (kind === 'browser') return '新建网页窗格';
+  if (kind === 'doc') return '新建文档窗格';
+  if (kind === 'diff') return '新建 Git 变更窗格';
+  return '新建窗格';
+}
 
 /**
  * Asks for a Web Lock without waiting: true when it was free (and, with
@@ -220,6 +228,31 @@ export function createWorkbench(global, options = {}) {
     }
   }
   global.addEventListener?.('pagehide', () => flushPendingStageViewSaves({ keepalive: true }));
+  let promptingPaneLabel = false;
+  async function promptPaneLabel(explicitLabel, { title = '新建窗格' } = {}) {
+    if (explicitLabel !== undefined) {
+      return typeof explicitLabel === 'string' ? explicitLabel.trim().slice(0, PANE_LABEL_MAX_LEN) : '';
+    }
+    if (typeof global.showPrompt !== 'function') return '';
+    if (promptingPaneLabel) return null;
+    promptingPaneLabel = true;
+    try {
+      const raw = await global.showPrompt({
+        title,
+        placeholder: '名称（可留空）',
+        value: '',
+        confirmText: '确定',
+        maxLength: PANE_LABEL_MAX_LEN,
+      });
+      if (raw === null) {
+        mounted?.session?.focus?.();
+        return null;
+      }
+      return String(raw).trim().slice(0, PANE_LABEL_MAX_LEN);
+    } finally {
+      promptingPaneLabel = false;
+    }
+  }
   function element(tag, className, text) {
     const node = doc.createElement(tag); if (className) node.className = className; if (text != null) node.textContent = text; return node;
   }
@@ -600,18 +633,22 @@ export function createWorkbench(global, options = {}) {
         if (mounted !== owner) return;
         const run = async () => {
           if (action === 'add-pane') {
-            const { kind, paneId } = detail;
-            if (kind === 'browser' || kind === 'doc') return api.splitRich({ direction: 'horizontal', paneId, kind });
-            if (kind === 'diff') return api.openGitPreview({ paneId, mode: 'split-right' });
-            return api.split('horizontal', paneId);
+            const { kind, paneId, label } = detail;
+            if (kind === 'browser' || kind === 'doc') return api.splitRich({ direction: 'horizontal', paneId, kind, label });
+            if (kind === 'diff') return api.openGitPreview({ paneId, mode: 'split-right', label });
+            return api.split('horizontal', paneId, { label });
           }
           if (action === 'split') {
-            owner.session?.recordStageSplitIntent?.(detail.direction === 'vertical' ? 'bottom' : 'right', detail.paneId);
-            return api.split(detail.direction || 'horizontal', detail.paneId);
+            return api.split(detail.direction || 'horizontal', detail.paneId, {
+              label: detail.label,
+              onBeforeRequest: () => owner.session?.recordStageSplitIntent?.(detail.direction === 'vertical' ? 'bottom' : 'right', detail.paneId),
+            });
           }
           if (action === 'split-rich') {
-            owner.session?.recordStageSplitIntent?.(detail.direction === 'vertical' ? 'bottom' : 'right', detail.paneId);
-            return api.splitRich(detail);
+            return api.splitRich({
+              ...detail,
+              onBeforeRequest: () => owner.session?.recordStageSplitIntent?.(detail.direction === 'vertical' ? 'bottom' : 'right', detail.paneId),
+            });
           }
           if (action === 'set-pane-kind') return api.setPaneKind(detail);
           if (action === 'set-pane-payload') return api.setPaneKind({ paneId: detail.paneId, payload: detail.payload });
@@ -620,10 +657,13 @@ export function createWorkbench(global, options = {}) {
           if (action === 'clear-pane') return api.clearPane(detail.paneId);
           if (action === 'respawn-pane') return api.respawnPane(detail.paneId);
           if (action === 'open-git-preview') {
-            if (detail.split === 'split-right' || detail.split === 'split-down') {
-              owner.session?.recordStageSplitIntent?.(detail.split === 'split-down' ? 'bottom' : 'right', detail.paneId);
-            }
-            return api.openGitPreview(detail);
+            const splitDir = (detail.mode === 'split-right' || detail.mode === 'split-down' || detail.split === 'split-right' || detail.split === 'split-down')
+              ? ((detail.mode === 'split-down' || detail.split === 'split-down') ? 'bottom' : 'right')
+              : null;
+            return api.openGitPreview({
+              ...detail,
+              ...(splitDir ? { onBeforeRequest: () => owner.session?.recordStageSplitIntent?.(splitDir, detail.paneId) } : {}),
+            });
           }
           if (action === 'rename-pane') return api.renamePane(detail.paneId, detail.label);
           if (action === 'equalize') return api.equalizeLayout(detail.layout || 'tiled');
@@ -1010,24 +1050,34 @@ export function createWorkbench(global, options = {}) {
       doc.body.classList.remove('terminal-active');
       announceFocus();
     },
-    async split(direction = 'horizontal', targetPaneId = null) {
+    async split(direction = 'horizontal', targetPaneId = null, options = {}) {
       if (!['horizontal', 'vertical'].includes(direction)) throw new Error('无效分割方向');
+      const label = await promptPaneLabel(options?.label, { title: '新建窗格' });
+      if (label === null) return null;
       const selected = await api.focusedContext();
       if (context().key !== selected.key) throw new Error('工作台焦点已变化，请重新分窗');
+      options?.onBeforeRequest?.();
       const path = '/windows/' + encodeURIComponent(selected.windowId) + '/panes';
-      return global.Api.post(workspaceApiUrl(selected.serverId, path), { paneId: targetPaneId || selected.paneId, direction });
+      return global.Api.post(workspaceApiUrl(selected.serverId, path), {
+        paneId: targetPaneId || selected.paneId,
+        direction,
+        ...(label ? { label } : {}),
+      });
     },
-    async splitRich({ direction = 'horizontal', paneId = null, kind = 'browser', payload = '', label = '' } = {}) {
+    async splitRich({ direction = 'horizontal', paneId = null, kind = 'browser', payload = '', label, onBeforeRequest } = {}) {
       if (!['horizontal', 'vertical'].includes(direction)) throw new Error('无效分割方向');
+      const resolvedLabel = await promptPaneLabel(label, { title: richPanePromptTitle(kind) });
+      if (resolvedLabel === null) return null;
       const selected = await api.focusedContext();
       if (context().key !== selected.key) throw new Error('工作台焦点已变化，请重新分窗');
+      onBeforeRequest?.();
       const path = '/windows/' + encodeURIComponent(selected.windowId) + '/panes';
       return global.Api.post(workspaceApiUrl(selected.serverId, path), {
         paneId: paneId || selected.paneId,
         direction,
         kind,
         ...(payload ? { payload } : {}),
-        ...(label ? { label } : {}),
+        ...(resolvedLabel ? { label: resolvedLabel } : {}),
       });
     },
     async setPaneKind({ paneId = null, kind, payload } = {}) {
@@ -1077,12 +1127,17 @@ export function createWorkbench(global, options = {}) {
       mounted?.session?.requestResync?.(targetPane, true);
       return result;
     },
-    async openGitPreview({ paneId = null, mode = 'sidebar' } = {}) {
+    async openGitPreview({ paneId = null, mode = 'sidebar', label, onBeforeRequest } = {}) {
       const owner = mounted;
       const current = context();
       const targetPane = paneId || current.paneId;
       const serverId = current.serverId;
       if (!serverId || !targetPane) return;
+      let resolvedLabel;
+      if (mode === 'split-down' || mode === 'split-right') {
+        resolvedLabel = await promptPaneLabel(label, { title: richPanePromptTitle('diff') });
+        if (resolvedLabel === null) return null;
+      }
       let status = null;
       try {
         status = await global.Api.get(nodeUrl(serverId, '/api/git/status?path=.&paneId=' + encodeURIComponent(targetPane)));
@@ -1099,10 +1154,10 @@ export function createWorkbench(global, options = {}) {
         return api.setPaneKind({ paneId: targetPane, kind: 'diff', payload: tilePayload });
       }
       if (mode === 'split-down') {
-        return api.splitRich({ direction: 'vertical', paneId: targetPane, kind: 'diff', payload: tilePayload });
+        return api.splitRich({ direction: 'vertical', paneId: targetPane, kind: 'diff', payload: tilePayload, label: resolvedLabel, onBeforeRequest });
       }
       if (mode === 'split-right') {
-        return api.splitRich({ direction: 'horizontal', paneId: targetPane, kind: 'diff', payload: tilePayload });
+        return api.splitRich({ direction: 'horizontal', paneId: targetPane, kind: 'diff', payload: tilePayload, label: resolvedLabel, onBeforeRequest });
       }
       throw new Error('无效的 Git 预览位置: ' + mode);
     },

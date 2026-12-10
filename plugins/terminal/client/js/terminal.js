@@ -1183,8 +1183,20 @@ function renderTerminal(container, known) {
   });
 
   // Split button
-  function doSplit(direction) {
-    TerminalTarget.splitPane(state.currentSession, state.currentWindow, state.currentPane, direction)
+  async function doSplit(direction) {
+    var label;
+    if (typeof showPrompt === 'function') {
+      var raw = await showPrompt({
+        title: '新建窗格',
+        placeholder: '名称（可留空）',
+        value: '',
+        confirmText: '确定',
+        maxLength: 32,
+      });
+      if (raw === null) return;
+      label = String(raw).trim().slice(0, 32);
+    }
+    TerminalTarget.splitPane(state.currentSession, state.currentWindow, state.currentPane, direction, label)
       .then(function () {
         // Gone elsewhere meanwhile: rendering here would throw away that terminal.
         if (renderVersion === terminalState.renderVersion) renderTerminal(container);

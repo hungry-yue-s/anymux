@@ -632,4 +632,75 @@ describe('native workbench UI', () => {
     }
   });
 
+  it('prompts for optional pane label across split, add-pane, splitRich, and openGitPreview splits (allowing empty and cancel)', async () => {
+    const f = fixture();
+    const recordStageSplitIntent = vi.fn();
+    f.win.BlockHost = { open: vi.fn(async () => {}) };
+    f.win.Api.get = vi.fn(async (url) => {
+      if (String(url).includes('/api/git/status')) return { root: '/srv/my-repo' };
+      return { available: true, protocol: 1 };
+    });
+    const view = await f.api.create({ serverId: 'dev', ...remote });
+    await f.api.render('dev', view.id, { container: f.host });
+    const session = f.sessions[0];
+    session.recordStageSplitIntent = recordStageSplitIntent;
+
+    // 1. Named terminal via onAction('split')
+    f.win.showPrompt = vi.fn(async () => '  数据库日志  ');
+    await session.options.onAction('split', { paneId: '%1', direction: 'horizontal' });
+    expect(f.win.showPrompt).toHaveBeenCalledWith(expect.objectContaining({ maxLength: 32 }));
+    expect(recordStageSplitIntent).toHaveBeenCalledWith('right', '%1');
+    expect(f.win.Api.post).toHaveBeenLastCalledWith('/n/dev/api/workspace/windows/%401/panes', {
+      paneId: '%1',
+      direction: 'horizontal',
+      label: '数据库日志',
+    });
+
+    // 2. Empty string via onAction('add-pane') omits label and still creates pane
+    f.win.showPrompt = vi.fn(async () => '   ');
+    await session.options.onAction('add-pane', { paneId: '%1', kind: 'terminal' });
+    expect(f.win.Api.post).toHaveBeenLastCalledWith('/n/dev/api/workspace/windows/%401/panes', {
+      paneId: '%1',
+      direction: 'horizontal',
+    });
+
+    // 3. Cancelled (null) sends zero Api.post calls and does not record split intent
+    f.win.Api.post.mockClear();
+    recordStageSplitIntent.mockClear();
+    f.win.showPrompt = vi.fn(async () => null);
+    await session.options.onAction('split', { paneId: '%1', direction: 'vertical' });
+    expect(f.win.Api.post).not.toHaveBeenCalled();
+    expect(recordStageSplitIntent).not.toHaveBeenCalled();
+
+    // 4. Rich pane (browser) & Git split-right prompt once and forward trimmed label
+    f.win.showPrompt = vi.fn(async () => '预览页');
+    await session.options.onAction('split-rich', { paneId: '%1', direction: 'horizontal', kind: 'browser' });
+    expect(f.win.Api.post).toHaveBeenLastCalledWith('/n/dev/api/workspace/windows/%401/panes', {
+      paneId: '%1',
+      direction: 'horizontal',
+      kind: 'browser',
+      label: '预览页',
+    });
+
+    f.win.showPrompt = vi.fn(async () => 'Git差异');
+    await session.options.onAction('open-git-preview', { paneId: '%1', mode: 'split-right' });
+    expect(f.win.showPrompt).toHaveBeenCalledOnce();
+    expect(f.win.Api.post).toHaveBeenLastCalledWith('/n/dev/api/workspace/windows/%401/panes', {
+      paneId: '%1',
+      direction: 'horizontal',
+      kind: 'diff',
+      payload: { path: '/srv/my-repo' },
+      label: 'Git差异',
+    });
+
+    // 5. Git sidebar and replace modes do NOT pop naming prompt
+    f.win.showPrompt = vi.fn(async () => 'should-not-prompt');
+    f.win.Api.patch = vi.fn(async () => ({ ok: true }));
+    await session.options.onAction('open-git-preview', { paneId: '%1', mode: 'sidebar' });
+    await session.options.onAction('open-git-preview', { paneId: '%1', mode: 'replace' });
+    expect(f.win.showPrompt).not.toHaveBeenCalled();
+
+    f.close();
+  });
+
 });

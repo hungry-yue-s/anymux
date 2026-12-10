@@ -3139,7 +3139,10 @@ export class SeamWindowSession {
       // The REST response and the window layout can arrive in either order.
       this._pendingStageNewPane = null;
       request.then((result) => {
-        if (result?.id && !this.disposed && Date.now() <= intent.until) this._confirmStageNewPane(result.id, intent);
+        if (result?.id && !this.disposed) {
+          intent.until = Date.now() + 5000;
+          this._confirmStageNewPane(result.id, intent);
+        }
       }, () => {});
     }
     return request;
