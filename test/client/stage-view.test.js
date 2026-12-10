@@ -392,25 +392,18 @@ describe('SeamWindowSession spatial stage integration', () => {
     }
   });
 
-  it('opens tier menu and removes its document pointerdown listener after selection or disposal', async () => {
+  it('omits tier-menu chevron button on cockpit and deck pane rails', async () => {
     const f = createSessionFixture();
-    const removeSpy = vi.spyOn(f.win.document, 'removeEventListener');
     const session = new SeamWindowSession(f.win, { container: f.host, target });
     try {
       await session.ready;
       hydrateThreePanes(f.sockets[0], { zoomed: false, activePaneId: '%1' });
       session.setStageMode('cockpit');
-      const caret = f.host.querySelector('[data-pane-action="tier-menu"]');
-      expect(caret).not.toBeNull();
-      expect(caret.hidden).toBe(false);
-
-      caret.click();
-      const menu = f.host.querySelector('.seam-tier-menu');
-      expect(menu).not.toBeNull();
-      menu.querySelector('[aria-label="左翼"]').click();
-      expect(session.cockpitLayout).toBe('left');
+      expect(f.host.querySelector('[data-pane-action="tier-menu"]')).toBeNull();
       expect(f.host.querySelector('.seam-tier-menu')).toBeNull();
-      expect(removeSpy.mock.calls.some(([type]) => type === 'pointerdown')).toBe(true);
+      session.setStageMode('deck');
+      expect(f.host.querySelector('[data-pane-action="tier-menu"]')).toBeNull();
+      expect(f.host.querySelector('.seam-tier-menu')).toBeNull();
     } finally {
       session.dispose();
       f.close();
@@ -983,7 +976,7 @@ describe('SeamWindowSession spatial stage integration', () => {
         expect(session.activePaneId).toBe('%2');
         expect(f.host.querySelector('.seam-cockpit-stage .seam-pane')?.dataset.paneId).toBe('%2');
         expect(session.panes.get('%2').zoomBtn.classList.contains('is-zoomed')).toBe(true);
-        expect(session.panes.get('%2').tierCaretBtn.hidden).toBe(false);
+        expect(f.host.querySelector('[data-pane-action="tier-menu"]')).toBeNull();
         expect(socket.sent.some((m) => m.type === 'zoom-pane')).toBe(false);
 
         // Switching to %3 and toggling deck <-> tile <-> cockpit sends ZERO zoom-pane and updates pane-focus
@@ -1139,7 +1132,7 @@ describe('native-bridge spatial obstructions', () => {
     overlay.getBoundingClientRect = () => ({ x: 500, y: 40, width: 420, height: 320 });
     const panes = new Map([['%1', { paneId: '%1', nativePlaceholder: paneEl }]]);
 
-    for (const cls of ['lp-view-popover', 'seam-tier-menu', 'seam-edge-drawer is-open']) {
+    for (const cls of ['lp-view-popover', 'seam-edge-drawer is-open']) {
       overlay.id = 'overlay';
       overlay.className = cls;
       overlay.hidden = false;

@@ -1646,17 +1646,6 @@ html[data-wallpaper-active] .wb-history-content { background: color-mix(in srgb,
   color: var(--workspace-text, var(--text-primary)); font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums;
   box-shadow: 0 10px 28px rgba(0, 0, 0, 0.35);
 }
-.seam-tier-menu {
-  position: absolute; top: 30px; right: 26px; width: 42px; z-index: 50; padding: 4px;
-  border-radius: 9px; border: 1px solid var(--workspace-line-strong, var(--border));
-  background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 94%, transparent);
-  backdrop-filter: blur(20px); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.35);
-  display: flex; flex-direction: column; gap: 2px;
-}
-.seam-tier-item { height: 26px; border: 0; border-radius: 6px; background: transparent; display: grid; place-items: center; color: var(--workspace-muted, var(--text-secondary)); cursor: pointer; }
-.seam-tier-item:hover { background: var(--workspace-hover, var(--bg-hover)); color: var(--workspace-text, var(--text-primary)); }
-.seam-tier-item.is-active { color: var(--workspace-accent, var(--accent-blue)); background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 16%, transparent); }
-.seam-tier-item svg { width: 22px; height: 14px; }
 
 html:is([data-native-transparency], [data-wallpaper-active]) .seam-workplane-viewport {
   background-color: transparent;
@@ -1779,7 +1768,7 @@ html:is([data-native-transparency], [data-wallpaper-active]) .seam-deck-front > 
   -webkit-backdrop-filter: blur(var(--glass-card-blur, 22px)) saturate(var(--glass-card-sat, 175%)) brightness(var(--glass-card-bright, 1.07));
   box-shadow: 0 -16px 40px -6px rgba(0, 0, 0, 0.44), var(--glass-pane-active-shadow);
 }
-html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-edge-drawer, .seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-tier-menu, .seam-ratio-bubble) {
+html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-edge-drawer, .seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-ratio-bubble) {
   border-color: var(--glass-outer-stroke);
   background: var(--glass-float-sheen), var(--glass-float-bg);
   backdrop-filter: blur(var(--glass-float-blur, 26px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
@@ -1793,13 +1782,13 @@ html[data-backdrop-active] :is(.seam-takeover-card, .seam-takeover-chip, .seam-c
   -webkit-backdrop-filter: blur(var(--glass-float-blur, 26px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
   box-shadow: var(--glass-float-shadow), var(--glass-scroll-specular);
 }
-html[data-backdrop-active] :is(.seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-tier-menu, .seam-ratio-bubble, .seam-takeover-card, .seam-takeover-chip, .seam-chromeless-bar, .wb-pane-search, .wb-history) {
+html[data-backdrop-active] :is(.seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-ratio-bubble, .seam-takeover-card, .seam-takeover-chip, .seam-chromeless-bar, .wb-pane-search, .wb-history) {
   overflow: hidden;
 }
 html[data-backdrop-active] .seam-ribbon-minimap {
   position: relative;
 }
-html[data-backdrop-active] :is(.seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-tier-menu, .seam-ratio-bubble, .seam-takeover-card, .seam-takeover-chip, .seam-chromeless-bar, .wb-pane-search, .wb-history)::after {
+html[data-backdrop-active] :is(.seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-ratio-bubble, .seam-takeover-card, .seam-takeover-chip, .seam-chromeless-bar, .wb-pane-search, .wb-history)::after {
   content: "";
   position: absolute;
   inset: 0;

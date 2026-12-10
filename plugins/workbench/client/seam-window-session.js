@@ -1,7 +1,6 @@
 import { validateTarget, validateWindowTarget, newId } from './model.js';
 import { TileRegistry, parseTilePayload } from './tile-registry.js';
 import {
-  STAGE_PRESET_ICONS,
   captureFlipRects,
   createRatioBubble,
   playFlip,
@@ -375,7 +374,6 @@ const PANE_ICONS = {
   zoom: SVG_NS + '<path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg>',
   unzoom: SVG_NS + '<path d="M8 3v5H3M16 3v5h5M8 21v-5H3M16 21v-5h5"/></svg>',
   unstage: SVG_NS + '<path d="M11 20H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v6M13 14l8 7m-6 0h6v-6"/></svg>',
-  chevDown: SVG_NS + '<path d="m7 10 5 5 5-5"/></svg>',
   more: SVG_NS + '<circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg>',
   close: SVG_NS + '<path d="M18 6 6 18M6 6l12 12"/></svg>',
   device: SVG_NS + '<rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18h2"/></svg>',
@@ -854,8 +852,6 @@ export class SeamWindowSession {
     this._prevNonZoomMode = this.stageMode === 'cockpit' || this.stageMode === 'deck' ? 'tile' : this.stageMode;
     this._autoSqueezedToDeck = false;
     this._edgeDrawerOpen = false;
-    this._tierMenuOpenFor = null;
-    this._tierMenuDismiss = null;
     this._pendingZoomTarget = null;
     this._pendingPaneExit = false;
     this._draggingPaneId = null;
@@ -2286,11 +2282,9 @@ export class SeamWindowSession {
     const unstageBtn = makeBtn('unstage', '退回侧翼', PANE_ICONS.unstage, 'is-secondary');
     unstageBtn.hidden = true;
     const zoomBtn = makeBtn('zoom', '放大/还原窗格', PANE_ICONS.zoom, 'is-secondary');
-    const tierCaretBtn = makeBtn('tier-menu', '切换侧翼/叠卡形态', PANE_ICONS.chevDown, 'pane-tier-caret is-secondary');
-    tierCaretBtn.hidden = true;
     const menuBtn = makeBtn('menu', '窗格菜单', PANE_ICONS.more, 'is-pane-menu');
     const closeBtn = makeBtn('close', '关闭窗格', PANE_ICONS.close, 'is-secondary is-close');
-    actions.append(splitHBtn, splitVBtn, unstageBtn, zoomBtn, tierCaretBtn, menuBtn, closeBtn);
+    actions.append(splitHBtn, splitVBtn, unstageBtn, zoomBtn, menuBtn, closeBtn);
 
     const confirmBox = doc.createElement('div');
     confirmBox.className = 'pane-confirm';
@@ -2398,7 +2392,6 @@ export class SeamWindowSession {
       actions,
       unstageBtn,
       zoomBtn,
-      tierCaretBtn,
       confirmBox,
       term,
       fitAddon,
@@ -2469,10 +2462,6 @@ export class SeamWindowSession {
       else if (action === 'split-v') this.onAction('split', { paneId, direction: 'vertical' });
       else if (action === 'unstage') this.unstagePane(paneId);
       else if (action === 'zoom') this._togglePaneZoom(paneId);
-      else if (action === 'tier-menu') {
-        this._tierMenuOpenFor = this._tierMenuOpenFor === paneId ? null : paneId;
-        this._syncTierMenu(entry, paneId);
-      }
       else if (action === 'menu') this._openPaneRailMenu(paneId, { anchor: btn });
       else if (action === 'close') {
         if (this.panes.size <= 1) this.onAction('close-window', { paneId });
@@ -3053,9 +3042,6 @@ export class SeamWindowSession {
       entry._zoomIconKey = zoomKey;
       entry.zoomBtn.innerHTML = PANE_ICONS[zoomKey];
     }
-    if (entry.tierCaretBtn) {
-      entry.tierCaretBtn.hidden = !(entry.paneId === this.activePaneId && isZoomed && this.panes.size > 1 && isSpatial);
-    }
   }
 
   _syncActivePaneState() {
@@ -3063,62 +3049,8 @@ export class SeamWindowSession {
       const isActive = entry.paneId === this.activePaneId;
       entry.el.classList.toggle('is-active', isActive);
       this._syncPaneStageButtons(entry);
-      if (!entry.zoomBtn.classList.contains('is-zoomed') && this._tierMenuOpenFor === entry.paneId) {
-        this._tierMenuOpenFor = null;
-        this._syncTierMenu(entry, entry.paneId);
-      }
     }
     this._syncChromelessState();
-  }
-
-  _clearTierMenuDismiss() {
-    if (!this._tierMenuDismiss) return;
-    this.global.document.removeEventListener('pointerdown', this._tierMenuDismiss, true);
-    this._tierMenuDismiss = null;
-  }
-
-  _syncTierMenu(entry, paneId) {
-    entry.actions?.querySelector('.seam-tier-menu')?.remove();
-    this._clearTierMenuDismiss();
-    if (this._tierMenuOpenFor !== paneId || !entry.actions) return;
-    const doc = this.global.document;
-    const menu = doc.createElement('div');
-    menu.className = 'seam-tier-menu';
-    menu.setAttribute('role', 'menu');
-    const items = [
-      ['right', '右翼', () => this.setCockpitLayout('right'), this.stageMode === 'cockpit' && this.cockpitLayout === 'right'],
-      ['left', '左翼', () => this.setCockpitLayout('left'), this.stageMode === 'cockpit' && this.cockpitLayout === 'left'],
-      ['both', '双翼', () => this.setCockpitLayout('both'), this.stageMode === 'cockpit' && this.cockpitLayout === 'both'],
-      ['edge', '6px 光轨', () => this.setCockpitLayout('edge'), this.stageMode === 'cockpit' && this.cockpitLayout === 'edge'],
-      ['spine', '纵深卡', () => this.setStageMode('deck'), this.stageMode === 'deck'],
-    ];
-    items.forEach(([iconKey, label, run, active]) => {
-      const btn = doc.createElement('button');
-      btn.type = 'button';
-      btn.className = 'seam-tier-item' + (active ? ' is-active' : '');
-      btn.setAttribute('role', 'menuitemradio');
-      btn.setAttribute('aria-checked', String(active));
-      btn.setAttribute('aria-label', label);
-      btn.title = label;
-      btn.innerHTML = STAGE_PRESET_ICONS[iconKey] || '';
-      btn.addEventListener('click', (e) => {
-        e.stopPropagation();
-        this._tierMenuOpenFor = null;
-        this._clearTierMenuDismiss();
-        run();
-        this._syncTierMenu(entry, paneId);
-      });
-      menu.appendChild(btn);
-    });
-    entry.actions.appendChild(menu);
-    const dismiss = (ev) => {
-      if (menu.contains(ev.target) || ev.target.closest?.('[data-pane-action="tier-menu"]')) return;
-      this._tierMenuOpenFor = null;
-      menu.remove();
-      this._clearTierMenuDismiss();
-    };
-    this._tierMenuDismiss = dismiss;
-    doc.addEventListener('pointerdown', dismiss, true);
   }
 
   _isSpatialFocusMode(mode = this.stageMode) {
@@ -3905,8 +3837,6 @@ export class SeamWindowSession {
       return;
     }
     this._captureConnectedPaneScrollAnchors({ lock: true, lockMs: 1500 });
-    this._tierMenuOpenFor = null;
-    this._clearTierMenuDismiss();
     this.stageGroups = nextGroups;
     this.activeStageGroupId = nextActiveGroupId;
     const wasSpatial = this._isSpatialFocusMode();
@@ -4006,7 +3936,6 @@ export class SeamWindowSession {
     this._tmuxDrivenStage = false;
     this._lastAutoRezoomAt = 0;
     this._captureConnectedPaneScrollAnchors({ lock: true, lockMs: 1500 });
-    this._tierMenuOpenFor = null;
     const wasSpatial = this._isSpatialFocusMode();
     if (this._isSpatialFocusMode(mode)) {
       if (!wasSpatial) {
@@ -7267,7 +7196,6 @@ export class SeamWindowSession {
     this._cancelWebglAttach();
     this._cancelStableFit();
     this._activeDragCleanup?.(false);
-    this._clearTierMenuDismiss();
     this._clearJunctions();
     this._disconnect();
     this.global.clearTimeout(this.wheelTimer);

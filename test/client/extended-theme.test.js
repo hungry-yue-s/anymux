@@ -479,7 +479,7 @@ describe('native window transparency', () => {
     const layoutPickerJs = readFileSync('plugins/layouts/client/js/layout-picker.js', 'utf8');
 
     expect(workbenchCss).toContain('.seam-wing-card, .seam-deck-back, .seam-wp-sheet');
-    expect(workbenchCss).toContain('.seam-edge-drawer, .seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-tier-menu, .seam-ratio-bubble');
+    expect(workbenchCss).toContain('.seam-edge-drawer, .seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-ratio-bubble');
     expect(layoutPickerJs).toContain('html[data-backdrop-active] .lp-view-popover');
 
     const Theme = loadTheme('tokyo-night', { native: true, transparency: '25' });
