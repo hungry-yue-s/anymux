@@ -3230,4 +3230,218 @@ describe('collapsed pane close actions across spatial views', () => {
       f.close();
     }
   });
+
+  it('defers background wing rebuilds during pointer press so background updates cannot swallow card clicks', async () => {
+    vi.useFakeTimers();
+    const f = createSessionFixture();
+    const session = new SeamWindowSession(f.win, { container: f.host, target, stageMode: 'cockpit' });
+    try {
+      await session.ready;
+      const ws = f.sockets[0];
+      hydrateThreePanes(ws, { zoomed: true, activePaneId: '%1' });
+      const cardBefore = f.host.querySelector('.seam-wing-card[data-pane-id="%2"]');
+      expect(cardBefore).not.toBeNull();
+
+      cardBefore.dispatchEvent(new f.win.MouseEvent('pointerdown', { button: 0, bubbles: true }));
+      ws.onmessage({ data: JSON.stringify({
+        type: 'pane-summary',
+        summaries: [{ paneId: '%2', text: 'updated while pressed', kindHint: 'output' }],
+      }) });
+      f.win.document.dispatchEvent(new f.win.CustomEvent('agent-status-changed'));
+
+      // Card node must remain connected until pointerup + click finish
+      expect(cardBefore.isConnected).toBe(true);
+      expect(f.host.querySelector('.seam-wing-card[data-pane-id="%2"]')).toBe(cardBefore);
+
+      f.win.dispatchEvent(new f.win.MouseEvent('pointerup', { button: 0, bubbles: true }));
+      cardBefore.click();
+      expect(session.activePaneId).toBe('%2');
+
+      vi.advanceTimersByTime(100);
+      expect(session._wingPointerActive).toBe(false);
+    } finally {
+      session.dispose();
+      f.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('recovers micro-drag click cancellation on draggable wing cards while ignoring real drags and completed drops', () => {
+    const dom = new JSDOM('<!doctype html><html><body></body></html>');
+    const doc = dom.window.document;
+    const onSelect = vi.fn();
+    const card = createWingCard(doc, { paneId: '%2', meta: { index: 1, title: 'worker' } }, {
+      onSelect,
+      enableDrag: true,
+    });
+    doc.body.append(card);
+
+    // 1. Short micro-movement (<12px) cancelled dragend restores selection
+    card.dispatchEvent(new dom.window.MouseEvent('pointerdown', { button: 0, clientX: 100, clientY: 100, bubbles: true }));
+    const evMicro = new dom.window.MouseEvent('dragend', { clientX: 104, clientY: 102, bubbles: true });
+    Object.defineProperty(evMicro, 'dataTransfer', { value: { dropEffect: 'none' } });
+    card.dispatchEvent(evMicro);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenLastCalledWith('%2');
+
+    // 2. Real long drag (>12px) cancelled does NOT select
+    card.dispatchEvent(new dom.window.MouseEvent('pointerdown', { button: 0, clientX: 100, clientY: 100, bubbles: true }));
+    const evLong = new dom.window.MouseEvent('dragend', { clientX: 300, clientY: 100, bubbles: true });
+    Object.defineProperty(evLong, 'dataTransfer', { value: { dropEffect: 'none' } });
+    card.dispatchEvent(evLong);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+
+    // 3. Completed drop (dropEffect !== 'none') does NOT select
+    card.dispatchEvent(new dom.window.MouseEvent('pointerdown', { button: 0, clientX: 100, clientY: 100, bubbles: true }));
+    const evDrop = new dom.window.MouseEvent('dragend', { clientX: 104, clientY: 102, bubbles: true });
+    Object.defineProperty(evDrop, 'dataTransfer', { value: { dropEffect: 'move' } });
+    card.dispatchEvent(evDrop);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    dom.window.close();
+  });
+
+  it('preserves zoom border row calibration and ignores transformed FLIP rects when measuring cell metrics', async () => {
+    vi.useFakeTimers();
+    const f = createSessionFixture();
+    const session = new SeamWindowSession(f.win, { container: f.host, target, stageMode: 'cockpit' });
+    try {
+      await session.ready;
+      const ws = f.sockets[0];
+      ws.readyState = 1;
+      ws.onopen?.();
+      ws.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 194, windowRows: 75, zoomed: true, sizeLease: 'owner', inputAllowed: true, foreignClient: false, soloClient: true,
+      }) });
+      ws.onmessage({ data: JSON.stringify({
+        type: 'layout', windowCols: 194, windowRows: 75, zoomed: true, activePaneId: '%1',
+        layoutString: 'layout-z',
+        tree: { type: 'pane', paneId: '%1' },
+        panes: [
+          { id: '%1', index: 0, active: true, width: 194, height: 74, title: 'main', command: 'zsh', kind: 'terminal' },
+          { id: '%2', index: 1, active: false, width: 64, height: 16, title: 'bg', command: 'zsh', kind: 'terminal' },
+        ],
+      }) });
+      // Host & stage exact dimensions for 194x74 with 10x20 cells, where %1 has borderRows = 75 - 74 = 1
+      // w = 194 * 10 + PANE_PAD_X(16) = 1956, h = 75 * 20 + (PANE_RAIL_PX(30) + PANE_PAD_Y(10) - 1*20) = 1520
+      Object.defineProperty(session.treeHost, 'clientWidth', { configurable: true, value: 2220 });
+      Object.defineProperty(session.treeHost, 'clientHeight', { configurable: true, value: 1536 });
+      const p1 = session.panes.get('%1');
+      const p2 = session.panes.get('%2');
+      p1.term._core = { _renderService: { dimensions: { css: { cell: { width: 10, height: 20 } } } } };
+      Object.defineProperty(p1.el, 'clientWidth', { configurable: true, value: 1956 });
+      Object.defineProperty(p1.el, 'clientHeight', { configurable: true, value: 1520 });
+      Object.defineProperty(p2.el, 'clientWidth', { configurable: true, value: 1956 });
+      Object.defineProperty(p2.el, 'clientHeight', { configurable: true, value: 1520 });
+      Object.defineProperty(p1.body, 'clientWidth', { configurable: true, value: 1956 });
+      Object.defineProperty(p1.body, 'clientHeight', { configurable: true, value: 1490 });
+      Object.defineProperty(p2.body, 'clientWidth', { configurable: true, value: 1956 });
+      Object.defineProperty(p2.body, 'clientHeight', { configurable: true, value: 1490 });
+
+      ws.sent.length = 0;
+      session.selectPane('%2');
+      expect(p2.term).not.toBeNull();
+      p2.el.classList.add('is-stage-entering');
+      const screen2 = f.win.document.createElement('div');
+      screen2.className = 'xterm-screen';
+      screen2.getBoundingClientRect = () => ({ width: 512, height: 256 });
+      p2.body.append(screen2);
+      p2.term._core = {};
+
+      expect(session._cellMetrics()).toEqual({ width: 10, height: 20 });
+      expect(session._measureWindowGrid()).toEqual({ cols: 194, rows: 75 });
+      vi.advanceTimersByTime(60);
+      expect(ws.sent.filter((m) => m.type === 'resize-window')).toHaveLength(0);
+    } finally {
+      session.dispose();
+      f.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('syncs lazy/restoring terminal grid to updated meta size on finishRestore and repairs stage renderers in playFlip onDone', async () => {
+    const f = createSessionFixture();
+    const session = new SeamWindowSession(f.win, { container: f.host, target, stageMode: 'cockpit' });
+    try {
+      await session.ready;
+      const ws = f.sockets[0];
+      hydrateThreePanes(ws, { zoomed: true, activePaneId: '%1' });
+      session.selectPane('%2');
+      const p2 = session.panes.get('%2');
+      p2.term.cols = 64;
+      p2.term.rows = 16;
+
+      // Start snapshot restore at 64x16, then update layout meta to 194x74 before write finishes
+      let finishWrite = null;
+      p2.term.write = (_data, cb) => { finishWrite = cb; };
+      const payload = new Uint8Array([0x02, 0, 1, 0, 0, 0, 1, 0, 64, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0, 65]);
+      session._applySnapshotFrame(p2, { kind: 'snapshot', paneId: '%2', seq: 1, cols: 64, rows: 16, historyLines: 0, historyTotal: 0, data: payload }, session.epoch);
+      expect(p2.restoring).toBe(true);
+      p2.meta.width = 194;
+      p2.meta.height = 74;
+
+      finishWrite?.();
+      expect(p2.restoring).toBe(false);
+      expect(p2.term.cols).toBe(194);
+      expect(p2.term.rows).toBe(74);
+
+      // Verify playFlip onDone repairs paused/drifted WebGL renderer on the newly staged pane
+      const stageEl = f.host.querySelector('.seam-cockpit-stage');
+      stageEl.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 660 });
+      p2.el.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 660 });
+      const p3 = session.panes.get('%3');
+      p3.el.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 660 });
+      f.host.querySelector('.seam-wing-card[data-pane-id="%3"]').getBoundingClientRect = () => ({ left: 730, top: 12, width: 220, height: 100 });
+
+      const animHandles = [];
+      const origAnimate = f.win.HTMLElement.prototype.animate;
+      const origGetAnimations = f.win.HTMLElement.prototype.getAnimations;
+      f.win.HTMLElement.prototype.animate = function mockAnimate() {
+        const handle = { onfinish: null, oncancel: null, cancel() {} };
+        animHandles.push(handle);
+        return handle;
+      };
+      f.win.HTMLElement.prototype.getAnimations = () => [];
+
+      session.selectPane('%3');
+      const refreshRows = vi.fn();
+      const handleResize = vi.fn();
+      const canvas = f.win.document.createElement('canvas');
+      canvas.width = 1280;
+      canvas.height = 640;
+      p3.body.append(canvas);
+      p3.term.cols = 194;
+      p3.term.rows = 74;
+      p3.term._core = {
+        _renderService: {
+          _isPaused: true,
+          _needsFullRefresh: true,
+          refreshRows,
+          _renderer: {
+            value: {
+              _canvas: canvas,
+              _devicePixelRatio: 1,
+              _model: { cols: 64, rows: 16 },
+              dimensions: {
+                device: { canvas: { width: 1280, height: 640 } },
+                css: { cell: { width: 10, height: 20 }, canvas: { width: 640, height: 320 } },
+              },
+              handleResize,
+            },
+          },
+        },
+      };
+
+      expect(animHandles.length).toBeGreaterThan(0);
+      animHandles.forEach((h) => h.onfinish?.());
+      expect(refreshRows).toHaveBeenCalledWith(0, 73, true);
+      expect(handleResize).toHaveBeenCalledWith(194, 74);
+
+      f.win.HTMLElement.prototype.animate = origAnimate;
+      f.win.HTMLElement.prototype.getAnimations = origGetAnimations;
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
 });

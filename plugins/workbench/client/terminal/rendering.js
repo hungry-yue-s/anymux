@@ -64,21 +64,66 @@ export function forceRepaintThroughRenderPause(term) {
   }
 }
 
-/** Repair WebGL canvas backing store size when DPR changed while pane was hidden/moved across displays. */
+/** Repair WebGL canvas backing store size or renderer grid when DPR/cols/rows drifted while hidden or paused. */
 export function repairPaneWebglCanvasDpr(term) {
   const renderer = term?._core?._renderService?._renderer?.value;
-  const canvas = renderer?._canvas ?? renderer?._gl?.canvas;
-  if (!renderer || !canvas) return 'current';
+  if (!renderer) return 'current';
+  const canvas = renderer._canvas ?? renderer._gl?.canvas ?? null;
+
+  const model = renderer._model;
+  const modelMismatch = (Number.isInteger(model?.cols) && model.cols !== term.cols)
+    || (Number.isInteger(model?.rows) && model.rows !== term.rows);
+  const cssCell = renderer.dimensions?.css?.cell;
+  const cssCanvas = renderer.dimensions?.css?.canvas;
+  const cssGridMismatch = Boolean(
+    cssCell?.width > 0
+    && cssCell?.height > 0
+    && cssCanvas
+    && term.cols > 0
+    && term.rows > 0
+    && (
+      Math.abs(cssCanvas.width - term.cols * cssCell.width) > cssCell.width * 0.5
+      || Math.abs(cssCanvas.height - term.rows * cssCell.height) > cssCell.height * 0.5
+    ),
+  );
+  const screenEl = term?._core?.screenElement;
+  const screenW = screenEl ? parseFloat(screenEl.style?.width) : NaN;
+  const screenH = screenEl ? parseFloat(screenEl.style?.height) : NaN;
+  const screenMismatch = Boolean(
+    cssCanvas?.width > 0
+    && cssCanvas?.height > 0
+    && (
+      (Number.isFinite(screenW) && Math.abs(screenW - cssCanvas.width) > 2)
+      || (Number.isFinite(screenH) && Math.abs(screenH - cssCanvas.height) > 2)
+    ),
+  );
+  const gridMismatch = modelMismatch || cssGridMismatch || screenMismatch;
+
+  if (!canvas) {
+    if (!term?.element?.isConnected) return 'deferred';
+    if (!gridMismatch) return 'current';
+    try {
+      renderer.handleResize?.(term.cols, term.rows);
+      term.refresh?.(0, Math.max(0, (term.rows || 1) - 1));
+      return 'repaired';
+    } catch {
+      return 'deferred';
+    }
+  }
+
   if (!canvas.isConnected) return 'deferred';
   const view = canvas.ownerDocument?.defaultView;
   const expected = renderer.dimensions?.device?.canvas;
   const expectedW = expected?.width ?? 0;
   const expectedH = expected?.height ?? 0;
-  if (!view || expectedW <= 0 || expectedH <= 0) return 'deferred';
+  if (!view || (!gridMismatch && (expectedW <= 0 || expectedH <= 0))) return 'deferred';
 
   const dprChanged = typeof renderer._devicePixelRatio === 'number' && renderer._devicePixelRatio !== view.devicePixelRatio;
   const tolerance = Math.max(1, Math.ceil((view.devicePixelRatio || 1) / 2));
   if (!dprChanged
+    && !gridMismatch
+    && expectedW > 0
+    && expectedH > 0
     && Math.abs(canvas.width - expectedW) <= tolerance
     && Math.abs(canvas.height - expectedH) <= tolerance) {
     return 'current';

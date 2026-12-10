@@ -277,6 +277,38 @@ describe('Wave 1: Rendering resilience, contrast, DOM block fills & gutter strip
     expect(refreshCalls).toEqual([[0, 23, true]]);
   });
 
+  it('repairs renderer grid even when DPR and backing canvas pixels look current but cols/rows or css canvas drifted', () => {
+    const dom = new JSDOM('<!doctype html><html><body><canvas></canvas></body></html>');
+    const canvas = dom.window.document.querySelector('canvas');
+    canvas.width = 1280;
+    canvas.height = 640;
+    const calls = [];
+    const renderer = {
+      _canvas: canvas,
+      _devicePixelRatio: 2,
+      _model: { cols: 64, rows: 16 },
+      dimensions: {
+        device: { canvas: { width: 1280, height: 640 } },
+        css: { cell: { width: 10, height: 20 }, canvas: { width: 640, height: 320 } },
+      },
+      handleDevicePixelRatioChange: () => calls.push(['dpr']),
+      handleResize: (cols, rows) => calls.push(['resize', cols, rows]),
+    };
+    const term = {
+      cols: 194,
+      rows: 74,
+      refresh: (start, end) => calls.push(['refresh', start, end]),
+      _core: {
+        screenElement: { style: { width: '640px', height: '320px' } },
+        _renderService: { _renderer: { value: renderer } },
+      },
+    };
+    Object.defineProperty(dom.window, 'devicePixelRatio', { value: 2 });
+    expect(repairPaneWebglCanvasDpr(term)).toBe('repaired');
+    expect(calls).toEqual([['dpr'], ['resize', 194, 74], ['refresh', 0, 73]]);
+    dom.window.close();
+  });
+
   it('fills uniform DOM block runs U+2580..U+2595 and strips common selection gutter', () => {
     expect(backgroundImageForUniformBlockRun('▄▄▄')).toContain('linear-gradient(to bottom');
     expect(backgroundImageForUniformBlockRun('██')).toContain('transparent 0%, var(--anymux-block-fg) 0%');

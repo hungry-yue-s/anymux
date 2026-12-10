@@ -737,8 +737,39 @@ function bindPaneCardSelection(card, paneId, onSelect, onSplitIn) {
   });
 }
 
-function enablePaneDrag(card, paneId) {
+function enablePaneDrag(card, paneId, { onMicroClick = null } = {}) {
   card.draggable = true;
+  if (typeof onMicroClick === 'function') {
+    let press = null;
+    card.addEventListener('pointerdown', (event) => {
+      if ((event.button !== undefined && event.button !== 0) || event.target?.closest?.('button')) {
+        press = null;
+        return;
+      }
+      press = {
+        x: Number(event.clientX) || 0,
+        y: Number(event.clientY) || 0,
+        time: Date.now(),
+        altKey: Boolean(event.altKey),
+        shiftKey: Boolean(event.shiftKey),
+        memberRow: event.target?.closest?.('.seam-group-member-row') || null,
+      };
+    });
+    card.addEventListener('click', () => { press = null; }, true);
+    card.addEventListener('dragend', (event) => {
+      const p = press;
+      press = null;
+      if (!p) return;
+      if (event.dataTransfer && event.dataTransfer.dropEffect && event.dataTransfer.dropEffect !== 'none') return;
+      if (Date.now() - p.time > 450) return;
+      const cx = event.clientX;
+      const cy = event.clientY;
+      if (!Number.isFinite(cx) || !Number.isFinite(cy) || (cx === 0 && cy === 0)) return;
+      if (Math.hypot(cx - p.x, cy - p.y) <= 12) {
+        onMicroClick(p);
+      }
+    });
+  }
   card.addEventListener('dragstart', ({ dataTransfer }) => {
     if (!dataTransfer) return;
     dataTransfer.effectAllowed = 'move';
@@ -822,7 +853,15 @@ export function createWingCard(doc, entry, { status, cardModel, onSelect, onSpli
     card.append(summary);
   }
   bindPaneCardSelection(card, entry.paneId, onSelect, onSplitIn);
-  if (enableDrag) enablePaneDrag(card, entry.paneId);
+  if (enableDrag) {
+    enablePaneDrag(card, entry.paneId, {
+      onMicroClick: (p) => {
+        if (onSplitIn && p.altKey) onSplitIn(entry.paneId, 'right');
+        else if (onSplitIn && p.shiftKey) onSplitIn(entry.paneId, 'bottom');
+        else onSelect?.(entry.paneId);
+      },
+    });
+  }
   return card;
 }
 
@@ -1142,7 +1181,18 @@ export function createGroupWingCard(doc, groupModel, {
 
   bindGroupCardSelection(card, groupModel, { onSelectGroup, onSelect, onSplitIn });
   if (groupModel.isImplicit && enableDrag && groupModel.primaryPaneId) {
-    enablePaneDrag(card, groupModel.primaryPaneId);
+    enablePaneDrag(card, groupModel.primaryPaneId, {
+      onMicroClick: (p) => {
+        if (p.memberRow && p.memberRow.isConnected) {
+          p.memberRow.click();
+          return;
+        }
+        if (onSplitIn && p.altKey) onSplitIn(groupModel.primaryPaneId, 'right');
+        else if (onSplitIn && p.shiftKey) onSplitIn(groupModel.primaryPaneId, 'bottom');
+        else if (typeof onSelectGroup === 'function') onSelectGroup(groupModel.groupId);
+        else onSelect?.(groupModel.primaryPaneId);
+      },
+    });
   }
   wrap.append(card);
   return wrap;
@@ -1594,7 +1644,16 @@ export function refreshDeckBackCards(host, opts = {}) {
       card.dataset.flipRole = 'deck-back';
       if (gm.isImplicit && gm.primaryPaneId) {
         card.dataset.paneId = gm.primaryPaneId;
-        if (onDropOnStage) enablePaneDrag(card, gm.primaryPaneId);
+        if (onDropOnStage) {
+          enablePaneDrag(card, gm.primaryPaneId, {
+            onMicroClick: (p) => {
+              if (onSplitIn && p.altKey) onSplitIn(gm.primaryPaneId, 'right');
+              else if (onSplitIn && p.shiftKey) onSplitIn(gm.primaryPaneId, 'bottom');
+              else if (typeof onSelectGroup === 'function') onSelectGroup(gm.groupId);
+              else onSelect?.(gm.primaryPaneId);
+            },
+          });
+        }
       }
       card.setAttribute('aria-label', gm.title);
       bindGroupCardSelection(card, gm, { onSelectGroup, onSelect, onSplitIn: gm.isImplicit ? onSplitIn : null });
@@ -1663,7 +1722,15 @@ export function refreshDeckBackCards(host, opts = {}) {
       card.dataset.flipRole = 'deck-back';
       card.setAttribute('aria-label', label);
       bindPaneCardSelection(card, paneId, onSelect, worker ? null : onSplitIn);
-      if (!worker && onDropOnStage) enablePaneDrag(card, paneId);
+      if (!worker && onDropOnStage) {
+        enablePaneDrag(card, paneId, {
+          onMicroClick: (p) => {
+            if (onSplitIn && p.altKey) onSplitIn(paneId, 'right');
+            else if (onSplitIn && p.shiftKey) onSplitIn(paneId, 'bottom');
+            else onSelect?.(paneId);
+          },
+        });
+      }
     }
     if (!needsAttention) {
       card.style.filter = 'brightness(' + Math.max(0.76, 1 - depth * 0.06).toFixed(2) + ')';
