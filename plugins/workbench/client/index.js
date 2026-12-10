@@ -84,7 +84,7 @@ export function createWorkbench(global, options = {}) {
   const PARK_IDLE_MS = Number.isInteger(options.parkIdleMs) && options.parkIdleMs >= 0 ? options.parkIdleMs : 5 * 60 * 1000;
   const tab = tabIdentity(global), pending = new Map(), warmCache = new Map(), supportedCache = new Map();
   const serverStageViews = new Map(), stageViewFetchPromises = new Map(), stageViewsUnsupported = new Set(), pendingStageViewSaves = new Map();
-  let mounted = null, generation = 0, pendingFocusPane = null, pendingOpenViewId = null, parkIdleTimer = null, lastAnnouncedSig = null;
+  let mounted = null, generation = 0, pendingFocusPane = null, pendingOpenViewId = null, parkIdleTimer = null, lastAnnouncedSig = null, lastHeaderTitleSig = null;
   function clearParkIdleTimer() {
     if (parkIdleTimer != null) {
       global.clearTimeout(parkIdleTimer);
@@ -276,6 +276,7 @@ export function createWorkbench(global, options = {}) {
     return Object.freeze({ onTerminal: !!mounted, serverId: view?.serverId || null, viewId: view?.id || null,
       instanceId: view?.instanceId || null, sessionId: target?.sessionId || view?.sessionId || null,
       windowId: target?.windowId || view?.windowId || null, paneId: target?.paneId || null, clientId: target?.clientId || null,
+      paneTitle: target?.paneTitle || null, paneLabel: target?.label || null,
       target, key: [generation, view?.id, target?.instanceId, target?.clientId, target?.sessionId, target?.windowId, target?.paneId, session?.status].join('\u0000'),
       source: target ? Object.freeze({ serverId: target.serverId, paneId: target.paneId }) : null });
   }
@@ -285,6 +286,7 @@ export function createWorkbench(global, options = {}) {
     const sig = (ctx.onTerminal ? '1' : '0') + '\u0000' + ctx.key;
     if (sig === lastAnnouncedSig) return;
     lastAnnouncedSig = sig;
+    lastHeaderTitleSig = ctx.key + '\u0000' + (ctx.paneTitle || '');
     emit('terminal-context-changed', ctx);
     emit('workbench-focus-changed', ctx);
   };
@@ -634,6 +636,12 @@ export function createWorkbench(global, options = {}) {
           }
         }
         announceFocus();
+        const ctx = context();
+        const titleSig = ctx.key + '\u0000' + (ctx.paneTitle || '');
+        if (titleSig !== lastHeaderTitleSig) {
+          lastHeaderTitleSig = titleSig;
+          emit('workbench-pane-title-changed', ctx);
+        }
         owner.refreshSmartKeys?.();
       },
       onAction: (action, detail = {}) => {

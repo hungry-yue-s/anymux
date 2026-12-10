@@ -396,7 +396,7 @@ describe('AppShell window bar', () => {
     ctx.document.getElementById('ms-page-title').click();
     expect(ctx.win._copyToClipboard).not.toHaveBeenCalled();
     ctx.document.getElementById('ms-window-context-copy').click();
-    expect(ctx.win._copyToClipboard).toHaveBeenCalledExactlyOnceWith('本机 / DataAnt / 三绿');
+    expect(ctx.win._copyToClipboard).toHaveBeenCalledExactlyOnceWith('本机 / DataAnt / 三绿 / codex');
     ctx.win.close();
   });
 
@@ -661,19 +661,19 @@ describe('AppShell window bar', () => {
     ctx.document.getElementById('ms-page-title').click();
     expect(ctx.win._copyToClipboard).not.toHaveBeenCalled();
     copyBtn.click();
-    expect(ctx.win._copyToClipboard).toHaveBeenLastCalledWith('本机 / DataAnt / 三绿');
+    expect(ctx.win._copyToClipboard).toHaveBeenLastCalledWith('本机 / DataAnt / 三绿 / codex');
     ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$0', windowId: '@2' });
     ctx.document.getElementById('ms-crumb').click();
     expect(ctx.win._copyToClipboard).toHaveBeenCalledTimes(1);
     copyBtn.click();
-    expect(ctx.win._copyToClipboard).toHaveBeenLastCalledWith('本机 / DataAnt / 风控点总结');
+    expect(ctx.win._copyToClipboard).toHaveBeenLastCalledWith('本机 / DataAnt / 风控点总结 / fish');
     expect(ctx.win._copyToClipboard).toHaveBeenCalledTimes(2);
     ctx.document.querySelector('.crumbs').click();
     expect(ctx.win._copyToClipboard).toHaveBeenCalledTimes(2);
     expect(ctx.document.querySelector('.crumbs').hasAttribute('role')).toBe(false);
     expect(copyBtn.hidden).toBe(false);
-    expect(copyBtn.title).toBe('复制：本机 / DataAnt / 风控点总结');
-    expect(copyBtn.getAttribute('aria-label')).toBe('复制完整标题：本机 / DataAnt / 风控点总结');
+    expect(copyBtn.title).toBe('复制：本机 / DataAnt / 风控点总结 / fish');
+    expect(copyBtn.getAttribute('aria-label')).toBe('复制完整标题：本机 / DataAnt / 风控点总结 / fish');
     ctx.win.close();
   });
 
@@ -713,8 +713,9 @@ describe('AppShell window bar', () => {
     ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$0', windowId: '@0' });
 
     expect(ctx.document.getElementById('ms-topbar').classList.contains('terminal-layout')).toBe(true);
-    expect(ctx.document.getElementById('ms-page-title').textContent).toBe('三绿');
-    expect(ctx.document.getElementById('ms-crumb').textContent).toBe('本机 / DataAnt');
+    expect(ctx.document.getElementById('ms-page-title').textContent).toBe('codex');
+    expect(ctx.document.getElementById('ms-crumb').textContent).toBe('本机 / DataAnt / 三绿');
+    expect(ctx.document.querySelector('#ms-crumb .crumb-window')?.textContent).toBe('三绿');
     expect(ctx.document.querySelector('.terminal-back-btn')).toBeNull();
   });
 
@@ -768,11 +769,70 @@ describe('AppShell window bar', () => {
     ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$0', windowId: '@0' });
 
     const crumb = ctx.document.getElementById('ms-crumb');
-    expect(crumb.textContent).toBe('本机 / work / main');
+    expect(crumb.textContent).toBe('本机 / work / main / 三绿');
     expect(crumb.querySelector('.crumb-host')?.textContent).toBe('本机');
     expect(crumb.querySelector('.crumb-session')?.textContent).toBe('work / main');
-    expect(crumb.querySelectorAll('.crumb-sep')).toHaveLength(1);
+    expect(crumb.querySelector('.crumb-window')?.textContent).toBe('三绿');
+    expect(ctx.document.getElementById('ms-page-title').textContent).toBe('codex');
+    expect(crumb.querySelectorAll('.crumb-sep')).toHaveLength(2);
     expect(crumb.querySelector('.crumb-sep')?.getAttribute('aria-hidden')).toBe('true');
+    ctx.win.close();
+  });
+
+  it('tracks focused pane switches, explicit paneTitle overrides, single-pane deduplication, and empty panes fallback', () => {
+    const ctx = loadShell();
+    seedLocalTmux(ctx.Store, {
+      sessions: [
+        {
+          id: '$9',
+          name: '工作环境管理',
+          active: true,
+          windows: [
+            {
+              id: '@4',
+              index: 1,
+              name: 'tmux panel',
+              active: true,
+              panes: [
+                { id: '%84', index: 1, active: true, command: 'agy', label: '工作视图优化' },
+                { id: '%130', index: 2, active: false, command: 'agy', label: '窗口卡顿优化' },
+              ],
+            },
+            { id: '@8', index: 2, name: 'agy', active: false, panes: [{ id: '%158', index: 0, command: 'agy', title: 'agy' }] },
+            { id: '@9', index: 3, name: '空窗格窗口', active: false, panes: [] },
+          ],
+        },
+      ],
+    });
+    const workspace = ctx.Store.getState().entities.workspaceByServerId.local;
+    const copyBtn = ctx.document.getElementById('ms-window-context-copy');
+    const crumb = ctx.document.getElementById('ms-crumb');
+    const pageTitle = ctx.document.getElementById('ms-page-title');
+
+    ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$9', windowId: '@4', paneId: '%84' });
+    expect(crumb.textContent).toBe('本机 / 工作环境管理 / tmux panel');
+    expect(pageTitle.textContent).toBe('工作视图优化');
+    expect(copyBtn.title).toBe('复制：本机 / 工作环境管理 / tmux panel / 工作视图优化');
+
+    ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$9', windowId: '@4', paneId: '%130' });
+    expect(crumb.textContent).toBe('本机 / 工作环境管理 / tmux panel');
+    expect(pageTitle.textContent).toBe('窗口卡顿优化');
+    expect(copyBtn.title).toBe('复制：本机 / 工作环境管理 / tmux panel / 窗口卡顿优化');
+
+    ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$9', windowId: '@4', paneId: '%999', paneTitle: '临时终端' });
+    expect(crumb.textContent).toBe('本机 / 工作环境管理 / tmux panel');
+    expect(pageTitle.textContent).toBe('临时终端');
+    expect(copyBtn.title).toBe('复制：本机 / 工作环境管理 / tmux panel / 临时终端');
+
+    ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$9', windowId: '@8', paneId: '%158' });
+    expect(crumb.textContent).toBe('本机 / 工作环境管理');
+    expect(pageTitle.textContent).toBe('agy');
+    expect(copyBtn.title).toBe('复制：本机 / 工作环境管理 / agy');
+
+    ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$9', windowId: '@9' });
+    expect(crumb.textContent).toBe('本机 / 工作环境管理');
+    expect(pageTitle.textContent).toBe('空窗格窗口');
+    expect(copyBtn.title).toBe('复制：本机 / 工作环境管理 / 空窗格窗口');
     ctx.win.close();
   });
 

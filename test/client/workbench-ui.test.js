@@ -748,15 +748,38 @@ describe('native workbench UI', () => {
 
     let ctxEvents = 0;
     f.win.addEventListener('terminal-context-changed', () => { ctxEvents += 1; });
+    let paneTitleEvents = 0;
+    f.win.addEventListener('workbench-pane-title-changed', () => { paneTitleEvents += 1; });
 
     await f.api.render('dev', v1.id, { container: f.host });
     f.sessions[0].status = 'live';
-    f.sessions[0].context = { serverId: 'dev', instanceId: '42:123', sessionId: '$1', windowId: '@1', paneId: '%1', clientId: 'c1' };
+    f.sessions[0].context = { serverId: 'dev', instanceId: '42:123', sessionId: '$1', windowId: '@1', paneId: '%1', clientId: 'c1', paneTitle: '工作视图优化' };
     f.sessions[0].options.onContext(f.sessions[0].context);
     const eventsAfterFirst = ctxEvents;
+    expect(f.win.AppShell.setTerminalHeader).toHaveBeenLastCalledWith('dev', workspace, {
+      sessionId: '$1',
+      windowId: '@1',
+      paneId: '%1',
+      paneTitle: '工作视图优化',
+    });
     // Duplicate ready/onContext on identical key does not emit duplicate terminal-context-changed
     await f.sessions[0].ready;
     expect(ctxEvents).toBe(eventsAfterFirst);
+
+    // Updating paneTitle on the same paneId refreshes setTerminalHeader via workbench-pane-title-changed without extra terminal-context-changed or sidebar render
+    const rendersBeforeTitle = renderCalls.length;
+    const titleEventsBefore = paneTitleEvents;
+    f.sessions[0].context = { ...f.sessions[0].context, paneTitle: '新窗格名称' };
+    f.sessions[0].options.onContext(f.sessions[0].context);
+    expect(ctxEvents).toBe(eventsAfterFirst);
+    expect(paneTitleEvents).toBe(titleEventsBefore + 1);
+    expect(renderCalls).toHaveLength(rendersBeforeTitle);
+    expect(f.win.AppShell.setTerminalHeader).toHaveBeenLastCalledWith('dev', workspace, {
+      sessionId: '$1',
+      windowId: '@1',
+      paneId: '%1',
+      paneTitle: '新窗格名称',
+    });
 
     // Switch to known @2 -> refreshWorkspace must NOT be called
     refreshWorkspace.mockClear();

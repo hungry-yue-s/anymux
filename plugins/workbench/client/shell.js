@@ -40,6 +40,7 @@ export function registerWorkbenchShell(global, api) {
         sessionId,
         windowId,
         paneId: context?.paneId || null,
+        paneTitle: context?.paneTitle || null,
       });
       return true;
     }
@@ -183,17 +184,24 @@ export function registerWorkbenchShell(global, api) {
   };
   const unregister = slots.terminalViews.register(entry);
   const focus = event => sync(event.detail);
+  const titleChanged = (event) => {
+    const ctx = event.detail;
+    if (!matches(routeNow(), ctx)) return;
+    syncHeader(ctx.serverId, ctx, api.get?.(ctx.viewId));
+  };
   const changed = () => {
     const ctx = currentContext();
     if (matches(routeNow(), ctx)) syncHeader(ctx.serverId, ctx, api.get?.(ctx.viewId));
     global.AppShell?.render();
   };
   global.addEventListener('terminal-context-changed', focus);
+  global.addEventListener('workbench-pane-title-changed', titleChanged);
   global.addEventListener('workbench-views-changed', changed);
   global.dispatchEvent(new global.CustomEvent('terminal-views-changed'));
   return () => {
     unregister(); entry.unmount();
     global.removeEventListener('terminal-context-changed', focus);
+    global.removeEventListener('workbench-pane-title-changed', titleChanged);
     global.removeEventListener('workbench-views-changed', changed);
     global.dispatchEvent(new global.CustomEvent('terminal-views-changed'));
   };

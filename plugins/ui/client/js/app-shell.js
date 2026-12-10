@@ -1085,7 +1085,7 @@
       }
     },
 
-    /** Window name is the primary context; machine and session stay above it. */
+    /** Host > session > window > focused pane; primary title highlights focused pane. */
     setTerminalHeader: function (serverId, workspace, params) {
       var topbar = el('ms-topbar');
       var crumb = el('ms-crumb');
@@ -1093,14 +1093,26 @@
       if (!topbar || !crumb || !pageTitle) return;
       topbar.classList.add('terminal-layout');
 
+      params = params || {};
       var hostMeta = this._hostMeta(serverId);
       var session = this._findSession(workspace, params.sessionId);
       var win = this._findWindow(session, params.windowId);
+      var pane = this._findPane(win, params.paneId);
+      var explicitTitle = params.paneTitle != null ? String(params.paneTitle).trim() : '';
+      var paneName = explicitTitle || this._paneDisplayTitle(serverId, pane);
+      if (win && paneName && (!win.panes || win.panes.length <= 1) && paneName === win.name) {
+        paneName = '';
+      }
       var parts = [hostMeta];
       if (session) parts.push({ text: session.name, kind: 'session' });
+      if (win && paneName) parts.push({ text: win.name, kind: 'window' });
       this._renderCrumb(crumb, parts);
-      pageTitle.textContent = win ? win.name : (session ? session.name : '终端工作台');
-      this._setHeaderCopy(session && win ? [hostMeta.text, session.name, win.name].join(' / ') : null);
+      pageTitle.textContent = (win && paneName) ? paneName : (win ? win.name : (session ? session.name : '终端工作台'));
+      this._setHeaderCopy(
+        session && win
+          ? (paneName ? [hostMeta.text, session.name, win.name, paneName].join(' / ') : [hostMeta.text, session.name, win.name].join(' / '))
+          : null
+      );
     },
 
     _setHeaderCopy: function (text) {
@@ -1192,6 +1204,59 @@
         if (windows[i].id === windowId) return windows[i];
       }
       return null;
+    },
+
+    _findPane: function (win, paneId) {
+      if (!win || !Array.isArray(win.panes) || !win.panes.length) return null;
+      if (paneId) {
+        for (var i = 0; i < win.panes.length; i += 1) {
+          if (win.panes[i].id === paneId) return win.panes[i];
+        }
+      }
+      for (var j = 0; j < win.panes.length; j += 1) {
+        if (win.panes[j].active) return win.panes[j];
+      }
+      return win.panes[0] || null;
+    },
+
+    _paneDisplayTitle: function (serverId, pane) {
+      if (!pane) return '';
+      var label = pane.label != null ? String(pane.label).trim() : '';
+      if (label) return label;
+      if (pane.kind && pane.kind !== 'terminal') {
+        if (pane.kind === 'diff') {
+          var payloadPath = '';
+          if (pane.payload) {
+            try {
+              var parsed = typeof pane.payload === 'string' ? JSON.parse(pane.payload) : pane.payload;
+              payloadPath = parsed && parsed.path ? String(parsed.path) : '';
+            } catch (_) {}
+          }
+          if (payloadPath && payloadPath !== '.') {
+            var base = payloadPath.split(/[\\/]+/).filter(Boolean).pop() || '';
+            if (base) return 'Git · ' + base;
+          }
+          return 'Git 预览';
+        }
+        return '[' + pane.kind + ']';
+      }
+      var info = global.AgentStatus && typeof global.AgentStatus.getPane === 'function'
+        ? global.AgentStatus.getPane(serverId, pane.id)
+        : null;
+      var title = pane.title != null ? String(pane.title).trim() : '';
+      if (title && info && info.status && info.status !== 'idle' && info.status !== 'session_ended'
+        && global.AgentIcons && typeof global.AgentIcons.stripTitle === 'function') {
+        title = global.AgentIcons.stripTitle(title) || title;
+      }
+      if (title) return title;
+      var cmd = pane.command || pane.name || '';
+      if (cmd) {
+        cmd = String(cmd).split(/[\\/]+/).filter(Boolean).pop() || '';
+        cmd = cmd.replace(/\.exe$/i, '').trim();
+        if (cmd) return cmd;
+      }
+      if (Number.isInteger(pane.index)) return '窗格 ' + pane.index;
+      return pane.id ? String(pane.id) : '';
     },
 
     /**

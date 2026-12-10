@@ -3131,6 +3131,10 @@ export class SeamWindowSession {
     }
     const primaryTitle = entry.meta.label || (isRich ? richFallbackTitle : fallbackTitle);
     entry.titleEl.textContent = primaryTitle;
+    if (entry.paneId === this.activePaneId && this.context
+      && (this.context.paneTitle !== primaryTitle || this.context.label !== (entry.meta.label || ''))) {
+      this._publishContext();
+    }
     entry.titleEl.title = isRich && kind === 'diff' && parsedPayload?.path && parsedPayload.path !== '.'
       ? parsedPayload.path
       : '双击重命名窗格';
@@ -3945,6 +3949,7 @@ export class SeamWindowSession {
     this._syncActiveStageGroupEntry({ activePaneId: this.activePaneId });
     this._renderTree({ animate: true });
     this._syncActivePaneState();
+    this._publishContext();
     this._reportPaneFocus();
     this._syncStageZoom();
     if (this.status === 'live' && !this._canDriveTmuxZoom() && (this.soloClient || this._isMobile() || this.sizeLease === 'owner')) {
@@ -4008,6 +4013,7 @@ export class SeamWindowSession {
       }
       this._renderTree({ animate: true });
       this._syncActivePaneState();
+      this._publishContext();
       this._reportPaneFocus();
       this._syncStageZoom();
       this.fit();
@@ -4078,6 +4084,7 @@ export class SeamWindowSession {
       this._syncActiveStageGroupEntry({ activePaneId: sourcePaneId });
       this._renderTree({ animate: true });
       this._syncActivePaneState();
+      this._publishContext();
       this._reportPaneFocus();
       this._syncStageZoom();
       this.fit();
@@ -4250,6 +4257,7 @@ export class SeamWindowSession {
       this._autoSqueezedToDeck = this._shouldSqueezeDeck();
       this._renderTree({ animate: true });
       this._syncActivePaneState();
+      this._publishContext();
       this._reportPaneFocus();
       this._syncStageZoom();
     } else {
@@ -4258,6 +4266,7 @@ export class SeamWindowSession {
       this._syncStageZoom();
       this._renderTree({ animate: true });
       this._syncActivePaneState();
+      this._publishContext();
       this._reportPaneFocus();
     }
     this.fit();
@@ -6121,8 +6130,10 @@ export class SeamWindowSession {
       cwd: active?.meta?.cwd || '',
       command: active?.meta?.command || '',
       title: active?.meta?.title || '',
+      label: active?.meta?.label || '',
+      paneTitle: active?.titleEl?.textContent?.trim() || '',
     });
-    if (!this.context || ['paneId', 'windowId', 'sessionId', 'cwd', 'command'].some((k) => this.context[k] !== next[k])) {
+    if (!this.context || ['paneId', 'windowId', 'sessionId', 'cwd', 'command', 'label', 'paneTitle'].some((k) => this.context[k] !== next[k])) {
       this.context = next;
       this.onContext(next);
     }

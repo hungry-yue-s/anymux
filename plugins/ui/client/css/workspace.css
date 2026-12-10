@@ -129,7 +129,8 @@ html[data-color-scheme="light"] .workspace-chrome .ms-topbar .crumb-host {
   border-color:color-mix(in srgb,var(--workspace-text) 11%,transparent);
   color:color-mix(in srgb,var(--workspace-text) 86%,transparent);
 }
-.workspace-chrome .crumb-session { flex:0 1 auto; min-width:48px; max-width:220px; }
+.workspace-chrome .crumb-session { flex:0 1 auto; min-width:36px; max-width:180px; }
+.workspace-chrome .crumb-window { flex:0 1 auto; min-width:40px; max-width:180px; }
 .workspace-chrome .crumb-sep {
   display:inline-flex; align-items:center; justify-content:center;
   flex:0 0 14px; width:14px; height:14px; font-size:0; line-height:0;
@@ -148,7 +149,7 @@ html[data-color-scheme="light"] .workspace-chrome .crumb:not(:empty)::after {
   border-color:color-mix(in srgb,var(--workspace-text) 36%,transparent);
 }
 .workspace-chrome .page-title,.workspace-chrome .terminal-layout .page-title {
-  margin:0; min-width:56px; flex:0 1 auto; font-size:13px; font-weight:600; line-height:1.35;
+  margin:0; min-width:64px; flex:0 1 auto; font-size:13px; font-weight:600; line-height:1.35;
   letter-spacing:-.014em; text-shadow:none; white-space:nowrap;
   overflow:hidden; text-overflow:ellipsis; color:var(--workspace-text);
 }

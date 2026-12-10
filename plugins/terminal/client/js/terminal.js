@@ -523,6 +523,14 @@ function _openFilePreviewFromBuffer() {
 function switchPane(newPaneId) {
   if (newPaneId === state.currentPane) return;
   state.currentPane = newPaneId;
+  if (typeof AppShell !== 'undefined' && typeof AppShell.setTerminalHeader === 'function'
+    && typeof TerminalTarget !== 'undefined' && TerminalTarget.serverId && TerminalTarget.windowId) {
+    AppShell.setTerminalHeader(TerminalTarget.serverId, AppShell.workspace?.(TerminalTarget.serverId), {
+      sessionId: TerminalTarget.sessionId,
+      windowId: TerminalTarget.windowId,
+      paneId: newPaneId,
+    });
+  }
 
   // Keep the mobile strip mounted so its scroll position animates across panes.
   var strip = document.querySelector('.mobile-pane-strip .pane-pills');
