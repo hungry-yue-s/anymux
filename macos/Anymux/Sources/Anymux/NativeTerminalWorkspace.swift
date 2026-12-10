@@ -13,6 +13,7 @@ final class NativeTerminalWorkspace {
         var transitionTokens: [String: UInt64] = [:]
         var nextTransitionToken: UInt64 = 0
         var activeExitPanes: Set<String> = []
+        var activeIncomingPanes: Set<String> = []
         var maskToken: UInt64 = 0
     }
 
@@ -217,28 +218,40 @@ final class NativeTerminalWorkspace {
             stream.maskToken &+= 1
             currentMaskToken = stream.maskToken
             overlay.setStageClip(nil)
+            stream.activeIncomingPanes.removeAll()
         }
         var shown = Set<String>()
         for entry in panes {
             guard let paneId = entry["paneId"] as? String, entry["visible"] as? Bool == true,
                   let frame = rect(entry, scale: scale), !frame.isEmpty,
                   let pane = makePane(paneId, id: id, stream: stream) else { continue }
-            stream.nextTransitionToken &+= 1
-            let token = stream.nextTransitionToken
-            stream.transitionTokens[paneId] = token
-            stream.activeExitPanes.remove(paneId)
             let incomingSpec = incomingById[paneId]
+            let preserveIncoming = (transition == nil)
+                && !blocked && !obscured
+                && stream.activeIncomingPanes.contains(paneId)
+                && pane.frame == frame && !pane.isHidden
+            var activeIncomingToken: UInt64 = 0
+            if !preserveIncoming {
+                stream.nextTransitionToken &+= 1
+                let token = stream.nextTransitionToken
+                activeIncomingToken = token
+                stream.transitionTokens[paneId] = token
+                stream.activeExitPanes.remove(paneId)
+                stream.activeIncomingPanes.remove(paneId)
 
-            CATransaction.begin()
-            CATransaction.setDisableActions(true)
-            pane.layer?.removeAnimation(forKey: Self.transitionAnimationKey)
-            pane.layer?.transform = CATransform3DIdentity
-            pane.layer?.zPosition = incomingSpec != nil ? 20 : 0
-            CATransaction.commit()
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                pane.layer?.removeAnimation(forKey: Self.transitionAnimationKey)
+                pane.layer?.transform = CATransform3DIdentity
+                pane.layer?.zPosition = incomingSpec != nil ? 20 : 0
+                CATransaction.commit()
 
-            pane.frame = frame
+                pane.frame = frame
+                pane.alphaValue = focusedPaneId == nil || focusedPaneId == paneId ? 1 : 0.84
+            } else {
+                stream.activeExitPanes.remove(paneId)
+            }
             let targetAlpha: CGFloat = focusedPaneId == nil || focusedPaneId == paneId ? 1 : 0.84
-            pane.alphaValue = targetAlpha
             pane.surface.applyAppearance(theme: theme, typography: font)
             let stage = (entry["clip"] as? [String: Any]).flatMap { rect($0, scale: scale) } ?? overlay.bounds
             let clip = frame.intersection(stage).intersection(overlay.bounds)
@@ -250,7 +263,9 @@ final class NativeTerminalWorkspace {
             if blocked || pane.isHidden { releaseFocus(pane) }
             shown.insert(paneId)
 
-            if let spec = incomingSpec, let transition, let layer = pane.layer {
+            if let spec = incomingSpec, let transition, let layer = pane.layer, !preserveIncoming {
+                let token = activeIncomingToken
+                stream.activeIncomingPanes.insert(paneId)
                 let pivot = CGPoint(x: spec.pivotX ?? frame.width * 0.5, y: spec.pivotY ?? frame.height * 0.5)
                 let fromTransform = Self.layerTransform(tx: spec.dx, ty: spec.dy, scale: spec.scale, pivot: pivot)
                 let transformAnim = CABasicAnimation(keyPath: "transform")
@@ -262,13 +277,14 @@ final class NativeTerminalWorkspace {
                 let group = CAAnimationGroup()
                 group.animations = [transformAnim, opacityAnim]
                 group.duration = transition.duration
-                group.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+                group.timingFunction = CAMediaTimingFunction(controlPoints: 0.18, 0.9, 0.24, 1.0)
                 group.isRemovedOnCompletion = true
 
                 CATransaction.begin()
                 CATransaction.setCompletionBlock { [weak self, weak stream, weak pane] in
                     Task { @MainActor in
                         guard let self, let stream, let pane, stream.transitionTokens[paneId] == token else { return }
+                        stream.activeIncomingPanes.remove(paneId)
                         pane.layer?.zPosition = 0
                         if stream.maskToken == currentMaskToken && stream.activeExitPanes.isEmpty {
                             self.overlay.setStageClip(nil)
@@ -288,6 +304,7 @@ final class NativeTerminalWorkspace {
                 stream.nextTransitionToken &+= 1
                 let token = stream.nextTransitionToken
                 stream.transitionTokens[paneId] = token
+                stream.activeIncomingPanes.remove(paneId)
                 stream.activeExitPanes.insert(paneId)
                 let pivot = CGPoint(x: spec.pivotX ?? pane.bounds.width * 0.5, y: spec.pivotY ?? pane.bounds.height * 0.5)
                 let endTransform = Self.layerTransform(tx: spec.dx, ty: spec.dy, scale: spec.scale, pivot: pivot)
@@ -304,7 +321,7 @@ final class NativeTerminalWorkspace {
                 let group = CAAnimationGroup()
                 group.animations = [transformAnim, opacityAnim]
                 group.duration = exitDuration
-                group.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+                group.timingFunction = CAMediaTimingFunction(controlPoints: 0.18, 0.9, 0.24, 1.0)
                 group.isRemovedOnCompletion = true
 
                 CATransaction.begin()
@@ -338,6 +355,7 @@ final class NativeTerminalWorkspace {
             } else {
                 stream.nextTransitionToken &+= 1
                 stream.transitionTokens[paneId] = stream.nextTransitionToken
+                stream.activeIncomingPanes.remove(paneId)
                 stream.activeExitPanes.remove(paneId)
                 CATransaction.begin()
                 CATransaction.setDisableActions(true)
@@ -407,6 +425,7 @@ final class NativeTerminalWorkspace {
     }
 
     private func removePane(_ paneId: String, from stream: Stream) {
+        stream.activeIncomingPanes.remove(paneId)
         stream.activeExitPanes.remove(paneId)
         stream.transitionTokens.removeValue(forKey: paneId)
         guard let pane = stream.panes.removeValue(forKey: paneId) else { return }
@@ -417,6 +436,7 @@ final class NativeTerminalWorkspace {
     private func remove(_ id: String) {
         guard let stream = streams.removeValue(forKey: id) else { return }
         stream.connection?.stop()
+        stream.activeIncomingPanes.removeAll()
         stream.activeExitPanes.removeAll()
         stream.transitionTokens.removeAll()
         for paneId in Array(stream.panes.keys) { removePane(paneId, from: stream) }

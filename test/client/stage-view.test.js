@@ -2874,10 +2874,10 @@ describe('collapsed pane close actions across spatial views', () => {
       expect(geoMessages).toHaveLength(1);
       expect(geoMessages[0].focusedPaneId).toBe('%2');
       expect(geoMessages[0].transition).toMatchObject({
-        durationMs: 280,
+        durationMs: 320,
         stageClip: { x: 8, y: 8, width: 700, height: 660 },
-        incoming: [expect.objectContaining({ paneId: '%2', scale: 0.9, opacity: 0.12 })],
-        outgoing: [expect.objectContaining({ paneId: '%1', scale: 0.91, opacity: 0 })],
+        incoming: [expect.objectContaining({ paneId: '%2', scale: 0.86, opacity: 0.15 })],
+        outgoing: [expect.objectContaining({ paneId: '%1', scale: 0.88, opacity: 0 })],
       });
       expect(posted.some((m) => m.action === 'focus' && m.paneId === '%2')).toBe(true);
       expect(f.host.querySelector('.seam-stage-ghost.is-native-chrome')).not.toBeNull();
@@ -2942,5 +2942,126 @@ describe('collapsed pane close actions across spatial views', () => {
     expect(rects.get('seam-pane-%3')).toMatchObject({ left: 740, top: 20, width: 220, height: 110, role: 'wing' });
     expect(typeof computeNativeStageTransition).toBe('function');
     dom.window.close();
+  });
+
+  it('animates the real outgoing stage layer in Web mode, delays WebGL retention until finish, and handles rapid click reversals', async () => {
+    const f = createSessionFixture();
+    f.win.WebglAddon = {
+      WebglAddon: class {
+        constructor() { this.disposed = false; }
+        onContextLoss() {}
+        dispose() { this.disposed = true; }
+      },
+    };
+    const session = new SeamWindowSession(f.win, { container: f.host, target, stageMode: 'cockpit' });
+    try {
+      await session.ready;
+      const ws = f.sockets[0];
+      ws.readyState = 1;
+      ws.onopen?.();
+      ws.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 120, windowRows: 36, zoomed: true, sizeLease: 'owner', inputAllowed: true, foreignClient: false, soloClient: true,
+      }) });
+      emitLayout(ws, { zoomed: true, activePaneId: '%1', paneCount: 3 });
+      await new Promise((r) => setTimeout(r, 10));
+
+      const p1 = session.panes.get('%1');
+      const p2 = session.panes.get('%2');
+      const p3 = session.panes.get('%3');
+      const stageEl = f.host.querySelector('.seam-cockpit-stage');
+      stageEl.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 660 });
+      p1.el.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 660 });
+      f.host.querySelector('.seam-wing-card[data-pane-id="%2"]').getBoundingClientRect = () => ({ left: 730, top: 12, width: 220, height: 100 });
+      f.host.querySelector('.seam-wing-card[data-pane-id="%3"]').getBoundingClientRect = () => ({ left: 730, top: 120, width: 220, height: 100 });
+
+      const animCalls = [];
+      const origAnimate = f.win.HTMLElement.prototype.animate;
+      const origGetAnimations = f.win.HTMLElement.prototype.getAnimations;
+      f.win.HTMLElement.prototype.animate = function mockAnimate(keyframes, options) {
+        const handle = { cancelled: false, onfinish: null, oncancel: null, cancel() { this.cancelled = true; } };
+        animCalls.push({ el: this, keyframes, options, handle });
+        return handle;
+      };
+      f.win.HTMLElement.prototype.getAnimations = () => [];
+      p2.el.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 660 });
+
+      session.selectPane('%2');
+      await new Promise((r) => setTimeout(r, 10));
+      const realGhost = stageEl.querySelector('.seam-stage-ghost.is-real-stage');
+      expect(realGhost).not.toBeNull();
+      expect(realGhost.contains(p1.el)).toBe(true);
+      expect(p1.el.classList.contains('is-stage-exiting')).toBe(true);
+      expect(p2.el.classList.contains('is-stage-entering')).toBe(true);
+      // Real exiting pane must NOT be double-animated by the FLIP loop
+      expect(animCalls.filter((c) => c.el === p1.el)).toHaveLength(0);
+      expect(animCalls.some((c) => c.el === realGhost)).toBe(true);
+      expect(animCalls.some((c) => c.el === p2.el)).toBe(true);
+      // Delayed WebGL retention: p1 stays un-retained until ghost animation finishes
+      expect(p1._retainedWebglKey).toBeFalsy();
+
+      // Rapid click back to %1 before %2 finishes must flush the previous ghost and restore %1 cleanly
+      f.host.querySelector('.seam-wing-card[data-pane-id="%1"]').getBoundingClientRect = () => ({ left: 730, top: 12, width: 220, height: 100 });
+      p1.el.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 660 });
+      session.selectPane('%1');
+      expect(stageEl.contains(p1.el)).toBe(true);
+      expect(p1.el.classList.contains('is-stage-exiting')).toBe(false);
+      const secondGhost = stageEl.querySelector('.seam-stage-ghost.is-real-stage');
+      expect(secondGhost).not.toBeNull();
+      expect(secondGhost.contains(p2.el)).toBe(true);
+
+      // Finish second ghost animations -> WebGL retained for p2 cleanly
+      animCalls.forEach(({ handle }) => handle.onfinish?.());
+      expect(stageEl.querySelector('.seam-stage-ghost')).toBeNull();
+      expect(p2.el.classList.contains('is-stage-exiting')).toBe(false);
+      expect(p1.el.classList.contains('is-stage-entering')).toBe(false);
+      expect(p2._retainedWebglKey).toBeTruthy();
+
+      f.win.HTMLElement.prototype.animate = origAnimate;
+      f.win.HTMLElement.prototype.getAnimations = origGetAnimations;
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('preserves focus when switching from a split stage group to a single wing pane across intermediate layout echoes', async () => {
+    const f = createSessionFixture();
+    const session = new SeamWindowSession(f.win, { container: f.host, target, stageMode: 'cockpit' });
+    try {
+      await session.ready;
+      const ws = f.sockets[0];
+      ws.readyState = 1;
+      ws.onopen?.();
+      ws.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 120, windowRows: 36, zoomed: false, sizeLease: 'owner', inputAllowed: true, foreignClient: false, soloClient: true,
+      }) });
+      emitLayout(ws, { zoomed: false, activePaneId: '%1', paneCount: 3 });
+
+      session.splitPaneIntoStage('%2', 'right', '%1');
+      emitLayout(ws, { zoomed: false, activePaneId: '%2', paneCount: 3 });
+
+      const stageEl = f.host.querySelector('.seam-cockpit-stage');
+      stageEl.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 660 });
+      for (const id of ['%1', '%2', '%3']) {
+        const entry = session.panes.get(id);
+        entry.el.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 660 });
+      }
+      f.host.querySelector('.seam-wing-card[data-pane-id="%3"]').getBoundingClientRect = () => ({ left: 730, top: 12, width: 220, height: 100 });
+
+      session.selectPane('%3');
+      expect(session.activePaneId).toBe('%3');
+      expect(session._pendingZoomTarget?.preserveFocus).toBe(true);
+      expect(session._pendingZoomTarget?.paneId).toBe('%3');
+
+      // Intermediate unzoomed layout echo with old activePaneId %2 must NOT revert activePaneId back to %2
+      emitLayout(ws, { zoomed: false, activePaneId: '%2', paneCount: 3 });
+      expect(session.activePaneId).toBe('%3');
+      expect(stageEl.contains(session.panes.get('%3').el)).toBe(true);
+    } finally {
+      session.dispose();
+      f.close();
+    }
   });
 });
