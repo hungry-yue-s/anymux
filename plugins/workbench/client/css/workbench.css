@@ -1348,17 +1348,20 @@ html[data-wallpaper-active] .wb-history-content { background: color-mix(in srgb,
 .seam-stage-dot.done { background: var(--accent-green, #9ece6a); opacity: 1; }
 .seam-stage-dot.failed { background: var(--accent-red, #f7768e); box-shadow: 0 0 8px var(--accent-red, #f7768e); opacity: 1; }
 
-.seam-cockpit-layout { display: flex; gap: 12px; width: 100%; height: 100%; min-width: 0; min-height: 0; padding: 8px; overflow: hidden; transform-style: preserve-3d; }
+.seam-cockpit-layout { display: flex; gap: 12px; width: 100%; height: 100%; min-width: 0; min-height: 0; padding: 8px; overflow: hidden; }
 .seam-cockpit-layout.wing-left { flex-direction: row-reverse; }
 .seam-cockpit-stage { position: relative; z-index: 0; flex: 1 1 auto; min-width: 0; min-height: 0; display: flex; transform: none; }
 .seam-stage-ghost {
   position: absolute; inset: 0; z-index: 25; pointer-events: none; display: flex;
   transform-origin: center center; will-change: transform, opacity;
 }
-.seam-stage-ghost.is-real-stage { z-index: 20; }
+.seam-stage-ghost.is-real-stage { z-index: 10; }
+.seam-cockpit-stage > :not(.seam-stage-ghost),
+.seam-deck-front > :not(.seam-stage-ghost) { position: relative; z-index: 20; }
 .seam-stage-ghost.is-real-stage > .seam-pane,
 .seam-stage-ghost.is-real-stage > .seam-split { width: 100%; height: 100%; flex: 1 1 auto; pointer-events: none; }
-.wb-stage:not(.wb-mobile) .seam-pane.is-stage-entering {
+.wb-stage:not(.wb-mobile) .seam-pane.is-stage-entering,
+.wb-stage:not(.wb-mobile) .seam-split.is-stage-entering {
   box-shadow: 0 22px 54px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.12);
   will-change: transform, opacity;
 }

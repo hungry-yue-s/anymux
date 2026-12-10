@@ -1270,6 +1270,18 @@ describe('ControlPool multi-pane window-stream', () => {
     await new Promise(r => setTimeout(r, 230));
     expect(frames.filter(f => f.kind === 'snapshot' && f.paneId === '%3')).toHaveLength(1);
 
+    // Case 3: setPaneFocus(deferSnapshot: true) followed by syncStagePanes(allExact) immediately snapshots unsynced stage panes
+    frames.length = 0;
+    setWindowSpec({ cols: 160, rows: 48, zoomed: false, activePaneId: '%3' });
+    await lease.setPaneFocus({ paneId: '%3', visiblePaneIds: ['%3', '%4'], deferSnapshot: true });
+    expect(frames.filter(f => f.kind === 'snapshot' && f.paneId === '%4')).toHaveLength(0);
+    await lease.syncStagePanes({
+      panes: [{ paneId: '%3', cols: 80, rows: 48 }, { paneId: '%4', cols: 79, rows: 48 }],
+      activePaneId: '%3',
+    });
+    await new Promise(r => setTimeout(r, 15));
+    expect(frames.filter(f => f.kind === 'snapshot' && f.paneId === '%4')).toHaveLength(1);
+
     lease.close();
     pool.dispose();
   });

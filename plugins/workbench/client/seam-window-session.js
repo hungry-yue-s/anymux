@@ -1191,7 +1191,8 @@ export class SeamWindowSession {
       params.visiblePanes = focusPane || 'active';
     } else if (this._isSpatialFocusMode()) {
       const stageIds = this.stageGroup ? [...collectStagePaneIds(this.stageGroup)] : [];
-      params.visiblePanes = stageIds.length ? stageIds.join(',') : (focusPane || 'active');
+      const trustedStage = stageIds.length >= 2 || (stageIds.length === 1 && this.activePaneId && stageIds[0] === this.activePaneId);
+      params.visiblePanes = trustedStage ? stageIds.join(',') : (focusPane || 'active');
     }
     const query = new URLSearchParams(params);
     const auth = global.Auth?.wsTokenParam?.();
@@ -1218,6 +1219,7 @@ export class SeamWindowSession {
     this._pendingPanesChanged = false;
     this._pendingSelectPane = this._localActivePaneId || null;
     this._settledViewportEnv = null;
+    this._lastFocusSig = null;
     this._cancelResizeTimer();
     this._resetResizeGuard();
     for (const pane of this.panes.values()) {
@@ -1228,6 +1230,9 @@ export class SeamWindowSession {
       pane.pendingWrites = [];
       pane.pendingBytes = 0;
       pane.snapshotAssembly = null;
+      pane._pendingSnapshot = null;
+      pane._pendingOutput = [];
+      pane._pendingOutputBytes = 0;
       pane.historyLoading = false;
       pane.historyRequestedLines = 0;
       pane.nativeScroll = null;
@@ -1834,8 +1839,17 @@ export class SeamWindowSession {
       entry = this._ensurePane({ id: frame.paneId, index: Number(frame.paneId.slice(1)) || 0, active: this.activePaneId === frame.paneId });
       this._ensurePaneRenderer(entry, entry.meta);
     }
-    if (entry.isRich || !entry.term) return;
+    if (entry.isRich) return;
     if (frame.kind === 'output') {
+      if (!entry.term) {
+        if (!entry._pendingSnapshot || entry._pendingSnapshot.epoch !== epoch) return;
+        if (entry.lastSeq !== null && frame.seq <= entry.lastSeq) return;
+        entry.lastSeq = frame.seq;
+        entry._pendingOutputBytes += frame.data.byteLength;
+        if (entry._pendingOutputBytes > MAX_RENDER_BACKLOG) { this._drop(true, '终端输出积压，正在恢复'); return; }
+        entry._pendingOutput.push(frame.data);
+        return;
+      }
       if (entry.lastSeq !== null && frame.seq <= entry.lastSeq) return;
       entry.lastSeq = frame.seq;
       if (entry.restoring) {
@@ -1894,6 +1908,20 @@ export class SeamWindowSession {
     } else {
       entry.snapshotAssembly = null;
     }
+
+    if (!entry.term) {
+      entry._pendingSnapshot = { frame, epoch };
+      entry._pendingOutput = [];
+      entry._pendingOutputBytes = 0;
+      entry.lastSeq = frame.seq;
+      this._applySnapshotHistory(entry, frame.historyLines, frame.historyTotal);
+      return;
+    }
+
+    this._applySnapshotFrame(entry, frame, epoch);
+  }
+
+  _applySnapshotFrame(entry, frame, epoch) {
 
     // Snapshot fence (`0x02` or assembled `0x03`): always authoritative over an ordered WebSocket.
     let restoreAnchor = null;
@@ -2060,7 +2088,7 @@ export class SeamWindowSession {
   }
 
   _reportPaneFocus({ deferSnapshot = false } = {}) {
-    if (this.disposed || this.status !== 'live' || this.ws?.readyState !== 1 || this._layoutSyncPending) return;
+    if (this.disposed || (!this.layoutReceived && this.status !== 'live') || this.ws?.readyState !== 1 || this._layoutSyncPending) return;
     const focusPaneId = (this.activePaneId && this.panes.has(this.activePaneId))
       ? this.activePaneId
       : (this.panes.keys().next().value || null);
@@ -2229,6 +2257,9 @@ export class SeamWindowSession {
     entry.tileHandle?.dispose?.();
     entry.tileHandle = null;
     entry.opened = false;
+    entry._pendingSnapshot = null;
+    entry._pendingOutput = [];
+    entry._pendingOutputBytes = 0;
     entry.body.replaceChildren();
   }
 
@@ -2309,6 +2340,23 @@ export class SeamWindowSession {
       entry.opened = true;
       entry.term.open(entry.body);
       this._setupPaneAddonsAndBindings(entry);
+      if (entry._pendingSnapshot && entry._pendingSnapshot.epoch === this.epoch) {
+        const pending = entry._pendingSnapshot;
+        const pendingOut = entry._pendingOutput || [];
+        entry._pendingSnapshot = null;
+        entry._pendingOutput = [];
+        entry._pendingOutputBytes = 0;
+        this._applySnapshotFrame(entry, pending.frame, pending.epoch);
+        for (const chunk of pendingOut) {
+          if (entry.restoring) {
+            entry.pendingBytes += chunk.byteLength;
+            entry.pendingWrites.push(chunk);
+          } else if (entry.hydrated) {
+            this._observeLivePaneOutput(entry, chunk);
+            this._queueLiveWrite(entry, chunk, pending.epoch);
+          }
+        }
+      }
     }
   }
 
@@ -2516,6 +2564,9 @@ export class SeamWindowSession {
       historyPrevLines: 0,
       historyLastAttemptAt: 0,
       snapshotAssembly: null,
+      _pendingSnapshot: null,
+      _pendingOutput: [],
+      _pendingOutputBytes: 0,
       kittyTracker: new TerminalKittyKeyboardModeTracker(),
       mobileModes: createMobileModeTracker(),
       selectionOverlay: null,
@@ -5101,7 +5152,7 @@ export class SeamWindowSession {
           }
           this._treeTopologyKey = nextKey;
           if (shouldAnimate) {
-            this._spatialFlipUntil = Date.now() + 380;
+            this._spatialFlipUntil = Date.now() + 440;
           }
           let syncedNativeWithTransition = false;
           if (beforeRects && this.nativeTerminal && this.nativeTransitions && !this.parked && this.visible) {
@@ -7075,6 +7126,23 @@ export class SeamWindowSession {
     }
   }
 
+  _hasUnsyncedVisiblePane() {
+    if (!this.panes.size) return false;
+    const isSpatialSplit = this._isStageSplit();
+    const isMobileSingle = this._isMobileSinglePane();
+    const visibleSet = isMobileSingle
+      ? new Set(this.activePaneId ? [this.activePaneId] : [])
+      : (isSpatialSplit
+        ? new Set(this._stagePaneIds())
+        : (this._isSpatialFocusMode() || this.zoomed ? new Set(this.activePaneId ? [this.activePaneId] : []) : null));
+    for (const pane of this.panes.values()) {
+      if (pane.isRich) continue;
+      if (visibleSet && !visibleSet.has(pane.paneId)) continue;
+      if (!pane.hydrated && !pane.restoring && !pane._pendingSnapshot) return true;
+    }
+    return false;
+  }
+
   setParked(parked) {
     const next = Boolean(parked);
     if (this.disposed || this.parked === next) return;
@@ -7100,6 +7168,10 @@ export class SeamWindowSession {
     this._cancelStableFit();
     if (this.ws?.readyState === 1 && this.visible) {
       this._send({ type: 'visibility', visible: true, background: false });
+      if (this._hasUnsyncedVisiblePane()) {
+        this._lastFocusSig = null;
+        this._reportPaneFocus();
+      }
     }
     this._restoreRetainedWebglAndRepaint();
     this._fitOnReveal();
@@ -7130,6 +7202,10 @@ export class SeamWindowSession {
       this._send({ type: 'visibility', visible, ...(visible && this.parked ? { background: true } : {}) });
     }
     if (visible && !this.parked) {
+      if (this.ws?.readyState === 1 && this._hasUnsyncedVisiblePane()) {
+        this._lastFocusSig = null;
+        this._reportPaneFocus();
+      }
       this._restoreRetainedWebglAndRepaint();
       this._fitOnReveal();
       this._restoreParkedScroll();

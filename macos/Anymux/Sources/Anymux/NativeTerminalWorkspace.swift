@@ -277,7 +277,7 @@ final class NativeTerminalWorkspace {
                 let group = CAAnimationGroup()
                 group.animations = [transformAnim, opacityAnim]
                 group.duration = transition.duration
-                group.timingFunction = CAMediaTimingFunction(controlPoints: 0.18, 0.9, 0.24, 1.0)
+                group.timingFunction = CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0.0, 1.0)
                 group.isRemovedOnCompletion = true
 
                 CATransaction.begin()
@@ -321,7 +321,7 @@ final class NativeTerminalWorkspace {
                 let group = CAAnimationGroup()
                 group.animations = [transformAnim, opacityAnim]
                 group.duration = exitDuration
-                group.timingFunction = CAMediaTimingFunction(controlPoints: 0.18, 0.9, 0.24, 1.0)
+                group.timingFunction = CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0.0, 1.0)
                 group.isRemovedOnCompletion = true
 
                 CATransaction.begin()

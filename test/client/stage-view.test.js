@@ -79,7 +79,7 @@ function createSessionFixture({ width = 1000, height = 680 } = {}) {
     onWriteParsed(fn) { this.writeParsedListeners.add(fn); return { dispose: () => this.writeParsedListeners.delete(fn) }; }
     onScroll(fn) { this.scrollListeners.add(fn); return { dispose: () => this.scrollListeners.delete(fn) }; }
     clearSelection() {}
-    write(_data, done) { done?.(); }
+    write(data, done) { this.writes.push(data); done?.(); }
     reset() {}
     resize(cols, rows) { this.cols = cols; this.rows = rows; }
     focus() { this.textarea?.focus(); }
@@ -150,6 +150,17 @@ function encodeSnapshotBinary({ paneId, seq, cols, rows, text }) {
   view.setUint32(13, 0, false);
   view.setUint32(17, 0, false);
   new Uint8Array(buf, 21).set(payload);
+  return buf;
+}
+
+function encodeOutputBinary({ paneId, seq, text }) {
+  const payload = new TextEncoder().encode(text);
+  const buf = new ArrayBuffer(9 + payload.byteLength);
+  const view = new DataView(buf);
+  view.setUint8(0, 0x01);
+  view.setUint32(1, Number(String(paneId).replace('%', '')), false);
+  view.setUint32(5, seq, false);
+  new Uint8Array(buf, 9).set(payload);
   return buf;
 }
 
@@ -2521,8 +2532,10 @@ describe('Spatial Pane Groups (Option A + Scheme 1)', () => {
 
     playFlip(host, beforeMap, { activePaneId: '%2', outgoingGhost: ghost });
     expect(ghost.ghostEl.animate).toHaveBeenCalledTimes(1);
-    expect(newStageEl.contains(ghost.ghostEl)).toBe(true);
-    expect(wingToStageFrames[0][0].transform).toContain('rotateY(');
+    expect(newStageEl.firstElementChild).toBe(ghost.ghostEl);
+    expect(wingToStageFrames[0][0].transform).toContain('translate3d(');
+    expect(wingToStageFrames[0][0].transform).toContain('scale(');
+    expect(wingToStageFrames[0][0].transform).not.toContain('rotateY(');
     ghostAnimOnFinish?.();
     expect(newStageEl.contains(ghost.ghostEl)).toBe(false);
     dom.window.close();
@@ -2874,7 +2887,7 @@ describe('collapsed pane close actions across spatial views', () => {
       expect(geoMessages).toHaveLength(1);
       expect(geoMessages[0].focusedPaneId).toBe('%2');
       expect(geoMessages[0].transition).toMatchObject({
-        durationMs: 320,
+        durationMs: 360,
         stageClip: { x: 8, y: 8, width: 700, height: 660 },
         incoming: [expect.objectContaining({ paneId: '%2', scale: 0.86, opacity: 0.15 })],
         outgoing: [expect.objectContaining({ paneId: '%1', scale: 0.88, opacity: 0 })],
@@ -3059,6 +3072,159 @@ describe('collapsed pane close actions across spatial views', () => {
       emitLayout(ws, { zoomed: false, activePaneId: '%2', paneCount: 3 });
       expect(session.activePaneId).toBe('%3');
       expect(stageEl.contains(session.panes.get('%3').el)).toBe(true);
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('prevents initial Cockpit visiblePanes deadlock by requesting active when saved stageGroup is stale single pane and reporting pane-focus on layout', async () => {
+    const f = createSessionFixture();
+    const session = new SeamWindowSession(f.win, {
+      container: f.host,
+      target,
+      stageMode: 'cockpit',
+      stageGroup: { type: 'pane', paneId: '%2' },
+    });
+    try {
+      await session.ready;
+      const ws = f.sockets[0];
+      expect(decodeURIComponent(ws.url)).toContain('visiblePanes=active');
+
+      ws.readyState = 1;
+      ws.onopen?.();
+      ws.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 120, windowRows: 36, zoomed: true, sizeLease: 'owner', inputAllowed: true, foreignClient: false, soloClient: true,
+      }) });
+      // Server actually focuses %1 while saved stageGroup had %2; snapshot only %2 arrives first
+      emitLayout(ws, { zoomed: true, activePaneId: '%1', paneCount: 3 });
+      // Before becoming 'live', client reports pane-focus for %1 because layoutReceived is already true
+      expect(ws.sent.some((m) => m.type === 'pane-focus' && m.paneId === '%1')).toBe(true);
+
+      // Even if applyStageViewPrefs updates stageGroup while still connecting, reportPaneFocus also fires
+      ws.sent.length = 0;
+      session.applyStageViewPrefs({ mode: 'cockpit', stageGroup: { type: 'pane', paneId: '%3' } });
+      expect(ws.sent.some((m) => m.type === 'pane-focus' && m.paneId === '%3')).toBe(true);
+
+      ws.onmessage({ data: encodeSnapshotBinary({ paneId: '%3', seq: 1, cols: 120, rows: 36, text: 'hydrated %3' }) });
+      expect(session.status).toBe('live');
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('buffers snapshot and live output for not-yet-mounted lazy wing panes and hydrates them when selected', async () => {
+    const f = createSessionFixture();
+    const session = new SeamWindowSession(f.win, {
+      container: f.host,
+      target,
+      stageMode: 'cockpit',
+    });
+    try {
+      await session.ready;
+      const ws = f.sockets[0];
+      ws.readyState = 1;
+      ws.onopen?.();
+      ws.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 120, windowRows: 36, zoomed: true, sizeLease: 'owner', inputAllowed: true, foreignClient: false, soloClient: true,
+      }) });
+      emitLayout(ws, { zoomed: true, activePaneId: '%1', paneCount: 3 });
+      ws.onmessage({ data: encodeSnapshotBinary({ paneId: '%1', seq: 1, cols: 120, rows: 36, text: 'pane 1' }) });
+      expect(session.status).toBe('live');
+
+      const p2 = session.panes.get('%2');
+      expect(p2.term).toBeNull();
+      // Server sends snapshot + output for lazy wing pane %2 while it is not mounted yet
+      ws.onmessage({ data: encodeSnapshotBinary({ paneId: '%2', seq: 4, cols: 120, rows: 36, text: 'buffered snap' }) });
+      ws.onmessage({ data: encodeOutputBinary({ paneId: '%2', seq: 5, text: ' + tail' }) });
+      expect(p2._pendingSnapshot).not.toBeNull();
+      expect(p2._pendingOutput).toHaveLength(1);
+
+      // Selecting %2 mounts it and drains both buffered snapshot and buffered output immediately
+      session.selectPane('%2');
+      await new Promise((r) => setTimeout(r, 10));
+      expect(p2.term).not.toBeNull();
+      expect(p2.hydrated).toBe(true);
+      expect(p2._pendingSnapshot).toBeNull();
+      expect(p2.term.writes.map((w) => new TextDecoder().decode(w)).join('')).toContain('buffered snap');
+      expect(p2.term.writes.map((w) => new TextDecoder().decode(w)).join('')).toContain(' + tail');
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('prepends real outgoing stage layer beneath incoming 2-pane split stage and animates split container cohesively', async () => {
+    const f = createSessionFixture();
+    const session = new SeamWindowSession(f.win, { container: f.host, target, stageMode: 'cockpit' });
+    try {
+      await session.ready;
+      const ws = f.sockets[0];
+      ws.readyState = 1;
+      ws.onopen?.();
+      ws.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 120, windowRows: 36, zoomed: false, sizeLease: 'owner', inputAllowed: true, foreignClient: false, soloClient: true,
+        stageLayout: true,
+      }) });
+      emitLayout(ws, { zoomed: false, activePaneId: '%1', paneCount: 3 });
+
+      session.splitPaneIntoStage('%2', 'right', '%1');
+      emitLayout(ws, { zoomed: false, activePaneId: '%2', paneCount: 3 });
+      const groupId = session.activeStageGroupId;
+      expect(groupId).toBeTruthy();
+
+      const stageEl = f.host.querySelector('.seam-cockpit-stage');
+      stageEl.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 660 });
+      for (const id of ['%1', '%2', '%3']) {
+        session.panes.get(id).el.getBoundingClientRect = () => ({ left: 8, top: 8, width: 345, height: 660 });
+      }
+      f.host.querySelector('.seam-wing-card[data-pane-id="%3"]').getBoundingClientRect = () => ({ left: 730, top: 12, width: 220, height: 100 });
+
+      session.selectPane('%3');
+      const p1 = session.panes.get('%1');
+      const p2 = session.panes.get('%2');
+      const p3 = session.panes.get('%3');
+      p3.el.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 660 });
+      const groupCard = f.host.querySelector(`.seam-wing-group-wrap[data-group-id="${groupId}"]`);
+      expect(groupCard).not.toBeNull();
+      groupCard.getBoundingClientRect = () => ({ left: 730, top: 120, width: 220, height: 120 });
+
+      const animCalls = [];
+      const origAnimate = f.win.HTMLElement.prototype.animate;
+      const origGetAnimations = f.win.HTMLElement.prototype.getAnimations;
+      f.win.HTMLElement.prototype.animate = function mockAnimate(keyframes, options) {
+        const handle = { cancelled: false, onfinish: null, oncancel: null, cancel() { this.cancelled = true; } };
+        animCalls.push({ el: this, keyframes, options, handle });
+        return handle;
+      };
+      f.win.HTMLElement.prototype.getAnimations = () => [];
+      const origSplitRect = stageEl.getBoundingClientRect;
+      f.win.HTMLElement.prototype.getBoundingClientRect = function mockRect() {
+        if (this.classList?.contains('seam-stage-split') || this.classList?.contains('is-stage-split')) {
+          return { left: 8, top: 8, width: 700, height: 660 };
+        }
+        return origSplitRect ? { left: 0, top: 0, width: 0, height: 0 } : { left: 0, top: 0, width: 0, height: 0 };
+      };
+      // Now switch from single pane %3 to 2-pane split group [%1, %2]
+      session.selectStageGroup(groupId);
+
+      const ghost = stageEl.querySelector('.seam-stage-ghost.is-real-stage');
+      const splitEl = [...stageEl.children].find((c) => c.classList?.contains('seam-split'));
+      expect(ghost).not.toBeNull();
+      expect(splitEl).not.toBeNull();
+      expect(stageEl.firstElementChild).toBe(ghost);
+      expect(splitEl.classList.contains('is-stage-entering')).toBe(true);
+      expect(animCalls.some((c) => c.el === splitEl)).toBe(true);
+      expect(animCalls.filter((c) => c.el === p1.el || c.el === p2.el)).toHaveLength(0);
+
+      animCalls.forEach(({ handle }) => handle.onfinish?.());
+      expect(splitEl.classList.contains('is-stage-entering')).toBe(false);
+      f.win.HTMLElement.prototype.animate = origAnimate;
+      f.win.HTMLElement.prototype.getAnimations = origGetAnimations;
     } finally {
       session.dispose();
       f.close();
