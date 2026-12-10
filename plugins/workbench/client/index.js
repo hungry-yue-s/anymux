@@ -84,7 +84,7 @@ export function createWorkbench(global, options = {}) {
   const PARK_IDLE_MS = Number.isInteger(options.parkIdleMs) && options.parkIdleMs >= 0 ? options.parkIdleMs : 5 * 60 * 1000;
   const tab = tabIdentity(global), pending = new Map(), warmCache = new Map(), supportedCache = new Map();
   const serverStageViews = new Map(), stageViewFetchPromises = new Map(), stageViewsUnsupported = new Set(), pendingStageViewSaves = new Map();
-  let mounted = null, generation = 0, pendingFocusPane = null, pendingOpenViewId = null, parkIdleTimer = null;
+  let mounted = null, generation = 0, pendingFocusPane = null, pendingOpenViewId = null, parkIdleTimer = null, lastAnnouncedSig = null;
   function clearParkIdleTimer() {
     if (parkIdleTimer != null) {
       global.clearTimeout(parkIdleTimer);
@@ -280,7 +280,14 @@ export function createWorkbench(global, options = {}) {
       source: target ? Object.freeze({ serverId: target.serverId, paneId: target.paneId }) : null });
   }
   const workspaceApiUrl = (serverId, path) => global.Api.workspaceUrl ? global.Api.workspaceUrl(serverId, path) : nodeUrl(serverId, '/api/workspace' + path);
-  const announceFocus = () => { emit('terminal-context-changed', context()); emit('workbench-focus-changed', context()); };
+  const announceFocus = () => {
+    const ctx = context();
+    const sig = (ctx.onTerminal ? '1' : '0') + '\u0000' + ctx.key;
+    if (sig === lastAnnouncedSig) return;
+    lastAnnouncedSig = sig;
+    emit('terminal-context-changed', ctx);
+    emit('workbench-focus-changed', ctx);
+  };
   async function supported(serverId) {
     if (!hasPlugin('control-terminal', serverId)) throw new Error('此服务器未启用原生终端插件');
     const hasShellHealth = typeof global.AppShell?.health === 'function';

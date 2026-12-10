@@ -1477,8 +1477,50 @@
       });
     };
     requestTitlebarSync = syncTitlebar;
+    var OVERLAY_MUTATION_SELECTOR = '.fp-overlay,.fp-side-maximized,.fp-mermaid-dialog,.fp-share-overlay,.cmd-palette-overlay,.modal-overlay,.ms-modal-backdrop,.notification-panel,#ms-server-popover,#lp-view-popover,dialog';
+    var IGNORED_MUTATION_SUBTREE = '.seam-stage, .xterm, .wb-stage, #ms-sidebar';
+    var nodeTouchesOverlay = function (list) {
+      for (var j = 0; j < (list ? list.length : 0); j++) {
+        var nd = list[j];
+        if (nd && nd.nodeType === 1 && ((nd.matches && nd.matches(OVERLAY_MUTATION_SELECTOR)) || (nd.querySelector && nd.querySelector(OVERLAY_MUTATION_SELECTOR)))) {
+          return true;
+        }
+      }
+      return false;
+    };
+    var isTitlebarRelevantMutation = function (mutations) {
+      for (var i = 0; i < mutations.length; i++) {
+        var m = mutations[i];
+        var t = m.target;
+        if (!t || t.nodeType !== 1) return true;
+        if (t === global.document.body) {
+          if (m.type === 'attributes') return true;
+          var nodes = [];
+          for (var a = 0; a < (m.addedNodes ? m.addedNodes.length : 0); a++) nodes.push(m.addedNodes[a]);
+          for (var r = 0; r < (m.removedNodes ? m.removedNodes.length : 0); r++) nodes.push(m.removedNodes[r]);
+          for (var n = 0; n < nodes.length; n++) {
+            var node = nodes[n];
+            if (node && node.nodeType === 1 && (!node.matches || !node.matches(IGNORED_MUTATION_SUBTREE) || node.matches(OVERLAY_MUTATION_SELECTOR))) {
+              return true;
+            }
+          }
+          continue;
+        }
+        if (t.closest && (t.closest('.workspace-chrome') || t.closest('.fp-dock') || t.closest(OVERLAY_MUTATION_SELECTOR))) {
+          return true;
+        }
+        if (t.closest && t.closest(IGNORED_MUTATION_SUBTREE)) {
+          if (m.type === 'childList' && (nodeTouchesOverlay(m.addedNodes) || nodeTouchesOverlay(m.removedNodes))) return true;
+          continue;
+        }
+        return true;
+      }
+      return false;
+    };
     new global.MutationObserver(syncTitlebar).observe(chrome, { childList: true, subtree: true, attributes: true });
-    new global.MutationObserver(syncTitlebar).observe(global.document.body, {
+    new global.MutationObserver(function (mutations) {
+      if (isTitlebarRelevantMutation(mutations)) syncTitlebar();
+    }).observe(global.document.body, {
       childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'hidden', 'open'],
     });
     if (global.ResizeObserver) new global.ResizeObserver(syncTitlebar).observe(chrome);

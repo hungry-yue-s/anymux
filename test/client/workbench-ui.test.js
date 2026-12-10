@@ -703,4 +703,72 @@ describe('native workbench UI', () => {
     f.close();
   });
 
+  it('skips redundant refreshWorkspace on known sidebar window switch and deduplicates announceFocus', async () => {
+    const f = fixture();
+    let activeWinId = '@1';
+    const v1 = await f.api.create({ serverId: 'dev', instanceId: '42:123', sessionId: '$1', windowId: '@1', paneId: '%1' });
+    const v2 = await f.api.create({ serverId: 'dev', instanceId: '42:123', sessionId: '$1', windowId: '@2', paneId: '%2' });
+    const refreshWorkspace = vi.fn(async () => {});
+    const renderCalls = [];
+    const workspace = {
+      instanceId: '42:123',
+      sessions: [{
+        id: '$1',
+        name: 'main',
+        windows: [
+          { id: '@1', name: 'w1', panes: [{ id: '%1', index: 0, command: 'zsh', active: true }] },
+          { id: '@2', name: 'w2', panes: [{ id: '%1', index: 0, command: 'zsh', active: true }, { id: '%2', index: 1, command: 'zsh', active: false }] },
+        ],
+      }],
+    };
+    f.win.PanelSlots = {
+      hasPlugin: () => true,
+      terminalViews: { register: vi.fn(() => () => {}) },
+    };
+    f.win.Store = {
+      getState: () => ({ route: { name: 'workbench', params: { serverId: 'dev', viewId: activeWinId === '@1' ? v1.id : v2.id } } }),
+    };
+    f.win.AppShell = {
+      escape: (s) => String(s),
+      health: () => ({ capabilities: { windowStream: { available: true, protocol: 1 } } }),
+      workspace: () => workspace,
+      _findSession: (ws, sid) => ws.sessions.find((s) => s.id === sid),
+      _findWindow: (sess, wid) => sess.windows.find((w) => w.id === wid),
+      setTerminalHeader: vi.fn(),
+      setHeader: vi.fn(),
+      noteRecent: vi.fn(),
+      render: () => renderCalls.push(1),
+    };
+    f.win.MsApp = { refreshWorkspace };
+    f.win.TerminalTarget = { set: vi.fn() };
+    f.win.Router = { current: () => ({ name: 'workbench', params: { serverId: 'dev', viewId: activeWinId === '@1' ? v1.id : v2.id } }), go: vi.fn(), isSame: () => false };
+
+    const { registerWorkbenchShell } = await import('../../plugins/workbench/client/shell.js');
+    const disposeShell = registerWorkbenchShell(f.win, f.api);
+
+    let ctxEvents = 0;
+    f.win.addEventListener('terminal-context-changed', () => { ctxEvents += 1; });
+
+    await f.api.render('dev', v1.id, { container: f.host });
+    f.sessions[0].status = 'live';
+    f.sessions[0].context = { serverId: 'dev', instanceId: '42:123', sessionId: '$1', windowId: '@1', paneId: '%1', clientId: 'c1' };
+    f.sessions[0].options.onContext(f.sessions[0].context);
+    const eventsAfterFirst = ctxEvents;
+    // Duplicate ready/onContext on identical key does not emit duplicate terminal-context-changed
+    await f.sessions[0].ready;
+    expect(ctxEvents).toBe(eventsAfterFirst);
+
+    // Switch to known @2 -> refreshWorkspace must NOT be called
+    refreshWorkspace.mockClear();
+    activeWinId = '@2';
+    await f.api.render('dev', v2.id, { container: f.host });
+    f.sessions[1].status = 'live';
+    f.sessions[1].context = { serverId: 'dev', instanceId: '42:123', sessionId: '$1', windowId: '@2', paneId: '%2', clientId: 'c2' };
+    f.sessions[1].options.onContext(f.sessions[1].context);
+    expect(refreshWorkspace).not.toHaveBeenCalled();
+
+    disposeShell();
+    f.close();
+  });
+
 });

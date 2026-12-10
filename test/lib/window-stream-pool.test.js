@@ -1236,4 +1236,41 @@ describe('ControlPool multi-pane window-stream', () => {
     lease.close();
     pool.dispose();
   });
+
+  it('snapshots only visiblePanes on subscribeWindow, defers pre-zoom unmute snapshot to avoid double-snapshot, and falls back after 200ms', async () => {
+    const { pool, controls, target, setWindowSpec } = makeFixture();
+    setWindowSpec({ cols: 160, rows: 48, zoomed: true, activePaneId: '%3' });
+    const frames = [];
+    const lease = await pool.subscribeWindow(
+      { ...target, visiblePanesMode: 'active' },
+      f => frames.push(Buffer.isBuffer(f) ? decodeBinaryFrame(f) : f),
+    );
+    expect(frames.filter(f => f.kind === 'snapshot').map(f => f.paneId)).toEqual(['%3']);
+    expect(controls[0].commands).toContain("refresh-client -A '%4:off'");
+
+    // Case 1: setPaneFocus(deferSnapshot: true) followed by zoomPane -> single snapshot at zoomed size
+    frames.length = 0;
+    const origCmd = controls[0].command.bind(controls[0]);
+    controls[0].command = async (text, opts) => {
+      if (text === 'select-pane -t %4') setWindowSpec({ cols: 160, rows: 48, zoomed: false, activePaneId: '%4' });
+      else if (text === 'resize-pane -Z -t %4') setWindowSpec({ cols: 160, rows: 48, zoomed: true, activePaneId: '%4' });
+      return origCmd(text, opts);
+    };
+    await lease.setPaneFocus({ paneId: '%4', visiblePaneIds: ['%4'], deferSnapshot: true });
+    expect(frames.filter(f => f.kind === 'snapshot')).toHaveLength(0);
+    await lease.zoomPane('%4', true);
+    await new Promise(r => setTimeout(r, 230));
+    const snapsFor4 = frames.filter(f => f.kind === 'snapshot' && f.paneId === '%4');
+    expect(snapsFor4).toHaveLength(1);
+
+    // Case 2: setPaneFocus(deferSnapshot: true) without subsequent zoomPane -> fallback snapshots after ~200ms
+    frames.length = 0;
+    await lease.setPaneFocus({ paneId: '%3', visiblePaneIds: ['%3'], deferSnapshot: true });
+    expect(frames.filter(f => f.kind === 'snapshot')).toHaveLength(0);
+    await new Promise(r => setTimeout(r, 230));
+    expect(frames.filter(f => f.kind === 'snapshot' && f.paneId === '%3')).toHaveLength(1);
+
+    lease.close();
+    pool.dispose();
+  });
 });

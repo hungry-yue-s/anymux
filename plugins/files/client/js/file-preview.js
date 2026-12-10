@@ -101,6 +101,7 @@ var FilePreview = (function () {
   var _decorators = [];
   var _dockContextKey = null;
   var _dockContextGeneration = 0;
+  var _dockRestoreCheckedKey = null;
   var AUTO_REFRESH_MS = 1500;
   var DOCK_STATE_PREFIX = 'tmux_file_preview_dock_v4:';
   var VIEW_DOCK_STATE_PREFIX = 'tmux_file_preview_view_dock_v1:';
@@ -340,6 +341,7 @@ var FilePreview = (function () {
   function _persistDockState(widthOverride, ratioOverride) {
     var key = _currentDockStateKey();
     if (_persistenceSuspended || !key) return;
+    if (_dockContextKey) _dockRestoreCheckedKey = null;
     if (_dockTabs.length === 0 && !(_queuedDockDocuments[_dockContextKey] || []).length) {
       if (_dockRestoreDeferred || !_canDockRight()) return;
       _clearPersistedDock();
@@ -1755,6 +1757,7 @@ var FilePreview = (function () {
       source: { serverId: opts.serverId, paneId: paneId } };
     var pending = _queuedDockDocuments[context] || [];
     _queuedDockDocuments[context] = pending.filter(function (item) { return item.path !== filePath; }).concat(arrival);
+    if (_dockRestoreCheckedKey === context) _dockRestoreCheckedKey = null;
     _mergeDocumentArrivals(saved, [arrival]);
     saved.version = DOCK_STATE_VERSION;
     try { if (key) window.localStorage.setItem(key, JSON.stringify(saved)); } catch (_) { /* kept in memory */ }
@@ -2354,10 +2357,15 @@ var FilePreview = (function () {
         _mountBlockTabs();
         return Promise.resolve(true);
       }
+      if (_dockRestoreCheckedKey === nextContextKey && !(_queuedDockDocuments[nextContextKey] || []).length) {
+        _mountBlockTabs();
+        return Promise.resolve(false);
+      }
       return restoreDocked().then(function (result) { _drainDocumentArrivals(); return result; });
     }
 
     var oldContextKey = _dockContextKey;
+    _dockRestoreCheckedKey = null;
     _dockContextGeneration++;
     if (oldContextKey) {
       if (_placement === 'side') _saveActiveDockTab();
@@ -2705,6 +2713,7 @@ var FilePreview = (function () {
       _mergeDocumentArrivals(saved, restoringArrivals);
     }
     if (!saved || !_canDockRight()) {
+      if (!saved) _dockRestoreCheckedKey = contextKey;
       if (saved && !_canDockRight()) _dockRestoreDeferred = true;
       _mountBlockTabs();
       if (_dockTabs.length === 0 && _dockOverlay && !_dockHidden) _destroyDock(true);

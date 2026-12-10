@@ -51,7 +51,8 @@ export function registerWorkbenchShell(global, api) {
     const session = workspace?.sessions?.find(item => item.id === context.sessionId);
     const win = session?.windows?.find(item => item.id === context.windowId);
     const known = workspace?.instanceId === context.instanceId && win?.panes?.some(item => item.id === context.paneId);
-    const switched = lastContext && (lastContext.sessionId !== context.sessionId || lastContext.windowId !== context.windowId);
+    const sameView = Boolean(lastContext && lastContext.viewId && lastContext.viewId === context.viewId);
+    const switched = sameView && (lastContext.sessionId !== context.sessionId || lastContext.windowId !== context.windowId);
     lastContext = context;
     // Native prefix actions don't pass through workspace mutations. Read only
     // for a new/changed window or unknown pane, never for ordinary keystrokes.

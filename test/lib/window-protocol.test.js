@@ -155,9 +155,15 @@ describe('window stream binary protocol & batcher', () => {
     ]);
     expect(Buffer.concat(decodedChunks.map(c => c.data)).equals(bigPayload)).toBe(true);
 
-    // parseWindowStreamTarget ack=1
+    // parseWindowStreamTarget ack=1 & visiblePanes
     expect(parseWindowStreamTarget('/ws/window-stream/%402', new URLSearchParams('protocol=1&instanceId=1:2&sessionId=$3&ack=1')))
       .toEqual({ windowId: '@2', instanceId: '1:2', sessionId: '$3', ack: true });
+    expect(parseWindowStreamTarget('/ws/window-stream/%402', new URLSearchParams('protocol=1&instanceId=1:2&sessionId=$3&visiblePanes=active')))
+      .toEqual({ windowId: '@2', instanceId: '1:2', sessionId: '$3', visiblePanesMode: 'active' });
+    expect(parseWindowStreamTarget('/ws/window-stream/%402', new URLSearchParams('protocol=1&instanceId=1:2&sessionId=$3&visiblePanes=%251,%252,%251')))
+      .toEqual({ windowId: '@2', instanceId: '1:2', sessionId: '$3', visiblePaneIds: ['%1', '%2'] });
+    expect(parseWindowStreamTarget('/ws/window-stream/%402', new URLSearchParams('protocol=1&instanceId=1:2&sessionId=$3&visiblePanes=bad')))
+      .toEqual({ windowId: '@2', instanceId: '1:2', sessionId: '$3' });
 
     // Dual-cadence getBurstMs
     vi.useFakeTimers();

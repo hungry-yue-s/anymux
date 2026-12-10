@@ -49,6 +49,7 @@ export const STAGE_ACTION_ICONS = {
   splitBottom: stageIcon('<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M3 12h18"/>'),
   unstage: stageIcon('<path d="M11 20H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v6M13 14l8 7m-6 0h6v-6"/>'),
   dissolve: stageIcon('<path d="M16 4h4v4M20 4l-6 6M8 20H4v-4M4 20l6-6M15 15l5 5M4 4l5 5"/>'),
+  close: stageIcon('<path d="M18 6 6 18M6 6l12 12"/>'),
   externalUrl: stageIcon('<path d="M14 3h7v7m0-7-9 9m8 1v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h6"/>'),
   defaultPane: stageIcon('<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="m7 9 3 3-3 3m6 0h4"/>'),
 };
@@ -118,10 +119,95 @@ export function captureFlipRects(root, { reducedMotion = false } = {}) {
   return map;
 }
 
-export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId = null, nativeMode = false } = {}) {
-  if (!root || !beforeMap || !beforeMap.size || reducedMotion) return;
+export function captureOutgoingStageGhost(root, { reducedMotion = false, nativeMode = false } = {}) {
+  if (!root || reducedMotion || nativeMode) return null;
+  const stageEl = root.querySelector?.('.seam-cockpit-stage, .seam-deck-front');
+  if (!stageEl) return null;
+  const r = stageEl.getBoundingClientRect?.();
+  if (!r || r.width <= 0 || r.height <= 0) return null;
+  const stagePanes = [...stageEl.querySelectorAll('.seam-pane[data-pane-id]')];
+  const stagePaneIds = stagePanes.map((e) => e.dataset.paneId).filter(Boolean);
+  if (!stagePaneIds.length) return null;
+
+  const doc = root.ownerDocument;
+  const primaryPane = stageEl.querySelector('.seam-pane.is-active') || stagePanes[0];
+  const ghostEl = doc.createElement('div');
+  ghostEl.className = 'seam-stage-ghost';
+  ghostEl.setAttribute('aria-hidden', 'true');
+  const ghostPane = doc.createElement('div');
+  ghostPane.className = 'seam-stage-ghost-pane';
+  const rail = primaryPane?.querySelector?.('.seam-rail');
+  if (rail) {
+    const clonedRail = rail.cloneNode(true);
+    clonedRail.removeAttribute?.('id');
+    clonedRail.querySelectorAll?.('[id]').forEach((node) => node.removeAttribute('id'));
+    ghostPane.append(clonedRail);
+  }
+  ghostEl.append(ghostPane);
+
+  return {
+    ghostEl,
+    mode: stageEl.classList.contains('seam-deck-front') ? 'deck' : 'cockpit',
+    stagePaneIds,
+    primaryPaneId: primaryPane?.dataset?.paneId || stagePaneIds[0],
+    rect: { left: r.left, top: r.top, width: r.width, height: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 },
+  };
+}
+
+export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId = null, nativeMode = false, outgoingGhost = null } = {}) {
+  if (!root) return;
+  root.querySelectorAll?.('.seam-stage-ghost').forEach((g) => g.remove());
+  if (!beforeMap || !beforeMap.size || reducedMotion) return;
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const win = root.ownerDocument?.defaultView;
+
+  if (!nativeMode && outgoingGhost?.ghostEl) {
+    const stageEl = root.querySelector?.('.seam-cockpit-stage, .seam-deck-front');
+    const newStageIds = stageEl
+      ? [...stageEl.querySelectorAll('.seam-pane[data-pane-id]')].map((e) => e.dataset.paneId).filter(Boolean)
+      : [];
+    if (stageEl && newStageIds.length && newStageIds.join(',') !== outgoingGhost.stagePaneIds.join(',')) {
+      const ghostEl = outgoingGhost.ghostEl;
+      stageEl.append(ghostEl);
+      const isDeck = outgoingGhost.mode === 'deck' || stageEl.classList.contains('seam-deck-front');
+      let keyframes;
+      if (isDeck) {
+        keyframes = [
+          { opacity: 0.9, transform: 'translate3d(0, 0, 0) scale(1)' },
+          { opacity: 0, transform: 'translate3d(0, -34px, 0) scale(0.96)' },
+        ];
+      } else {
+        const destEl = outgoingGhost.primaryPaneId
+          ? root.querySelector('[data-flip-id="seam-pane-' + outgoingGhost.primaryPaneId + '"]')
+          : null;
+        const dr = destEl?.getBoundingClientRect?.();
+        const sr = outgoingGhost.rect;
+        const dirX = dr && dr.width > 0
+          ? (Math.sign((dr.left + dr.width / 2) - sr.cx) || 1)
+          : (root.querySelector('.seam-cockpit-layout.wing-left') ? -1 : 1);
+        const dirY = dr && dr.height > 0
+          ? clamp(((dr.top + dr.height / 2) - sr.cy) * 0.14, -28, 28)
+          : 0;
+        keyframes = [
+          { opacity: 0.9, transform: 'translate3d(0, 0, 0) scale(1)' },
+          { opacity: 0, transform: `translate3d(${(dirX * 44).toFixed(1)}px, ${dirY.toFixed(1)}px, 0) scale(0.955)` },
+        ];
+      }
+      if (typeof ghostEl.animate === 'function') {
+        const anim = ghostEl.animate(keyframes, { duration: 220, easing: 'cubic-bezier(0.22, 1, 0.36, 1)', fill: 'forwards' });
+        const removeGhost = () => ghostEl.remove();
+        if (anim) {
+          anim.onfinish = removeGhost;
+          anim.oncancel = removeGhost;
+        } else {
+          removeGhost();
+        }
+      } else {
+        ghostEl.remove();
+      }
+    }
+  }
+
   root.querySelectorAll('[data-flip-id]').forEach((el) => {
     if (typeof el.animate !== 'function') return;
     el.getAnimations?.().forEach((a) => a.cancel());
@@ -147,21 +233,82 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
     }
 
     if (prev.role !== role) {
+      const cxDiff = (prev.left + prev.width / 2) - (next.left + next.width / 2);
+      const cyDiff = (prev.top + prev.height / 2) - (next.top + next.height / 2);
       if (role === 'main' || role === 'stage') {
+        const prevZ = el.style.zIndex;
+        el.style.zIndex = '30';
+        let keyframes;
+        let duration = 250;
+        if (prev.role === 'wing') {
+          const tx = clamp(cxDiff * 0.16, -72, 72);
+          const ty = clamp(cyDiff * 0.18, -40, 40);
+          const tilt = cxDiff >= 0 ? -4.5 : 4.5;
+          keyframes = [
+            { opacity: 0.72, transform: `perspective(1200px) translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(0.945) rotateY(${tilt}deg)` },
+            { opacity: 1, transform: 'perspective(1200px) translate3d(0px, 0px, 0) scale(1) rotateY(0deg)' },
+          ];
+          duration = 270;
+        } else if (prev.role === 'deck-back') {
+          const ty = clamp(prev.top - next.top, -96, -24);
+          keyframes = [
+            { opacity: 0.76, transform: `translate3d(0px, ${ty.toFixed(1)}px, 0) scale(0.955)` },
+            { opacity: 1, transform: 'translate3d(0px, 0px, 0) scale(1)' },
+          ];
+          duration = 270;
+        } else if (prev.role === 'sheet') {
+          const tx = clamp(cxDiff * 0.35, -130, 130);
+          const ty = clamp(cyDiff * 0.35, -90, 90);
+          keyframes = [
+            { opacity: 0.55, transform: `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(0.86)` },
+            { opacity: 1, transform: 'translate3d(0px, 0px, 0) scale(1)' },
+          ];
+          duration = 290;
+        } else {
+          const tx = clamp(cxDiff * 0.25, -80, 80);
+          const ty = clamp(cyDiff * 0.25, -50, 50);
+          keyframes = [
+            { opacity: 0.82, transform: `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(0.96)` },
+            { opacity: 1, transform: 'translate3d(0px, 0px, 0) scale(1)' },
+          ];
+        }
+        const anim = el.animate(keyframes, { duration, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
+        const cleanup = () => { el.style.zIndex = prevZ; };
+        if (anim) {
+          anim.onfinish = cleanup;
+          anim.oncancel = cleanup;
+        } else {
+          cleanup();
+        }
+      } else if (role === 'wing') {
+        const tx = clamp(cxDiff * 0.18, -84, 84);
+        const ty = clamp(cyDiff * 0.18, -42, 42);
         el.animate(
           [
-            { opacity: 0.84, transform: 'translate3d(0, 6px, 0) scale(0.992)' },
-            { opacity: 1, transform: 'none' },
-          ],
-          { duration: 190, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
-        );
-      } else {
-        el.animate(
-          [
-            { opacity: 0, transform: (hasEndT ? computedT + ' ' : '') + 'translateY(8px) scale(0.96)' },
+            { opacity: 0.35, transform: `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(1.04)` },
             { opacity: 1, transform: hasEndT ? computedT : 'none' },
           ],
-          { duration: 210, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+          { duration: 270, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+        );
+      } else if (role === 'deck-back') {
+        const ty = clamp(prev.top - next.top, 24, 72);
+        el.animate(
+          [
+            { opacity: 0.45, transform: `translate3d(0px, ${ty.toFixed(1)}px, 0) scale(1.03)` },
+            { opacity: 1, transform: hasEndT ? computedT : 'none' },
+          ],
+          { duration: 260, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
+        );
+      } else {
+        const tx = clamp(cxDiff * 0.28, -110, 110);
+        const ty = clamp(cyDiff * 0.28, -80, 80);
+        const startScale = role === 'sheet' ? 1.08 : 0.96;
+        el.animate(
+          [
+            { opacity: 0.5, transform: `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${startScale})` },
+            { opacity: 1, transform: hasEndT ? computedT : 'none' },
+          ],
+          { duration: 260, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' },
         );
       }
       return;
@@ -187,15 +334,19 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
       const cx = (prev.left + prev.width / 2) - (next.left + next.width / 2);
       const cy = (prev.top + prev.height / 2) - (next.top + next.height / 2);
       keyframes = [
-        { transformOrigin: 'center center', transform: `translate(${cx.toFixed(1)}px, ${cy.toFixed(1)}px)`, opacity: 1 },
+        { transformOrigin: 'center center', transform: `translate3d(${cx.toFixed(1)}px, ${cy.toFixed(1)}px, 0) ${computedT}`, opacity: 1 },
         { transformOrigin: 'center center', transform: computedT, opacity: 1 },
       ];
     }
 
     const anim = el.animate(keyframes, { duration: 240, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' });
     const cleanup = () => { if (isPromoted) el.style.zIndex = prevZ; };
-    anim.onfinish = cleanup;
-    anim.oncancel = cleanup;
+    if (anim) {
+      anim.onfinish = cleanup;
+      anim.oncancel = cleanup;
+    } else {
+      cleanup();
+    }
   });
 }
 
@@ -262,15 +413,20 @@ function restoreAddButtonFocus(root, button) {
   }
 }
 
-function createSplitActions(doc, onSplit, placeMode) {
+function createSplitActions(doc, onSplit, placeMode, onClose = null) {
   const splits = doc.createElement('span');
   splits.className = 'seam-wing-splits';
-  splits.append(
-    createStageAction(doc, 'split-right', '向右拉入分屏', STAGE_ACTION_ICONS.splitRight,
-      () => onSplit('right'), placeMode === 'split-right' ? ' is-active' : ''),
-    createStageAction(doc, 'split-bottom', '向下拉入分屏', STAGE_ACTION_ICONS.splitBottom,
-      () => onSplit('bottom'), placeMode === 'split-bottom' ? ' is-active' : ''),
-  );
+  if (typeof onSplit === 'function') {
+    splits.append(
+      createStageAction(doc, 'split-right', '向右拉入分屏', STAGE_ACTION_ICONS.splitRight,
+        () => onSplit('right'), placeMode === 'split-right' ? ' is-active' : ''),
+      createStageAction(doc, 'split-bottom', '向下拉入分屏', STAGE_ACTION_ICONS.splitBottom,
+        () => onSplit('bottom'), placeMode === 'split-bottom' ? ' is-active' : ''),
+    );
+  }
+  if (typeof onClose === 'function') {
+    splits.append(createStageAction(doc, 'close', '关闭窗格', STAGE_ACTION_ICONS.close, onClose, ' is-close'));
+  }
   return splits;
 }
 
@@ -306,7 +462,7 @@ function enablePaneDrag(card, paneId) {
   });
 }
 
-export function createWingCard(doc, entry, { status, cardModel, onSelect, onSplitIn, onOpenUrl, enableDrag = false } = {}) {
+export function createWingCard(doc, entry, { status, cardModel, onSelect, onSplitIn, onOpenUrl, onClosePane, enableDrag = false } = {}) {
   const model = cardModel || buildPaneCardModel(entry, { status });
   status ??= model.status;
   const card = doc.createElement('div');
@@ -333,7 +489,14 @@ export function createWingCard(doc, entry, { status, cardModel, onSelect, onSpli
     head.append(createStageAction(doc, 'open-url', '打开链接', STAGE_ACTION_ICONS.externalUrl,
       () => onOpenUrl(model.openUrl), ' seam-wing-url-btn'));
   }
-  if (onSplitIn) head.append(createSplitActions(doc, (dir) => onSplitIn(entry.paneId, dir)));
+  if (onSplitIn || onClosePane) {
+    head.append(createSplitActions(
+      doc,
+      onSplitIn ? (dir) => onSplitIn(entry.paneId, dir) : null,
+      null,
+      onClosePane ? () => onClosePane(entry.paneId) : null,
+    ));
+  }
 
   const metaItems = model.metaItems || [];
   const hasProgress = Number.isFinite(model.progress);
@@ -552,6 +715,7 @@ export function createGroupWingCard(doc, groupModel, {
   onSelectGroupMember,
   onDissolveGroup,
   onSplitIn,
+  onClosePane,
   onTeamAction,
   enableDrag = false,
 } = {}) {
@@ -592,8 +756,13 @@ export function createGroupWingCard(doc, groupModel, {
     splits.append(createStageAction(doc, 'dissolve', '解散窗格组', STAGE_ACTION_ICONS.dissolve,
       () => onDissolveGroup(groupModel.groupId), ' is-dissolve'));
     head.append(splits);
-  } else if (groupModel.isImplicit && onSplitIn && groupModel.primaryPaneId) {
-    head.append(createSplitActions(doc, (dir) => onSplitIn(groupModel.primaryPaneId, dir)));
+  } else if (groupModel.isImplicit && groupModel.primaryPaneId && (onSplitIn || onClosePane)) {
+    head.append(createSplitActions(
+      doc,
+      onSplitIn ? (dir) => onSplitIn(groupModel.primaryPaneId, dir) : null,
+      null,
+      onClosePane ? () => onClosePane(groupModel.primaryPaneId) : null,
+    ));
   }
 
   const count = doc.createElement('span');
@@ -660,6 +829,18 @@ export function createGroupWingCard(doc, groupModel, {
       });
       row.append(actBtn);
     }
+    if (!groupModel.isImplicit && onClosePane && member.kind === 'pane' && member.paneId) {
+      const closeBtn = createStageAction(
+        doc,
+        'close',
+        '关闭窗格',
+        STAGE_ACTION_ICONS.close,
+        () => onClosePane(member.paneId),
+        ' is-close seam-member-close',
+      );
+      closeBtn.dataset.paneId = member.paneId;
+      row.append(closeBtn);
+    }
     membersBox.append(row);
   }
   if (groupModel.overflowCount > 0) {
@@ -690,7 +871,7 @@ function resolveWingItems(options, team) {
 }
 
 function renderWingItems(container, items, options) {
-  const { doc, getStatus, getCardModel, onSelect, onSelectGroup, onSelectGroupMember, onDissolveGroup, onSplitIn, onOpenUrl, onDropOnStage, onTeamAction } = options;
+  const { doc, getStatus, getCardModel, onSelect, onSelectGroup, onSelectGroupMember, onDissolveGroup, onSplitIn, onOpenUrl, onClosePane, onDropOnStage, onTeamAction } = options;
   items.forEach((item) => {
     if (item.kind === 'group' && item.groupModel) {
       container.append(createGroupWingCard(doc, item.groupModel, {
@@ -699,6 +880,7 @@ function renderWingItems(container, items, options) {
         onSelectGroupMember,
         onDissolveGroup,
         onSplitIn,
+        onClosePane,
         onTeamAction,
         enableDrag: Boolean(onDropOnStage),
       }));
@@ -711,6 +893,7 @@ function renderWingItems(container, items, options) {
       onSelect,
       onSplitIn,
       onOpenUrl,
+      onClosePane,
       enableDrag: Boolean(onDropOnStage),
     }));
   });
@@ -742,6 +925,7 @@ function appendWingContents(wing, items, { workers, gates, onTeamAction }, optio
 
 const cockpitViews = new WeakMap();
 const deckViews = new WeakMap();
+const ribbonViews = new WeakMap();
 
 function mountStageContent(stage, { activeEntry, stageNode, renderStageNode }) {
   const active = activeEntry.el;
@@ -929,6 +1113,18 @@ function updateEdgeControls(view, items, team) {
 
 export function renderCockpitView(options) {
   const { doc, host } = options;
+  const existing = cockpitViews.get(host);
+  if (existing && existing.layout.parentNode === host) {
+    const rightScroll = existing.rightWing?.scrollTop || 0;
+    const leftScroll = existing.leftWing?.scrollTop || 0;
+    existing.options = { ...options };
+    existing.stage.replaceChildren();
+    mountStageContent(existing.stage, options);
+    refreshWingContainer(host);
+    if (existing.rightWing) existing.rightWing.scrollTop = rightScroll;
+    if (existing.leftWing) existing.leftWing.scrollTop = leftScroll;
+    return;
+  }
   const layout = doc.createElement('div');
   const stage = doc.createElement('div');
   stage.className = 'seam-cockpit-stage';
@@ -1013,6 +1209,14 @@ export function refreshWingContainer(host, opts = {}) {
 
 export function renderDeckView(options) {
   const { doc, host } = options;
+  const existing = deckViews.get(host);
+  if (existing && existing.stage.parentNode === host) {
+    existing.options = { ...options };
+    existing.front.replaceChildren();
+    mountStageContent(existing.front, options);
+    refreshDeckBackCards(host);
+    return;
+  }
   const stage = doc.createElement('div');
   stage.className = 'seam-deck-stage';
   const front = doc.createElement('div');
@@ -1058,6 +1262,7 @@ export function refreshDeckBackCards(host, opts = {}) {
     onAddPane,
     onSplitIn,
     onOpenUrl,
+    onClosePane,
     onDropOnStage,
   } = view.options;
   const team = resolveCardTeam(view.options);
@@ -1125,8 +1330,13 @@ export function refreshDeckBackCards(host, opts = {}) {
         splits.append(createStageAction(doc, 'dissolve', '解散窗格组', STAGE_ACTION_ICONS.dissolve,
           () => onDissolveGroup(gm.groupId), ' is-dissolve'));
         row.append(splits);
-      } else if (gm.isImplicit && onSplitIn && gm.primaryPaneId) {
-        row.append(createSplitActions(doc, (direction) => onSplitIn(gm.primaryPaneId, direction)));
+      } else if (gm.isImplicit && gm.primaryPaneId && (onSplitIn || onClosePane)) {
+        row.append(createSplitActions(
+          doc,
+          onSplitIn ? (direction) => onSplitIn(gm.primaryPaneId, direction) : null,
+          null,
+          onClosePane ? () => onClosePane(gm.primaryPaneId) : null,
+        ));
       }
 
       const body = doc.createElement('div');
@@ -1184,8 +1394,13 @@ export function refreshDeckBackCards(host, opts = {}) {
     }
     if (worker) {
       row.append(createTeamSplitActions(doc, worker, activeEntry.paneId, team.onTeamAction));
-    } else if (onSplitIn) {
-      row.append(createSplitActions(doc, (direction) => onSplitIn(paneId, direction)));
+    } else if (paneId && (onSplitIn || onClosePane)) {
+      row.append(createSplitActions(
+        doc,
+        onSplitIn ? (direction) => onSplitIn(paneId, direction) : null,
+        null,
+        onClosePane ? () => onClosePane(paneId) : null,
+      ));
     }
 
     const body = doc.createElement('div');
@@ -1215,7 +1430,63 @@ export function refreshDeckBackCards(host, opts = {}) {
   return true;
 }
 
+export function focusRibbonPane(host, activePaneId, { smooth = true } = {}) {
+  const view = ribbonViews.get(host);
+  if (!view || view.wrap.parentNode !== host) return false;
+  const { track, miniPanes, cols, miniItems, updatePerspective, options } = view;
+  options.activePaneId = activePaneId;
+  const entryMap = new Map((options.entries || []).map((e) => [e.paneId, e]));
+  miniItems.forEach(({ paneId, item, dot }) => {
+    item.classList.toggle('is-active', paneId === activePaneId);
+    const entry = entryMap.get(paneId);
+    if (entry && typeof options.getStatus === 'function') {
+      dot.className = 'seam-stage-dot ' + options.getStatus(entry);
+    }
+  });
+  const targetCol = cols.find((c) => c.dataset.paneId === activePaneId);
+  if (targetCol && track.clientWidth > 0) {
+    const targetLeft = Math.max(0, targetCol.offsetLeft - (track.clientWidth - targetCol.offsetWidth) / 2);
+    if (smooth && typeof track.scrollTo === 'function') {
+      track.scrollTo({ left: targetLeft, behavior: 'smooth' });
+    } else {
+      track.scrollLeft = targetLeft;
+    }
+  }
+  const activeMini = miniPanes.querySelector('.seam-ribbon-mini-item.is-active');
+  if (activeMini && miniPanes.scrollWidth > miniPanes.clientWidth) {
+    const left = activeMini.getBoundingClientRect().left - miniPanes.getBoundingClientRect().left
+      - (miniPanes.clientWidth - activeMini.offsetWidth) / 2;
+    if (smooth && typeof miniPanes.scrollTo === 'function') {
+      miniPanes.scrollTo({ left: Math.max(0, miniPanes.scrollLeft + left), behavior: 'smooth' });
+    } else {
+      miniPanes.scrollLeft += left;
+    }
+  }
+  updatePerspective();
+  return true;
+}
+
+export function focusWorkplanePane(host, activePaneId) {
+  const wp = host?.querySelector?.('.seam-workplane-viewport');
+  if (!wp) return false;
+  wp.querySelectorAll('.seam-wp-sheet[data-pane-id]').forEach((sheet) => {
+    sheet.classList.toggle('is-active', sheet.dataset.paneId === activePaneId);
+  });
+  return true;
+}
+
 export function renderRibbonView({ doc, host, entries, activePaneId, ribbonWidthPct, nativeMode, getStatus, onSelect, onAddPane }) {
+  const paneKey = entries.map((e) => e.paneId).join(',');
+  const hasAdd = Boolean(onAddPane);
+  const existing = ribbonViews.get(host);
+  if (existing && existing.wrap.parentNode === host && existing.paneKey === paneKey
+    && existing.ribbonWidthPct === ribbonWidthPct && existing.hasAdd === hasAdd
+    && entries.every((e, i) => existing.cols[i]?.contains(e.el))) {
+    existing.options = { doc, host, entries, activePaneId, ribbonWidthPct, nativeMode, getStatus, onSelect, onAddPane };
+    focusRibbonPane(host, activePaneId, { smooth: true });
+    return;
+  }
+
   const wrap = doc.createElement('div');
   wrap.className = 'seam-ribbon-wrap';
   const track = doc.createElement('div');
@@ -1243,10 +1514,12 @@ export function renderRibbonView({ doc, host, entries, activePaneId, ribbonWidth
     miniPanes.className = 'seam-ribbon-mini-panes';
     minimap.append(miniPanes);
   }
+  const miniItems = [];
   entries.forEach((entry) => {
     const item = doc.createElement('button');
     item.type = 'button';
     item.className = 'seam-ribbon-mini-item' + (entry.paneId === activePaneId ? ' is-active' : '');
+    item.dataset.paneId = entry.paneId;
     const dot = doc.createElement('span');
     dot.className = 'seam-stage-dot ' + getStatus(entry);
     const label = doc.createElement('span');
@@ -1254,11 +1527,14 @@ export function renderRibbonView({ doc, host, entries, activePaneId, ribbonWidth
     item.append(dot, label);
     item.addEventListener('click', (e) => {
       e.stopPropagation();
-      onSelect(entry.paneId);
-      const col = cols.find((c) => c.dataset.paneId === entry.paneId);
-      col?.scrollIntoView?.({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+      const latest = ribbonViews.get(host)?.options?.onSelect || onSelect;
+      latest?.(entry.paneId);
+      if (ribbonViews.get(host)?.options?.activePaneId !== entry.paneId) {
+        focusRibbonPane(host, entry.paneId, { smooth: true });
+      }
     });
     miniPanes.append(item);
+    miniItems.push({ paneId: entry.paneId, item, dot, label });
   });
   if (onAddPane) {
     const addCol = createAddPaneButton(doc, 'seam-ribbon-col seam-ribbon-add-col', 'ribbon', onAddPane);
@@ -1290,19 +1566,35 @@ export function renderRibbonView({ doc, host, entries, activePaneId, ribbonWidth
     });
   };
 
-  track.addEventListener('scroll', () => doc.defaultView?.requestAnimationFrame?.(updatePerspective));
+  let scrollRaf = null;
+  track.addEventListener('scroll', () => {
+    if (scrollRaf != null) return;
+    const raf = doc.defaultView?.requestAnimationFrame;
+    if (typeof raf === 'function') {
+      scrollRaf = raf(() => {
+        scrollRaf = null;
+        updatePerspective();
+      });
+    } else {
+      updatePerspective();
+    }
+  });
   wrap.append(track, minimap);
   host.replaceChildren(wrap);
-  const targetCol = cols.find((c) => c.dataset.paneId === activePaneId);
-  if (targetCol && track.clientWidth > 0) {
-    track.scrollLeft = Math.max(0, targetCol.offsetLeft - (track.clientWidth - targetCol.offsetWidth) / 2);
-  }
-  const activeMini = onAddPane && miniPanes.querySelector('.is-active');
-  if (activeMini && miniPanes.scrollWidth > miniPanes.clientWidth) {
-    miniPanes.scrollLeft = activeMini.getBoundingClientRect().left - miniPanes.getBoundingClientRect().left
-      - (miniPanes.clientWidth - activeMini.offsetWidth) / 2;
-  }
-  updatePerspective();
+  ribbonViews.set(host, {
+    wrap,
+    track,
+    minimap,
+    miniPanes,
+    cols,
+    miniItems,
+    paneKey,
+    ribbonWidthPct,
+    hasAdd,
+    updatePerspective,
+    options: { doc, host, entries, activePaneId, ribbonWidthPct, nativeMode, getStatus, onSelect, onAddPane },
+  });
+  focusRibbonPane(host, activePaneId, { smooth: false });
 }
 
 function bezierEdgeD(fromPos, toPos, toW = 300, fromW = 340, fromH = 232, toH = 164) {
@@ -1331,7 +1623,7 @@ export function computeWorkplaneCenterPos(viewport, state) {
   return pos;
 }
 
-export function renderWorkplaneView({ doc, host, entries, activePaneId, workplaneState, getStatus, onZoomPane, onZoomChange, onReset, teamWorkers = null, pendingGates = null, onTeamAction = null, onAddPane = null }) {
+export function renderWorkplaneView({ doc, host, entries, activePaneId, workplaneState, getStatus, onZoomPane, onZoomChange, onReset, teamWorkers = null, pendingGates = null, onTeamAction = null, onAddPane = null, onClosePane = null }) {
   const dockSnap = doc.defaultView?.AnymuxTeamDock?.getSnapshot?.();
   const entryPaneIds = new Set(entries.map((e) => e.paneId));
   const resolvedWorkers = (Array.isArray(teamWorkers) ? teamWorkers : (dockSnap?.workers || []))
@@ -1397,13 +1689,28 @@ export function renderWorkplaneView({ doc, host, entries, activePaneId, workplan
     focusBtn.innerHTML = '<svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg>';
     focusBtn.addEventListener('click', (e) => { e.stopPropagation(); onZoomPane(entry.paneId); });
     head.append(dot, title, focusBtn);
+    if (onClosePane) {
+      const closeBtn = doc.createElement('button');
+      closeBtn.type = 'button';
+      closeBtn.className = 'pane-btn seam-wp-close is-close';
+      closeBtn.dataset.wingAction = 'close';
+      closeBtn.title = '关闭窗格';
+      closeBtn.setAttribute('aria-label', '关闭 ' + paneDisplayLabel(entry));
+      closeBtn.innerHTML = '<svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+      closeBtn.addEventListener('click', (e) => { e.stopPropagation(); onClosePane(entry.paneId); });
+      head.append(closeBtn);
+    }
 
     const tail = doc.createElement('div');
     tail.className = 'seam-wp-tail';
     tail.textContent = model.primaryText || model.metaItems.join(' · ');
 
     sheet.append(head, tail);
-    sheet.addEventListener('dblclick', (e) => { e.stopPropagation(); onZoomPane(entry.paneId); });
+    sheet.addEventListener('dblclick', (e) => {
+      if (e.target.closest('button')) return;
+      e.stopPropagation();
+      onZoomPane(entry.paneId);
+    });
     sheet.addEventListener('mousedown', (e) => {
       if (e.target.closest('button')) return;
       e.stopPropagation();

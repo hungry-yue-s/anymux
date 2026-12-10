@@ -10,6 +10,10 @@ import {
   refreshWingContainer,
   refreshDeckBackCards,
   createRatioBubble,
+  captureFlipRects,
+  captureOutgoingStageGhost,
+  focusRibbonPane,
+  focusWorkplanePane,
   playFlip,
   STAGE_MODE_ICONS,
 } from '../../plugins/workbench/client/stage-view.js';
@@ -2463,6 +2467,172 @@ describe('Spatial Pane Groups (Option A + Scheme 1)', () => {
       }
     } finally {
       vi.useRealTimers();
+    }
+  });
+
+  it('plays directional cross-role FLIP choreography, outgoing ghost handover, and skips ghost in nativeMode', () => {
+    const dom = new JSDOM('<div id="host"></div>');
+    const doc = dom.window.document;
+    const host = doc.getElementById('host');
+    const active = makeMockEntry(doc, '%1', 0, 'one');
+    const rail = doc.createElement('header');
+    rail.className = 'seam-rail';
+    active.el.append(rail);
+    const wing = makeMockEntry(doc, '%2', 1, 'two');
+    renderCockpitView({ doc, host, activeEntry: active, bgEntries: [wing], cockpitLayout: 'right', getStatus: () => 'idle' });
+
+    const stageEl = host.querySelector('.seam-cockpit-stage');
+    const wingEl = host.querySelector('.seam-wing-card[data-pane-id="%2"]');
+    stageEl.getBoundingClientRect = () => ({ left: 10, top: 10, width: 700, height: 600 });
+    active.el.getBoundingClientRect = () => ({ left: 10, top: 10, width: 700, height: 600 });
+    wingEl.getBoundingClientRect = () => ({ left: 730, top: 10, width: 240, height: 100 });
+
+    const beforeMap = captureFlipRects(host);
+    const ghost = captureOutgoingStageGhost(host);
+    expect(ghost).not.toBeNull();
+    expect(ghost.ghostEl.querySelector('.seam-rail')).not.toBeNull();
+    expect(captureOutgoingStageGhost(host, { nativeMode: true })).toBeNull();
+
+    renderCockpitView({ doc, host, activeEntry: wing, bgEntries: [active], cockpitLayout: 'right', getStatus: () => 'idle' });
+    const newStageEl = host.querySelector('.seam-cockpit-stage');
+    const newWingEl = host.querySelector('.seam-wing-card[data-pane-id="%1"]');
+    wing.el.getBoundingClientRect = () => ({ left: 10, top: 10, width: 700, height: 600 });
+    newWingEl.getBoundingClientRect = () => ({ left: 730, top: 10, width: 240, height: 100 });
+
+    let ghostAnimOnFinish = null;
+    ghost.ghostEl.animate = vi.fn((keyframes) => {
+      expect(keyframes[1].transform).toContain('translate3d(');
+      return {
+        set onfinish(fn) { ghostAnimOnFinish = fn; },
+        oncancel: null,
+      };
+    });
+    const wingToStageFrames = [];
+    wing.el.animate = vi.fn((keyframes) => {
+      wingToStageFrames.push(keyframes);
+      return { onfinish: null, oncancel: null };
+    });
+    wing.el.getAnimations = () => [];
+    newWingEl.animate = vi.fn(() => ({ onfinish: null, oncancel: null }));
+    newWingEl.getAnimations = () => [];
+
+    playFlip(host, beforeMap, { activePaneId: '%2', outgoingGhost: ghost });
+    expect(ghost.ghostEl.animate).toHaveBeenCalledTimes(1);
+    expect(newStageEl.contains(ghost.ghostEl)).toBe(true);
+    expect(wingToStageFrames[0][0].transform).toContain('rotateY(');
+    ghostAnimOnFinish?.();
+    expect(newStageEl.contains(ghost.ghostEl)).toBe(false);
+    dom.window.close();
+  });
+
+  it('reuses Cockpit, Deck, Ribbon, and Workplane DOM in place across pane switches with smooth ribbon scroll', () => {
+    const dom = new JSDOM('<div id="host"></div>');
+    const doc = dom.window.document;
+    const host = doc.getElementById('host');
+    const p1 = makeMockEntry(doc, '%1', 0, 'one');
+    const p2 = makeMockEntry(doc, '%2', 1, 'two');
+    const p3 = makeMockEntry(doc, '%3', 2, 'three');
+
+    // Cockpit reuses layout & preserves wing scrollTop
+    renderCockpitView({ doc, host, activeEntry: p1, bgEntries: [p2, p3], cockpitLayout: 'right', getStatus: () => 'idle' });
+    const cockpitLayout = host.querySelector('.seam-cockpit-layout');
+    const wingEl = host.querySelector('.seam-cockpit-wing');
+    wingEl.scrollTop = 42;
+    renderCockpitView({ doc, host, activeEntry: p2, bgEntries: [p1, p3], cockpitLayout: 'right', getStatus: () => 'idle' });
+    expect(host.querySelector('.seam-cockpit-layout')).toBe(cockpitLayout);
+    expect(host.querySelector('.seam-cockpit-wing').scrollTop).toBe(42);
+
+    // Deck reuses stage & front card element so CSS top transition runs
+    renderDeckView({ doc, host, activeEntry: p1, bgEntries: [p2, p3], viewportWidth: 900, getStatus: () => 'idle' });
+    const deckStage = host.querySelector('.seam-deck-stage');
+    const deckFront = host.querySelector('.seam-deck-front');
+    renderDeckView({ doc, host, activeEntry: p2, bgEntries: [p1, p3], viewportWidth: 900, getStatus: () => 'idle' });
+    expect(host.querySelector('.seam-deck-stage')).toBe(deckStage);
+    expect(host.querySelector('.seam-deck-front')).toBe(deckFront);
+
+    // Ribbon reuses track & smoothly scrolls on pane focus
+    renderRibbonView({ doc, host, entries: [p1, p2, p3], activePaneId: '%1', ribbonWidthPct: 68, nativeMode: false, getStatus: () => 'idle', onSelect: vi.fn() });
+    const ribbonWrap = host.querySelector('.seam-ribbon-wrap');
+    const track = host.querySelector('.seam-ribbon-track');
+    Object.defineProperty(track, 'clientWidth', { configurable: true, value: 800 });
+    track.scrollTo = vi.fn();
+    const cols = [...host.querySelectorAll('.seam-ribbon-col')];
+    Object.defineProperty(cols[1], 'offsetLeft', { configurable: true, value: 600 });
+    Object.defineProperty(cols[1], 'offsetWidth', { configurable: true, value: 540 });
+    expect(focusRibbonPane(host, '%2', { smooth: true })).toBe(true);
+    expect(host.querySelector('.seam-ribbon-wrap')).toBe(ribbonWrap);
+    expect(track.scrollTo).toHaveBeenCalledWith({ left: 470, behavior: 'smooth' });
+    expect(host.querySelectorAll('.seam-ribbon-mini-item')[1].classList.contains('is-active')).toBe(true);
+
+    // Workplane updates active sheet in place
+    renderWorkplaneView({
+      doc, host, entries: [p1, p2], activePaneId: '%1',
+      workplaneState: { panX: 0, panY: 0, zoom: 1, positions: new Map() },
+      getStatus: () => 'idle', onZoomPane: vi.fn(), onZoomChange: vi.fn(), onReset: vi.fn(),
+    });
+    const wp = host.querySelector('.seam-workplane-viewport');
+    expect(focusWorkplanePane(host, '%2')).toBe(true);
+    expect(host.querySelector('.seam-workplane-viewport')).toBe(wp);
+    expect(host.querySelector('.seam-wp-sheet[data-pane-id="%2"]').classList.contains('is-active')).toBe(true);
+    dom.window.close();
+  });
+
+  it('keeps WebGL on 7-pane Cockpit stage, allocates Terminals lazily, sends visiblePanes, and sends deferSnapshot before zoom-pane', async () => {
+    const f = createSessionFixture();
+    const webglAddons = [];
+    f.win.WebglAddon = {
+      WebglAddon: class {
+        constructor() { this.disposed = false; webglAddons.push(this); }
+        onContextLoss() {}
+        dispose() { this.disposed = true; }
+      },
+    };
+    const session = new SeamWindowSession(f.win, {
+      container: f.host,
+      target,
+      stageMode: 'cockpit',
+    });
+    try {
+      await session.ready;
+      const socket = f.sockets[0];
+      expect(decodeURIComponent(socket.url)).toContain('visiblePanes=active');
+
+      socket.readyState = 1;
+      socket.onopen?.();
+      socket.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 120, windowRows: 36, zoomed: true, sizeLease: 'owner', inputAllowed: true, foreignClient: false, soloClient: true,
+      }) });
+      const sevenPanes = Array.from({ length: 7 }, (_, i) => ({
+        id: '%' + (i + 1), index: i, width: 120, height: 36, cwd: '/app', command: 'zsh', active: i === 0,
+      }));
+      socket.onmessage({ data: JSON.stringify({
+        type: 'layout', windowId: '@1', windowCols: 120, windowRows: 36, zoomed: true, activePaneId: '%1',
+        layoutString: 'mock-7',
+        tree: { type: 'split', dir: 'row', width: 120, height: 36, children: sevenPanes.map((p) => ({ type: 'pane', paneId: p.id, width: p.width, height: p.height })) },
+        panes: sevenPanes,
+      }) });
+      socket.onmessage({ data: encodeSnapshotBinary({ paneId: '%1', seq: 0, cols: 120, rows: 36, text: 'ready' }) });
+
+      // Only stage pane %1 has a Terminal and WebGL addon; off-screen %2..%7 are lazily deferred
+      expect(session.panes.get('%1').term).not.toBeNull();
+      expect(session.panes.get('%1').webglAddon).not.toBeNull();
+      expect(webglAddons).toHaveLength(1);
+      for (let i = 2; i <= 7; i++) {
+        expect(session.panes.get('%' + i).term).toBeNull();
+      }
+
+      socket.sent.length = 0;
+      session.selectPane('%2');
+      expect(session.panes.get('%2').term).not.toBeNull();
+      expect(session.panes.get('%2').webglAddon).not.toBeNull();
+      const focusIdx = socket.sent.findIndex((m) => m.type === 'pane-focus' && m.paneId === '%2' && m.deferSnapshot === true);
+      const zoomIdx = socket.sent.findIndex((m) => m.type === 'zoom-pane' && m.paneId === '%2' && m.zoomed === true);
+      expect(focusIdx).toBeGreaterThanOrEqual(0);
+      expect(zoomIdx).toBeGreaterThan(focusIdx);
+    } finally {
+      session.dispose();
+      f.close();
     }
   });
 });
