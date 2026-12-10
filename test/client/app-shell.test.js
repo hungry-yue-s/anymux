@@ -1029,6 +1029,148 @@ describe('AppShell server picker', () => {
     expect(routes).toContain('#/terminal/local');
     expect(routes).toContain('#/servers/archive/connection');
   });
+
+  it('renders expandable session and window crumb triggers with menu metadata and preserves plain text', () => {
+    const ctx = loadShell();
+    seedLocalTmux(ctx.Store);
+    const workspace = ctx.Store.getState().entities.workspaceByServerId.local;
+
+    ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$0', windowId: '@0' });
+
+    const sessionBtn = ctx.document.querySelector('#ms-crumb .crumb-session.crumb-trigger[data-action="session-switcher"]');
+    const windowBtn = ctx.document.querySelector('#ms-crumb .crumb-window.crumb-trigger[data-action="window-switcher"]');
+    expect(sessionBtn).not.toBeNull();
+    expect(sessionBtn.dataset.serverId).toBe('local');
+    expect(sessionBtn.dataset.session).toBe('$0');
+    expect(sessionBtn.getAttribute('aria-haspopup')).toBe('menu');
+    expect(sessionBtn.getAttribute('aria-controls')).toBe('ms-server-popover');
+    expect(sessionBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(sessionBtn.textContent).toBe('DataAnt');
+
+    expect(windowBtn).not.toBeNull();
+    expect(windowBtn.dataset.serverId).toBe('local');
+    expect(windowBtn.dataset.session).toBe('$0');
+    expect(windowBtn.dataset.window).toBe('@0');
+    expect(windowBtn.getAttribute('aria-haspopup')).toBe('menu');
+    expect(windowBtn.getAttribute('aria-controls')).toBe('ms-server-popover');
+    expect(windowBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(windowBtn.textContent).toBe('三绿');
+    ctx.win.close();
+  });
+
+  it('opens session picker excluding _anymux-internal, marks current session, toggles, and handles keyboard focus', () => {
+    const ctx = loadShell();
+    seedLocalTmux(ctx.Store, {
+      sessions: [
+        {
+          id: '$0',
+          name: 'DataAnt',
+          active: true,
+          windows: [
+            { id: '@0', name: '三绿', active: true, panes: [{ id: '%95', command: 'codex' }] },
+            { id: '@2', name: '风控', active: false, panes: [{ id: '%12', command: 'fish' }] },
+          ],
+        },
+        {
+          id: '$1',
+          name: '工作环境管理',
+          active: false,
+          windows: [{ id: '@4', name: 'tmux panel', active: true, panes: [{ id: '%84', command: 'agy' }] }],
+        },
+        {
+          id: '$99',
+          name: '_anymux-internal',
+          internal: true,
+          windows: [{ id: '@99', name: 'team', panes: [{ id: '%99' }] }],
+        },
+      ],
+    });
+    const workspace = ctx.Store.getState().entities.workspaceByServerId.local;
+    ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$0', windowId: '@0' });
+    const sessionBtn = ctx.document.querySelector('#ms-crumb .crumb-session.crumb-trigger');
+    const popover = ctx.document.getElementById('ms-server-popover');
+
+    ctx.Shell.showSessionPicker(sessionBtn, 'local', '$0');
+    expect(popover.hidden).toBe(false);
+    expect(popover.classList.contains('is-crumb-menu')).toBe(true);
+    expect(popover.dataset.pickerKind).toBe('session');
+    expect(sessionBtn.getAttribute('aria-expanded')).toBe('true');
+
+    const options = [...popover.querySelectorAll('.crumb-option')];
+    expect(options).toHaveLength(2);
+    expect(options[0].classList.contains('is-current')).toBe(true);
+    expect(options[0].getAttribute('aria-checked')).toBe('true');
+    expect(options[0].querySelector('.crumb-option-meta')?.textContent).toBe('2 窗口');
+    expect(options[1].dataset.route).toBe('#/terminal/local/%241/%404');
+    expect(popover.querySelector('.crumb-popover-action[data-action="new-session"]')).not.toBeNull();
+
+    // Arrow key navigation cycles through options
+    options[0].focus();
+    popover.dispatchEvent(new ctx.win.KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(ctx.document.activeElement).toBe(options[1]);
+
+    // Calling setTerminalHeader while open keeps session picker rebound & expanded
+    ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$0', windowId: '@0' });
+    const reboundBtn = ctx.document.querySelector('#ms-crumb .crumb-session.crumb-trigger');
+    expect(reboundBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(popover.hidden).toBe(false);
+
+    // Second click on same trigger toggles closed
+    ctx.Shell.showSessionPicker(reboundBtn, 'local', '$0');
+    expect(popover.hidden).toBe(true);
+    expect(reboundBtn.getAttribute('aria-expanded')).toBe('false');
+    ctx.win.close();
+  });
+
+  it('opens window picker with workbench action (without data-pane), multi-pane count, and new-window footer', () => {
+    const ctx = loadShell();
+    seedLocalTmux(ctx.Store, {
+      sessions: [
+        {
+          id: '$0',
+          name: 'DataAnt',
+          active: true,
+          windows: [
+            { id: '@0', name: 'Windows', active: true, panes: [{ id: '%81' }, { id: '%152' }] },
+            { id: '@30', name: 'taoxi', active: false, panes: [{ id: '%107' }] },
+          ],
+        },
+      ],
+    });
+    ctx.win.PanelSlots.terminalViews.register({
+      id: 'workbench',
+      mount: vi.fn(),
+      unmount: vi.fn(),
+      windowAction: () => 'open-workbench',
+    });
+    const workspace = ctx.Store.getState().entities.workspaceByServerId.local;
+    ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$0', windowId: '@0', paneId: '%152' });
+    const windowBtn = ctx.document.querySelector('#ms-crumb .crumb-window.crumb-trigger');
+    const popover = ctx.document.getElementById('ms-server-popover');
+
+    ctx.Shell.showWindowPicker(windowBtn, 'local', '$0', '@0');
+    expect(popover.hidden).toBe(false);
+    expect(popover.dataset.pickerKind).toBe('window');
+    expect(windowBtn.getAttribute('aria-expanded')).toBe('true');
+
+    const options = [...popover.querySelectorAll('.crumb-option')];
+    expect(options).toHaveLength(2);
+    expect(options[0].classList.contains('is-current')).toBe(true);
+    expect(options[0].dataset.action).toBe('open-workbench');
+    expect(options[0].dataset.window).toBe('@0');
+    expect(options[0].hasAttribute('data-pane')).toBe(false);
+    expect(options[0].querySelector('.crumb-option-meta')?.textContent).toBe('2 窗格');
+    expect(options[1].querySelector('.crumb-option-meta')).toBeNull();
+    expect(popover.querySelector('.crumb-popover-action[data-action="new-window"]')?.dataset.session).toBe('$0');
+
+    // Switching straight from window picker to session picker clears window expanded state
+    const sessionBtn = ctx.document.querySelector('#ms-crumb .crumb-session.crumb-trigger');
+    ctx.Shell.showSessionPicker(sessionBtn, 'local', '$0');
+    expect(windowBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(sessionBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(popover.dataset.pickerKind).toBe('session');
+    ctx.win.close();
+  });
 });
 
 function seedTwoServers(Store) {

@@ -2318,4 +2318,72 @@ describe('MsApp closing active Seam workbench windows and sessions', () => {
     expect(ctx.MsApp._onRoute).not.toHaveBeenCalled();
     ctx.win.close();
   });
+
+  it('opens topbar session/window dropdowns on click, closes popover when choosing window action, and restores focus on Escape', async () => {
+    const ctx = loadStatusShell();
+    const opened = [];
+    ctx.Store.setWorkspace('local', {
+      provider: 'tmux',
+      instanceId: 'inst-1',
+      actions: { createSession: true, createWindow: true },
+      sessions: [
+        {
+          id: '$1',
+          name: 'Work',
+          active: true,
+          windows: [
+            { id: '@1', name: 'Editor', active: true, panes: [{ id: '%1', command: 'agy' }, { id: '%2', command: 'zsh' }] },
+            { id: '@2', name: 'Logs', active: false, panes: [{ id: '%3', command: 'tail' }] },
+          ],
+        },
+        {
+          id: '$2',
+          name: 'Ops',
+          active: false,
+          windows: [{ id: '@9', name: 'Shell', active: true, panes: [{ id: '%9', command: 'fish' }] }],
+        },
+      ],
+    });
+    ctx.win.PanelSlots.terminalViews.register({
+      id: 'workbench',
+      mount: vi.fn(),
+      unmount: vi.fn(),
+      windowAction: () => 'open-workbench',
+      actions: {
+        'open-workbench': async ({ node }) => {
+          opened.push({ session: node.dataset.session, window: node.dataset.window });
+        },
+      },
+    });
+    const workspace = ctx.Store.getState().entities.workspaceByServerId.local;
+    ctx.win.AppShell.setTerminalHeader('local', workspace, { sessionId: '$1', windowId: '@1', paneId: '%1' });
+    ctx.MsApp._bindEvents();
+
+    const popover = ctx.document.getElementById('ms-server-popover');
+    const sessionBtn = ctx.document.querySelector('#ms-crumb [data-action="session-switcher"]');
+    const windowBtn = ctx.document.querySelector('#ms-crumb [data-action="window-switcher"]');
+
+    sessionBtn.click();
+    expect(popover.hidden).toBe(false);
+    expect(popover.dataset.pickerKind).toBe('session');
+    expect(popover.querySelectorAll('.crumb-option')).toHaveLength(2);
+
+    windowBtn.click();
+    expect(popover.hidden).toBe(false);
+    expect(popover.dataset.pickerKind).toBe('window');
+    expect(windowBtn.getAttribute('aria-expanded')).toBe('true');
+
+    ctx.document.dispatchEvent(new ctx.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(popover.hidden).toBe(true);
+    expect(ctx.document.activeElement).toBe(windowBtn);
+
+    windowBtn.click();
+    const targetOption = popover.querySelector('.crumb-option[data-window="@2"]');
+    expect(targetOption).not.toBeNull();
+    targetOption.click();
+    await Promise.resolve();
+    expect(popover.hidden).toBe(true);
+    expect(opened).toEqual([{ session: '$1', window: '@2' }]);
+    ctx.win.close();
+  });
 });

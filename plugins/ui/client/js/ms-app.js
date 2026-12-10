@@ -1144,7 +1144,13 @@
 
       global.document.addEventListener('keydown', (event) => {
         if (event.key !== 'Escape') return;
-        global.AppShell.hideServerPicker();
+        const popover = global.document.getElementById('ms-server-popover');
+        if (popover && !popover.hidden) {
+          event.preventDefault();
+          global.AppShell.hideServerPicker({ restoreFocus: true });
+        } else {
+          global.AppShell.hideServerPicker();
+        }
         const menu = global.document.getElementById('ms-sidebar-context-menu');
         if (!menu || menu.hidden) return;
         event.preventDefault();
@@ -1194,6 +1200,9 @@
     },
 
     async _handleAction(action, node, event) {
+      if (node.closest && node.closest('#ms-server-popover')) {
+        global.AppShell.hideServerPicker();
+      }
       const row = node.closest('[data-sidebar-entity]');
       const serverId = node.dataset.serverId || (row && row.dataset.serverId) || global.AppShell.activeServerId();
       const entityContext = {
@@ -1239,6 +1248,14 @@
           ? global.AppShell._mobileWorkspaceTrigger() : node;
         global.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
         global.AppShell.showServerPicker(anchor);
+        return;
+      }
+      if (action === 'session-switcher') {
+        global.AppShell.showSessionPicker(node, serverId, node.dataset.session || null);
+        return;
+      }
+      if (action === 'window-switcher') {
+        global.AppShell.showWindowPicker(node, serverId, node.dataset.session || null, node.dataset.window || null);
         return;
       }
       if (action === 'mobile-search') {

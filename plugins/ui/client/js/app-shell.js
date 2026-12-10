@@ -1029,6 +1029,22 @@
       }
     },
 
+    _createCrumbChevron: function (doc, className) {
+      var chev = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
+      chev.setAttribute('class', className);
+      chev.setAttribute('viewBox', '0 0 16 16');
+      chev.setAttribute('fill', 'none');
+      chev.setAttribute('stroke', 'currentColor');
+      chev.setAttribute('stroke-width', '1.6');
+      chev.setAttribute('stroke-linecap', 'round');
+      chev.setAttribute('stroke-linejoin', 'round');
+      chev.setAttribute('aria-hidden', 'true');
+      var path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
+      path.setAttribute('d', 'M4.5 6.5 8 10l3.5-3.5');
+      chev.appendChild(path);
+      return chev;
+    },
+
     _renderCrumb: function (crumbEl, parts) {
       if (!crumbEl) return;
       var doc = crumbEl.ownerDocument || global.document;
@@ -1036,7 +1052,9 @@
         return item && String(item.text || '');
       });
       var popover = el('ms-server-popover');
-      var wasOpen = Boolean(popover && !popover.hidden && this._serverPickerAnchor && crumbEl.contains(this._serverPickerAnchor));
+      var prevAction = (popover && !popover.hidden && this._serverPickerAnchor && crumbEl.contains(this._serverPickerAnchor))
+        ? this._serverPickerAnchor.getAttribute('data-action')
+        : null;
       crumbEl.textContent = '';
       for (var i = 0; i < items.length; i += 1) {
         if (i > 0) {
@@ -1060,22 +1078,34 @@
           var nameSpan = doc.createElement('span');
           nameSpan.className = 'crumb-host-name';
           nameSpan.textContent = String(items[i].text);
-          var chev = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
-          chev.setAttribute('class', 'crumb-host-chev');
-          chev.setAttribute('viewBox', '0 0 16 16');
-          chev.setAttribute('fill', 'none');
-          chev.setAttribute('stroke', 'currentColor');
-          chev.setAttribute('stroke-width', '1.6');
-          chev.setAttribute('stroke-linecap', 'round');
-          chev.setAttribute('stroke-linejoin', 'round');
-          chev.setAttribute('aria-hidden', 'true');
-          var path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
-          path.setAttribute('d', 'M4.5 6.5 8 10l3.5-3.5');
-          chev.appendChild(path);
-          btn.append(dot, nameSpan, chev);
-          if (wasOpen) this._serverPickerAnchor = btn;
+          btn.append(dot, nameSpan, this._createCrumbChevron(doc, 'crumb-host-chev'));
+          if (prevAction === 'server-switcher') this._serverPickerAnchor = btn;
           this._applyHostButtonMeta(btn, items[i]);
           crumbEl.appendChild(btn);
+        } else if ((kind === 'session' && items[i].sessionId) || (kind === 'window' && items[i].windowId)) {
+          var isWindow = kind === 'window';
+          var actionName = isWindow ? 'window-switcher' : 'session-switcher';
+          var trigger = doc.createElement('button');
+          trigger.type = 'button';
+          trigger.className = 'crumb-seg crumb-' + kind + ' crumb-trigger';
+          trigger.setAttribute('data-action', actionName);
+          if (items[i].serverId) trigger.setAttribute('data-server-id', String(items[i].serverId));
+          trigger.setAttribute('data-session', String(items[i].sessionId || ''));
+          if (isWindow) trigger.setAttribute('data-window', String(items[i].windowId));
+          trigger.setAttribute('aria-haspopup', 'menu');
+          trigger.setAttribute('aria-controls', 'ms-server-popover');
+          trigger.setAttribute('aria-label', (isWindow ? '切换窗口，当前 ' : '切换会话，当前 ') + String(items[i].text));
+          var labelSpan = doc.createElement('span');
+          labelSpan.className = 'crumb-trigger-name';
+          labelSpan.textContent = String(items[i].text);
+          trigger.append(labelSpan, this._createCrumbChevron(doc, 'crumb-trigger-chev'));
+          if (prevAction === actionName) {
+            this._serverPickerAnchor = trigger;
+            trigger.setAttribute('aria-expanded', 'true');
+          } else {
+            trigger.setAttribute('aria-expanded', 'false');
+          }
+          crumbEl.appendChild(trigger);
         } else {
           var seg = doc.createElement('span');
           seg.className = 'crumb-seg crumb-' + kind;
@@ -1104,8 +1134,8 @@
         paneName = '';
       }
       var parts = [hostMeta];
-      if (session) parts.push({ text: session.name, kind: 'session' });
-      if (win && paneName) parts.push({ text: win.name, kind: 'window' });
+      if (session) parts.push({ text: session.name, kind: 'session', serverId: serverId, sessionId: session.id });
+      if (win && paneName) parts.push({ text: win.name, kind: 'window', serverId: serverId, sessionId: session.id, windowId: win.id });
       this._renderCrumb(crumb, parts);
       pageTitle.textContent = (win && paneName) ? paneName : (win ? win.name : (session ? session.name : '终端工作台'));
       this._setHeaderCopy(
@@ -1364,21 +1394,131 @@
       this._toastTimer = global.setTimeout(function () { node.classList.remove('show'); }, 2400);
     },
 
-    /** Server picker popover, anchored under whatever opened it. */
-    showServerPicker: function (anchor) {
+    _bindPopoverKeyboard: function (popover) {
+      if (!popover || popover._crumbKeyBound) return;
+      popover._crumbKeyBound = true;
+      popover.addEventListener('keydown', function (event) {
+        if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp' && event.key !== 'Home' && event.key !== 'End') return;
+        var items = Array.prototype.slice.call(popover.querySelectorAll('button:not(:disabled)'));
+        if (!items.length) return;
+        event.preventDefault();
+        var at = items.indexOf(global.document.activeElement);
+        var next = event.key === 'Home' ? 0
+          : event.key === 'End' ? items.length - 1
+            : event.key === 'ArrowDown' ? (at < 0 ? 0 : (at + 1) % items.length)
+              : (at < 0 ? items.length - 1 : (at - 1 + items.length) % items.length);
+        items[next].focus();
+      });
+    },
+
+    _positionPopover: function (popover, anchor, fallbackWidth) {
+      this._bindPopoverKeyboard(popover);
+      var rect = anchor.getBoundingClientRect();
+      popover.hidden = false;
+      popover.style.maxHeight = mobileLayout() ? '' : Math.min(420, global.innerHeight - 24) + 'px';
+      var size = popover.getBoundingClientRect();
+      var width = size.width || fallbackWidth || 306;
+      var top = rect.bottom + 6;
+      if (top + size.height > global.innerHeight - 12) top = rect.top - size.height - 6;
+      popover.style.left = Math.max(12, Math.min(rect.left, global.innerWidth - width - 12)) + 'px';
+      popover.style.top = Math.max(12, Math.min(top, global.innerHeight - size.height - 12)) + 'px';
+    },
+
+    _beginCrumbPopover: function (anchor) {
       this.closeMobileWorkspaceSheet({ restoreFocus: false });
       var popover = el('ms-server-popover');
-      if (!popover || !anchor) return;
+      if (!popover || !anchor) return null;
       if (!popover.hidden && this._serverPickerAnchor === anchor) {
         this.hideServerPicker();
-        return;
+        return null;
       }
       if (global.NotificationPanel && global.NotificationPanel.close) global.NotificationPanel.close();
       if (this._serverPickerAnchor) this._serverPickerAnchor.setAttribute('aria-expanded', 'false');
       this._serverPickerAnchor = anchor;
       anchor.setAttribute('aria-expanded', 'true');
+      return popover;
+    },
+
+    _windowNavAttrs: function (serverId, session, win) {
+      if (!session || !win) return '';
+      var windowAction = terminalViews().map(function (entry) {
+        return entry.windowAction && entry.windowAction(serverId);
+      }).find(Boolean);
+      if (windowAction) {
+        return ' data-action="' + esc(windowAction) + '" data-server-id="' + esc(serverId) + '" data-session="' + esc(session.id) + '" data-window="' + esc(win.id) + '"';
+      }
+      var target = {
+        name: 'terminal',
+        params: {
+          serverId: serverId,
+          sessionId: session.id,
+          windowId: win.id,
+        },
+      };
+      return ' data-route="' + esc(global.Router.serialize(target)) + '"';
+    },
+
+    _sessionTargetWindow: function (serverId, session) {
+      var windows = (session && session.windows) || [];
+      if (!windows.length) return null;
+      var recents = this._recentAll();
+      for (var i = 0; i < recents.length; i += 1) {
+        var r = recents[i];
+        if (!r || r.serverId !== serverId || (r.sessionId && r.sessionId !== session.id)) continue;
+        for (var j = 0; j < windows.length; j += 1) {
+          if (windows[j].id === r.windowId) return windows[j];
+        }
+      }
+      for (var k = 0; k < windows.length; k += 1) {
+        if (windows[k].active) return windows[k];
+      }
+      return windows[0];
+    },
+
+    _crumbOptionStatusHtml: function (statusInfo, isCurrent) {
+      if (statusInfo && statusInfo.status && statusInfo.status !== 'idle' && statusInfo.status !== 'session_ended'
+        && global.AgentIcons && typeof global.AgentIcons.statusIcon === 'function') {
+        return '<span class="crumb-option-status">'
+          + global.AgentIcons.statusIcon(statusInfo.status, statusInfo.unread, {
+            surface: 'window',
+            updatedAt: statusInfo.updatedAt,
+          })
+          + '</span>';
+      }
+      if (isCurrent) {
+        return '<span class="crumb-option-status is-check" aria-hidden="true">'
+          + '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5 6.5 11.5 12.5 4.8"/></svg>'
+          + '</span>';
+      }
+      return '<span class="crumb-option-status is-idle" aria-hidden="true"></span>';
+    },
+
+    _sessionAgentStatus: function (serverId, session) {
+      if (!global.AgentStatus || typeof global.AgentStatus.getWindow !== 'function' || !session) return null;
+      var rank = { permission: 0, failed: 1, working: 2, done: 3 };
+      var best = null;
+      var bestScore = 99;
+      var windows = session.windows || [];
+      for (var i = 0; i < windows.length; i += 1) {
+        var info = global.AgentStatus.getWindow(serverId, windows[i]);
+        if (!info || !info.status || !(info.status in rank)) continue;
+        var score = rank[info.status] * 2 + (info.status === 'done' && !info.unread ? 1 : 0);
+        if (score < bestScore) {
+          bestScore = score;
+          best = info;
+        }
+      }
+      return best;
+    },
+
+    /** Server picker popover, anchored under whatever opened it. */
+    showServerPicker: function (anchor) {
+      var popover = this._beginCrumbPopover(anchor);
+      if (!popover) return;
       var self = this;
       var activeId = this.activeServerId();
+      popover.classList.remove('is-crumb-menu');
+      popover.dataset.pickerKind = 'server';
       popover.setAttribute('role', 'menu');
       popover.setAttribute('aria-label', '切换服务器');
       popover.innerHTML = this.servers().map(function (server) {
@@ -1399,22 +1539,97 @@
       }).join('')
         + '<div style="padding:7px 8px 2px"><button class="ms-btn" style="width:100%" data-route="#/servers">状态</button></div>';
 
-      var rect = anchor.getBoundingClientRect();
-      popover.hidden = false;
-      popover.style.maxHeight = mobileLayout() ? '' : Math.min(420, global.innerHeight - 24) + 'px';
-      var size = popover.getBoundingClientRect();
-      var width = size.width || 306;
-      var top = rect.bottom + 6;
-      if (top + size.height > global.innerHeight - 12) top = rect.top - size.height - 6;
-      popover.style.left = Math.max(12, Math.min(rect.left, global.innerWidth - width - 12)) + 'px';
-      popover.style.top = Math.max(12, Math.min(top, global.innerHeight - size.height - 12)) + 'px';
+      this._positionPopover(popover, anchor, 306);
     },
 
-    hideServerPicker: function () {
+    showSessionPicker: function (anchor, serverId, activeSessionId) {
+      var popover = this._beginCrumbPopover(anchor);
+      if (!popover) return;
+      var sid = serverId || this.activeServerId();
+      var workspace = this.workspace(sid);
+      var sessions = this._visibleSessions(workspace);
+      var self = this;
+      var actions = (workspace && workspace.actions) || {};
+      popover.classList.add('is-crumb-menu');
+      popover.dataset.pickerKind = 'session';
+      popover.setAttribute('role', 'menu');
+      popover.setAttribute('aria-label', '切换会话');
+      var listHtml = sessions.length
+        ? sessions.map(function (session) {
+          var win = self._sessionTargetWindow(sid, session);
+          var navAttrs = win ? self._windowNavAttrs(sid, session, win) : '';
+          var isCurrent = Boolean(activeSessionId && session.id === activeSessionId);
+          var statusInfo = self._sessionAgentStatus(sid, session);
+          var winCount = (session.windows || []).length;
+          return '<button type="button" class="crumb-option' + (isCurrent ? ' is-current' : '') + '" role="menuitemradio" aria-checked="' + (isCurrent ? 'true' : 'false') + '"'
+            + (win ? '' : ' disabled')
+            + navAttrs + '>'
+            + self._crumbOptionStatusHtml(statusInfo, isCurrent)
+            + '<span class="crumb-option-name">' + esc(session.name) + '</span>'
+            + '<span class="crumb-option-meta">' + esc(String(winCount)) + ' 窗口</span>'
+            + '</button>';
+        }).join('')
+        : '<div class="crumb-popover-empty">暂无会话</div>';
+      var footerHtml = actions.createSession
+        ? '<div class="crumb-popover-footer"><button type="button" class="crumb-popover-action" data-action="new-session" data-server-id="' + esc(sid) + '">+ 新建会话</button></div>'
+        : '';
+      popover.innerHTML = listHtml + footerHtml;
+      this._positionPopover(popover, anchor, 248);
+    },
+
+    showWindowPicker: function (anchor, serverId, sessionId, activeWindowId) {
+      var popover = this._beginCrumbPopover(anchor);
+      if (!popover) return;
+      var sid = serverId || this.activeServerId();
+      var workspace = this.workspace(sid);
+      var session = this._findSession(workspace, sessionId);
+      var windows = (session && session.windows) || [];
+      var self = this;
+      var actions = (workspace && workspace.actions) || {};
+      popover.classList.add('is-crumb-menu');
+      popover.dataset.pickerKind = 'window';
+      popover.setAttribute('role', 'menu');
+      popover.setAttribute('aria-label', '切换窗口');
+      var listHtml = windows.length
+        ? windows.map(function (win) {
+          var navAttrs = self._windowNavAttrs(sid, session, win);
+          var isCurrent = Boolean(activeWindowId && win.id === activeWindowId);
+          var winAgent = global.AgentStatus && typeof global.AgentStatus.getWindow === 'function'
+            ? global.AgentStatus.getWindow(sid, win)
+            : null;
+          var paneCount = (win.panes || []).length;
+          return '<button type="button" class="crumb-option' + (isCurrent ? ' is-current' : '') + '" role="menuitemradio" aria-checked="' + (isCurrent ? 'true' : 'false') + '"'
+            + navAttrs + '>'
+            + self._crumbOptionStatusHtml(winAgent, isCurrent)
+            + '<span class="crumb-option-name">' + esc(win.name) + '</span>'
+            + (paneCount > 1 ? '<span class="crumb-option-meta">' + esc(String(paneCount)) + ' 窗格</span>' : '')
+            + '</button>';
+        }).join('')
+        : '<div class="crumb-popover-empty">暂无窗口</div>';
+      var footerHtml = actions.createWindow && session
+        ? '<div class="crumb-popover-footer"><button type="button" class="crumb-popover-action" data-action="new-window"'
+          + ' data-server-id="' + esc(sid) + '"'
+          + ' data-session="' + esc(session.id) + '"'
+          + ' data-entity-name="' + esc(session.name) + '"'
+          + ' data-provider="' + esc((workspace && workspace.provider) || '') + '">+ 新建窗口</button></div>'
+        : '';
+      popover.innerHTML = listHtml + footerHtml;
+      this._positionPopover(popover, anchor, 248);
+    },
+
+    hideServerPicker: function (opts) {
       var popover = el('ms-server-popover');
-      if (popover) popover.hidden = true;
-      if (this._serverPickerAnchor) this._serverPickerAnchor.setAttribute('aria-expanded', 'false');
+      var prev = this._serverPickerAnchor;
+      if (popover) {
+        popover.hidden = true;
+        popover.classList.remove('is-crumb-menu');
+        delete popover.dataset.pickerKind;
+      }
+      if (prev) prev.setAttribute('aria-expanded', 'false');
       this._serverPickerAnchor = null;
+      if (opts && opts.restoreFocus && prev && prev.isConnected) {
+        prev.focus();
+      }
     },
 
     _applySidebarCollapsedDom: function (collapsed) {
