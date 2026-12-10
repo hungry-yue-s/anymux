@@ -1638,6 +1638,49 @@ html[data-wallpaper-active] .wb-history-content { background: color-mix(in srgb,
 .seam-wp-pill:hover { color: var(--workspace-text, var(--text-primary)); background: var(--workspace-hover, var(--bg-hover)); }
 .seam-wp-pill.is-active { background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 18%, transparent); color: var(--workspace-text, var(--text-primary)); font-weight: 600; }
 
+[data-stage-action="add-pane"] {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 0; color: var(--workspace-text, var(--text-primary)); cursor: pointer;
+}
+[data-stage-action="add-pane"] svg { width: 16px; height: 16px; flex: none; }
+[data-stage-action="add-pane"]:focus-visible { outline: 2px solid var(--workspace-accent, var(--accent-blue)); outline-offset: -2px; }
+:is(.seam-wing-add-slot, .seam-wing-add-rail, .seam-deck-add-cap, .seam-ribbon-add-col) {
+  border: 1px dashed var(--stage-add-stroke, var(--workspace-line-strong, var(--border)));
+  background: var(--stage-add-bg, color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 58%, transparent));
+}
+:is(.seam-wing-add-slot, .seam-wing-add-rail, .seam-deck-add-cap, .seam-ribbon-add-col):hover {
+  border-color: var(--workspace-accent, var(--accent-blue));
+  background: var(--stage-add-hover-bg, var(--workspace-hover, var(--bg-hover)));
+}
+.seam-wing-add-slot {
+  flex: none; height: 40px; border-radius: 10px;
+  transform-origin: left center; transform: rotateY(-10deg) scale(0.975);
+  transition: transform 160ms ease, border-color 120ms ease;
+}
+.seam-cockpit-layout.wing-left .seam-wing-add-slot { transform-origin: right center; transform: rotateY(10deg) scale(0.975); }
+.seam-wing-add-slot:hover { transform: rotateY(-2deg) translateZ(10px) scale(1.015); }
+.seam-cockpit-layout.wing-left .seam-wing-add-slot:hover { transform: rotateY(2deg) translateZ(10px) scale(1.015); }
+.seam-edge-drawer .seam-wing-add-slot { transform: none !important; }
+.seam-wing-add-rail { flex: 0 0 28px; width: 28px; align-self: stretch; border-radius: 10px; }
+.seam-edge-add {
+  flex: 0 0 14px; width: 14px; height: 14px; margin-top: auto; align-self: center;
+  border: 1px solid var(--workspace-line-strong, var(--border)); border-radius: 50%;
+  background: var(--workspace-panel, var(--bg-card));
+}
+.seam-edge-strip:has(.seam-edge-add) { z-index: 29; }
+.seam-edge-add svg { width: 10px; height: 10px; }
+.seam-deck-add-cap {
+  position: absolute; z-index: 22; width: 72px; height: 24px;
+  top: 0; left: 50%; transform: translateX(-50%); border-radius: 999px;
+}
+.seam-ribbon-add-col { width: 88px; border-radius: 12px; }
+.seam-ribbon-minimap:has(.seam-ribbon-mini-panes) { max-width: 100%; }
+.seam-ribbon-mini-panes { display: flex; gap: 3px; min-width: 0; overflow-x: auto; scrollbar-width: none; border-radius: inherit; }
+.seam-ribbon-mini-panes > .seam-ribbon-mini-item { flex: none; }
+.seam-ribbon-mini-sep, .seam-wp-pill-sep { flex: none; width: 1px; height: 14px; background: var(--workspace-line, var(--border-subtle)); }
+.seam-ribbon-mini-item.seam-ribbon-mini-add, .seam-wp-pill.is-add { flex: none; width: 24px; padding: 0; }
+.seam-ribbon-mini-add svg, .seam-wp-pill.is-add svg { width: 13px; height: 13px; }
+
 .seam-ratio-bubble {
   position: fixed; z-index: 12500; pointer-events: none; padding: 4px 10px; border-radius: 999px;
   background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 94%, transparent);
@@ -1703,6 +1746,14 @@ html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-wing-card
   overflow: hidden;
   border: 1px solid var(--glass-outer-stroke);
   background: var(--glass-card-sheen), var(--glass-card-bg);
+  backdrop-filter: blur(var(--glass-card-blur, 22px)) saturate(var(--glass-card-sat, 175%)) brightness(var(--glass-card-bright, 1.07));
+  -webkit-backdrop-filter: blur(var(--glass-card-blur, 22px)) saturate(var(--glass-card-sat, 175%)) brightness(var(--glass-card-bright, 1.07));
+  box-shadow: var(--glass-card-shadow);
+}
+html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-wing-add-slot, .seam-wing-add-rail, .seam-deck-add-cap, .seam-ribbon-add-col) {
+  --stage-add-stroke: var(--glass-outer-stroke);
+  --stage-add-bg: var(--glass-card-sheen), var(--glass-card-bg);
+  --stage-add-hover-bg: var(--glass-card-sheen), var(--glass-card-hover-bg);
   backdrop-filter: blur(var(--glass-card-blur, 22px)) saturate(var(--glass-card-sat, 175%)) brightness(var(--glass-card-bright, 1.07));
   -webkit-backdrop-filter: blur(var(--glass-card-blur, 22px)) saturate(var(--glass-card-sat, 175%)) brightness(var(--glass-card-bright, 1.07));
   box-shadow: var(--glass-card-shadow);

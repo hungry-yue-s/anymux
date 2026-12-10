@@ -2,6 +2,7 @@ import { validateTarget, validateWindowTarget, newId } from './model.js';
 import { TileRegistry, parseTilePayload } from './tile-registry.js';
 import {
   captureFlipRects,
+  computeWorkplaneCenterPos,
   createRatioBubble,
   playFlip,
   refreshDeckBackCards,
@@ -846,6 +847,9 @@ export class SeamWindowSession {
     this._lastAutoRezoomAt = 0;
     this._paneSummaries = new Map();
     this._pendingStageSplit = null;
+    this._pendingStageNewPane = null;
+    this._confirmedStageNewPanes = new Map();
+    this._pendingStageNewSelect = null;
     this._wingOrderCtrl = createStableOrderController({ settleMs: 3000 });
     this._wingHoverFrozen = false;
     this.workplaneState = { panX: 0, panY: 0, zoom: 1, positions: new Map() };
@@ -1545,6 +1549,11 @@ export class SeamWindowSession {
       this.stageGroup = createStageGroup(fallbackActiveId);
     }
 
+    const stageNewPanes = this._takeStageNewPaneIntents(addedIds);
+    const newPaneId = stageNewPanes.size ? addedIds.filter((id) => stageNewPanes.has(id)).at(-1) : null;
+    const standaloneNewPaneId = hadSpatial && stageNewPanes.get(newPaneId)?.mode === 'standalone' ? newPaneId : null;
+    const targetNewFocusId = stageNewPanes.get(newPaneId)?.mode === 'standalone' ? standaloneNewPaneId : newPaneId;
+
     const activePendingSplit = this._pendingStageSplit && Date.now() <= this._pendingStageSplit.until
       ? this._pendingStageSplit
       : null;
@@ -1561,6 +1570,7 @@ export class SeamWindowSession {
     let insertedStagePaneId = null;
     if (hadSpatial && addedIds.length && this.stageGroup) {
       for (const newId of addedIds) {
+        if (stageNewPanes.has(newId)) continue;
         const teamDir = teamSplitMap.get(newId) || null;
         const matchesPending = Boolean(activePendingSplit && (!activePendingSplit.paneId || activePendingSplit.paneId === newId));
         if (matchesPending || teamDir) {
@@ -1588,6 +1598,11 @@ export class SeamWindowSession {
       this.stageGroups = synced.groups;
       this.activeStageGroupId = synced.activeGroupId;
     }
+    let restoringTile = false;
+    for (const [paneId, intent] of stageNewPanes) {
+      if (this._placeNewStagePane(paneId, intent, paneId === standaloneNewPaneId)) restoringTile = true;
+    }
+
     this.stageGroups = pruneStageGroups(this.stageGroups, liveIds, { preferGroupId: this.activeStageGroupId });
     if (this.activeStageGroupId) {
       const surviving = this.stageGroups.find((g) => g.id === this.activeStageGroupId);
@@ -1611,16 +1626,23 @@ export class SeamWindowSession {
     if (this._pendingZoomTarget) {
       const target = this._pendingZoomTarget;
       const canDriveZoom = isForeground && this.soloClient && this.sizeLease === 'owner' && !this._isMobile() && panes.length > 1 && !nextStageSplit;
-      const matched = nextZoomed === target.value && (!target.paneId || message.activePaneId === target.paneId);
-      if ((!canDriveZoom && target.value === true) || Date.now() >= target.until || matched) {
+      const waitingForRestore = target.restoreLayout != null;
+      const matched = !waitingForRestore && nextZoomed === target.value && (!target.paneId || message.activePaneId === target.paneId);
+      if ((!canDriveZoom && target.value === true) || (target.paneId && !liveIds.has(target.paneId)) || Date.now() >= target.until || matched) {
         this._pendingZoomTarget = null;
       } else {
+        if (waitingForRestore && !nextZoomed && target.restoreLayout !== (message.layoutString || '')) {
+          this._zoomAddedPaneAfterRestore(target);
+        }
         nextZoomed = target.value;
       }
     }
     if (!isForeground || !this.soloClient) {
       // Parked/hidden or multi-client/external-client window: stageMode is isolated per client,
       // so background/peer zoom/unzoom transitions never alter stageMode or send tmux zoom commands.
+    } else if (standaloneNewPaneId && this.sizeLease === 'owner' && !this._isMobile() && panes.length > 1) {
+      nextZoomed = true;
+      shouldRezoomActive = true;
     } else if (nextStageSplit) {
       if (nextZoomed && this.sizeLease === 'owner' && !this._isMobile()) {
         nextZoomed = false;
@@ -1644,7 +1666,7 @@ export class SeamWindowSession {
           shouldRezoomActive = true;
         }
       }
-    } else if (nextZoomed && panes.length > 1 && !hadSpatial) {
+    } else if (nextZoomed && panes.length > 1 && !hadSpatial && !targetNewFocusId) {
       if (isFirstLayout && this._hasSavedStageView) {
         if (this.sizeLease === 'owner' && !this._isMobile()) {
           nextZoomed = false;
@@ -1671,6 +1693,13 @@ export class SeamWindowSession {
     this.activePaneId = insertedStagePaneId && (!this.soloClient || this._isMobile())
       ? (this._localActivePaneId = insertedStagePaneId)
       : (preserveLocalPane ? this._localActivePaneId : this._serverActivePaneId);
+    const pendingSelect = this._pendingStageNewSelect;
+    if (pendingSelect && (pendingSelect.paneId === this._serverActivePaneId || !liveIds.has(pendingSelect.paneId) || Date.now() >= pendingSelect.until)) {
+      this._pendingStageNewSelect = null;
+    }
+    const pendingZoomPane = this._pendingZoomTarget?.preserveFocus ? this._pendingZoomTarget.paneId : null;
+    const preferredPane = targetNewFocusId || pendingZoomPane || this._pendingStageNewSelect?.paneId;
+    if (preferredPane) this._focusNewStagePane(preferredPane);
     if (!this.soloClient && !this._localActivePaneId && this.activePaneId && !this._isMobile()) {
       this._localActivePaneId = this.activePaneId;
     }
@@ -1678,7 +1707,7 @@ export class SeamWindowSession {
       this.stageGroup = createStageGroup(this.activePaneId);
     }
     const nextGroupKey = this.stageGroup ? stageGroupTopologyKey(this.stageGroup) : '';
-    const stageGroupMutated = Boolean(hadSpatial && prevGroupKey && nextGroupKey && prevGroupKey !== nextGroupKey && (insertedStagePaneId || paneRemoved));
+    const stageGroupMutated = Boolean(standaloneNewPaneId || (hadSpatial && prevGroupKey && nextGroupKey && prevGroupKey !== nextGroupKey && (insertedStagePaneId || paneRemoved)));
 
     let panesTopologyChanged = Boolean(this._pendingPanesChanged);
     this._pendingPanesChanged = false;
@@ -1706,10 +1735,15 @@ export class SeamWindowSession {
       this._pendingZoomTarget = { value: false, until: Date.now() + 2000 };
       this.zoomPane(this.activePaneId, false);
     } else if (shouldRezoomActive && this.activePaneId && this.panes.has(this.activePaneId)) {
-      this._pendingZoomTarget = { value: true, until: Date.now() + 2000 };
-      this.zoomPane(this.activePaneId, true);
+      if (standaloneNewPaneId) {
+        this._zoomNewStagePane(standaloneNewPaneId, restoringTile);
+      } else {
+        this._pendingZoomTarget = { value: true, until: Date.now() + 2000 };
+        this.zoomPane(this.activePaneId, true);
+      }
     }
-    this._renderTree({ animate: Boolean(paneRemoved && hadSpatial && panes.length > 1) });
+    if (!standaloneNewPaneId && targetNewFocusId) this._selectNewOverviewPane(targetNewFocusId);
+    this._renderTree({ animate: Boolean(targetNewFocusId || (paneRemoved && hadSpatial && panes.length > 1)) });
     if (panesTopologyChanged) this._emitPanesChanged();
     for (const meta of panes) {
       const entry = this.panes.get(meta.id);
@@ -3092,6 +3126,119 @@ export class SeamWindowSession {
     };
   }
 
+  recordStageNewPaneIntent({ mode = 'standalone', pos = null } = {}) {
+    this._pendingStageNewPane = { mode, pos, sourcePaneId: this.activePaneId, until: Date.now() + 5000 };
+  }
+
+  _requestAddPane({ mode = 'standalone', pos = null, kind = 'terminal' } = {}) {
+    this._pendingStageSplit = null;
+    this.recordStageNewPaneIntent({ mode, pos });
+    const intent = this._pendingStageNewPane;
+    const request = this.onAction('add-pane', { paneId: this.activePaneId, kind, ...(pos ? { pos } : {}) });
+    if (request?.then) {
+      // The REST response and the window layout can arrive in either order.
+      this._pendingStageNewPane = null;
+      request.then((result) => {
+        if (result?.id && !this.disposed && Date.now() <= intent.until) this._confirmStageNewPane(result.id, intent);
+      }, () => {});
+    }
+    return request;
+  }
+
+  _takeStageNewPaneIntents(addedIds) {
+    const now = Date.now();
+    const intents = new Map();
+    for (const [paneId, intent] of this._confirmedStageNewPanes) {
+      if (now > intent.until) this._confirmedStageNewPanes.delete(paneId);
+      else if (addedIds.includes(paneId)) {
+        intents.set(paneId, intent);
+        this._confirmedStageNewPanes.delete(paneId);
+      }
+    }
+    const pending = this._pendingStageNewPane;
+    if (pending && now <= pending.until && addedIds.length) {
+      const paneId = addedIds.at(-1);
+      if (!intents.has(paneId)) intents.set(paneId, pending);
+    }
+    if (pending && (addedIds.length || now > pending.until)) this._pendingStageNewPane = null;
+    return intents;
+  }
+
+  _placeNewStagePane(paneId, { mode, pos, sourcePaneId }, standalone) {
+    if (mode === 'workplane' && Number.isFinite(pos?.x) && Number.isFinite(pos?.y)) {
+      this.workplaneState.positions.set(paneId, { x: pos.x, y: pos.y });
+    }
+    if (!standalone) return false;
+    const groupFocus = containsStagePane(this.stageGroup, this.activePaneId) ? this.activePaneId : sourcePaneId;
+    this._syncActiveStageGroupEntry({ activePaneId: groupFocus });
+    this.stageGroups = removePaneFromStageGroups(this.stageGroups, paneId);
+    this.activeStageGroupId = null;
+    this.stageGroup = createStageGroup(paneId);
+    this._tmuxDrivenStage = false;
+    this._lastAutoRezoomAt = 0;
+    return this._restoreTileLayoutIfNeeded();
+  }
+
+  _confirmStageNewPane(paneId, intent) {
+    if (!this.panes.has(paneId)) {
+      this._confirmedStageNewPanes.set(paneId, intent);
+      return;
+    }
+    const standalone = intent.mode === 'standalone';
+    if (standalone && !this._isSpatialFocusMode()) return;
+    const restoringTile = this._placeNewStagePane(paneId, intent, standalone);
+    this._focusNewStagePane(paneId);
+    if (standalone && !this.parked && this.visible && this._canDriveTmuxZoom()) {
+      this.zoomed = this.layoutZoomed = true;
+      this._zoomNewStagePane(paneId, restoringTile);
+    } else if (!standalone) {
+      this._selectNewOverviewPane(paneId);
+    }
+    this._renderTree({ animate: true });
+    this._syncActivePaneState();
+    this._renderMobilePaneBar();
+    this._publishContext();
+    this._syncInputGates();
+    this._reportPaneFocus();
+    this._notifyStageView({ persist: standalone });
+    this.fit();
+  }
+
+  _focusNewStagePane(paneId) {
+    this.activePaneId = paneId;
+    if (!this.soloClient || this._isMobile()) this._localActivePaneId = paneId;
+  }
+
+  _selectNewOverviewPane(paneId) {
+    this._pendingStageNewSelect = null;
+    if (this._serverActivePaneId === paneId || !(this.soloClient || this.sizeLease === 'owner') || this.status !== 'live') return;
+    this._pendingStageNewSelect = { paneId, until: Date.now() + 2000 };
+    this._send({ type: 'select-pane', paneId });
+  }
+
+  _zoomNewStagePane(paneId, restoringTile) {
+    const target = {
+      value: true, paneId, preserveFocus: true, until: Date.now() + 2000,
+      restoreLayout: restoringTile ? this.layoutString : null,
+    };
+    this._pendingZoomTarget = target;
+    if (restoringTile) {
+      // The server handles restore and zoom concurrently. Wait for the restored layout,
+      // with a fallback for restores that leave the layout unchanged.
+      this.global.setTimeout(() => this._zoomAddedPaneAfterRestore(target), 1000);
+    } else {
+      this.zoomPane(paneId, true);
+    }
+  }
+
+  _zoomAddedPaneAfterRestore(target) {
+    if (this.disposed || this._pendingZoomTarget !== target || target.restoreLayout == null) return;
+    target.restoreLayout = null;
+    if (this.activePaneId !== target.paneId || this.parked || !this.visible || this.status !== 'live' || !this._canDriveTmuxZoom()) return;
+    target.until = Date.now() + 2000;
+    this.zoomPane(target.paneId, true);
+  }
+
   _handlePaneSummaryMessage(message) {
     const raw = message?.summaries;
     if (!raw || typeof raw !== 'object') return;
@@ -3319,6 +3466,7 @@ export class SeamWindowSession {
       renderStageNode: (node) => this._renderStageNode(node),
       getStatus: (entry) => cardModels.get(entry.paneId)?.status || getStatus(entry),
       getCardModel: (entry) => cardModels.get(entry.paneId),
+      onAddPane: (opts) => this._requestAddPane(opts),
       onSelect: (paneId) => { this.selectPane(paneId); },
       onSelectGroup: (groupId) => { this.selectStageGroup(groupId); },
       onSelectGroupMember: (groupId, member) => {
@@ -3932,6 +4080,7 @@ export class SeamWindowSession {
 
   setStageMode(mode) {
     if (!['tile', 'cockpit', 'deck', 'ribbon', 'workplane'].includes(mode)) return;
+    this._pendingStageNewSelect = null;
     this._hasSavedStageView = true;
     this._tmuxDrivenStage = false;
     this._lastAutoRezoomAt = 0;
@@ -4747,7 +4896,7 @@ export class SeamWindowSession {
 
       const getStatus = (entry) => resolvePaneStatus(this.global, this.target.serverId, entry.paneId);
       const activeEntry = this.activePaneId ? this.panes.get(this.activePaneId) : null;
-      const isSpatialCapable = !this._isMobileSinglePane() && this.panes.size > 1;
+      const isSpatialCapable = !this._isMobileSinglePane() && this.panes.size > 0;
 
       if (isSpatialCapable && (this._isSpatialFocusMode() || (this.soloClient && this.zoomed))) {
         const targetEntry = activeEntry || this.panes.values().next().value;
@@ -4778,6 +4927,7 @@ export class SeamWindowSession {
         renderRibbonView({
           doc, host, entries, activePaneId: this.activePaneId, ribbonWidthPct: this.ribbonWidthPct,
           nativeMode: this.nativeTerminal, getStatus, onSelect: (paneId) => this.selectPane(paneId),
+          onAddPane: (opts) => this._requestAddPane(opts),
         });
         entries.forEach((e) => this._ensurePaneRenderer(e, e.meta));
         this._treeTopologyKey = nextKey;
@@ -4791,6 +4941,7 @@ export class SeamWindowSession {
         renderWorkplaneView({
           doc, host, entries: [...this.panes.values()], activePaneId: this.activePaneId,
           workplaneState: this.workplaneState, getStatus,
+          onAddPane: (opts) => this._requestAddPane(opts),
           onZoomPane: (paneId) => { this.selectPane(paneId); this.setStageMode('cockpit'); },
           onZoomChange: (z) => this.setWorkplaneZoom(z),
           onReset: () => this.resetWorkplaneView(),
@@ -5479,6 +5630,28 @@ export class SeamWindowSession {
     const openMenuForTarget = (targetEl, clientX, clientY, nativeSelection) => {
       const ContextMenu = this.global.ContextMenu;
       if (!ContextMenu) return false;
+      const addTrigger = targetEl.closest?.('[data-stage-action="add-pane"]');
+      if (addTrigger) {
+        const mode = addTrigger.dataset.stageAddMode
+          || (['ribbon', 'workplane'].includes(this.stageMode) ? this.stageMode : 'standalone');
+        const viewport = addTrigger.closest('.seam-workplane-viewport');
+        const pos = viewport ? computeWorkplaneCenterPos(viewport, this.workplaneState) : null;
+        ContextMenu.open({
+          x: clientX,
+          y: clientY,
+          label: '新建窗格',
+          returnFocus: addTrigger,
+          items: [
+            ['terminal', '新建终端'],
+            ['browser', '新建网页窗格'],
+            ['doc', '新建文档窗格'],
+            ['diff', '新建 Git 变更窗格'],
+          ].map(([kind, label]) => ({
+            id: 'add-pane-' + kind, label, action: () => this._requestAddPane({ mode, kind, pos }),
+          })),
+        });
+        return true;
+      }
       const rail = targetEl.closest?.('[data-context-zone="pane-rail"]');
       if (rail) {
         return this._openPaneRailMenu(rail.dataset.paneId, { x: clientX, y: clientY });
@@ -5809,6 +5982,7 @@ export class SeamWindowSession {
 
   selectPane(paneId, { focusNative = true } = {}) {
     if (this.disposed || !this.panes.has(paneId)) return false;
+    this._pendingStageNewSelect = null;
     const prev = this.activePaneId;
     const isSpatial = this._isSpatialFocusMode();
     const alreadyStaged = isSpatial && containsStagePane(this.stageGroup, paneId);
@@ -7109,6 +7283,7 @@ export class SeamWindowSession {
     const entry = this.panes.get(paneId);
     if (!entry) return;
     this.panes.delete(paneId);
+    this.workplaneState.positions.delete(paneId);
     if (this.activePaneId === paneId) this.activePaneId = this.panes.keys().next().value || null;
     if (this._localActivePaneId === paneId) this._localActivePaneId = null;
     if (this._pendingSelectPane === paneId) this._pendingSelectPane = null;

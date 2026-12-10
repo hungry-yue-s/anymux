@@ -599,6 +599,12 @@ export function createWorkbench(global, options = {}) {
       onAction: (action, detail = {}) => {
         if (mounted !== owner) return;
         const run = async () => {
+          if (action === 'add-pane') {
+            const { kind, paneId } = detail;
+            if (kind === 'browser' || kind === 'doc') return api.splitRich({ direction: 'horizontal', paneId, kind });
+            if (kind === 'diff') return api.openGitPreview({ paneId, mode: 'split-right' });
+            return api.split('horizontal', paneId);
+          }
           if (action === 'split') {
             owner.session?.recordStageSplitIntent?.(detail.direction === 'vertical' ? 'bottom' : 'right', detail.paneId);
             return api.split(detail.direction || 'horizontal', detail.paneId);
@@ -1072,6 +1078,7 @@ export function createWorkbench(global, options = {}) {
       return result;
     },
     async openGitPreview({ paneId = null, mode = 'sidebar' } = {}) {
+      const owner = mounted;
       const current = context();
       const targetPane = paneId || current.paneId;
       const serverId = current.serverId;
@@ -1080,8 +1087,9 @@ export function createWorkbench(global, options = {}) {
       try {
         status = await global.Api.get(nodeUrl(serverId, '/api/git/status?path=.&paneId=' + encodeURIComponent(targetPane)));
       } catch { /* fall back to pane cwd */ }
+      if (mounted !== owner) throw new Error('工作台已切换，请重试');
       const hasRepo = Boolean(status?.root);
-      const paneCwd = mounted?.session?.getPaneMeta?.(targetPane)?.cwd || '';
+      const paneCwd = owner?.session?.getPaneMeta?.(targetPane)?.cwd || '';
       const tilePayload = hasRepo ? { path: status.root } : { path: paneCwd || '.', paneId: targetPane };
       if (mode === 'sidebar') {
         if (!global.BlockHost?.open) throw new Error('当前环境未加载 Git 侧边栏');

@@ -44,6 +44,7 @@ function stageIcon(contents) {
 }
 
 export const STAGE_ACTION_ICONS = {
+  addPane: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
   splitRight: stageIcon('<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M12 4.5v15"/>'),
   splitBottom: stageIcon('<rect x="3" y="4.5" width="18" height="15" rx="2"/><path d="M3 12h18"/>'),
   unstage: stageIcon('<path d="M11 20H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v6M13 14l8 7m-6 0h6v-6"/>'),
@@ -225,6 +226,40 @@ function createStageAction(doc, action, label, icon, onClick, className = '') {
     onClick();
   });
   return button;
+}
+
+function createAddPaneButton(doc, className, mode, onAddPane, getPosition) {
+  const button = doc.createElement('button');
+  button.type = 'button';
+  button.className = className;
+  button.dataset.stageAction = 'add-pane';
+  button.dataset.stageAddMode = mode;
+  button.title = '新建窗格';
+  button.setAttribute('aria-label', button.title);
+  button.innerHTML = STAGE_ACTION_ICONS.addPane;
+  button.addEventListener('click', (event) => {
+    event.stopPropagation();
+    onAddPane({ mode, ...(getPosition ? { pos: getPosition() } : {}) });
+  });
+  return button;
+}
+
+function createStageSeparator(doc, className) {
+  const separator = doc.createElement('span');
+  separator.className = className;
+  separator.setAttribute('aria-hidden', 'true');
+  return separator;
+}
+
+function getFocusedAddButton(root) {
+  const button = root.ownerDocument.activeElement;
+  return root.contains(button) && button.dataset.stageAction === 'add-pane' ? button : null;
+}
+
+function restoreAddButtonFocus(root, button) {
+  if (button && !button.isConnected) {
+    root.querySelector('.' + button.classList[0])?.focus({ preventScroll: true });
+  }
 }
 
 function createSplitActions(doc, onSplit, placeMode) {
@@ -682,27 +717,27 @@ function renderWingItems(container, items, options) {
 }
 
 function appendWingContents(wing, items, { workers, gates, onTeamAction }, options) {
-  const { doc, activeEntry } = options;
-  if (!workers.length) {
-    renderWingItems(wing, items, { ...options, onTeamAction });
-    return;
-  }
-  const teamGroup = doc.createElement('div');
-  teamGroup.className = 'seam-wing-group is-team-group';
-  workers.forEach((worker) => teamGroup.append(createTeamWingCard(doc, worker, {
-    gates, onTeamAction, targetPaneId: activeEntry.paneId,
-  })));
-  wing.append(teamGroup);
+  const { doc, activeEntry, onAddPane } = options;
+  let paneGroup = wing;
+  if (workers.length) {
+    const teamGroup = doc.createElement('div');
+    teamGroup.className = 'seam-wing-group is-team-group';
+    workers.forEach((worker) => teamGroup.append(createTeamWingCard(doc, worker, {
+      gates, onTeamAction, targetPaneId: activeEntry.paneId,
+    })));
+    wing.append(teamGroup);
 
-  if (items.length) {
-    const rule = doc.createElement('div');
-    rule.className = 'seam-wing-gap-rule';
-    rule.setAttribute('aria-hidden', 'true');
-    const paneGroup = doc.createElement('div');
-    paneGroup.className = 'seam-wing-group is-pane-group';
-    renderWingItems(paneGroup, items, { ...options, onTeamAction });
-    wing.append(rule, paneGroup);
+    if (items.length) {
+      const rule = doc.createElement('div');
+      rule.className = 'seam-wing-gap-rule';
+      rule.setAttribute('aria-hidden', 'true');
+      paneGroup = doc.createElement('div');
+      paneGroup.className = 'seam-wing-group is-pane-group';
+      wing.append(rule, paneGroup);
+    }
   }
+  renderWingItems(paneGroup, items, { ...options, onTeamAction });
+  if (onAddPane) paneGroup.append(createAddPaneButton(doc, 'seam-wing-add-slot', 'standalone', onAddPane));
 }
 
 const cockpitViews = new WeakMap();
@@ -807,7 +842,7 @@ function bindWingHover(wing, view) {
 }
 
 function updateEdgeControls(view, items, team) {
-  const { doc, edgeOpen, onSelect, onSelectGroup, getStatus } = view.options;
+  const { doc, edgeOpen, onSelect, onSelectGroup, getStatus, onAddPane } = view.options;
   let { zone, strip, drawer } = view;
   if (!drawer) {
     zone = doc.createElement('div');
@@ -842,6 +877,7 @@ function updateEdgeControls(view, items, team) {
     strip.addEventListener('mouseenter', openDrawer);
     drawer.addEventListener('mouseenter', cancelClose);
     zone.addEventListener('mouseleave', closeDrawer);
+    strip.addEventListener('mouseleave', closeDrawer);
     drawer.addEventListener('mouseleave', closeDrawer);
     strip.addEventListener('focusin', openDrawer);
     bindWingHover(drawer, view);
@@ -886,6 +922,7 @@ function updateEdgeControls(view, items, team) {
     const entry = item.entry || item;
     addSegment(paneDisplayLabel(entry), getStatus?.(entry) || 'idle', () => onSelect?.(entry.paneId)).dataset.paneId = entry.paneId;
   });
+  if (onAddPane) strip.append(createAddPaneButton(doc, 'seam-edge-add', 'standalone', onAddPane));
   drawer.replaceChildren();
   appendWingContents(drawer, items, team, view.options);
 }
@@ -909,12 +946,13 @@ export function refreshWingContainer(host, opts = {}) {
   const view = cockpitViews.get(host);
   if (!view || view.layout.parentNode !== host) return false;
   const { layout, stage } = view;
+  const focusedAdd = getFocusedAddButton(layout);
   Object.assign(view.options, opts);
-  const { doc, cockpitLayout } = view.options;
+  const { doc, cockpitLayout, onAddPane } = view.options;
   const team = resolveCardTeam(view.options);
   const items = resolveWingItems(view.options, team);
   const hasCards = items.length + team.workers.length > 0;
-  const edge = cockpitLayout === 'edge' && hasCards;
+  const edge = cockpitLayout === 'edge' && (hasCards || Boolean(onAddPane));
   const both = cockpitLayout === 'both' && items.length > 0 && items.length + team.workers.length >= 2;
   layout.className = edge ? 'seam-edge-stage' : 'seam-cockpit-layout' + (cockpitLayout === 'left' ? ' wing-left' : '');
 
@@ -931,12 +969,20 @@ export function refreshWingContainer(host, opts = {}) {
   if (!edge) ['zone', 'strip', 'drawer'].forEach(remove);
   if (!both) remove('leftWing');
   if (edge || !hasCards) remove('rightWing');
-  if (!hasCards) return true;
+  if (hasCards || edge || !onAddPane) remove('addRail');
   if (edge) {
     updateEdgeControls(view, items, team);
     if (Object.hasOwn(opts, 'edgeOpen')) {
       view.drawer.classList.toggle('is-open', Boolean(opts.edgeOpen));
       view.drawer.toggleAttribute('inert', !opts.edgeOpen);
+    }
+    restoreAddButtonFocus(layout, focusedAdd);
+    return true;
+  }
+  if (!hasCards) {
+    if (onAddPane && !view.addRail) {
+      view.addRail = createAddPaneButton(doc, 'seam-wing-add-rail', 'standalone', (detail) => view.options.onAddPane?.(detail));
+      layout.append(view.addRail);
     }
     return true;
   }
@@ -961,6 +1007,7 @@ export function refreshWingContainer(host, opts = {}) {
   }
   const right = getWing('rightWing', both ? ' is-compact' : '', null);
   appendWingContents(right, items.slice(leftCount), team, view.options);
+  restoreAddButtonFocus(layout, focusedAdd);
   return true;
 }
 
@@ -996,6 +1043,7 @@ export function refreshDeckBackCards(host, opts = {}) {
   const view = deckViews.get(host);
   if (!view || view.stage.parentNode !== host) return false;
   const { stage, front } = view;
+  const focusedAdd = getFocusedAddButton(stage);
   Object.assign(view.options, opts);
   const {
     doc,
@@ -1007,6 +1055,7 @@ export function refreshDeckBackCards(host, opts = {}) {
     onSelect,
     onSelectGroup,
     onDissolveGroup,
+    onAddPane,
     onSplitIn,
     onOpenUrl,
     onDropOnStage,
@@ -1021,13 +1070,15 @@ export function refreshDeckBackCards(host, opts = {}) {
   const narrow = viewportWidth > 0 && viewportWidth < 760;
   const stepY = narrow ? 34 : 38;
   const stepX = narrow ? 12 : 18;
+  const capOffset = onAddPane ? 28 : 0;
   const cards = doc.createDocumentFragment();
+  if (onAddPane) cards.append(createAddPaneButton(doc, 'seam-deck-add-cap', 'standalone', onAddPane));
 
   visibleBack.forEach((backItem, i) => {
     const depth = visibleBack.length - i;
     const card = doc.createElement('div');
     Object.assign(card.style, {
-      top: (i * stepY) + 'px',
+      top: (capOffset + i * stepY) + 'px',
       left: (depth * stepX) + 'px',
       right: (depth * stepX) + 'px',
       bottom: (depth * 8) + 'px',
@@ -1151,7 +1202,7 @@ export function refreshDeckBackCards(host, opts = {}) {
   });
 
   Array.from(stage.children).forEach((child) => {
-    if (child.classList.contains('seam-deck-back')) child.remove();
+    if (child.matches('.seam-deck-back, .seam-deck-add-cap')) child.remove();
   });
   if (!visibleBack.length && view.hovered) {
     view.hovered = false;
@@ -1159,11 +1210,12 @@ export function refreshDeckBackCards(host, opts = {}) {
   }
   stage.insertBefore(cards, front);
   stage.style.setProperty('--seam-deck-step', stepY + 'px');
-  front.style.top = (visibleBack.length * stepY) + 'px';
+  front.style.top = (capOffset + visibleBack.length * stepY) + 'px';
+  restoreAddButtonFocus(stage, focusedAdd);
   return true;
 }
 
-export function renderRibbonView({ doc, host, entries, activePaneId, ribbonWidthPct, nativeMode, getStatus, onSelect }) {
+export function renderRibbonView({ doc, host, entries, activePaneId, ribbonWidthPct, nativeMode, getStatus, onSelect, onAddPane }) {
   const wrap = doc.createElement('div');
   wrap.className = 'seam-ribbon-wrap';
   const track = doc.createElement('div');
@@ -1186,6 +1238,11 @@ export function renderRibbonView({ doc, host, entries, activePaneId, ribbonWidth
 
   const minimap = doc.createElement('div');
   minimap.className = 'seam-ribbon-minimap';
+  const miniPanes = onAddPane ? doc.createElement('div') : minimap;
+  if (onAddPane) {
+    miniPanes.className = 'seam-ribbon-mini-panes';
+    minimap.append(miniPanes);
+  }
   entries.forEach((entry) => {
     const item = doc.createElement('button');
     item.type = 'button';
@@ -1201,8 +1258,17 @@ export function renderRibbonView({ doc, host, entries, activePaneId, ribbonWidth
       const col = cols.find((c) => c.dataset.paneId === entry.paneId);
       col?.scrollIntoView?.({ behavior: 'smooth', inline: 'center', block: 'nearest' });
     });
-    minimap.append(item);
+    miniPanes.append(item);
   });
+  if (onAddPane) {
+    const addCol = createAddPaneButton(doc, 'seam-ribbon-col seam-ribbon-add-col', 'ribbon', onAddPane);
+    cols.push(addCol);
+    track.append(addCol);
+    minimap.append(
+      createStageSeparator(doc, 'seam-ribbon-mini-sep'),
+      createAddPaneButton(doc, 'seam-ribbon-mini-item seam-ribbon-mini-add', 'ribbon', onAddPane),
+    );
+  }
 
   const updatePerspective = () => {
     const tr = track.getBoundingClientRect?.();
@@ -1231,6 +1297,11 @@ export function renderRibbonView({ doc, host, entries, activePaneId, ribbonWidth
   if (targetCol && track.clientWidth > 0) {
     track.scrollLeft = Math.max(0, targetCol.offsetLeft - (track.clientWidth - targetCol.offsetWidth) / 2);
   }
+  const activeMini = onAddPane && miniPanes.querySelector('.is-active');
+  if (activeMini && miniPanes.scrollWidth > miniPanes.clientWidth) {
+    miniPanes.scrollLeft = activeMini.getBoundingClientRect().left - miniPanes.getBoundingClientRect().left
+      - (miniPanes.clientWidth - activeMini.offsetWidth) / 2;
+  }
   updatePerspective();
 }
 
@@ -1243,7 +1314,24 @@ function bezierEdgeD(fromPos, toPos, toW = 300, fromW = 340, fromH = 232, toH = 
   return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
 }
 
-export function renderWorkplaneView({ doc, host, entries, activePaneId, workplaneState, getStatus, onZoomPane, onZoomChange, onReset, teamWorkers = null, pendingGates = null, onTeamAction = null }) {
+function workplanePanePosition(x, y, { panX, panY, zoom }) {
+  return {
+    x: Math.max(20, Math.round((x - panX) / zoom - 170)),
+    y: Math.max(20, Math.round((y - panY) / zoom - 116)),
+  };
+}
+
+export function computeWorkplaneCenterPos(viewport, state) {
+  const pos = workplanePanePosition((viewport.clientWidth || 1000) / 2, (viewport.clientHeight || 700) / 2, state);
+  const existing = [...state.positions.values()];
+  for (let i = 0; i < 24 && existing.some(({ x, y }) => Math.abs(pos.x - x) < 24 && Math.abs(pos.y - y) < 24); i++) {
+    pos.x += 28;
+    pos.y += 28;
+  }
+  return pos;
+}
+
+export function renderWorkplaneView({ doc, host, entries, activePaneId, workplaneState, getStatus, onZoomPane, onZoomChange, onReset, teamWorkers = null, pendingGates = null, onTeamAction = null, onAddPane = null }) {
   const dockSnap = doc.defaultView?.AnymuxTeamDock?.getSnapshot?.();
   const entryPaneIds = new Set(entries.map((e) => e.paneId));
   const resolvedWorkers = (Array.isArray(teamWorkers) ? teamWorkers : (dockSnap?.workers || []))
@@ -1452,6 +1540,18 @@ export function renderWorkplaneView({ doc, host, entries, activePaneId, workplan
 
   const ctrls = doc.createElement('div');
   ctrls.className = 'seam-wp-zoom-controls';
+  if (onAddPane) {
+    ctrls.append(
+      createAddPaneButton(doc, 'seam-wp-pill icon-only is-add', 'workplane', onAddPane, () => computeWorkplaneCenterPos(wp, workplaneState)),
+      createStageSeparator(doc, 'seam-wp-pill-sep'),
+    );
+    wp.addEventListener('dblclick', (event) => {
+      if (event.target.closest('.seam-wp-sheet, .seam-wp-zoom-controls')) return;
+      const { left, top } = wp.getBoundingClientRect?.() || { left: 0, top: 0 };
+      const pos = workplanePanePosition(event.clientX - left, event.clientY - top, workplaneState);
+      onAddPane({ mode: 'workplane', pos });
+    });
+  }
   [0.75, 1, 1.25].forEach((z) => {
     const b = doc.createElement('button');
     b.type = 'button';

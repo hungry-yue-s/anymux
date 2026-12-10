@@ -7,6 +7,8 @@ import {
   renderDeckView,
   renderRibbonView,
   renderWorkplaneView,
+  refreshWingContainer,
+  refreshDeckBackCards,
   createRatioBubble,
   playFlip,
   STAGE_MODE_ICONS,
@@ -144,7 +146,7 @@ function encodeSnapshotBinary({ paneId, seq, cols, rows, text }) {
   return buf;
 }
 
-function hydrateThreePanes(socket, { zoomed = false, activePaneId = '%1' } = {}) {
+function hydrateThreePanes(socket, { zoomed = false, activePaneId = '%1', soloClient = true, stageLayout = false } = {}) {
   socket.readyState = 1;
   socket.onopen?.();
   socket.onmessage({ data: JSON.stringify({
@@ -159,6 +161,8 @@ function hydrateThreePanes(socket, { zoomed = false, activePaneId = '%1' } = {})
     sizeLease: 'owner',
     inputAllowed: true,
     foreignClient: false,
+    soloClient,
+    stageLayout,
   }) });
   emitLayout(socket, { zoomed, activePaneId });
   socket.onmessage({ data: encodeSnapshotBinary({ paneId: '%1', seq: 0, cols: 40, rows: 36, text: 'claude' }) });
@@ -166,7 +170,15 @@ function hydrateThreePanes(socket, { zoomed = false, activePaneId = '%1' } = {})
   socket.onmessage({ data: encodeSnapshotBinary({ paneId: '%3', seq: 0, cols: 38, rows: 36, text: 'npm' }) });
 }
 
-function emitLayout(socket, { zoomed = false, activePaneId = '%1' } = {}) {
+function emitLayout(socket, { zoomed = false, activePaneId = '%1', paneCount = 3, newPaneKind = 'terminal', layoutString = 'mock' } = {}) {
+  const panes = [
+    { id: '%1', index: 0, width: 40, height: 36, cwd: '/app', command: 'claude' },
+    { id: '%2', index: 1, width: 40, height: 36, cwd: '/app', command: 'codex' },
+    { id: '%3', index: 2, width: 38, height: 36, cwd: '/app', command: 'npm' },
+    { id: '%4', index: 3, width: 20, height: 36, cwd: '/app', command: 'zsh', kind: newPaneKind },
+    { id: '%5', index: 4, width: 20, height: 36, cwd: '/app', command: 'zsh' },
+    { id: '%6', index: 5, width: 20, height: 36, cwd: '/app', command: 'zsh' },
+  ].slice(0, paneCount).map((pane) => ({ ...pane, active: pane.id === activePaneId }));
   socket.onmessage({ data: JSON.stringify({
     type: 'layout',
     windowId: '@1',
@@ -174,23 +186,15 @@ function emitLayout(socket, { zoomed = false, activePaneId = '%1' } = {}) {
     windowRows: 36,
     zoomed,
     activePaneId,
-    layoutString: 'mock',
+    layoutString,
     tree: {
       type: 'split',
       dir: 'row',
       width: 120,
       height: 36,
-      children: [
-        { type: 'pane', paneId: '%1', width: 40, height: 36 },
-        { type: 'pane', paneId: '%2', width: 40, height: 36 },
-        { type: 'pane', paneId: '%3', width: 38, height: 36 },
-      ],
+      children: panes.map(({ id, width, height }) => ({ type: 'pane', paneId: id, width, height })),
     },
-    panes: [
-      { id: '%1', index: 0, active: activePaneId === '%1', width: 40, height: 36, cwd: '/app', command: 'claude' },
-      { id: '%2', index: 1, active: activePaneId === '%2', width: 40, height: 36, cwd: '/app', command: 'codex' },
-      { id: '%3', index: 2, active: activePaneId === '%3', width: 38, height: 36, cwd: '/app', command: 'npm' },
-    ],
+    panes,
   }) });
 }
 
@@ -319,6 +323,319 @@ describe('stage-view helpers and renderers', () => {
   });
 });
 
+describe('Stage View new pane', () => {
+  it('places the cockpit add slot on the configured wing and groups it with pane cards', () => {
+    const f = createSessionFixture();
+    const doc = f.win.document;
+    const add = vi.fn();
+    renderCockpitView({
+      doc, host: f.host, activeEntry: makeMockEntry(doc, '%1', 0, 'main'),
+      bgEntries: [makeMockEntry(doc, '%2', 1, 'two'), makeMockEntry(doc, '%3', 2, 'three')],
+      cockpitLayout: 'right', onAddPane: add,
+    });
+    const slot = '.seam-wing-add-slot[data-stage-action="add-pane"]';
+    expect(f.host.querySelector('.seam-cockpit-wing').lastElementChild.matches(slot)).toBe(true);
+    refreshWingContainer(f.host, { cockpitLayout: 'left' });
+    expect(f.host.querySelector('.wing-left .seam-cockpit-wing').lastElementChild.matches(slot)).toBe(true);
+    refreshWingContainer(f.host, {
+      cockpitLayout: 'both', teamWorkers: [{ id: 'worker', name: 'worker', parent_pane_id: '%1', state: 'running' }],
+    });
+    expect(f.host.querySelector('.wing-side-left ' + slot)).toBeNull();
+    const button = f.host.querySelector('.seam-cockpit-wing:not(.wing-side-left) .is-pane-group').lastElementChild;
+    expect(button.matches(slot)).toBe(true);
+    expect(button.getAttribute('aria-label')).toBe('新建窗格');
+    expect(button.title).toBe('新建窗格');
+    expect(button.textContent).toBe('');
+    button.click();
+    expect(add).toHaveBeenCalledWith({ mode: 'standalone' });
+    button.focus();
+    refreshWingContainer(f.host);
+    expect(doc.activeElement.matches(slot)).toBe(true);
+
+    refreshWingContainer(f.host, { bgEntries: [] });
+    expect(f.host.querySelector('.is-team-group').nextElementSibling.matches(slot)).toBe(true);
+    f.close();
+  });
+
+  it('keeps an add control in empty cockpit wings and drawers, and removes it when disabled', () => {
+    const f = createSessionFixture();
+    const doc = f.win.document;
+    const add = vi.fn();
+    renderCockpitView({
+      doc, host: f.host, activeEntry: makeMockEntry(doc, '%1', 0, 'main'),
+      bgEntries: [], cockpitLayout: 'left', onAddPane: add,
+    });
+    expect(f.host.querySelector('.seam-cockpit-wing')).toBeNull();
+    expect(f.host.querySelector('.seam-cockpit-layout.wing-left').lastElementChild.className).toBe('seam-wing-add-rail');
+    f.host.querySelector('.seam-wing-add-rail').click();
+
+    refreshWingContainer(f.host, { cockpitLayout: 'edge', edgeOpen: true });
+    expect(f.host.querySelector('.seam-wing-add-rail')).toBeNull();
+    expect(f.host.querySelector('.seam-edge-seg')).toBeNull();
+    expect(f.host.querySelector('.seam-edge-strip').lastElementChild.className).toBe('seam-edge-add');
+    expect(f.host.querySelector('.seam-edge-drawer').lastElementChild.className).toBe('seam-wing-add-slot');
+    f.host.querySelector('.seam-edge-add').click();
+    f.host.querySelector('.seam-edge-drawer .seam-wing-add-slot').click();
+    expect(add.mock.calls).toEqual(Array.from({ length: 3 }, () => [{ mode: 'standalone' }]));
+
+    refreshWingContainer(f.host, { onAddPane: null });
+    expect(f.host.querySelector('[data-stage-action="add-pane"], .seam-edge-strip')).toBeNull();
+    f.close();
+  });
+
+  it('offsets deck cards for one add cap across refreshes and restores their positions without it', () => {
+    const f = createSessionFixture();
+    const doc = f.win.document;
+    const add = vi.fn();
+    renderDeckView({
+      doc, host: f.host, activeEntry: makeMockEntry(doc, '%1', 0, 'main'),
+      bgEntries: [makeMockEntry(doc, '%2', 1, 'two'), makeMockEntry(doc, '%3', 2, 'three')], viewportWidth: 900,
+    });
+    const cardTops = () => [...f.host.querySelectorAll('.seam-deck-back, .seam-deck-front')].map((card) => card.style.top);
+    expect(cardTops()).toEqual(['0px', '38px', '76px']);
+    refreshDeckBackCards(f.host, { onAddPane: add });
+    refreshDeckBackCards(f.host);
+    expect(cardTops()).toEqual(['28px', '66px', '104px']);
+    expect(f.host.querySelectorAll('.seam-deck-add-cap')).toHaveLength(1);
+    f.host.querySelector('.seam-deck-add-cap').focus();
+    refreshDeckBackCards(f.host);
+    expect(doc.activeElement.matches('.seam-deck-add-cap')).toBe(true);
+    doc.activeElement.click();
+    expect(add).toHaveBeenCalledWith({ mode: 'standalone' });
+    refreshDeckBackCards(f.host, { onAddPane: null });
+    expect(cardTops()).toEqual(['0px', '38px', '76px']);
+    expect(f.host.querySelector('.seam-deck-add-cap')).toBeNull();
+    f.close();
+  });
+
+  it.each([
+    { mode: 'cockpit', soloClient: true, kind: 'terminal', zoomed: false, responseAfterLayout: true, add: '.seam-wing-add-slot' },
+    { mode: 'cockpit', soloClient: true, kind: 'browser', zoomed: true, lateRestore: true, add: '.seam-wing-add-slot' },
+    { mode: 'cockpit', soloClient: false, kind: 'terminal', zoomed: false, add: '.seam-wing-add-slot' },
+    { mode: 'deck', soloClient: true, kind: 'terminal', zoomed: false, add: '.seam-deck-add-cap' },
+  ])('keeps the original group in $mode when adding a $kind pane (soloClient=$soloClient)', async ({
+    mode, soloClient, kind, zoomed, lateRestore, responseAfterLayout, add,
+  }) => {
+    const f = createSessionFixture();
+    f.win.ContextMenu = { open: vi.fn() };
+    const onAction = vi.fn();
+    if (responseAfterLayout) onAction.mockResolvedValue({ id: '%4' });
+    const persisted = [];
+    const session = new SeamWindowSession(f.win, {
+      container: f.host, target, onAction,
+      onStageViewChange: (state, meta) => { if (meta.persist) persisted.push(state); },
+    });
+    try {
+      await session.ready;
+      const socket = f.sockets[0];
+      hydrateThreePanes(socket, { soloClient, stageLayout: true });
+      session.setStageMode(mode);
+      expect(session.splitPaneIntoStage('%2', 'right')).toBe(true);
+      emitLayout(socket, { activePaneId: '%2' });
+      const originalGroup = session.getStageViewState().stageGroup;
+      const restoreOverride = soloClient && mode === 'cockpit';
+      if (restoreOverride) {
+        session._stageLayoutOverrideActive = true;
+        session._hasMeasuredCellMetrics = () => true;
+        session._savedTileEnv = { env: session._stageViewportEnv(), cols: 120, rows: 36 };
+      }
+      let restoreTimeout;
+      if (lateRestore) {
+        const setTimeout = f.win.setTimeout.bind(f.win);
+        vi.spyOn(f.win, 'setTimeout').mockImplementation((cb, delay, ...args) => {
+          if (delay !== 1000) return setTimeout(cb, delay, ...args);
+          restoreTimeout = cb;
+        });
+        session._lastAutoRezoomAt = Date.now();
+      }
+      socket.sent.length = 0;
+      const button = f.host.querySelector(add);
+      if (kind === 'browser') {
+        button.dispatchEvent(new f.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+        f.win.ContextMenu.open.mock.calls[0][0].items[1].action();
+      } else {
+        button.click();
+      }
+      expect(onAction).toHaveBeenCalledWith('add-pane', { paneId: '%2', kind });
+
+      emitLayout(socket, { activePaneId: responseAfterLayout ? '%4' : '%2', paneCount: 4, newPaneKind: kind, zoomed });
+      await Promise.resolve();
+      expect(session.activePaneId).toBe('%4');
+      expect(f.host.querySelector('.seam-cockpit-stage .seam-pane, .seam-deck-front .seam-pane').dataset.paneId).toBe('%4');
+      const groupCard = mode === 'cockpit' ? '.seam-wing-card.is-pane-group' : '.seam-deck-back[data-group-id]';
+      expect(f.host.querySelector(groupCard)).not.toBeNull();
+      expect(persisted.at(-1).stageGroups[0]).toMatchObject({ root: originalGroup, activePaneId: '%2' });
+      if (soloClient) {
+        if (restoreOverride) {
+          expect(socket.sent.find((msg) => msg.type === 'sync-stage-panes' && msg.panes === null)?.restoreTile).toEqual({ cols: 120, rows: 36 });
+          emitLayout(socket, { activePaneId: '%2', paneCount: 4, newPaneKind: kind, zoomed: false });
+          expect(session.activePaneId).toBe('%4');
+          expect(socket.sent.some((msg) => msg.type === 'zoom-pane')).toBe(false);
+          if (lateRestore) {
+            restoreTimeout();
+            expect(socket.sent).toContainEqual({ type: 'zoom-pane', paneId: '%4', zoomed: true });
+            emitLayout(socket, { activePaneId: '%4', paneCount: 4, newPaneKind: kind, zoomed: true });
+            socket.sent.length = 0;
+          }
+          emitLayout(socket, { activePaneId: lateRestore ? '%4' : '%2', paneCount: 4, newPaneKind: kind, zoomed: false, layoutString: 'restored' });
+        }
+        expect(socket.sent).toContainEqual({ type: 'zoom-pane', paneId: '%4', zoomed: true });
+      } else {
+        emitLayout(socket, { activePaneId: '%2', paneCount: 4 });
+        expect(session.activePaneId).toBe('%4');
+        expect(socket.sent.some((msg) => msg.type === 'zoom-pane' || msg.type === 'select-pane')).toBe(false);
+      }
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it.each(['.seam-ribbon-add-col', '.seam-ribbon-mini-add'])('adds and selects a new ribbon column through %s', async (selector) => {
+    const f = createSessionFixture();
+    const onAction = vi.fn();
+    const session = new SeamWindowSession(f.win, { container: f.host, target, onAction });
+    try {
+      await session.ready;
+      const socket = f.sockets[0];
+      hydrateThreePanes(socket);
+      session.setStageMode('ribbon');
+      expect(f.host.querySelector('.seam-ribbon-track').lastElementChild.classList.contains('seam-ribbon-add-col')).toBe(true);
+      expect(f.host.querySelector('.seam-ribbon-minimap').lastElementChild.classList.contains('seam-ribbon-mini-add')).toBe(true);
+      f.host.querySelector(selector).click();
+      expect(onAction).toHaveBeenCalledWith('add-pane', { paneId: '%1', kind: 'terminal' });
+      emitLayout(socket, { paneCount: 4 });
+      expect(f.host.querySelector('.seam-ribbon-mini-item.is-active').textContent).toMatch(/^#4 /);
+      expect(socket.sent).toContainEqual({ type: 'select-pane', paneId: '%4' });
+      emitLayout(socket, { paneCount: 4 });
+      expect(session.activePaneId).toBe('%4');
+      emitLayout(socket, { paneCount: 4, activePaneId: '%4' });
+      emitLayout(socket, { paneCount: 4, activePaneId: '%2' });
+      expect(session.activePaneId).toBe('%2');
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('uses the workplane center for add buttons and pointer coordinates for blank double-clicks', async () => {
+    const f = createSessionFixture();
+    f.win.ContextMenu = { open: vi.fn() };
+    const onAction = vi.fn();
+    const session = new SeamWindowSession(f.win, { container: f.host, target, onAction });
+    try {
+      await session.ready;
+      const socket = f.sockets[0];
+      hydrateThreePanes(socket);
+      Object.assign(session.workplaneState, { panX: 100, panY: 110, zoom: 1.25 });
+      session.workplaneState.positions.set('%1', { x: 150, y: 76 });
+      session.setStageMode('workplane');
+      const viewport = f.host.querySelector('.seam-workplane-viewport');
+      viewport.getBoundingClientRect = () => ({ left: 40, top: 20 });
+      const button = viewport.querySelector('.seam-wp-zoom-controls').firstElementChild;
+      expect(button.classList.contains('is-add')).toBe(true);
+      button.click();
+      expect(onAction).toHaveBeenLastCalledWith('add-pane', { paneId: '%1', kind: 'terminal', pos: { x: 178, y: 104 } });
+      button.dispatchEvent(new f.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
+      f.win.ContextMenu.open.mock.calls[0][0].items[2].action();
+      expect(onAction).toHaveBeenLastCalledWith('add-pane', { paneId: '%1', kind: 'doc', pos: { x: 178, y: 104 } });
+
+      viewport.dispatchEvent(new f.win.MouseEvent('dblclick', { clientX: 590, clientY: 430, bubbles: true }));
+      const pos = { x: 190, y: 124 };
+      expect(onAction).toHaveBeenLastCalledWith('add-pane', { paneId: '%1', kind: 'terminal', pos });
+      emitLayout(socket, { paneCount: 4 });
+      const newSheet = f.host.querySelector('.seam-wp-sheet.is-active[data-pane-id="%4"]');
+      expect(newSheet.style.left).toBe('190px');
+      expect(newSheet.style.top).toBe('124px');
+      newSheet.dispatchEvent(new f.win.MouseEvent('dblclick', { bubbles: true }));
+      expect(session.stageMode).toBe('cockpit');
+      expect(onAction).toHaveBeenCalledTimes(3);
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('routes all four add kinds to the existing pane API including Git root and cwd payloads', async () => {
+    const f = createSessionFixture();
+    let gitRoot = '/repo';
+    const post = vi.fn().mockResolvedValue({ id: '%42' });
+    Object.assign(f.win.Api, {
+      post,
+      get: async (path) => (path.includes('/api/git/status') ? { root: gitRoot } : { available: true, protocol: 1 }),
+    });
+    f.win.ContextMenu = { open: vi.fn() };
+    const wb = createWorkbench(f.win, { storageScope: 'stage-add-api-test' });
+    try {
+      const view = await wb.create(target);
+      await wb.render(target.serverId, view.id, { container: f.host });
+      const session = wb.focusedSession();
+      await session.ready;
+      hydrateThreePanes(f.sockets[0]);
+      vi.spyOn(session, 'requestContext').mockResolvedValue(session.context);
+      const recordSplitIntent = vi.spyOn(session, 'recordStageSplitIntent');
+      session.setStageMode('cockpit');
+      const button = f.host.querySelector('.seam-wing-add-slot');
+      expect(button).not.toBeNull();
+      expect(button.dispatchEvent(new f.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true }))).toBe(false);
+      const menu = f.win.ContextMenu.open.mock.calls[0][0];
+      expect(menu.items.map(({ label }) => label)).toEqual(['新建终端', '新建网页窗格', '新建文档窗格', '新建 Git 变更窗格']);
+      for (const item of menu.items) await item.action();
+      gitRoot = null;
+      await menu.items[3].action();
+      const path = '/n/dev/windows/%401/panes';
+      const split = { paneId: '%1', direction: 'horizontal' };
+      expect(post.mock.calls).toEqual([
+        [path, split],
+        [path, { ...split, kind: 'browser' }],
+        [path, { ...split, kind: 'doc' }],
+        [path, { ...split, kind: 'diff', payload: { path: '/repo' } }],
+        [path, { ...split, kind: 'diff', payload: { path: '/app', paneId: '%1' } }],
+      ]);
+      expect(recordSplitIntent).not.toHaveBeenCalled();
+
+      post.mockRejectedValueOnce(new Error('split failed'));
+      await menu.items[0].action();
+      emitLayout(f.sockets[0], { paneCount: 4 });
+      expect(session.activePaneId).toBe('%1');
+    } finally {
+      wb.unmount();
+      f.close();
+    }
+  });
+
+  it('uses each create response ID when requests finish on either side of the layout update', async () => {
+    const f = createSessionFixture();
+    const requests = [];
+    const onAction = () => new Promise((resolve) => requests.push(resolve));
+    const session = new SeamWindowSession(f.win, { container: f.host, target, onAction });
+    try {
+      await session.ready;
+      const socket = f.sockets[0];
+      hydrateThreePanes(socket);
+      session.setStageMode('workplane');
+      const viewport = f.host.querySelector('.seam-workplane-viewport');
+      viewport.dispatchEvent(new f.win.MouseEvent('dblclick', { clientX: 400, clientY: 300, bubbles: true }));
+      viewport.dispatchEvent(new f.win.MouseEvent('dblclick', { clientX: 800, clientY: 400, bubbles: true }));
+      emitLayout(socket, { paneCount: 4 });
+      expect(session.activePaneId).toBe('%1');
+
+      requests[0]({ id: '%5' });
+      await Promise.resolve();
+      emitLayout(socket, { paneCount: 6 });
+      expect(session.activePaneId).toBe('%5');
+      expect(session.workplaneState.positions.get('%5')).toEqual({ x: 230, y: 184 });
+      requests[1]({ id: '%6' });
+      await Promise.resolve();
+      expect(session.activePaneId).toBe('%6');
+      expect(session.workplaneState.positions.get('%6')).toEqual({ x: 630, y: 284 });
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+});
+
 describe('SeamWindowSession spatial stage integration', () => {
   it('switches modes via setStageMode, guards in-flight layout unzoom, and promotes clicked wing/deck cards', async () => {
     const f = createSessionFixture();
@@ -360,7 +677,7 @@ describe('SeamWindowSession spatial stage integration', () => {
       expect(f.host.querySelector('.seam-pane')?.dataset.paneId).toBe('%3');
 
       session.setStageMode('ribbon');
-      expect(f.host.querySelectorAll('.seam-ribbon-col')).toHaveLength(3);
+      expect(f.host.querySelectorAll('.seam-ribbon-col[data-pane-id]')).toHaveLength(3);
 
       session.setStageMode('workplane');
       expect(f.host.querySelector('.seam-workplane-viewport')).not.toBeNull();
