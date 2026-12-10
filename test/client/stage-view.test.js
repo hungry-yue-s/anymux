@@ -14,6 +14,7 @@ import {
   createRatioBubble,
   captureFlipRects,
   captureOutgoingStageGhost,
+  computeNativeStageTransition,
   focusRibbonPane,
   focusWorkplanePane,
   playFlip,
@@ -2805,6 +2806,141 @@ describe('collapsed pane close actions across spatial views', () => {
     expect(onClosePane).toHaveBeenCalledWith('%2');
     closeBtn.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true }));
     expect(onZoomPane).not.toHaveBeenCalled();
+    dom.window.close();
+  });
+
+  it('dispatches native geometry transition with resting box protection and defers layout-echo wing rebuild during Cockpit FLIP', async () => {
+    const f = createSessionFixture();
+    const posted = [];
+    f.win.__anymuxNativeTerminal = true;
+    f.win.__anymuxNativeTerminalTransitions = true;
+    f.win.webkit = {
+      messageHandlers: {
+        anymuxNativeTerminal: { postMessage: (msg) => posted.push(msg) },
+      },
+    };
+    const session = new SeamWindowSession(f.win, { container: f.host, target, stageMode: 'cockpit' });
+    try {
+      await session.ready;
+      const openMsg = posted.find((m) => m.action === 'open');
+      expect(openMsg).toBeDefined();
+      f.win.__anymuxNativeTerminalEvent({ id: openMsg.id, type: 'open' });
+      const ws = session.ws;
+      ws.onmessage({ data: JSON.stringify({
+        type: 'ready',
+        protocol: 1,
+        instanceId: '42:123',
+        sessionId: '$1',
+        windowId: '@1',
+        windowCols: 120,
+        windowRows: 36,
+        zoomed: true,
+        sizeLease: 'owner',
+        inputAllowed: true,
+        foreignClient: false,
+        soloClient: true,
+      }) });
+      emitLayout(ws, { zoomed: true, activePaneId: '%1' });
+
+      f.host.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, width: 1000, height: 680 });
+      session.viewport.getBoundingClientRect = () => ({ x: 0, y: 0, left: 0, top: 0, width: 1000, height: 680 });
+      const stageEl = f.host.querySelector('.seam-cockpit-stage');
+      stageEl.getBoundingClientRect = () => ({ x: 8, y: 8, left: 8, top: 8, width: 700, height: 660 });
+      const p1 = session.panes.get('%1');
+      const p2 = session.panes.get('%2');
+      p1.el.getBoundingClientRect = () => ({ x: 8, y: 8, left: 8, top: 8, width: 700, height: 660 });
+      p1.nativePlaceholder.getBoundingClientRect = () => ({ x: 8, y: 38, left: 8, top: 38, width: 700, height: 630 });
+      const wing2 = f.host.querySelector('.seam-wing-card[data-pane-id="%2"]');
+      wing2.getBoundingClientRect = () => ({ x: 730, y: 12, left: 730, top: 12, width: 220, height: 100 });
+      p2.el.getBoundingClientRect = () => ({ x: 8, y: 8, left: 8, top: 8, width: 700, height: 660 });
+      p2.nativePlaceholder.getBoundingClientRect = () => ({ x: 8, y: 38, left: 8, top: 38, width: 700, height: 630 });
+
+      const animCallbacks = [];
+      const origAnimate = f.win.HTMLElement.prototype.animate;
+      const origGetAnimations = f.win.HTMLElement.prototype.getAnimations;
+      f.win.HTMLElement.prototype.animate = function mockAnimate() {
+        const handle = { onfinish: null, oncancel: null, cancel() {} };
+        animCallbacks.push({ el: this, handle });
+        return handle;
+      };
+      f.win.HTMLElement.prototype.getAnimations = () => [];
+      vi.spyOn(p2.el, 'animate');
+      posted.length = 0;
+
+      session.selectPane('%2');
+      f.win.HTMLElement.prototype.animate = origAnimate;
+      f.win.HTMLElement.prototype.getAnimations = origGetAnimations;
+      const geoMessages = posted.filter((m) => m.action === 'geometry');
+      expect(geoMessages).toHaveLength(1);
+      expect(geoMessages[0].focusedPaneId).toBe('%2');
+      expect(geoMessages[0].transition).toMatchObject({
+        durationMs: 280,
+        stageClip: { x: 8, y: 8, width: 700, height: 660 },
+        incoming: [expect.objectContaining({ paneId: '%2', scale: 0.9, opacity: 0.12 })],
+        outgoing: [expect.objectContaining({ paneId: '%1', scale: 0.91, opacity: 0 })],
+      });
+      expect(posted.some((m) => m.action === 'focus' && m.paneId === '%2')).toBe(true);
+      expect(f.host.querySelector('.seam-stage-ghost.is-native-chrome')).not.toBeNull();
+      expect(p2.el.animate).toHaveBeenCalledTimes(1);
+
+      // Simulate transformed placeholder mid-animation; reading native geometry must keep resting box
+      p2.nativePlaceholder.getBoundingClientRect = () => ({ x: 80, y: 60, left: 80, top: 60, width: 630, height: 567 });
+      const midGeo = readNativeTerminalGeometry(f.win, session.viewport, session.panes, () => true, { visible: true, dragging: false });
+      expect(midGeo.panes.find((p) => p.paneId === '%2')).toMatchObject({ x: 8, y: 38, width: 700, height: 630 });
+
+      // Simulate tmux echoing layout 20ms later during FLIP: wing DOM must NOT be wiped
+      const wingCardAfterSelect = f.host.querySelector('.seam-wing-card[data-pane-id="%1"]');
+      emitLayout(ws, { zoomed: true, activePaneId: '%2' });
+      expect(f.host.querySelector('.seam-wing-card[data-pane-id="%1"]')).toBe(wingCardAfterSelect);
+      expect(session._deferredCardRefreshTimer).not.toBeNull();
+
+      animCallbacks.forEach(({ handle }) => handle.onfinish?.());
+      expect(f.host.querySelector('.seam-stage-ghost')).toBeNull();
+      expect(p2.nativePlaceholder._flipRestBox).toBeUndefined();
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('captures web outgoing terminal lines in ghost body and maps multi-pane group member rects in captureFlipRects', () => {
+    const dom = new JSDOM('<div id="stage"></div>');
+    const doc = dom.window.document;
+    const host = doc.getElementById('stage');
+    const p1 = makeMockEntry(doc, '%1', 0, 'one');
+    const p2 = makeMockEntry(doc, '%2', 1, 'two');
+    const p3 = makeMockEntry(doc, '%3', 2, 'three');
+
+    renderCockpitView({ doc, host, activeEntry: p1, bgEntries: [p2, p3], cockpitLayout: 'right', getStatus: () => 'idle' });
+    const stageEl = host.querySelector('.seam-cockpit-stage');
+    stageEl.getBoundingClientRect = () => ({ left: 10, top: 10, width: 700, height: 600 });
+    p1.el.getBoundingClientRect = () => ({ left: 10, top: 10, width: 700, height: 600 });
+
+    const ghost = captureOutgoingStageGhost(host, {
+      nativeMode: false,
+      getPaneLines: (id) => (id === '%1' ? '$ npm test\n31 passed' : ''),
+    });
+    expect(ghost).not.toBeNull();
+    expect(ghost.ghostEl.classList.contains('is-native-chrome')).toBe(false);
+    expect(ghost.ghostEl.querySelector('.seam-stage-ghost-body')?.textContent).toBe('$ npm test\n31 passed');
+
+    const groupCard = createGroupWingCard(doc, {
+      groupId: 'sg-1',
+      title: 'Group',
+      status: 'working',
+      memberCount: 2,
+      visibleMembers: [
+        { key: 'pane:%2', kind: 'pane', paneId: '%2', title: '#2', status: 'working' },
+        { key: 'pane:%3', kind: 'pane', paneId: '%3', title: '#3', status: 'idle' },
+      ],
+      cells: [],
+    });
+    groupCard.getBoundingClientRect = () => ({ left: 740, top: 20, width: 220, height: 110 });
+    host.append(groupCard);
+    const rects = captureFlipRects(host);
+    expect(rects.get('seam-pane-%2')).toMatchObject({ left: 740, top: 20, width: 220, height: 110, role: 'wing' });
+    expect(rects.get('seam-pane-%3')).toMatchObject({ left: 740, top: 20, width: 220, height: 110, role: 'wing' });
+    expect(typeof computeNativeStageTransition).toBe('function');
     dom.window.close();
   });
 });

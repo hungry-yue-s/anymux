@@ -3,6 +3,7 @@ import { TileRegistry, parseTilePayload } from './tile-registry.js';
 import {
   captureFlipRects,
   captureOutgoingStageGhost,
+  computeNativeStageTransition,
   computeWorkplaneCenterPos,
   createRatioBubble,
   focusRibbonPane,
@@ -58,6 +59,7 @@ import {
   createNativeTerminalSocket,
   isNativeTerminalTransient,
   nativeTerminalAvailable,
+  nativeTerminalTransitionsAvailable,
   readNativeTerminalGeometry,
 } from './terminal/native-bridge.js';
 import {
@@ -903,12 +905,15 @@ export class SeamWindowSession {
     this._paneInputSeqs = new Map();
     this._ackTimer = null;
     this._lastFocusSig = null;
+    this._spatialFlipUntil = 0;
+    this._deferredCardRefreshTimer = null;
 
     const doc = global.document;
     const mobile = !!global.MobileUI?.isMobile();
     const typo = global.Theme?.getTerminalTypography?.() || {};
     this._lastMobileMode = mobile;
     this.nativeTerminal = !mobile && nativeTerminalAvailable(global);
+    this.nativeTransitions = this.nativeTerminal && nativeTerminalTransitionsAvailable(global);
     const baseFont = typo.fontSize || (mobile ? 13 : 14);
     this.fontDelta = Number.isFinite(fontDelta)
       ? Math.max(-8, Math.min(8, Math.round(fontDelta)))
@@ -1024,6 +1029,7 @@ export class SeamWindowSession {
 
     const handleViewportResize = () => {
       const mobileNow = this._isMobile();
+      this._clearNativeFlipRestBoxes({ cancelAnimations: true });
       if (mobileNow !== this._lastMobileMode) {
         this._lastMobileMode = mobileNow;
         this._switchNativeRenderer(!mobileNow && nativeTerminalAvailable(global));
@@ -1036,6 +1042,7 @@ export class SeamWindowSession {
     };
     if (global.ResizeObserver) {
       this.resizeObserver = new global.ResizeObserver(() => {
+        this._clearNativeFlipRestBoxes({ cancelAnimations: true });
         if (this.stageMode === 'cockpit' && this.cockpitLayout !== 'edge' && this.panes.size > 1) {
           const squeezed = this._shouldSqueezeDeck();
           if (squeezed !== this._autoSqueezedToDeck) {
@@ -1050,6 +1057,7 @@ export class SeamWindowSession {
     this._listen(global, 'resize', handleViewportResize);
     if (global.visualViewport) this._listen(global.visualViewport, 'resize', handleViewportResize);
     this._listen(global, 'anymux-native-terminal-change', () => {
+      this.nativeTransitions = !this._isMobile() && nativeTerminalTransitionsAvailable(global);
       this._switchNativeRenderer(!this._isMobile() && nativeTerminalAvailable(global));
     });
     if (typeof global.webkit?.messageHandlers?.anymuxNativeTerminal?.postMessage === 'function') {
@@ -1280,8 +1288,10 @@ export class SeamWindowSession {
   }
 
   _switchNativeRenderer(nativeTerminal) {
+    this.nativeTransitions = Boolean(nativeTerminal) && nativeTerminalTransitionsAvailable(this.global);
     if (nativeTerminal === this.nativeTerminal || this.disposed || this.parked || !this.visible) return;
     this.nativeTerminal = nativeTerminal;
+    this.nativeTransitions = nativeTerminal && nativeTerminalTransitionsAvailable(this.global);
     this.nativeCellMetrics = null;
     this.nativeFocusRequest = null;
     this.nativeKeyboardPane = null;
@@ -1318,7 +1328,32 @@ export class SeamWindowSession {
       ? this.global.requestAnimationFrame(update) : this.global.setTimeout(update, 0);
   }
 
-  _syncNativeGeometry() {
+  _clearNativeFlipRestBoxes({ cancelAnimations = false } = {}) {
+    for (const entry of this.panes.values()) {
+      if (entry.nativePlaceholder?._flipRestBox) delete entry.nativePlaceholder._flipRestBox;
+    }
+    if (cancelAnimations && this.treeHost) {
+      this.treeHost.querySelectorAll('.seam-pane, .seam-stage-ghost').forEach((el) => {
+        el.getAnimations?.().forEach((a) => a.cancel());
+      });
+    }
+  }
+
+  _extractPaneViewportLines(paneId, maxLines = 40) {
+    const entry = paneId ? this.panes.get(paneId) : null;
+    const buf = entry?.term?.buffer?.active;
+    if (!buf || typeof buf.getLine !== 'function') return '';
+    const start = Math.max(0, Number.isInteger(buf.viewportY) ? buf.viewportY : (buf.length - (entry.term.rows || maxLines)));
+    const rows = Math.min(maxLines, entry.term.rows || maxLines);
+    const lines = [];
+    for (let i = start; i < start + rows && i < buf.length; i += 1) {
+      lines.push(buf.getLine(i)?.translateToString?.(true) || '');
+    }
+    while (lines.length && !lines[lines.length - 1]) lines.pop();
+    return lines.join('\n');
+  }
+
+  _syncNativeGeometry({ transition = null } = {}) {
     if (!this.nativeTerminal || !this.ws?.native || this.disposed) return;
     const geometry = readNativeTerminalGeometry(this.global, this.viewport, this.panes, (pane) => this._canSendPaneInput(pane), {
       visible: this.visible && !this.parked,
@@ -1347,9 +1382,9 @@ export class SeamWindowSession {
       typography: { fontFamily: FONT_FAMILY, fontSize: this.fontSize, lineHeight: this.lineHeight, cursorStyle: this.cursorStyle, cursorBlink: this.cursorBlink },
     };
     const signature = JSON.stringify(args);
-    if (signature !== this.nativeGeometrySignature) {
+    if (transition || signature !== this.nativeGeometrySignature) {
       this.nativeGeometrySignature = signature;
-      this.ws.native('geometry', args);
+      this.ws.native('geometry', transition ? { ...args, transition } : args);
     }
     const paneId = this.nativeFocusRequest === true ? this.activePaneId : this.nativeFocusRequest;
     if (paneId && !geometry.blocked && geometry.panes.some((pane) => pane.paneId === paneId && pane.visible)) {
@@ -3103,7 +3138,7 @@ export class SeamWindowSession {
     }
     this._syncChromelessState();
     if (this._isSpatialFocusMode() && !this._wingHoverFrozen && !containsStagePane(this.stageGroup, entry.paneId)) {
-      this._refreshSpatialCards();
+      this._refreshSpatialCards({ deferDuringFlip: true });
     }
   }
 
@@ -3591,9 +3626,23 @@ export class SeamWindowSession {
     }
   }
 
-  _refreshSpatialCards() {
+  _refreshSpatialCards({ deferDuringFlip = false } = {}) {
     if (this.disposed || this._isMobileSinglePane() || this.panes.size <= 1) return false;
     if (!this._isSpatialFocusMode() && !(this.soloClient && this.zoomed)) return false;
+    if (deferDuringFlip && this._spatialFlipUntil > Date.now()) {
+      if (this._deferredCardRefreshTimer == null) {
+        const waitMs = Math.max(16, this._spatialFlipUntil - Date.now() + 16);
+        this._deferredCardRefreshTimer = this.global.setTimeout(() => {
+          this._deferredCardRefreshTimer = null;
+          if (!this.disposed) this._refreshSpatialCards({ deferDuringFlip: false });
+        }, waitMs);
+      }
+      return false;
+    }
+    if (this._deferredCardRefreshTimer != null) {
+      this.global.clearTimeout(this._deferredCardRefreshTimer);
+      this._deferredCardRefreshTimer = null;
+    }
     const activeEntry = (this.activePaneId && this.panes.get(this.activePaneId)) || this.panes.values().next().value;
     if (!activeEntry) return false;
     const getStatus = (entry) => resolvePaneStatus(this.global, this.target.serverId, entry.paneId);
@@ -4971,7 +5020,7 @@ export class SeamWindowSession {
           return entry?.el?.isConnected && (host.querySelector('.seam-cockpit-stage')?.contains(entry.el) || host.querySelector('.seam-deck-front')?.contains(entry.el));
         });
         if (allConnected) {
-          this._refreshSpatialCards();
+          this._refreshSpatialCards({ deferDuringFlip: true });
           return;
         }
       }
@@ -4990,7 +5039,12 @@ export class SeamWindowSession {
     try {
       const hadFocus = Boolean(doc.activeElement && host.contains(doc.activeElement));
       const beforeRects = shouldAnimate ? captureFlipRects(host, { reducedMotion }) : null;
-      const outgoingGhost = shouldAnimate ? captureOutgoingStageGhost(host, { reducedMotion, nativeMode: this.nativeTerminal }) : null;
+      const outgoingGhost = shouldAnimate ? captureOutgoingStageGhost(host, {
+        reducedMotion,
+        nativeMode: this.nativeTerminal,
+        nativeTransitions: this.nativeTransitions,
+        getPaneLines: (id) => this._extractPaneViewportLines(id),
+      }) : null;
 
       const getStatus = (entry) => resolvePaneStatus(this.global, this.target.serverId, entry.paneId);
       const activeEntry = this.activePaneId ? this.panes.get(this.activePaneId) : null;
@@ -5000,6 +5054,10 @@ export class SeamWindowSession {
         const targetEntry = activeEntry || this.panes.values().next().value;
         if (targetEntry) {
           this._clearJunctions();
+          if (this._deferredCardRefreshTimer != null) {
+            this.global.clearTimeout(this._deferredCardRefreshTimer);
+            this._deferredCardRefreshTimer = null;
+          }
           const renderOpts = this._buildSpatialRenderOpts({ targetEntry, getStatus });
           const useDeck = this.stageMode === 'deck' || this._autoSqueezedToDeck;
           if (useDeck) {
@@ -5016,8 +5074,49 @@ export class SeamWindowSession {
             }
           }
           this._treeTopologyKey = nextKey;
-          if (beforeRects) playFlip(host, beforeRects, { reducedMotion, activePaneId: targetEntry.paneId, nativeMode: this.nativeTerminal, outgoingGhost });
-          if (this.nativeTerminal && !this.parked && this.visible) this._syncNativeGeometry();
+          if (shouldAnimate) {
+            this._spatialFlipUntil = Date.now() + 310;
+          }
+          let syncedNativeWithTransition = false;
+          if (beforeRects && this.nativeTerminal && this.nativeTransitions && !this.parked && this.visible) {
+            const transition = computeNativeStageTransition(host, beforeRects, {
+              reducedMotion,
+              nativeTransitions: true,
+              outgoingGhost,
+            });
+            if (transition) {
+              const until = Date.now() + transition.durationMs + 80;
+              for (const pid of this._stagePaneIds()) {
+                const staged = this.panes.get(pid);
+                if (staged?.nativePlaceholder?.isConnected) {
+                  const r = staged.nativePlaceholder.getBoundingClientRect?.();
+                  if (r && r.width > 0 && r.height > 0) {
+                    staged.nativePlaceholder._flipRestBox = {
+                      box: { x: r.left, y: r.top, width: r.width, height: r.height },
+                      until,
+                    };
+                  }
+                }
+              }
+              this._syncNativeGeometry({ transition });
+              syncedNativeWithTransition = true;
+            }
+          }
+          if (beforeRects) {
+            playFlip(host, beforeRects, {
+              reducedMotion,
+              activePaneId: targetEntry.paneId,
+              nativeMode: this.nativeTerminal,
+              nativeTransitions: this.nativeTransitions,
+              outgoingGhost,
+              onDone: () => {
+                if (this.disposed) return;
+                this._clearNativeFlipRestBoxes({ cancelAnimations: false });
+                if (this.nativeTerminal && !this.parked && this.visible) this._scheduleNativeGeometry();
+              },
+            });
+          }
+          if (this.nativeTerminal && !this.parked && this.visible && !syncedNativeWithTransition) this._syncNativeGeometry();
           if (hadFocus && !targetEntry.isRich && doc.activeElement !== targetEntry.term?.textarea) targetEntry.term?.focus();
           return;
         }
@@ -5231,6 +5330,7 @@ export class SeamWindowSession {
       try { targetEl.setPointerCapture?.(activePointerId); } catch { /* noop */ }
     }
     this._draggingDivider = true;
+    this._clearNativeFlipRestBoxes({ cancelAnimations: true });
     targetEl.classList.add('is-dragging');
     for (const div of activeDividers) div.classList.add('is-dragging');
     this.stage.classList.add('is-dragging-divider', cursorClass);
@@ -7571,6 +7671,11 @@ export class SeamWindowSession {
     this._clearJunctions();
     this._disconnect();
     this.global.clearTimeout(this.wheelTimer);
+    if (this._deferredCardRefreshTimer != null) {
+      this.global.clearTimeout(this._deferredCardRefreshTimer);
+      this._deferredCardRefreshTimer = null;
+    }
+    this._clearNativeFlipRestBoxes({ cancelAnimations: false });
     this.resizeObserver?.disconnect();
     this.nativeGeometryObserver?.disconnect();
     if (this.nativeGeometryTimer != null) {

@@ -7,6 +7,10 @@ export function nativeTerminalAvailable(global) {
     && typeof global.webkit?.messageHandlers?.anymuxNativeTerminal?.postMessage === 'function';
 }
 
+export function nativeTerminalTransitionsAvailable(global) {
+  return nativeTerminalAvailable(global) && global.__anymuxNativeTerminalTransitions === true;
+}
+
 // Match the small WebSocket API used by Seam. Swift owns binary output and
 // sends only completed snapshot metadata and JSON control frames to the page.
 export function createNativeTerminalSocket(global, url, onNativeEvent) {
@@ -71,6 +75,14 @@ function intersection(a, b) {
 
 function visibleBox(global, node) {
   if (!node?.isConnected || node.closest('[hidden], [inert]')) return null;
+  if (node._flipRestBox) {
+    if (node._flipRestBox.until > Date.now()) {
+      const { visibility, display } = global.getComputedStyle(node);
+      if (visibility === 'hidden' || visibility === 'collapse' || display === 'none') return null;
+      return node._flipRestBox.box;
+    }
+    delete node._flipRestBox;
+  }
   const { x, y, width, height } = node.getBoundingClientRect();
   if (!(width > 0 && height > 0)) return null;
   const { visibility, display } = global.getComputedStyle(node);

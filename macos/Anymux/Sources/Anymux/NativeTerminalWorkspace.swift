@@ -10,6 +10,20 @@ final class NativeTerminalWorkspace {
         var panes: [String: NativeTerminalViewport] = [:]
         var active = false
         var metrics: CGSize?
+        var transitionTokens: [String: UInt64] = [:]
+        var nextTransitionToken: UInt64 = 0
+        var activeExitPanes: Set<String> = []
+        var maskToken: UInt64 = 0
+    }
+
+    private static let transitionAnimationKey = "anymux.stageTransition"
+
+    private static func layerTransform(tx: CGFloat, ty: CGFloat, scale: CGFloat, pivot: CGPoint) -> CATransform3D {
+        var t = CATransform3DIdentity
+        t = CATransform3DTranslate(t, pivot.x + tx, pivot.y + ty, 0)
+        t = CATransform3DScale(t, scale, scale, 1)
+        t = CATransform3DTranslate(t, -pivot.x, -pivot.y, 0)
+        return t
     }
 
     private weak var webView: WKWebView?
@@ -70,10 +84,12 @@ final class NativeTerminalWorkspace {
 
     func reset() {
         for id in Array(streams.keys) { remove(id) }
+        overlay.setStageClip(nil)
     }
 
     func detach() {
         reset()
+        overlay.setStageClip(nil)
         overlay.removeFromSuperview()
     }
 
@@ -188,14 +204,41 @@ final class NativeTerminalWorkspace {
         let theme = body["theme"] as? [String: Any] ?? [:]
         let font = body["typography"] as? [String: Any] ?? [:]
         let focusedPaneId = body["focusedPaneId"] as? String
+        let transition = (!blocked && !obscured) ? NativeTerminalBridgePolicy.parseTransition(body["transition"], scale: scale) : nil
+        let incomingById = Dictionary(uniqueKeysWithValues: (transition?.incoming ?? []).map { ($0.paneId, $0) })
+        let outgoingById = Dictionary(uniqueKeysWithValues: (transition?.outgoing ?? []).map { ($0.paneId, $0) })
         stream.active = panes.contains { $0["visible"] as? Bool == true }
+        var currentMaskToken = stream.maskToken
+        if let transition {
+            stream.maskToken &+= 1
+            currentMaskToken = stream.maskToken
+            overlay.setStageClip(transition.stageClip)
+        } else if obscured || !stream.active {
+            stream.maskToken &+= 1
+            currentMaskToken = stream.maskToken
+            overlay.setStageClip(nil)
+        }
         var shown = Set<String>()
         for entry in panes {
             guard let paneId = entry["paneId"] as? String, entry["visible"] as? Bool == true,
                   let frame = rect(entry, scale: scale), !frame.isEmpty,
                   let pane = makePane(paneId, id: id, stream: stream) else { continue }
+            stream.nextTransitionToken &+= 1
+            let token = stream.nextTransitionToken
+            stream.transitionTokens[paneId] = token
+            stream.activeExitPanes.remove(paneId)
+            let incomingSpec = incomingById[paneId]
+
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            pane.layer?.removeAnimation(forKey: Self.transitionAnimationKey)
+            pane.layer?.transform = CATransform3DIdentity
+            pane.layer?.zPosition = incomingSpec != nil ? 20 : 0
+            CATransaction.commit()
+
             pane.frame = frame
-            pane.alphaValue = focusedPaneId == nil || focusedPaneId == paneId ? 1 : 0.84
+            let targetAlpha: CGFloat = focusedPaneId == nil || focusedPaneId == paneId ? 1 : 0.84
+            pane.alphaValue = targetAlpha
             pane.surface.applyAppearance(theme: theme, typography: font)
             let stage = (entry["clip"] as? [String: Any]).flatMap { rect($0, scale: scale) } ?? overlay.bounds
             let clip = frame.intersection(stage).intersection(overlay.bounds)
@@ -206,11 +249,112 @@ final class NativeTerminalWorkspace {
             pane.surface.inputAllowed = !blocked && !pane.isHidden && entry["inputAllowed"] as? Bool == true
             if blocked || pane.isHidden { releaseFocus(pane) }
             shown.insert(paneId)
+
+            if let spec = incomingSpec, let transition, let layer = pane.layer {
+                let pivot = CGPoint(x: spec.pivotX ?? frame.width * 0.5, y: spec.pivotY ?? frame.height * 0.5)
+                let fromTransform = Self.layerTransform(tx: spec.dx, ty: spec.dy, scale: spec.scale, pivot: pivot)
+                let transformAnim = CABasicAnimation(keyPath: "transform")
+                transformAnim.fromValue = NSValue(caTransform3D: fromTransform)
+                transformAnim.toValue = NSValue(caTransform3D: CATransform3DIdentity)
+                let opacityAnim = CABasicAnimation(keyPath: "opacity")
+                opacityAnim.fromValue = Float(spec.opacity)
+                opacityAnim.toValue = Float(targetAlpha)
+                let group = CAAnimationGroup()
+                group.animations = [transformAnim, opacityAnim]
+                group.duration = transition.duration
+                group.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+                group.isRemovedOnCompletion = true
+
+                CATransaction.begin()
+                CATransaction.setCompletionBlock { [weak self, weak stream, weak pane] in
+                    Task { @MainActor in
+                        guard let self, let stream, let pane, stream.transitionTokens[paneId] == token else { return }
+                        pane.layer?.zPosition = 0
+                        if stream.maskToken == currentMaskToken && stream.activeExitPanes.isEmpty {
+                            self.overlay.setStageClip(nil)
+                        }
+                    }
+                }
+                layer.add(group, forKey: Self.transitionAnimationKey)
+                CATransaction.commit()
+            }
         }
         for (paneId, pane) in stream.panes where !shown.contains(paneId) {
             pane.surface.inputAllowed = false
-            pane.setVisibleAreas([])
+            pane.setHitTestingEnabled(false)
             releaseFocus(pane)
+
+            if let spec = outgoingById[paneId], let transition, !pane.isHidden, !obscured, let layer = pane.layer {
+                stream.nextTransitionToken &+= 1
+                let token = stream.nextTransitionToken
+                stream.transitionTokens[paneId] = token
+                stream.activeExitPanes.insert(paneId)
+                let pivot = CGPoint(x: spec.pivotX ?? pane.bounds.width * 0.5, y: spec.pivotY ?? pane.bounds.height * 0.5)
+                let endTransform = Self.layerTransform(tx: spec.dx, ty: spec.dy, scale: spec.scale, pivot: pivot)
+                let startTransform = layer.presentation()?.transform ?? layer.transform
+                let startOpacity = layer.presentation()?.opacity ?? Float(pane.alphaValue)
+                let exitDuration = max(0.12, transition.duration * 0.86)
+
+                let transformAnim = CABasicAnimation(keyPath: "transform")
+                transformAnim.fromValue = NSValue(caTransform3D: startTransform)
+                transformAnim.toValue = NSValue(caTransform3D: endTransform)
+                let opacityAnim = CABasicAnimation(keyPath: "opacity")
+                opacityAnim.fromValue = startOpacity
+                opacityAnim.toValue = Float(spec.opacity)
+                let group = CAAnimationGroup()
+                group.animations = [transformAnim, opacityAnim]
+                group.duration = exitDuration
+                group.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 1.0, 0.36, 1.0)
+                group.isRemovedOnCompletion = true
+
+                CATransaction.begin()
+                CATransaction.setCompletionBlock { [weak self, weak stream, weak pane] in
+                    Task { @MainActor in
+                        guard let self, let stream, let pane, stream.transitionTokens[paneId] == token else { return }
+                        stream.activeExitPanes.remove(paneId)
+                        CATransaction.begin()
+                        CATransaction.setDisableActions(true)
+                        pane.layer?.removeAnimation(forKey: Self.transitionAnimationKey)
+                        pane.layer?.transform = CATransform3DIdentity
+                        pane.layer?.zPosition = 0
+                        pane.alphaValue = 1
+                        CATransaction.commit()
+                        pane.setVisibleAreas([])
+                        if stream.activeExitPanes.isEmpty && stream.maskToken == currentMaskToken {
+                            self.overlay.setStageClip(nil)
+                        }
+                    }
+                }
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                layer.zPosition = 10
+                pane.alphaValue = 0
+                layer.transform = endTransform
+                CATransaction.commit()
+                layer.add(group, forKey: Self.transitionAnimationKey)
+                CATransaction.commit()
+            } else if stream.activeExitPanes.contains(paneId) && !obscured && stream.active && transition == nil {
+                continue
+            } else {
+                stream.nextTransitionToken &+= 1
+                stream.transitionTokens[paneId] = stream.nextTransitionToken
+                stream.activeExitPanes.remove(paneId)
+                CATransaction.begin()
+                CATransaction.setDisableActions(true)
+                pane.layer?.removeAnimation(forKey: Self.transitionAnimationKey)
+                pane.layer?.transform = CATransform3DIdentity
+                pane.layer?.zPosition = 0
+                pane.alphaValue = 1
+                CATransaction.commit()
+                pane.setVisibleAreas([])
+            }
+        }
+        if let transition {
+            Task { @MainActor [weak self, weak stream] in
+                try? await Task.sleep(nanoseconds: UInt64((transition.duration + 0.14) * 1_000_000_000))
+                guard let self, let stream, stream.maskToken == currentMaskToken, stream.activeExitPanes.isEmpty else { return }
+                self.overlay.setStageClip(nil)
+            }
         }
         if let pane = shown.sorted().first.flatMap({ stream.panes[$0] }) {
             let size = pane.surface.cellSize
@@ -263,6 +407,8 @@ final class NativeTerminalWorkspace {
     }
 
     private func removePane(_ paneId: String, from stream: Stream) {
+        stream.activeExitPanes.remove(paneId)
+        stream.transitionTokens.removeValue(forKey: paneId)
         guard let pane = stream.panes.removeValue(forKey: paneId) else { return }
         releaseFocus(pane)
         pane.removeFromSuperview()
@@ -271,14 +417,39 @@ final class NativeTerminalWorkspace {
     private func remove(_ id: String) {
         guard let stream = streams.removeValue(forKey: id) else { return }
         stream.connection?.stop()
+        stream.activeExitPanes.removeAll()
+        stream.transitionTokens.removeAll()
         for paneId in Array(stream.panes.keys) { removePane(paneId, from: stream) }
+        overlay.setStageClip(nil)
     }
 }
 
 @MainActor
 private final class NativeTerminalOverlay: NSView {
     var uiScale = CGSize(width: 1, height: 1)
+    private let stageMask = CAShapeLayer()
     override var isFlipped: Bool { true }
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
+
+    func setStageClip(_ rect: CGRect?) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        defer { CATransaction.commit() }
+        if let rect, !rect.isEmpty {
+            stageMask.frame = bounds
+            stageMask.isGeometryFlipped = layer?.isGeometryFlipped ?? false
+            stageMask.path = CGPath(roundedRect: rect, cornerWidth: 12, cornerHeight: 12, transform: nil)
+            layer?.mask = stageMask
+        } else {
+            layer?.mask = nil
+        }
+    }
 
     override func hitTest(_ point: NSPoint) -> NSView? {
         let hit = super.hitTest(point)

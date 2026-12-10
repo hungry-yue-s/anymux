@@ -61,4 +61,97 @@ enum NativeTerminalBridgePolicy {
         }
         return remaining
     }
+
+    struct NativeTerminalPaneTransition: Equatable {
+        let paneId: String
+        let dx: CGFloat
+        let dy: CGFloat
+        let scale: CGFloat
+        let opacity: CGFloat
+        let pivotX: CGFloat?
+        let pivotY: CGFloat?
+    }
+
+    struct NativeTerminalStageTransition: Equatable {
+        let duration: TimeInterval
+        let stageClip: CGRect?
+        let incoming: [NativeTerminalPaneTransition]
+        let outgoing: [NativeTerminalPaneTransition]
+    }
+
+    static func parseTransition(_ raw: Any?, scale: CGSize) -> NativeTerminalStageTransition? {
+        guard let dict = raw as? [String: Any],
+              scale.width.isFinite, scale.height.isFinite,
+              scale.width > 0, scale.height > 0 else { return nil }
+        let ms = finiteDouble(dict["durationMs"]) ?? 260
+        let duration = max(0.08, min(0.6, ms / 1000.0))
+        let stageClip = parseScaledRect(dict["stageClip"], scale: scale)
+        let incoming = parsePaneTransitions(dict["incoming"], scale: scale)
+        let outgoing = parsePaneTransitions(dict["outgoing"], scale: scale)
+        guard !incoming.isEmpty || !outgoing.isEmpty else { return nil }
+        return NativeTerminalStageTransition(
+            duration: duration,
+            stageClip: stageClip,
+            incoming: incoming,
+            outgoing: outgoing
+        )
+    }
+
+    private static func finiteDouble(_ value: Any?) -> Double? {
+        let number: Double?
+        switch value {
+        case let v as Double: number = v
+        case let v as CGFloat: number = Double(v)
+        case let v as Float: number = Double(v)
+        case let v as Int: number = Double(v)
+        case let v as NSNumber: number = v.doubleValue
+        default: number = nil
+        }
+        guard let number, number.isFinite else { return nil }
+        return number
+    }
+
+    private static func parseScaledRect(_ raw: Any?, scale: CGSize) -> CGRect? {
+        guard let body = raw as? [String: Any],
+              let x = finiteDouble(body["x"]),
+              let y = finiteDouble(body["y"]),
+              let width = finiteDouble(body["width"]),
+              let height = finiteDouble(body["height"]),
+              [x, y, width, height].allSatisfy({ abs($0) <= 100_000 }),
+              width > 0, height > 0 else { return nil }
+        return CGRect(
+            x: CGFloat(x) * scale.width,
+            y: CGFloat(y) * scale.height,
+            width: CGFloat(width) * scale.width,
+            height: CGFloat(height) * scale.height
+        )
+    }
+
+    private static func parsePaneTransitions(_ raw: Any?, scale: CGSize) -> [NativeTerminalPaneTransition] {
+        guard let list = raw as? [[String: Any]] else { return [] }
+        var result: [NativeTerminalPaneTransition] = []
+        result.reserveCapacity(min(list.count, 16))
+        for item in list.prefix(16) {
+            guard let paneId = item["paneId"] as? String,
+                  paneId.range(of: #"\A%[0-9]{1,10}\z"#, options: .regularExpression) != nil,
+                  let rawDx = finiteDouble(item["dx"]),
+                  let rawDy = finiteDouble(item["dy"]) else { continue }
+            let dx = CGFloat(max(-400, min(400, rawDx))) * scale.width
+            let dy = CGFloat(max(-400, min(400, rawDy))) * scale.height
+            let scaleVal = CGFloat(max(0.5, min(1.5, finiteDouble(item["scale"]) ?? 1.0)))
+            let opacity = CGFloat(max(0, min(1, finiteDouble(item["opacity"]) ?? 1.0)))
+            let pivotX = finiteDouble(item["pivotX"]).map { CGFloat($0) * scale.width }
+            let pivotY = finiteDouble(item["pivotY"]).map { CGFloat($0) * scale.height }
+            result.append(NativeTerminalPaneTransition(
+                paneId: paneId,
+                dx: dx,
+                dy: dy,
+                scale: scaleVal,
+                opacity: opacity,
+                pivotX: pivotX,
+                pivotY: pivotY
+            ))
+        }
+        return result
+    }
 }

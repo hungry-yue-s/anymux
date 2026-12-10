@@ -115,7 +115,7 @@ struct PanelWebView: NSViewRepresentable {
                 source += "; window.__anymuxTransparency = true; window.__tmuxPanelTransparency = true; window.__anymuxGlassEngine = 'material'"
                 if PanelBackgroundView.supportsLiquidGlass { source += "; window.__anymuxLiquidGlass = true" }
             }
-            source += "; window.__anymuxNativeTerminal = \(enabled)"
+            source += "; window.__anymuxNativeTerminal = \(enabled); window.__anymuxNativeTerminalTransitions = \(enabled)"
             let controller = webView.configuration.userContentController
             controller.removeAllUserScripts()
             controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -134,7 +134,7 @@ struct PanelWebView: NSViewRepresentable {
                 nativeTerminals = nil
             }
             if publish, webView.url != nil {
-                webView.evaluateJavaScript("window.__anymuxNativeTerminal = \(enabled); dispatchEvent(new Event('anymux-native-terminal-change'))")
+                webView.evaluateJavaScript("window.__anymuxNativeTerminal = \(enabled); window.__anymuxNativeTerminalTransitions = \(enabled); dispatchEvent(new Event('anymux-native-terminal-change'))")
             }
         }
 

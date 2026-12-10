@@ -41,6 +41,47 @@ struct NativeTerminalBridgeTests {
         precondition(visible.contains { $0.contains(CGPoint(x: 12, y: 12)) })
         precondition(!visible.contains { $0.contains(CGPoint(x: 40, y: 45)) })
         precondition(NativeTerminalBridgePolicy.visibleAreas(in: pane, avoiding: [pane]).isEmpty)
+
+        let scale = CGSize(width: 2, height: 2)
+        let parsed = NativeTerminalBridgePolicy.parseTransition([
+            "durationMs": 280,
+            "stageClip": ["x": 10, "y": 20, "width": 500, "height": 400],
+            "incoming": [[
+                "paneId": "%2",
+                "dx": 999,
+                "dy": -40,
+                "scale": 0.9,
+                "opacity": 0.12,
+                "pivotX": 250,
+                "pivotY": 200
+            ], [
+                "paneId": "bad-id",
+                "dx": 10,
+                "dy": 10
+            ]],
+            "outgoing": [[
+                "paneId": "%1",
+                "dx": -92,
+                "dy": 12,
+                "scale": 0.2,
+                "opacity": -1
+            ]]
+        ], scale: scale)
+        precondition(parsed != nil)
+        precondition(parsed?.duration == 0.28)
+        precondition(parsed?.stageClip == CGRect(x: 20, y: 40, width: 1000, height: 800))
+        precondition(parsed?.incoming.count == 1)
+        precondition(parsed?.incoming.first?.paneId == "%2")
+        precondition(parsed?.incoming.first?.dx == 800)
+        precondition(parsed?.incoming.first?.dy == -80)
+        precondition(parsed?.incoming.first?.scale == 0.9)
+        precondition(parsed?.incoming.first?.pivotX == 500)
+        precondition(parsed?.outgoing.first?.paneId == "%1")
+        precondition(parsed?.outgoing.first?.dx == -184)
+        precondition(parsed?.outgoing.first?.scale == 0.5)
+        precondition(parsed?.outgoing.first?.opacity == 0)
+        precondition(NativeTerminalBridgePolicy.parseTransition(["incoming": [], "outgoing": []], scale: scale) == nil)
+        precondition(NativeTerminalBridgePolicy.parseTransition(nil, scale: scale) == nil)
         print("Native workbench origin and occlusion checks passed")
     }
 }
