@@ -2839,4 +2839,160 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     session.dispose();
     f.close();
   });
+
+  it('confirms collapsed pane close via showConfirm, preserves spatial/folded group state, and closes window on last workplane pane', async () => {
+    const f = fixture();
+    const actions = [];
+    let confirmResult = false;
+    const confirmCalls = [];
+    const stageChanges = [];
+    f.win.showConfirm = vi.fn(async (opts) => {
+      confirmCalls.push(opts);
+      return confirmResult;
+    });
+    const session = new SeamWindowSession(f.win, {
+      container: f.host,
+      target,
+      stageMode: 'cockpit',
+      onAction: (action, detail) => actions.push({ action, detail }),
+      onStageViewChange: (st, meta) => stageChanges.push({ st, meta }),
+    });
+    await session.ready;
+    const socket = f.sockets[0];
+    socket.readyState = 1;
+    socket.onopen?.();
+    socket.onmessage({ data: JSON.stringify({
+      type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+      windowCols: 120, windowRows: 36, zoomed: true, sizeLease: 'owner', inputAllowed: true, foreignClient: false, soloClient: true,
+    }) });
+
+    const threePanes = [
+      { id: '%1', index: 0, active: true, width: 120, height: 36, cwd: '/app', command: 'claude' },
+      { id: '%2', index: 1, active: false, width: 60, height: 36, cwd: '/app', command: 'codex' },
+      { id: '%3', index: 2, active: false, width: 60, height: 36, cwd: '/app', command: 'zsh' },
+    ];
+    sendLayout(socket, {
+      windowCols: 120,
+      windowRows: 36,
+      zoomed: true,
+      activePaneId: '%1',
+      panes: threePanes,
+      tree: {
+        type: 'split',
+        dir: 'row',
+        width: 120,
+        height: 36,
+        children: threePanes.map((p) => ({ type: 'pane', paneId: p.id, width: p.width, height: p.height })),
+      },
+    });
+
+    // Cancel on confirm -> no close-pane action dispatched
+    confirmResult = false;
+    const wingClose = f.host.querySelector('.seam-wing-card[data-pane-id="%2"] [data-wing-action="close"]');
+    expect(wingClose).not.toBeNull();
+    wingClose.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(confirmCalls).toHaveLength(1);
+    expect(actions).toEqual([]);
+
+    // Form folded group (%2 + %3), open group context menu & delete %3 from member row -> persists pruned groups & stays cockpit
+    session.stageGroups = [{
+      id: 'sg-fold',
+      root: { type: 'split', dir: 'row', ratios: [0.5, 0.5], children: [{ type: 'pane', paneId: '%2' }, { type: 'pane', paneId: '%3' }] },
+      activePaneId: '%2',
+    }];
+    session.stageGroup = { type: 'pane', paneId: '%1' };
+    session.activeStageGroupId = null;
+    session._treeTopologyKey = '';
+    session._renderTree();
+
+    const menus = [];
+    f.win.ContextMenu = { open: (spec) => menus.push(spec), installLongPress: () => () => {} };
+    const rowEl = f.host.querySelector('.seam-group-member-row[data-pane-id="%3"]');
+    expect(rowEl).not.toBeNull();
+    rowEl.dispatchEvent(new f.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 15, clientY: 25 }));
+    expect(menus).toHaveLength(1);
+    expect(menus[0].items.some((i) => i.id === 'close' && i.danger === true)).toBe(true);
+
+    const groupCard = f.host.querySelector('.seam-wing-card.is-pane-group[data-group-id="sg-fold"]');
+    groupCard.dispatchEvent(new f.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 18, clientY: 28 }));
+    expect(menus).toHaveLength(2);
+    expect(menus[1].items.find((i) => i.id === 'close-group-member')?.children).toHaveLength(2);
+
+    const rowClose = rowEl.querySelector('.seam-member-close');
+    expect(rowClose).not.toBeNull();
+    confirmResult = true;
+    rowClose.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(actions).toEqual([{ action: 'close-pane', detail: { paneId: '%3' } }]);
+
+    stageChanges.length = 0;
+    const twoPanes = threePanes.slice(0, 2);
+    sendLayout(socket, {
+      windowCols: 120,
+      windowRows: 36,
+      zoomed: false,
+      activePaneId: '%1',
+      panes: twoPanes,
+      tree: {
+        type: 'split',
+        dir: 'row',
+        width: 120,
+        height: 36,
+        children: twoPanes.map((p) => ({ type: 'pane', paneId: p.id, width: p.width, height: p.height })),
+      },
+    });
+    expect(session.stageGroups).toEqual([]);
+    expect(session.stageMode).toBe('cockpit');
+    expect(stageChanges.some((c) => c.meta?.persist === true)).toBe(true);
+
+    // _tmuxDrivenStage stays in cockpit when background pane is killed while >1 panes remain
+    session._tmuxDrivenStage = true;
+    session.zoomed = true;
+    session.panes.set('%4', session._ensurePane({ id: '%4', index: 3, width: 60, height: 36, cwd: '/app', command: 'bash' }));
+    sendLayout(socket, {
+      windowCols: 120,
+      windowRows: 36,
+      zoomed: false,
+      activePaneId: '%1',
+      panes: twoPanes,
+      tree: {
+        type: 'split',
+        dir: 'row',
+        width: 120,
+        height: 36,
+        children: twoPanes.map((p) => ({ type: 'pane', paneId: p.id, width: p.width, height: p.height })),
+      },
+    });
+    expect(session.stageMode).toBe('cockpit');
+    expect(session.zoomed).toBe(true);
+
+    // Wing card context menu & workplane last-pane close dispatches close-window
+    menus.length = 0;
+    const wingCard = f.host.querySelector('.seam-wing-card[data-pane-id="%2"]');
+    wingCard.dispatchEvent(new f.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 30 }));
+    expect(menus).toHaveLength(1);
+    expect(menus[0].items.some((i) => i.id === 'close' && i.danger === true)).toBe(true);
+
+    session.setStageMode('workplane');
+    sendLayout(socket, {
+      windowCols: 120,
+      windowRows: 36,
+      zoomed: false,
+      activePaneId: '%1',
+      panes: [twoPanes[0]],
+      tree: { type: 'pane', paneId: '%1', width: 120, height: 36 },
+    });
+    actions.length = 0;
+    confirmResult = true;
+    f.host.querySelector('.seam-wp-sheet[data-pane-id="%1"] .seam-wp-close').click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(actions).toEqual([{ action: 'close-window', detail: { paneId: '%1' } }]);
+
+    session.dispose();
+    f.close();
+  });
 });

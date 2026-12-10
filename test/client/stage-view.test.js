@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import {
   sortBackgroundEntries,
+  createWingCard,
+  createGroupWingCard,
   renderCockpitView,
   renderDeckView,
   renderRibbonView,
@@ -2634,5 +2636,175 @@ describe('Spatial Pane Groups (Option A + Scheme 1)', () => {
       session.dispose();
       f.close();
     }
+  });
+});
+
+describe('collapsed pane close actions across spatial views', () => {
+  it('renders close button on wing cards (right and edge drawer) and stops card selection propagation', () => {
+    const dom = new JSDOM('<div id="stage"></div>');
+    const doc = dom.window.document;
+    const host = doc.getElementById('stage');
+    const activeEntry = makeMockEntry(doc, '%1', 0, 'claude');
+    const bgEntries = [makeMockEntry(doc, '%2', 1, 'codex'), makeMockEntry(doc, '%3', 2, 'git')];
+    const onSelect = vi.fn();
+    const onClosePane = vi.fn();
+
+    const standaloneCard = createWingCard(doc, bgEntries[0], { status: 'idle', onSelect, onClosePane });
+    const standaloneClose = standaloneCard.querySelector('[data-wing-action="close"]');
+    expect(standaloneClose).not.toBeNull();
+    standaloneClose.click();
+    expect(onClosePane).toHaveBeenCalledWith('%2');
+    expect(onSelect).not.toHaveBeenCalled();
+
+    onClosePane.mockClear();
+    renderCockpitView({
+      doc,
+      host,
+      activeEntry,
+      bgEntries,
+      cockpitLayout: 'edge',
+      edgeOpen: true,
+      getStatus: () => 'idle',
+      onSelect,
+      onClosePane,
+    });
+    const drawerClose = host.querySelector('.seam-edge-drawer .seam-wing-card[data-pane-id="%3"] [data-wing-action="close"]');
+    expect(drawerClose).not.toBeNull();
+    drawerClose.click();
+    expect(onClosePane).toHaveBeenCalledWith('%3');
+    expect(onSelect).not.toHaveBeenCalled();
+    dom.window.close();
+  });
+
+  it('renders close button on explicit group pane rows only (not subagents) and implicit group header only', () => {
+    const dom = new JSDOM('<div id="stage"></div>');
+    const doc = dom.window.document;
+    const onSelectGroup = vi.fn();
+    const onSelectGroupMember = vi.fn();
+    const onClosePane = vi.fn();
+
+    const explicitGroup = buildPaneGroupCardModel({
+      groupId: 'sg-1',
+      root: { type: 'split', dir: 'row', ratios: [0.5, 0.5], children: [{ type: 'pane', paneId: '%2' }, { type: 'pane', paneId: '%3' }] },
+      entriesByPaneId: new Map([
+        ['%2', makeMockEntry(doc, '%2', 1, 'codex')],
+        ['%3', makeMockEntry(doc, '%3', 2, 'zsh')],
+      ]),
+      workersByParent: new Map([['%2', [{ id: 'w-1', name: 'helper', parent_pane_id: '%2', state: 'working' }]]]),
+    });
+
+    const explicitWrap = createGroupWingCard(doc, explicitGroup, {
+      onSelectGroup,
+      onSelectGroupMember,
+      onDissolveGroup: vi.fn(),
+      onSplitIn: vi.fn(),
+      onClosePane,
+    });
+    const rows = [...explicitWrap.querySelectorAll('.seam-group-member-row')];
+    expect(rows.find((r) => r.dataset.paneId === '%2')?.querySelector('.seam-member-close[data-wing-action="close"]')).not.toBeNull();
+    expect(rows.find((r) => r.dataset.paneId === '%3')?.querySelector('.seam-member-close[data-wing-action="close"]')).not.toBeNull();
+    expect(rows.find((r) => r.classList.contains('is-subagent'))?.querySelector('[data-wing-action="close"]')).toBeNull();
+
+    rows.find((r) => r.dataset.paneId === '%3').querySelector('.seam-member-close').click();
+    expect(onClosePane).toHaveBeenCalledWith('%3');
+    expect(onSelectGroup).not.toHaveBeenCalled();
+    expect(onSelectGroupMember).not.toHaveBeenCalled();
+
+    const implicitGroup = buildPaneGroupCardModel({
+      groupId: 'team:%4',
+      root: { type: 'pane', paneId: '%4' },
+      isImplicit: true,
+      entriesByPaneId: new Map([['%4', makeMockEntry(doc, '%4', 3, 'lead')]]),
+      workersByParent: new Map([['%4', [{ id: 'w-2', name: 'sub', parent_pane_id: '%4', state: 'working' }]]]),
+    });
+    const implicitWrap = createGroupWingCard(doc, implicitGroup, {
+      onSelectGroup,
+      onSelectGroupMember,
+      onSplitIn: vi.fn(),
+      onClosePane,
+    });
+    expect(implicitWrap.querySelector('.seam-wing-head [data-wing-action="close"]')).not.toBeNull();
+    expect(implicitWrap.querySelector('.seam-group-member-row [data-wing-action="close"]')).toBeNull();
+    implicitWrap.querySelector('.seam-wing-head [data-wing-action="close"]').click();
+    expect(onClosePane).toHaveBeenCalledWith('%4');
+    dom.window.close();
+  });
+
+  it('renders close button on deck back-cards for standalone and implicit groups (not team workers)', () => {
+    const dom = new JSDOM('<div id="stage"></div>');
+    const doc = dom.window.document;
+    const host = doc.getElementById('stage');
+    const activeEntry = makeMockEntry(doc, '%1', 0, 'main');
+    const bgEntries = [makeMockEntry(doc, '%2', 1, 'back1'), makeMockEntry(doc, '%3', 2, 'lead')];
+    const implicitGroup = buildPaneGroupCardModel({
+      groupId: 'team:%3',
+      root: { type: 'pane', paneId: '%3' },
+      isImplicit: true,
+      entriesByPaneId: new Map([['%3', bgEntries[1]]]),
+      workersByParent: new Map([['%3', [{ id: 'w-2', name: 'sub', parent_pane_id: '%3', state: 'working' }]]]),
+    });
+    const onSelect = vi.fn();
+    const onClosePane = vi.fn();
+
+    renderDeckView({
+      doc,
+      host,
+      activeEntry,
+      bgEntries,
+      wingItems: [
+        { kind: 'pane', orderKey: 'pane:%2', minIndex: 1, entry: bgEntries[0] },
+        { kind: 'group', orderKey: implicitGroup.orderKey, minIndex: implicitGroup.minIndex, groupModel: implicitGroup },
+      ],
+      teamWorkers: [{ id: 'w-front', name: 'stage-worker', parent_pane_id: '%1', pane_id: '%9', state: 'working' }],
+      viewportWidth: 900,
+      getStatus: () => 'idle',
+      onSelect,
+      onClosePane,
+    });
+
+    const workerBack = host.querySelector('.seam-deck-back[data-worker-id="w-front"]');
+    expect(workerBack).not.toBeNull();
+    expect(workerBack.querySelector('[data-wing-action="close"]')).toBeNull();
+
+    const standaloneClose = host.querySelector('.seam-deck-back[data-pane-id="%2"] [data-wing-action="close"]');
+    expect(standaloneClose).not.toBeNull();
+    standaloneClose.click();
+    expect(onClosePane).toHaveBeenCalledWith('%2');
+    expect(onSelect).not.toHaveBeenCalled();
+
+    const implicitClose = host.querySelector('.seam-deck-back.is-implicit-group[data-pane-id="%3"] [data-wing-action="close"]');
+    expect(implicitClose).not.toBeNull();
+    implicitClose.click();
+    expect(onClosePane).toHaveBeenCalledWith('%3');
+    dom.window.close();
+  });
+
+  it('renders close button on workplane sheets without triggering dblclick zoom', () => {
+    const dom = new JSDOM('<div id="stage"></div>');
+    const doc = dom.window.document;
+    const host = doc.getElementById('stage');
+    const entries = [makeMockEntry(doc, '%1', 0, 'one'), makeMockEntry(doc, '%2', 1, 'two')];
+    const onZoomPane = vi.fn();
+    const onClosePane = vi.fn();
+
+    renderWorkplaneView({
+      doc,
+      host,
+      entries,
+      activePaneId: '%1',
+      workplaneState: { panX: 0, panY: 0, zoom: 1, positions: new Map() },
+      getStatus: () => 'idle',
+      onZoomPane,
+      onClosePane,
+      onZoomChange: vi.fn(),
+      onReset: vi.fn(),
+    });
+    const closeBtn = host.querySelector('.seam-wp-sheet[data-pane-id="%2"] .seam-wp-close[data-wing-action="close"]');
+    expect(closeBtn).not.toBeNull();
+    closeBtn.click();
+    expect(onClosePane).toHaveBeenCalledWith('%2');
+    closeBtn.dispatchEvent(new dom.window.MouseEvent('dblclick', { bubbles: true }));
+    expect(onZoomPane).not.toHaveBeenCalled();
+    dom.window.close();
   });
 });

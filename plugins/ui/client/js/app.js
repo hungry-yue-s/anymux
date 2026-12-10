@@ -110,9 +110,12 @@ function showConfirm(opts) {
   return new Promise(function (resolve) {
     var overlay = document.createElement('div');
     overlay.className = 'modal-overlay';
+    overlay.dataset.modalKind = 'confirm';
 
     var box = document.createElement('div');
     box.className = 'modal-box';
+    box.setAttribute('role', 'dialog');
+    box.setAttribute('aria-modal', 'true');
 
     var titleEl = document.createElement('div');
     titleEl.className = 'modal-title';
@@ -130,11 +133,13 @@ function showConfirm(opts) {
     actions.className = 'modal-actions';
 
     var cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
     cancelBtn.className = 'modal-btn modal-cancel';
     cancelBtn.textContent = opts.cancelText || '取消';
     actions.appendChild(cancelBtn);
 
     var confirmBtn = document.createElement('button');
+    confirmBtn.type = 'button';
     confirmBtn.className = 'modal-btn modal-confirm ' + (opts.danger ? 'modal-btn-danger' : 'modal-btn-primary');
     confirmBtn.textContent = opts.confirmText || '确定';
     actions.appendChild(confirmBtn);
@@ -142,7 +147,24 @@ function showConfirm(opts) {
     box.appendChild(actions);
     overlay.appendChild(box);
 
+    var settled = false;
+    function onDocKeyDown(e) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        close(false);
+      } else if (e.key === 'Enter') {
+        if (e.isComposing || e.keyCode === 229) return;
+        e.preventDefault();
+        e.stopPropagation();
+        close(document.activeElement === cancelBtn ? false : true);
+      }
+    }
+
     function close(val) {
+      if (settled) return;
+      settled = true;
+      document.removeEventListener('keydown', onDocKeyDown, true);
       overlay.remove();
       resolve(val);
     }
@@ -152,10 +174,7 @@ function showConfirm(opts) {
     overlay.addEventListener('click', function (e) {
       if (e.target === overlay) close(false);
     });
-    document.addEventListener('keydown', function handler(e) {
-      if (e.key === 'Enter') { document.removeEventListener('keydown', handler); close(true); }
-      if (e.key === 'Escape') { document.removeEventListener('keydown', handler); close(false); }
-    });
+    document.addEventListener('keydown', onDocKeyDown, true);
 
     document.body.appendChild(overlay);
     confirmBtn.focus();

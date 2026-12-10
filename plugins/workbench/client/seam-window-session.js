@@ -1612,7 +1612,9 @@ export class SeamWindowSession {
       if (this._placeNewStagePane(paneId, intent, paneId === standaloneNewPaneId)) restoringTile = true;
     }
 
+    const prevStageGroupsSig = JSON.stringify(this.stageGroups || []);
     this.stageGroups = pruneStageGroups(this.stageGroups, liveIds, { preferGroupId: this.activeStageGroupId });
+    const stageGroupsChanged = prevStageGroupsSig !== JSON.stringify(this.stageGroups || []);
     if (this.activeStageGroupId) {
       const surviving = this.stageGroups.find((g) => g.id === this.activeStageGroupId);
       if (surviving) {
@@ -1657,7 +1659,7 @@ export class SeamWindowSession {
         nextZoomed = false;
         shouldUnzoomForStageSplit = true;
       }
-    } else if (hadSpatial && this._tmuxDrivenStage && !nextZoomed && this.zoomed && !nextStageSplit) {
+    } else if (hadSpatial && this._tmuxDrivenStage && !nextZoomed && this.zoomed && !nextStageSplit && !paneRemoved && !paneAdded) {
       this.stageMode = this._prevNonZoomMode || 'tile';
       this._tmuxDrivenStage = false;
       explicitTmuxUnzoom = true;
@@ -1716,7 +1718,7 @@ export class SeamWindowSession {
       this.stageGroup = createStageGroup(this.activePaneId);
     }
     const nextGroupKey = this.stageGroup ? stageGroupTopologyKey(this.stageGroup) : '';
-    const stageGroupMutated = Boolean(standaloneNewPaneId || (hadSpatial && prevGroupKey && nextGroupKey && prevGroupKey !== nextGroupKey && (insertedStagePaneId || paneRemoved)));
+    const stageGroupMutated = Boolean(standaloneNewPaneId || stageGroupsChanged || (hadSpatial && prevGroupKey && nextGroupKey && prevGroupKey !== nextGroupKey && (insertedStagePaneId || paneRemoved)));
 
     let panesTopologyChanged = Boolean(this._pendingPanesChanged);
     this._pendingPanesChanged = false;
@@ -3199,6 +3201,36 @@ export class SeamWindowSession {
     return request;
   }
 
+  async _requestCloseCollapsedPane(paneId) {
+    if (this.disposed || !paneId || !this.panes.has(paneId) || this._confirmingClosePane) return false;
+    const entry = this.panes.get(paneId);
+    const rawTitle = String(entry?.titleEl?.textContent || entry?.meta?.title || entry?.meta?.command || paneId).trim();
+    const label = '#' + ((entry?.meta?.index ?? 0) + 1) + (rawTitle ? (' ' + rawTitle) : '');
+    const isLast = this.panes.size <= 1;
+    if (typeof this.global.showConfirm === 'function') {
+      this._confirmingClosePane = true;
+      let ok = false;
+      try {
+        ok = await this.global.showConfirm({
+          title: isLast ? '关闭窗口' : '关闭窗格',
+          message: isLast ? (label + ' 是当前窗口最后一个窗格') : label,
+          confirmText: '关闭',
+          cancelText: '取消',
+          danger: true,
+        });
+      } finally {
+        this._confirmingClosePane = false;
+      }
+      if (!ok) {
+        if (!this.disposed && this.stageMode !== 'workplane') this.focus();
+        return false;
+      }
+      if (this.disposed || !this.panes.has(paneId)) return false;
+    }
+    this.onAction(this.panes.size <= 1 ? 'close-window' : 'close-pane', { paneId });
+    return true;
+  }
+
   _takeStageNewPaneIntents(addedIds) {
     const now = Date.now();
     const intents = new Map();
@@ -3537,6 +3569,7 @@ export class SeamWindowSession {
       onSplitIn: (paneId, direction) => this.splitPaneIntoStage(paneId, direction),
       onDropOnStage: (sourcePaneId, targetPaneId, zone) => this.handleStageDrop({ sourcePaneId, targetPaneId, zone }),
       onOpenUrl: (url) => this._openCardUrl(url),
+      onClosePane: (paneId) => this._requestCloseCollapsedPane(paneId),
       onHoverFreezeChange: (frozen) => {
         this._wingHoverFrozen = Boolean(frozen);
         if (frozen) this._wingOrderCtrl.freeze();
@@ -5015,6 +5048,7 @@ export class SeamWindowSession {
           workplaneState: this.workplaneState, getStatus,
           onAddPane: (opts) => this._requestAddPane(opts),
           onZoomPane: (paneId) => { this.selectPane(paneId); this.setStageMode('cockpit'); },
+          onClosePane: (paneId) => this._requestCloseCollapsedPane(paneId),
           onZoomChange: (z) => this.setWorkplaneZoom(z),
           onReset: () => this.resetWorkplaneView(),
         });
@@ -5732,6 +5766,89 @@ export class SeamWindowSession {
       const rail = targetEl.closest?.('[data-context-zone="pane-rail"]');
       if (rail) {
         return this._openPaneRailMenu(rail.dataset.paneId, { x: clientX, y: clientY });
+      }
+
+      const memberRow = targetEl.closest?.('.seam-group-member-row[data-pane-id]');
+      if (memberRow && !memberRow.classList.contains('is-subagent') && !memberRow.dataset.workerId) {
+        const paneId = memberRow.dataset.paneId;
+        if (this.panes.has(paneId)) {
+          ContextMenu.open({
+            x: clientX,
+            y: clientY,
+            label: '窗格操作',
+            items: [
+              { id: 'focus', label: '切换到主舞台', action: () => this.selectPane(paneId) },
+              { id: 'split-right', label: '向右拉入分屏', action: () => this.splitPaneIntoStage(paneId, 'right') },
+              { id: 'split-bottom', label: '向下拉入分屏', action: () => this.splitPaneIntoStage(paneId, 'bottom') },
+              { separator: true },
+              { id: 'close', label: '关闭窗格', danger: true, action: () => this._requestCloseCollapsedPane(paneId) },
+            ],
+          });
+          return true;
+        }
+      }
+
+      const paneCard = targetEl.closest?.('.seam-wing-card[data-pane-id], .seam-deck-back[data-pane-id], .seam-wp-sheet[data-pane-id]');
+      if (paneCard && !(paneCard.dataset.workerId && !paneCard.classList.contains('is-pane-group'))) {
+        const paneId = paneCard.dataset.paneId;
+        if (this.panes.has(paneId)) {
+          const isWorkplane = paneCard.classList.contains('seam-wp-sheet');
+          ContextMenu.open({
+            x: clientX,
+            y: clientY,
+            label: '窗格操作',
+            items: isWorkplane
+              ? [
+                  { id: 'focus', label: '聚焦窗格', action: () => { this.selectPane(paneId); this.setStageMode('cockpit'); } },
+                  { separator: true },
+                  { id: 'close', label: '关闭窗格', danger: true, action: () => this._requestCloseCollapsedPane(paneId) },
+                ]
+              : [
+                  { id: 'focus', label: '切换到主舞台', action: () => this.selectPane(paneId) },
+                  { id: 'split-right', label: '向右拉入分屏', action: () => this.splitPaneIntoStage(paneId, 'right') },
+                  { id: 'split-bottom', label: '向下拉入分屏', action: () => this.splitPaneIntoStage(paneId, 'bottom') },
+                  { separator: true },
+                  { id: 'close', label: '关闭窗格', danger: true, action: () => this._requestCloseCollapsedPane(paneId) },
+                ],
+          });
+          return true;
+        }
+      }
+
+      const groupCard = targetEl.closest?.('.seam-wing-card.is-pane-group[data-group-id], .seam-deck-back.is-pane-group[data-group-id]');
+      if (groupCard) {
+        const group = this.stageGroups.find((g) => g.id === groupCard.dataset.groupId);
+        if (group) {
+          const memberIds = [...collectStagePaneIds(group.root)].filter((id) => this.panes.has(id));
+          ContextMenu.open({
+            x: clientX,
+            y: clientY,
+            label: '窗格组操作',
+            items: [
+              { id: 'select-group', label: '打开窗格组', action: () => this.selectStageGroup(group.id) },
+              { id: 'dissolve-group', label: '解散窗格组', action: () => this.dissolveStageGroup(group.id) },
+              ...(memberIds.length ? [
+                { separator: true },
+                {
+                  id: 'close-group-member',
+                  label: '关闭窗格',
+                  danger: true,
+                  children: memberIds.map((memberId) => {
+                    const memberEntry = this.panes.get(memberId);
+                    const memberTitle = String(memberEntry?.titleEl?.textContent || memberEntry?.meta?.title || memberEntry?.meta?.command || memberId).trim();
+                    return {
+                      id: 'close-' + memberId,
+                      label: '#' + ((memberEntry?.meta?.index ?? 0) + 1) + ' ' + memberTitle,
+                      danger: true,
+                      action: () => this._requestCloseCollapsedPane(memberId),
+                    };
+                  }),
+                },
+              ] : []),
+            ],
+          });
+          return true;
+        }
       }
 
       const divider = targetEl.closest?.('[data-context-zone="divider"]');
