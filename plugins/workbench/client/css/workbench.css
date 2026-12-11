@@ -1362,7 +1362,7 @@ html[data-wallpaper-active] .wb-history-content { background: color-mix(in srgb,
 .seam-stage-ghost.is-real-stage > .seam-split { width: 100%; height: 100%; flex: 1 1 auto; pointer-events: none; }
 .wb-stage:not(.wb-mobile) .seam-pane.is-stage-entering,
 .wb-stage:not(.wb-mobile) .seam-split.is-stage-entering {
-  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.1);
   will-change: transform, opacity;
 }
 .seam-stage-ghost-pane {
@@ -1939,4 +1939,19 @@ html[data-backdrop-active] .seam-mobile-pane-drawer {
   backdrop-filter: blur(var(--glass-float-blur, 26px)) saturate(var(--glass-float-sat, 185%));
   -webkit-backdrop-filter: blur(var(--glass-float-blur, 26px)) saturate(var(--glass-float-sat, 185%));
   box-shadow: 0 -16px 48px rgba(0, 0, 0, 0.45), inset 0 1px 0 var(--glass-specular-top);
+}
+.is-stage-transitioning :is(
+  .seam-wing-card,
+  .seam-wing-group-wrap,
+  .seam-wing-group-wrap::before,
+  .seam-wing-add-slot,
+  .seam-wing-add-rail,
+  .seam-deck-back,
+  .seam-deck-add-cap,
+  .seam-deck-front > :is(.seam-pane, .seam-split),
+  .seam-stage-ghost-pane
+) {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  transition: none !important;
 }

@@ -15,6 +15,7 @@ import {
   captureFlipRects,
   captureOutgoingStageGhost,
   computeNativeStageTransition,
+  flushActiveFlipAnimations,
   focusRibbonPane,
   focusWorkplanePane,
   playFlip,
@@ -3707,6 +3708,139 @@ describe('collapsed pane close actions across spatial views', () => {
       handles2.forEach((h) => h.onfinish?.());
       expect(session._spatialFlipUntil).toBe(0);
       expect(p3.el.classList.contains('is-stage-entering')).toBe(false);
+    } finally {
+      f.win.HTMLElement.prototype.animate = origAnimate;
+      f.win.HTMLElement.prototype.getAnimations = origGetAnimations;
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('toggles .is-stage-transitioning around FLIP animations and skips eager getPaneLines clone when preserveRealStage is true', () => {
+    const dom = new JSDOM('<div id="stage"></div>');
+    const doc = dom.window.document;
+    const host = doc.getElementById('stage');
+    const p1 = makeMockEntry(doc, '%1', 0, 'one');
+    const p2 = makeMockEntry(doc, '%2', 1, 'two');
+
+    renderCockpitView({ doc, host, activeEntry: p1, bgEntries: [p2], cockpitLayout: 'right', getStatus: () => 'idle' });
+    const stageEl = host.querySelector('.seam-cockpit-stage');
+    stageEl.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 600 });
+    p1.el.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 600 });
+    const card2 = host.querySelector('.seam-wing-card[data-pane-id="%2"]');
+    card2.getBoundingClientRect = () => ({ left: 730, top: 12, width: 220, height: 100 });
+
+    const getPaneLines = vi.fn(() => 'SHOULD_NOT_BE_READ_EAGERLY');
+    const beforeMap = captureFlipRects(host);
+    const outgoingGhost = captureOutgoingStageGhost(host, {
+      nativeMode: false,
+      preserveRealStage: true,
+      getPaneLines,
+    });
+    expect(outgoingGhost).not.toBeNull();
+    expect(getPaneLines).not.toHaveBeenCalled();
+
+    renderCockpitView({ doc, host, activeEntry: p2, bgEntries: [p1], cockpitLayout: 'right', getStatus: () => 'idle' });
+    host.querySelector('.seam-cockpit-stage').getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 600 });
+    p2.el.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 600 });
+    host.querySelector('.seam-wing-card[data-pane-id="%1"]').getBoundingClientRect = () => ({ left: 730, top: 12, width: 220, height: 100 });
+
+    const handles = [];
+    const origAnimate = dom.window.HTMLElement.prototype.animate;
+    dom.window.HTMLElement.prototype.animate = function mockAnimate() {
+      const h = { onfinish: null, oncancel: null, cancel() {} };
+      handles.push(h);
+      return h;
+    };
+
+    playFlip(host, beforeMap, { activePaneId: '%2', nativeMode: false, outgoingGhost });
+    expect(getPaneLines).not.toHaveBeenCalled();
+    expect(host.classList.contains('is-stage-transitioning')).toBe(true);
+
+    handles.forEach((h) => h.onfinish?.());
+    expect(host.classList.contains('is-stage-transitioning')).toBe(false);
+
+    // Flushing mid-flight also clears .is-stage-transitioning
+    host.classList.add('is-stage-transitioning');
+    flushActiveFlipAnimations(host);
+    expect(host.classList.contains('is-stage-transitioning')).toBe(false);
+
+    dom.window.HTMLElement.prototype.animate = origAnimate;
+    dom.window.close();
+  });
+
+  it('defers same-size hydrated snapshots and WebGL addon compilation until active FLIP finishes', async () => {
+    const f = createSessionFixture();
+    let webglConstructCount = 0;
+    f.win.WebglAddon = {
+      WebglAddon: class {
+        constructor() { webglConstructCount += 1; this.disposed = false; }
+        onContextLoss() {}
+        dispose() { this.disposed = true; }
+      },
+    };
+    const session = new SeamWindowSession(f.win, { container: f.host, target, stageMode: 'cockpit' });
+    const origAnimate = f.win.HTMLElement.prototype.animate;
+    const origGetAnimations = f.win.HTMLElement.prototype.getAnimations;
+    try {
+      await session.ready;
+      const ws = f.sockets[0];
+      hydrateThreePanes(ws, { zoomed: true, activePaneId: '%1' });
+      const p1 = session.panes.get('%1');
+      const p2 = session.panes.get('%2');
+
+      // Pre-hydrate %2 cleanly in non-animated path (or finish initial attach) then drop its addon to test deferred attach
+      session.selectPane('%2');
+      ws.onmessage({ data: encodeSnapshotBinary({ paneId: '%2', seq: 10, cols: 120, rows: 36, text: 'BASE_2' }) });
+      await new Promise((r) => setTimeout(r, 15));
+      p2.webglAddon?.dispose?.();
+      p2.webglAddon = null;
+      session.selectPane('%1');
+      ws.onmessage({ data: encodeSnapshotBinary({ paneId: '%1', seq: 11, cols: 120, rows: 36, text: 'BASE_1' }) });
+      await new Promise((r) => setTimeout(r, 15));
+      webglConstructCount = 0;
+
+      const stageEl = f.host.querySelector('.seam-cockpit-stage');
+      stageEl.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 660 });
+      p1.el.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 660 });
+      p2.el.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 660 });
+      const card2 = f.host.querySelector('.seam-wing-card[data-pane-id="%2"]');
+      if (card2) card2.getBoundingClientRect = () => ({ left: 730, top: 12, width: 220, height: 100 });
+
+      const handles = [];
+      f.win.HTMLElement.prototype.animate = function mockAnimate() {
+        const handle = { onfinish: null, oncancel: null, cancel() {} };
+        handles.push(handle);
+        return handle;
+      };
+      f.win.HTMLElement.prototype.getAnimations = () => [];
+
+      const writeSpy = vi.spyOn(p2.term, 'write');
+      session.selectPane('%2');
+      expect(handles.length).toBeGreaterThan(0);
+      expect(session.treeHost.classList.contains('is-stage-transitioning')).toBe(true);
+
+      // Frame 1 while FLIP is active: WebGL shader compile must remain deferred
+      await new Promise((r) => setTimeout(r, 15));
+      expect(webglConstructCount).toBe(0);
+
+      // Same-size hydrated snapshot + output arriving mid-FLIP must be deferred without writing on main thread yet
+      ws.onmessage({ data: encodeSnapshotBinary({ paneId: '%2', seq: 20, cols: 120, rows: 36, text: 'DEFERRED_SNAP' }) });
+      ws.onmessage({ data: encodeOutputBinary({ paneId: '%2', seq: 21, text: '+TAIL' }) });
+      expect(p2._flipDeferredSnapshot).not.toBeNull();
+      expect(writeSpy).not.toHaveBeenCalled();
+
+      // Completing FLIP flushes deferred snapshot + queued output and schedules WebGL attachment promptly
+      handles.forEach((h) => h.onfinish?.());
+      expect(session.treeHost.classList.contains('is-stage-transitioning')).toBe(false);
+      expect(p2._flipDeferredSnapshot).toBeNull();
+
+      await new Promise((r) => setTimeout(r, 30));
+      expect(writeSpy).toHaveBeenCalled();
+      const writes = writeSpy.mock.calls.map(([arg]) => Buffer.from(arg).toString('utf8'));
+      expect(writes.some((w) => w.includes('DEFERRED_SNAP'))).toBe(true);
+      expect(writes.some((w) => w.includes('+TAIL'))).toBe(true);
+      expect(webglConstructCount).toBeGreaterThanOrEqual(1);
     } finally {
       f.win.HTMLElement.prototype.animate = origAnimate;
       f.win.HTMLElement.prototype.getAnimations = origGetAnimations;

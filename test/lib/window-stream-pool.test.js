@@ -1401,4 +1401,100 @@ describe('ControlPool multi-pane window-stream', () => {
     lease.close();
     pool.dispose();
   });
+
+  it('uses zoomSnapshotHistoryLines (250) on zoomPane switches while keeping -S -2000 on initial subscribe and preserving expanded history', async () => {
+    const controls = [];
+    let liveActive = '%3';
+    let liveZoomed = true;
+    const panesFor = (activeId, zoomed) => [
+      { id: '%3', index: 0, x: 0, y: 0, width: (zoomed && activeId === '%3') ? 160 : 80, height: 48, command: 'zsh', label: 'left', cwd: '/repo/a' },
+      { id: '%4', index: 1, x: (zoomed && activeId === '%4') ? 0 : 81, y: 0, width: (zoomed && activeId === '%4') ? 160 : 79, height: 48, command: 'claude', label: 'right', cwd: '/repo/b' },
+    ];
+    const pool = new ControlPool({
+      tmux: {
+        run: async argv => {
+          if (argv[0] === 'list-panes') {
+            return makeWindowListOutput({ cols: 160, rows: 48, zoomed: liveZoomed, activePaneId: liveActive, panes: panesFor(liveActive, liveZoomed) });
+          }
+          if (argv[0] === 'display-message') return '2|1|1';
+          if (argv[0] === 'list-clients') return '$1|441\n';
+          throw new Error(`unexpected: ${argv.join(' ')}`);
+        },
+      },
+      workspace: { invalidate() {} },
+      dedicatedInputChannel: false,
+      outputBatchMs: 0,
+      zoomSettleMaxMs: 0,
+      createControl: () => {
+        const ctrl = new (class extends EventEmitter {
+          constructor() { super(); this.commands = []; this.child = { pid: 991 }; }
+          async command(text, { onResult } = {}) {
+            this.commands.push(text);
+            if (text.includes('#{client_pid}')) {
+              const b = Buffer.from('99:100|$1|441');
+              onResult?.(b);
+              return b;
+            }
+            if (text.startsWith('select-pane -t ')) {
+              liveActive = text.slice('select-pane -t '.length);
+              liveZoomed = false;
+              return Buffer.alloc(0);
+            }
+            if (text.startsWith('resize-pane -Z -t ')) {
+              liveActive = text.slice('resize-pane -Z -t '.length);
+              liveZoomed = !liveZoomed;
+              return Buffer.alloc(0);
+            }
+            if (text.includes('capture-pane -Q -p -t ')) {
+              const paneId = /capture-pane -Q -p -t (%\d+)/.exec(text)[1];
+              const snap = Buffer.from(JSON.stringify({
+                version: 1, instanceId: '99:100', windowId: '@2', paneId, cols: 160, rows: 48,
+                historyLines: 250, historyTotal: 600,
+                dataBase64: Buffer.from(`\x1bcSNAP-${paneId}`).toString('base64'),
+              }));
+              onResult?.(snap);
+              return snap;
+            }
+            return Buffer.alloc(0);
+          }
+          dispose() { this.disposed = true; }
+        })();
+        controls.push(ctrl);
+        return ctrl;
+      },
+    });
+
+    const frames = [];
+    const lease = await pool.subscribeWindow(
+      { instanceId: '99:100', sessionId: '$1', windowId: '@2', visiblePanesMode: 'active' },
+      f => frames.push(Buffer.isBuffer(f) ? decodeBinaryFrame(f) : f),
+    );
+    const ctrl = controls[0];
+    // Initial subscribe keeps -S -2000 for %3
+    expect(ctrl.commands.some(c => c.includes('capture-pane -Q -p -t %3 -S -2000'))).toBe(true);
+
+    // Zoom switching to %4 uses compact 250-line snapshot (no -S -2000)
+    ctrl.commands.length = 0;
+    await lease.setPaneFocus({ paneId: '%4', visiblePaneIds: ['%4'], deferSnapshot: true });
+    expect(await lease.zoomPane('%4', true)).toBe(true);
+    const snapCmds4 = ctrl.commands.filter(c => c.includes('capture-pane -Q -p -t %4'));
+    expect(snapCmds4).toEqual(['capture-pane -Q -p -t %4']);
+
+    // Expanding scrollback updates expandedHistoryLines and is preserved across later zoom switches
+    expect(await lease.resync({ paneId: '%4', forceSnapshot: true, historyLines: 5000 })).toBe(true);
+    expect(ctrl.commands.some(c => c.includes('capture-pane -Q -p -t %4 -S -5000'))).toBe(true);
+
+    ctrl.commands.length = 0;
+    await lease.setPaneFocus({ paneId: '%3', visiblePaneIds: ['%3'], deferSnapshot: true });
+    expect(await lease.zoomPane('%3', true)).toBe(true);
+    expect(ctrl.commands.filter(c => c.includes('capture-pane -Q -p -t %3'))).toEqual(['capture-pane -Q -p -t %3']);
+
+    ctrl.commands.length = 0;
+    await lease.setPaneFocus({ paneId: '%4', visiblePaneIds: ['%4'], deferSnapshot: true });
+    expect(await lease.zoomPane('%4', true)).toBe(true);
+    expect(ctrl.commands.some(c => c.includes('capture-pane -Q -p -t %4 -S -5000'))).toBe(true);
+
+    lease.close();
+    pool.dispose();
+  });
 });

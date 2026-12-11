@@ -150,6 +150,7 @@ export function flushStageGhosts(root) {
 
 export function flushActiveFlipAnimations(root) {
   if (!root) return;
+  root.classList?.remove('is-stage-transitioning');
   root.querySelectorAll?.('[data-flip-id], .seam-split.is-stage-entering').forEach((el) => {
     el.getAnimations?.().forEach((a) => {
       a._anymuxSuperseded = true;
@@ -206,25 +207,34 @@ export function captureOutgoingStageGhost(root, { reducedMotion = false, nativeM
   const ghostEl = doc.createElement('div');
   ghostEl.className = 'seam-stage-ghost' + (nativeMode && nativeTransitions ? ' is-native-chrome' : '');
   ghostEl.setAttribute('aria-hidden', 'true');
-  const ghostPane = doc.createElement('div');
-  ghostPane.className = 'seam-stage-ghost-pane';
-  const rail = primaryPane?.querySelector?.('.seam-rail');
-  if (rail) {
-    const clonedRail = rail.cloneNode(true);
-    clonedRail.removeAttribute?.('id');
-    clonedRail.querySelectorAll?.('[id]').forEach((node) => node.removeAttribute('id'));
-    ghostPane.append(clonedRail);
-  }
-  if (!nativeMode && typeof getPaneLines === 'function') {
-    const text = getPaneLines(primaryPaneId, 40);
-    if (text) {
-      const pre = doc.createElement('pre');
-      pre.className = 'seam-stage-ghost-body';
-      pre.textContent = text;
-      ghostPane.append(pre);
+  let fallbackBuilt = false;
+  const buildFallbackGhost = () => {
+    if (fallbackBuilt) return;
+    fallbackBuilt = true;
+    const ghostPane = doc.createElement('div');
+    ghostPane.className = 'seam-stage-ghost-pane';
+    const rail = primaryPane?.querySelector?.('.seam-rail');
+    if (rail) {
+      const clonedRail = rail.cloneNode(true);
+      clonedRail.removeAttribute?.('id');
+      clonedRail.querySelectorAll?.('[id]').forEach((node) => node.removeAttribute('id'));
+      ghostPane.append(clonedRail);
     }
+    if (!nativeMode && typeof getPaneLines === 'function') {
+      const text = getPaneLines(primaryPaneId, 40);
+      if (text) {
+        const pre = doc.createElement('pre');
+        pre.className = 'seam-stage-ghost-body';
+        pre.textContent = text;
+        ghostPane.append(pre);
+      }
+    }
+    ghostEl.append(ghostPane);
+  };
+  const willPreserveRealStage = !nativeMode && preserveRealStage && realStageNodes.length > 0;
+  if (!willPreserveRealStage) {
+    buildFallbackGhost();
   }
-  ghostEl.append(ghostPane);
 
   return {
     ghostEl,
@@ -234,6 +244,7 @@ export function captureOutgoingStageGhost(root, { reducedMotion = false, nativeM
     rect: { left: r.left, top: r.top, width: r.width, height: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 },
     stagePaneRects,
     realStageNodes,
+    buildFallbackGhost,
   };
 }
 
@@ -254,23 +265,23 @@ function resolveStageRoleVector(root, stageEl, prev, next, { nativeMode = false 
 
   if (prev?.role === 'wing' || (!prev && stageEl?.classList?.contains('seam-cockpit-stage'))) {
     return {
-      tx: nativeMode ? clampVal(cxDiff * 0.34, -220, 220) : clampVal(cxDiff * 0.52, -420, 420),
-      ty: clampVal(cyDiff * 0.42, -160, 160),
-      scale: nativeMode ? 0.86 : 0.80,
-      opacity: nativeMode ? 0.15 : 0.35,
+      tx: nativeMode ? clampVal(cxDiff * 0.34, -220, 220) : clampVal(cxDiff * 0.24, -180, 180),
+      ty: nativeMode ? clampVal(cyDiff * 0.42, -160, 160) : clampVal(cyDiff * 0.18, -72, 72),
+      scale: nativeMode ? 0.86 : 0.93,
+      opacity: nativeMode ? 0.15 : 0.55,
       tilt: 0,
-      duration: 400,
+      duration: nativeMode ? 360 : 240,
       kind: 'wing',
     };
   }
   if (prev?.role === 'deck-back' || (!prev && isDeckStage)) {
     return {
       tx: 0,
-      ty: prev ? clampVal(prev.top - next.top, -160, -84) : -120,
-      scale: 0.84,
-      opacity: 0.35,
+      ty: prev ? clampVal(prev.top - next.top, -100, -48) : -72,
+      scale: 0.92,
+      opacity: 0.55,
       tilt: 0,
-      duration: 380,
+      duration: 240,
       kind: 'deck-back',
     };
   }
@@ -281,7 +292,7 @@ function resolveStageRoleVector(root, stageEl, prev, next, { nativeMode = false 
       scale: 0.86,
       opacity: 0.55,
       tilt: 0,
-      duration: 320,
+      duration: 220,
       kind: 'sheet',
     };
   }
@@ -291,7 +302,7 @@ function resolveStageRoleVector(root, stageEl, prev, next, { nativeMode = false 
     scale: 0.94,
     opacity: 0.4,
     tilt: 0,
-    duration: 280,
+    duration: 200,
     kind: 'other',
   };
 }
@@ -299,7 +310,7 @@ function resolveStageRoleVector(root, stageEl, prev, next, { nativeMode = false 
 function resolveOutgoingStageVector(root, stageEl, outgoingGhost, { nativeMode = false } = {}) {
   const isDeck = outgoingGhost.mode === 'deck' || Boolean(stageEl?.classList?.contains('seam-deck-front'));
   if (isDeck) {
-    return { tx: 0, ty: -120, scale: 0.82, opacity: 0, tilt: 0, duration: 320, isDeck: true };
+    return { tx: 0, ty: -72, scale: 0.92, opacity: 0, tilt: 0, duration: 200, isDeck: true };
   }
   const destEl = outgoingGhost.primaryPaneId
     ? root.querySelector?.('[data-flip-id="seam-pane-' + outgoingGhost.primaryPaneId + '"]')
@@ -313,12 +324,12 @@ function resolveOutgoingStageVector(root, stageEl, outgoingGhost, { nativeMode =
     ? clampVal(((dr.top + dr.height / 2) - sr.cy) * 0.28, -72, 72)
     : 0;
   return {
-    tx: dirX * (nativeMode ? 130 : 260),
+    tx: dirX * (nativeMode ? 130 : 120),
     ty: dirY,
-    scale: nativeMode ? 0.88 : 0.80,
+    scale: nativeMode ? 0.88 : 0.94,
     opacity: 0,
     tilt: 0,
-    duration: 340,
+    duration: nativeMode ? 340 : 200,
     isDeck: false,
   };
 }
@@ -395,6 +406,7 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
   const flipGen = (root._flipGen = (root._flipGen || 0) + 1);
   flushStageGhosts(root);
   if (!beforeMap || !beforeMap.size || reducedMotion) {
+    root.classList?.remove('is-stage-transitioning');
     onOutgoingDone?.();
     onDone?.();
     return;
@@ -408,7 +420,10 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
     pendingAnims -= 1;
     if (pendingAnims <= 0 && !doneCalled) {
       doneCalled = true;
-      if (root._flipGen === flipGen) onDone?.();
+      if (root._flipGen === flipGen) {
+        root.classList?.remove('is-stage-transitioning');
+        onDone?.();
+      }
     }
   };
   const trackAnim = (anim, extraCleanup = null) => {
@@ -446,6 +461,8 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
         ghostEl.setAttribute('inert', '');
         ghostEl.replaceChildren(...outgoingGhost.realStageNodes);
         ghostEl.querySelectorAll?.('.seam-pane').forEach((p) => p.classList.add('is-stage-exiting'));
+      } else {
+        outgoingGhost.buildFallbackGhost?.();
       }
       stageEl.prepend(ghostEl);
       let ghostCleaned = false;
@@ -585,7 +602,7 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
           { opacity: 0, transform: (hasEndT ? computedT + ' ' : '') + 'scale(0.95) translateY(10px)' },
           { opacity: 1, transform: hasEndT ? computedT : 'none' },
         ],
-        { duration: 240, easing: STAGE_EASING },
+        { duration: 180, easing: STAGE_EASING },
       );
       trackAnim(anim);
       continue;
@@ -618,14 +635,14 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
           delete el._flipPrevZ;
         });
       } else if (role === 'wing') {
-        const tx = clampVal(cxDiff * 0.32, -180, 180);
-        const ty = clampVal(cyDiff * 0.26, -84, 84);
+        const tx = clampVal(cxDiff * 0.22, -120, 120);
+        const ty = clampVal(cyDiff * 0.18, -56, 56);
         const anim = el.animate(
           [
-            { opacity: 0.08, transform: `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(1.1)` },
+            { opacity: 0.5, transform: `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0)` },
             { opacity: 1, transform: hasEndT ? computedT : 'none' },
           ],
-          { duration: 380, easing: STAGE_EASING },
+          { duration: 220, easing: STAGE_EASING },
         );
         trackAnim(anim);
       } else if (role === 'deck-back') {
@@ -635,7 +652,7 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
             { opacity: 0.28, transform: `translate3d(0px, ${ty.toFixed(1)}px, 0) scale(1.06)` },
             { opacity: 1, transform: hasEndT ? computedT : 'none' },
           ],
-          { duration: 310, easing: STAGE_EASING },
+          { duration: 220, easing: STAGE_EASING },
         );
         trackAnim(anim);
       } else {
@@ -647,7 +664,7 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
             { opacity: 0.5, transform: `translate3d(${tx.toFixed(1)}px, ${ty.toFixed(1)}px, 0) scale(${startScale})` },
             { opacity: 1, transform: hasEndT ? computedT : 'none' },
           ],
-          { duration: 280, easing: STAGE_EASING },
+          { duration: 220, easing: STAGE_EASING },
         );
         trackAnim(anim);
       }
@@ -681,7 +698,7 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
       ];
     }
 
-    const anim = el.animate(keyframes, { duration: 300, easing: STAGE_EASING });
+    const anim = el.animate(keyframes, { duration: 220, easing: STAGE_EASING });
     trackAnim(anim, () => {
       if (isPromoted) {
         el.style.zIndex = prevZ;
@@ -690,8 +707,11 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
     });
   }
 
-  if (pendingAnims === 0 && !doneCalled) {
+  if (pendingAnims > 0) {
+    root.classList?.add('is-stage-transitioning');
+  } else if (!doneCalled) {
     doneCalled = true;
+    root.classList?.remove('is-stage-transitioning');
     if (root._flipGen === flipGen) onDone?.();
   }
 }
