@@ -3554,4 +3554,95 @@ describe('collapsed pane close actions across spatial views', () => {
       f.close();
     }
   });
+
+  it('opens lazy zoomed stage panes at zoomed grid before rendering, preserves off-stage/exiting terminal size during switch, and restores tiled sizes on unzoom', async () => {
+    const f = createSessionFixture();
+    const session = new SeamWindowSession(f.win, { container: f.host, target, stageMode: 'cockpit' });
+    try {
+      await session.ready;
+      const ws = f.sockets[0];
+      ws.readyState = 1;
+      ws.onopen?.();
+      ws.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 194, windowRows: 75, zoomed: true, sizeLease: 'owner', inputAllowed: true, foreignClient: false, soloClient: true,
+      }) });
+      ws.onmessage({ data: JSON.stringify({
+        type: 'layout', windowCols: 194, windowRows: 75, zoomed: true, activePaneId: '%1',
+        layoutString: 'layout-z',
+        tree: { type: 'split', dir: 'row', width: 194, height: 75, children: [
+          { type: 'pane', paneId: '%1', width: 194, height: 74 },
+          { type: 'pane', paneId: '%2', width: 64, height: 16 },
+        ] },
+        panes: [
+          { id: '%1', index: 0, active: true, width: 194, height: 74, title: 'main', command: 'agy', kind: 'terminal' },
+          { id: '%2', index: 1, active: false, width: 64, height: 16, title: 'bg', command: 'agy', kind: 'terminal' },
+        ],
+      }) });
+      ws.onmessage({ data: encodeSnapshotBinary({ paneId: '%1', seq: 0, cols: 194, rows: 74, text: 'pane1-zoomed' }) });
+
+      const p1 = session.panes.get('%1');
+      const p2 = session.panes.get('%2');
+      expect(p1.term.cols).toBe(194);
+      expect(p1.term.rows).toBe(74);
+
+      // Spy on _renderTree to verify pane-focus + zoom-pane are sent BEFORE animation starts
+      ws.sent.length = 0;
+      let sentBeforeRender = [];
+      const origRenderTree = session._renderTree.bind(session);
+      session._renderTree = (opts) => {
+        sentBeforeRender = ws.sent.slice();
+        return origRenderTree(opts);
+      };
+
+      session.selectPane('%2');
+      session._renderTree = origRenderTree;
+
+      expect(sentBeforeRender.some((m) => m.type === 'pane-focus' && m.paneId === '%2' && m.deferSnapshot === true)).toBe(true);
+      expect(sentBeforeRender.some((m) => m.type === 'zoom-pane' && m.paneId === '%2' && m.zoomed === true)).toBe(true);
+      // %2 opens directly at zoomed grid (194x74) instead of stale tiled meta (64x16)
+      expect(p2.term.cols).toBe(194);
+      expect(p2.term.rows).toBe(74);
+
+      // Intermediate unzoomed layout emitted during select-pane -> resize-pane -Z must NOT shrink %1 (off-stage) or %2 (pending zoom)
+      ws.onmessage({ data: JSON.stringify({
+        type: 'layout', windowCols: 194, windowRows: 75, zoomed: false, activePaneId: '%2',
+        layoutString: 'layout-t',
+        tree: { type: 'split', dir: 'row', width: 194, height: 75, children: [
+          { type: 'pane', paneId: '%1', width: 64, height: 16 },
+          { type: 'pane', paneId: '%2', width: 64, height: 16 },
+        ] },
+        panes: [
+          { id: '%1', index: 0, active: false, width: 64, height: 16, title: 'main', command: 'agy', kind: 'terminal' },
+          { id: '%2', index: 1, active: true, width: 64, height: 16, title: 'bg', command: 'agy', kind: 'terminal' },
+        ],
+      }) });
+      expect(p1.term.cols).toBe(194);
+      expect(p1.term.rows).toBe(74);
+      expect(p2.term.cols).toBe(194);
+      expect(p2.term.rows).toBe(74);
+
+      // Switching back to tile mode explicitly unzooms and resizes panes to tiled dims
+      session.setStageMode('tile');
+      ws.onmessage({ data: JSON.stringify({
+        type: 'layout', windowCols: 194, windowRows: 75, zoomed: false, activePaneId: '%2',
+        layoutString: 'layout-t',
+        tree: { type: 'split', dir: 'row', width: 194, height: 75, children: [
+          { type: 'pane', paneId: '%1', width: 64, height: 16 },
+          { type: 'pane', paneId: '%2', width: 64, height: 16 },
+        ] },
+        panes: [
+          { id: '%1', index: 0, active: false, width: 64, height: 16, title: 'main', command: 'agy', kind: 'terminal' },
+          { id: '%2', index: 1, active: true, width: 64, height: 16, title: 'bg', command: 'agy', kind: 'terminal' },
+        ],
+      }) });
+      expect(p1.term.cols).toBe(64);
+      expect(p1.term.rows).toBe(16);
+      expect(p2.term.cols).toBe(64);
+      expect(p2.term.rows).toBe(16);
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
 });

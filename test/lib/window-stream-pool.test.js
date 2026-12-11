@@ -1285,4 +1285,59 @@ describe('ControlPool multi-pane window-stream', () => {
     lease.close();
     pool.dispose();
   });
+
+  it('waits for DEC 2026 synchronized redraw settle on zoom-expand before snapshotting, and cancels superseded settles', async () => {
+    const { pool, controls, target, setWindowSpec } = makeFixture();
+    setWindowSpec({ cols: 160, rows: 48, zoomed: true, activePaneId: '%3' });
+    const frames = [];
+    const lease = await pool.subscribeWindow(
+      { ...target, visiblePanesMode: 'active' },
+      f => frames.push(Buffer.isBuffer(f) ? decodeBinaryFrame(f) : f),
+    );
+    frames.length = 0;
+
+    const snapPanes = [];
+    const origCmd = controls[0].command.bind(controls[0]);
+    controls[0].command = async (text, opts) => {
+      if (text === 'select-pane -t %4') setWindowSpec({ cols: 160, rows: 48, zoomed: false, activePaneId: '%4' });
+      else if (text === 'resize-pane -Z -t %4') setWindowSpec({ cols: 160, rows: 48, zoomed: true, activePaneId: '%4' });
+      else if (text === 'select-pane -t %3') setWindowSpec({ cols: 160, rows: 48, zoomed: false, activePaneId: '%3' });
+      else if (text === 'resize-pane -Z -t %3') setWindowSpec({ cols: 160, rows: 48, zoomed: true, activePaneId: '%3' });
+      if (text.includes('capture-pane -Q -p -t ')) {
+        const m = /capture-pane -Q -p -t (%\d+)/.exec(text);
+        if (m) snapPanes.push(m[1]);
+      }
+      return origCmd(text, opts);
+    };
+
+    // Start zooming into %4 and stream DEC 2026 synchronized redraw start (\x1b[?2026h)
+    const zoom4Promise = lease.zoomPane('%4', true);
+    await new Promise(r => setTimeout(r, 20));
+    expect(controls[0].commands).toContain("refresh-client -A '%4:on'");
+    controls[0].emit('output', '%4', Buffer.from('\x1b[?2026hpartial-tui-redraw'));
+    await new Promise(r => setTimeout(r, 40));
+    // Must still be waiting for \x1b[?2026l before running capture-pane
+    expect(snapPanes).toEqual([]);
+
+    // Finish DEC 2026 synchronized redraw -> capture-pane runs right after syncEndMs
+    controls[0].emit('output', '%4', Buffer.from('done\x1b[?2026l'));
+    expect(await zoom4Promise).toBe(true);
+    expect(snapPanes).toEqual(['%4']);
+    expect(frames.filter(f => f.kind === 'snapshot' && f.paneId === '%4')).toHaveLength(1);
+
+    // Case 2: Rapid switch %3 while %4 is waiting cancels %4's settle and snapshots only %3
+    snapPanes.length = 0;
+    frames.length = 0;
+    const zoom4Stale = lease.zoomPane('%4', true);
+    await new Promise(r => setTimeout(r, 15));
+    const zoom3Wins = lease.zoomPane('%3', true);
+    controls[0].emit('output', '%3', Buffer.from('\x1b[?2026h%3-ok\x1b[?2026l'));
+    await Promise.all([zoom4Stale, zoom3Wins]);
+    expect(snapPanes).toEqual(['%3']);
+    expect(frames.filter(f => f.kind === 'snapshot' && f.paneId === '%4')).toHaveLength(0);
+    expect(frames.filter(f => f.kind === 'snapshot' && f.paneId === '%3')).toHaveLength(1);
+
+    lease.close();
+    pool.dispose();
+  });
 });

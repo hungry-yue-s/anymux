@@ -163,6 +163,7 @@ final class NativeTerminalWorkspace {
             for entry in terminalPanes {
                 guard let paneId = entry["id"] as? String, let pane = stream.panes[paneId],
                       let cols = entry["width"] as? Int, let rows = entry["height"] as? Int else { continue }
+                if pane.isHidden || stream.activeExitPanes.contains(paneId) { continue }
                 let grid = NativeTerminalGrid(cols: cols, rows: rows)
                 if grid.isValid { pane.surface.applyGrid(grid) }
             }

@@ -1833,7 +1833,7 @@ export class SeamWindowSession {
       const entry = this.panes.get(meta.id);
       if (!entry) continue;
       this._ensurePaneRenderer(entry, meta);
-      if (!entry.isRich && entry.term && !entry.restoring && Number.isInteger(meta.width) && Number.isInteger(meta.height) && meta.width >= 2 && meta.height >= 2) {
+      if (!entry.isRich && entry.term && !entry.restoring && Number.isInteger(meta.width) && Number.isInteger(meta.height) && meta.width >= 2 && meta.height >= 2 && !this._shouldSkipOffstageLayoutResize(entry, meta)) {
         this._resizePaneTerminal(entry, meta.width, meta.height);
       }
     }
@@ -2014,7 +2014,8 @@ export class SeamWindowSession {
       }
       if (Number.isInteger(entry.meta?.width) && Number.isInteger(entry.meta?.height)
         && entry.meta.width >= 2 && entry.meta.height >= 2
-        && (entry.term.cols !== entry.meta.width || entry.term.rows !== entry.meta.height)) {
+        && (entry.term.cols !== entry.meta.width || entry.term.rows !== entry.meta.height)
+        && !this._shouldSkipOffstageLayoutResize(entry, entry.meta)) {
         this._resizePaneTerminal(entry, entry.meta.width, entry.meta.height);
       }
       this._syncInputGates();
@@ -2385,8 +2386,18 @@ export class SeamWindowSession {
             this._queueLiveWrite(entry, chunk, pending.epoch);
           }
         }
-      } else if (Number.isInteger(meta?.width) && Number.isInteger(meta?.height) && meta.width >= 2 && meta.height >= 2) {
-        this._resizePaneTerminal(entry, meta.width, meta.height);
+      } else {
+        const useZoomedGrid = this._isSpatialFocusMode()
+          && !this._isMobileSinglePane()
+          && !this._isStageSplit()
+          && this._canDriveTmuxZoom()
+          && containsStagePane(this.stageGroup, entry.paneId);
+        const zoomedGrid = useZoomedGrid ? this._expectedZoomedPaneGrid() : null;
+        if (zoomedGrid) {
+          this._resizePaneTerminal(entry, zoomedGrid.cols, zoomedGrid.rows);
+        } else if (Number.isInteger(meta?.width) && Number.isInteger(meta?.height) && meta.width >= 2 && meta.height >= 2) {
+          this._resizePaneTerminal(entry, meta.width, meta.height);
+        }
       }
     }
   }
@@ -6544,15 +6555,29 @@ export class SeamWindowSession {
       this._refreshSpatialCards();
       if (stageGroupsChanged) this._notifyStageView({ persist: true });
     } else if (this.stageMode === 'cockpit' || this.stageMode === 'deck' || this.stageMode === 'ribbon') {
+      const isCockpitOrDeckSwap = shouldSwapStage && (this.stageMode === 'cockpit' || this.stageMode === 'deck');
+      const willZoomNow = isCockpitOrDeckSwap && prev !== paneId && this.status === 'live' && keepSpatialZoom;
+      if (willZoomNow) {
+        // Dispatch pane-focus + zoom-pane before _renderTree starts the FLIP animation so tmux SIGWINCH overlaps the animation.
+        this._reportPaneFocus({ deferSnapshot: true });
+        zoomSentBySync = this._syncStageZoom();
+        if (!zoomSentBySync) {
+          this.zoomed = true;
+          this._pendingZoomTarget = { value: true, paneId, preserveFocus: true, until: Date.now() + 2000 };
+          this.zoomPane(paneId, true);
+          zoomSentBySync = true;
+        }
+      }
       this._renderTree({ animate: true });
-      if (shouldSwapStage && (this.stageMode === 'cockpit' || this.stageMode === 'deck')) {
+      if (isCockpitOrDeckSwap) {
         if (!keepSpatialZoom && prev !== paneId && this.status === 'live') {
           this._pendingStageNewSelect = { paneId, until: Date.now() + 1500 };
         }
-        const willZoomNow = prev !== paneId && this.status === 'live' && keepSpatialZoom;
         const willSyncStageNow = this.status === 'live' && this._isStageSplit() && this._stageLayoutSupported && this.soloClient && this.sizeLease === 'owner' && !this._isMobile();
-        this._reportPaneFocus({ deferSnapshot: Boolean(willZoomNow || willSyncStageNow) });
-        zoomSentBySync = this._syncStageZoom();
+        if (!willZoomNow) {
+          this._reportPaneFocus({ deferSnapshot: Boolean(willSyncStageNow) });
+          zoomSentBySync = this._syncStageZoom();
+        }
         if (willSyncStageNow) this._scheduleStageLayoutSync({ immediate: true });
       }
       this.fit();
@@ -7173,6 +7198,29 @@ export class SeamWindowSession {
       return false;
     }
     return this._withSuppressedScrollHooks(entry, () => restoreTerminalScroll(entry.term, targetY, anchor.atBottom));
+  }
+
+  _expectedZoomedPaneGrid() {
+    if (Number.isInteger(this.windowCols) && this.windowCols >= 2 && Number.isInteger(this.windowRows) && this.windowRows >= 2) {
+      const borderRows = Number.isInteger(this._zoomBorderRows) ? this._zoomBorderRows : 0;
+      return { cols: this.windowCols, rows: Math.max(2, this.windowRows - borderRows) };
+    }
+    return null;
+  }
+
+  _shouldSkipOffstageLayoutResize(entry, meta) {
+    if (!entry) return false;
+    if (entry.el?.closest?.('.seam-stage-ghost')) return true;
+    if (this._isSpatialFocusMode() && !this._isMobileSinglePane() && this.panes.size > 1 && !containsStagePane(this.stageGroup, entry.paneId)) {
+      return true;
+    }
+    if (this._pendingZoomTarget?.value === true && this._isPendingZoomForPane(entry.paneId) && meta
+      && Number.isInteger(this.windowCols) && Number.isInteger(this.windowRows)) {
+      const borderRows = Number.isInteger(this._zoomBorderRows) ? this._zoomBorderRows : 0;
+      const expectedRows = Math.max(2, this.windowRows - borderRows);
+      if (meta.width < this.windowCols || meta.height < expectedRows - 1) return true;
+    }
+    return false;
   }
 
   _syncVisiblePaneRenderer(entry) {
