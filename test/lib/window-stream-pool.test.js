@@ -1325,17 +1325,78 @@ describe('ControlPool multi-pane window-stream', () => {
     expect(snapPanes).toEqual(['%4']);
     expect(frames.filter(f => f.kind === 'snapshot' && f.paneId === '%4')).toHaveLength(1);
 
-    // Case 2: Rapid switch %3 while %4 is waiting cancels %4's settle and snapshots only %3
+    // Case 2: Return to %3 first, then rapidly switch %4 -> %3 while %4 is waiting in settle
+    await lease.zoomPane('%3', true);
     snapPanes.length = 0;
     frames.length = 0;
     const zoom4Stale = lease.zoomPane('%4', true);
     await new Promise(r => setTimeout(r, 15));
     const zoom3Wins = lease.zoomPane('%3', true);
+    await new Promise(r => setTimeout(r, 15));
     controls[0].emit('output', '%3', Buffer.from('\x1b[?2026h%3-ok\x1b[?2026l'));
     await Promise.all([zoom4Stale, zoom3Wins]);
     expect(snapPanes).toEqual(['%3']);
     expect(frames.filter(f => f.kind === 'snapshot' && f.paneId === '%4')).toHaveLength(0);
     expect(frames.filter(f => f.kind === 'snapshot' && f.paneId === '%3')).toHaveLength(1);
+
+    lease.close();
+    pool.dispose();
+  });
+
+  it('serializes rapid zoom transitions A -> B -> A without leaving tmux unzoomed, skipping A, or leaking mutes', async () => {
+    const { pool, controls, target, setWindowSpec } = makeFixture();
+    let liveZoomed = true;
+    let liveActive = '%3';
+    setWindowSpec({ cols: 160, rows: 48, zoomed: true, activePaneId: '%3' });
+    const frames = [];
+    const lease = await pool.subscribeWindow(
+      { ...target, visiblePanesMode: 'active' },
+      f => frames.push(Buffer.isBuffer(f) ? decodeBinaryFrame(f) : f),
+    );
+    frames.length = 0;
+
+    const origCmd = controls[0].command.bind(controls[0]);
+    const zoomSeq = [];
+    const panesFor = (activeId, zoomed) => [
+      { id: '%3', index: 0, x: 0, y: 0, width: (zoomed && activeId === '%3') ? 160 : 80, height: 48, command: 'zsh', label: 'left', cwd: '/repo/a' },
+      { id: '%4', index: 1, x: (zoomed && activeId === '%4') ? 0 : 81, y: 0, width: (zoomed && activeId === '%4') ? 160 : 79, height: 48, command: 'claude', label: 'right', cwd: '/repo/b' },
+    ];
+    controls[0].command = async (text, opts) => {
+      if (text.startsWith('select-pane -t ')) {
+        const id = text.slice('select-pane -t '.length);
+        zoomSeq.push(`select:${id}`);
+        await new Promise(r => setTimeout(r, 8));
+        liveActive = id;
+        liveZoomed = false;
+        setWindowSpec({ cols: 160, rows: 48, zoomed: false, activePaneId: id, panes: panesFor(id, false) });
+      } else if (text.startsWith('resize-pane -Z -t ')) {
+        const id = text.slice('resize-pane -Z -t '.length);
+        zoomSeq.push(`zoom:${id}`);
+        await new Promise(r => setTimeout(r, 8));
+        liveZoomed = !liveZoomed;
+        setWindowSpec({ cols: 160, rows: 48, zoomed: liveZoomed, activePaneId: id, panes: panesFor(id, liveZoomed) });
+      }
+      return origCmd(text, opts);
+    };
+
+    // Rapid A(%3) -> B(%4) -> back to A(%3) while %4 is settling
+    const zoomB = lease.zoomPane('%4', true);
+    await new Promise(r => setTimeout(r, 20));
+    await lease.setPaneFocus({ paneId: '%3', visiblePaneIds: ['%3'], deferSnapshot: true });
+    const zoomA = lease.zoomPane('%3', true);
+    await new Promise(r => setTimeout(r, 25));
+    controls[0].emit('output', '%3', Buffer.from('\x1b[?2026h%3-final\x1b[?2026l'));
+    await Promise.all([zoomB, zoomA]);
+
+    expect(liveActive).toBe('%3');
+    expect(liveZoomed).toBe(true);
+    // Strict serialization: select:%4 -> zoom:%4 must complete before select:%3 -> zoom:%3 starts
+    expect(zoomSeq).toEqual(['select:%4', 'zoom:%4', 'select:%3', 'zoom:%3']);
+    // Superseded %4 stays muted and never leaks unmuted
+    expect(controls[0].commands.at(-1) === "refresh-client -A '%4:on'").toBe(false);
+    const snap3 = frames.filter(f => f.kind === 'snapshot' && f.paneId === '%3');
+    expect(snap3.length).toBeGreaterThanOrEqual(1);
+    expect(snap3.at(-1)).toMatchObject({ cols: 160, rows: 48 });
 
     lease.close();
     pool.dispose();

@@ -3645,4 +3645,73 @@ describe('collapsed pane close actions across spatial views', () => {
       f.close();
     }
   });
+
+  it('flushes active FLIP classes cleanly on rapid switch and ignores delayed async oncancel from superseded animations', async () => {
+    const f = createSessionFixture();
+    const session = new SeamWindowSession(f.win, { container: f.host, target, stageMode: 'cockpit' });
+    const origAnimate = f.win.HTMLElement.prototype.animate;
+    const origGetAnimations = f.win.HTMLElement.prototype.getAnimations;
+    try {
+      await session.ready;
+      const ws = f.sockets[0];
+      hydrateThreePanes(ws, { zoomed: true, activePaneId: '%1' });
+
+      const p1 = session.panes.get('%1');
+      const p2 = session.panes.get('%2');
+      const p3 = session.panes.get('%3');
+      const stageEl = f.host.querySelector('.seam-cockpit-stage');
+      stageEl.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 660 });
+      p1.el.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 660 });
+      p2.el.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 660 });
+      p3.el.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 660 });
+      const card2 = f.host.querySelector('.seam-wing-card[data-pane-id="%2"]');
+      const card3 = f.host.querySelector('.seam-wing-card[data-pane-id="%3"]');
+      if (card2) card2.getBoundingClientRect = () => ({ left: 730, top: 12, width: 220, height: 100 });
+      if (card3) card3.getBoundingClientRect = () => ({ left: 730, top: 122, width: 220, height: 100 });
+
+      const allHandles = [];
+      const activeAnimsByEl = new WeakMap();
+      f.win.HTMLElement.prototype.animate = function mockAnimate() {
+        const handle = { onfinish: null, oncancel: null, cancel() {} };
+        allHandles.push(handle);
+        const list = activeAnimsByEl.get(this) || [];
+        list.push(handle);
+        activeAnimsByEl.set(this, list);
+        return handle;
+      };
+      f.win.HTMLElement.prototype.getAnimations = function mockGetAnimations() {
+        return activeAnimsByEl.get(this) || [];
+      };
+
+      // Switch 1: %1 -> %2
+      session.selectPane('%2');
+      const handles1 = allHandles.splice(0);
+      expect(handles1.length).toBeGreaterThan(0);
+      expect(p2.el.classList.contains('is-stage-entering')).toBe(true);
+
+      // Update %3 wing rect for switch 2 and rapidly interrupt with %2 -> %3
+      const card3Now = f.host.querySelector('.seam-wing-card[data-pane-id="%3"]');
+      if (card3Now) card3Now.getBoundingClientRect = () => ({ left: 730, top: 122, width: 220, height: 100 });
+      session.selectPane('%3');
+      const handles2 = allHandles.splice(0);
+      expect(handles2.length).toBeGreaterThan(0);
+      expect(p2.el.classList.contains('is-stage-entering')).toBe(false);
+      expect(p3.el.classList.contains('is-stage-entering')).toBe(true);
+
+      // Simulate WebKit delivering Switch 1's async oncancel AFTER Switch 2 started
+      handles1.forEach((h) => h.oncancel?.());
+      expect(session._spatialFlipUntil).toBeGreaterThan(0);
+      expect(p3.el.classList.contains('is-stage-entering')).toBe(true);
+
+      // Finishing Switch 2 cleans up normally
+      handles2.forEach((h) => h.onfinish?.());
+      expect(session._spatialFlipUntil).toBe(0);
+      expect(p3.el.classList.contains('is-stage-entering')).toBe(false);
+    } finally {
+      f.win.HTMLElement.prototype.animate = origAnimate;
+      f.win.HTMLElement.prototype.getAnimations = origGetAnimations;
+      session.dispose();
+      f.close();
+    }
+  });
 });

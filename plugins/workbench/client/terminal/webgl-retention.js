@@ -1,7 +1,7 @@
 // Hidden WebGL context LRU retention and delayed canvas backing release.
 
-export const MAX_RETAINED_HIDDEN_WEBGL_CONTEXTS = 12;
-export const HIDDEN_WEBGL_CANVAS_RELEASE_DELAY_MS = 120_000;
+export const MAX_RETAINED_HIDDEN_WEBGL_CONTEXTS = 6;
+export const HIDDEN_WEBGL_CANVAS_RELEASE_DELAY_MS = 60_000;
 
 const releasedBackingState = new WeakMap();
 

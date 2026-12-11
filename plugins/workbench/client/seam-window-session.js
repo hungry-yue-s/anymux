@@ -6,6 +6,7 @@ import {
   computeNativeStageTransition,
   computeWorkplaneCenterPos,
   createRatioBubble,
+  flushActiveFlipAnimations,
   flushStageGhosts,
   focusRibbonPane,
   focusWorkplanePane,
@@ -2953,10 +2954,12 @@ export class SeamWindowSession {
         try { addon.dispose?.(); } catch { /* ignore */ }
         if (this.disposed) return;
         entry.webglRecovery?.recordLoss();
-        entry.term?.refresh?.(0, Math.max(0, entry.term.rows - 1));
-        if (entry.webglRecovery?.canRetry() && !this.parked && this.visible) {
+        if (entry.body?.isConnected) {
+          entry.term?.refresh?.(0, Math.max(0, entry.term.rows - 1));
+        }
+        if (entry.webglRecovery?.canRetry() && !this.parked && this.visible && entry.body?.isConnected) {
           this.global.setTimeout(() => {
-            if (!this.disposed && !this.parked && this.visible && entry.term && !entry.webglAddon) {
+            if (!this.disposed && !this.parked && this.visible && entry.term && !entry.webglAddon && entry.body?.isConnected) {
               this._attachWebglAddon(entry);
             }
           }, 120);
@@ -5242,6 +5245,8 @@ export class SeamWindowSession {
     }
     try {
       const hadFocus = Boolean(doc.activeElement && host.contains(doc.activeElement));
+      const flipGen = (this._spatialFlipGen = (this._spatialFlipGen || 0) + 1);
+      flushActiveFlipAnimations(host);
       flushStageGhosts(host);
       const beforeRects = shouldAnimate ? captureFlipRects(host, { reducedMotion }) : null;
       const outgoingGhost = shouldAnimate ? captureOutgoingStageGhost(host, {
@@ -5321,11 +5326,12 @@ export class SeamWindowSession {
               nativeTransitions: this.nativeTransitions,
               outgoingGhost,
               onOutgoingDone: () => {
-                if (!this.disposed) this._syncDisconnectedPaneWebgl();
+                if (this.disposed || this._spatialFlipGen !== flipGen) return;
+                this._syncDisconnectedPaneWebgl();
               },
               onDone: () => {
+                if (this.disposed || this._spatialFlipGen !== flipGen) return;
                 this._spatialFlipUntil = 0;
-                if (this.disposed) return;
                 this._clearNativeFlipRestBoxes({ cancelAnimations: false });
                 if (this.nativeTerminal && !this.parked && this.visible) {
                   this._scheduleNativeGeometry();

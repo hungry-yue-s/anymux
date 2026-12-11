@@ -1952,14 +1952,20 @@ describe('SeamWindowSession multi-pane workbench session', () => {
 
   it('evicts oldest hidden WebGL contexts beyond LRU cap, releases canvas backing after delay, and skips redundant resize on same-size reveal', async () => {
     const f = fixture();
-    const { createHiddenWebglRetentionRegistry, isWebglCanvasBackingReleased } = await import('../../plugins/workbench/client/terminal/webgl-retention.js');
+    const {
+      MAX_RETAINED_HIDDEN_WEBGL_CONTEXTS,
+      createHiddenWebglRetentionRegistry,
+      isWebglCanvasBackingReleased,
+    } = await import('../../plugins/workbench/client/terminal/webgl-retention.js');
+    expect(MAX_RETAINED_HIDDEN_WEBGL_CONTEXTS).toBe(6);
     const registry = createHiddenWebglRetentionRegistry({ maxRetained: 2, releaseDelayMs: 40 });
     const webglAddons = [];
     const canvases = [];
     f.win.WebglAddon = {
       WebglAddon: class {
-        constructor() { this.disposed = false; webglAddons.push(this); }
-        onContextLoss() {}
+        constructor() { this.disposed = false; this._lossHandlers = []; webglAddons.push(this); }
+        onContextLoss(fn) { if (typeof fn === 'function') this._lossHandlers.push(fn); }
+        triggerLoss() { this._lossHandlers.forEach((fn) => fn()); }
         dispose() { this.disposed = true; }
       },
     };
@@ -2023,6 +2029,16 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     expect(s1.panes.get('%1').webglAddon).toBeNull();
     await new Promise((r) => setTimeout(r, 15));
     expect(s1.panes.get('%1').webglAddon).not.toBeNull();
+
+    // Context loss on a disconnected pane must not re-attach a zombie WebglAddon while hidden
+    const s1Pane1 = s1.panes.get('%1');
+    const activeAddon = s1Pane1.webglAddon;
+    const countBeforeLoss = webglAddons.length;
+    s1Pane1.body.remove();
+    activeAddon.triggerLoss();
+    await new Promise((r) => setTimeout(r, 150));
+    expect(s1Pane1.webglAddon).toBeNull();
+    expect(webglAddons.length).toBe(countBeforeLoss);
 
     s1.dispose();
     s2.dispose();

@@ -139,9 +139,31 @@ export function captureFlipRects(root, { reducedMotion = false } = {}) {
 export function flushStageGhosts(root) {
   if (!root) return;
   root.querySelectorAll?.('.seam-stage-ghost').forEach((g) => {
-    g.getAnimations?.().forEach((a) => a.cancel());
+    g.getAnimations?.().forEach((a) => {
+      a._anymuxSuperseded = true;
+      a.cancel();
+    });
     if (typeof g._flushGhost === 'function') g._flushGhost();
     else g.remove();
+  });
+}
+
+export function flushActiveFlipAnimations(root) {
+  if (!root) return;
+  root.querySelectorAll?.('[data-flip-id], .seam-split.is-stage-entering').forEach((el) => {
+    el.getAnimations?.().forEach((a) => {
+      a._anymuxSuperseded = true;
+      a.cancel();
+    });
+    if (el.classList?.contains('is-stage-entering')) {
+      el.classList.remove('is-stage-entering');
+      if (Object.hasOwn(el, '_flipPrevZ')) {
+        el.style.zIndex = el._flipPrevZ ?? '';
+        delete el._flipPrevZ;
+      } else if (el.style.zIndex === '30' || el.style.zIndex === '40') {
+        el.style.zIndex = '';
+      }
+    }
   });
 }
 
@@ -370,6 +392,7 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
     onDone?.();
     return;
   }
+  const flipGen = (root._flipGen = (root._flipGen || 0) + 1);
   flushStageGhosts(root);
   if (!beforeMap || !beforeMap.size || reducedMotion) {
     onOutgoingDone?.();
@@ -385,7 +408,7 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
     pendingAnims -= 1;
     if (pendingAnims <= 0 && !doneCalled) {
       doneCalled = true;
-      onDone?.();
+      if (root._flipGen === flipGen) onDone?.();
     }
   };
   const trackAnim = (anim, extraCleanup = null) => {
@@ -398,7 +421,9 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
     const settle = () => {
       if (settled) return;
       settled = true;
-      extraCleanup?.();
+      if (!anim._anymuxSuperseded && root._flipGen === flipGen) {
+        extraCleanup?.();
+      }
       finishOne();
     };
     anim.onfinish = settle;
@@ -465,8 +490,12 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
           }
           if (nextRect && nextRect.width > 0 && nextRect.height > 0) {
             const vec = resolveStageRoleVector(root, stageEl, prev, nextRect, { nativeMode });
-            stageSplit.getAnimations?.().forEach((a) => a.cancel());
+            stageSplit.getAnimations?.().forEach((a) => {
+              a._anymuxSuperseded = true;
+              a.cancel();
+            });
             const prevZ = stageSplit.style.zIndex;
+            stageSplit._flipPrevZ = prevZ;
             stageSplit.style.zIndex = '30';
             stageSplit.classList.add('is-stage-entering');
             const startT = `translate3d(${vec.tx.toFixed(1)}px, ${vec.ty.toFixed(1)}px, 0) scale(${vec.scale})`;
@@ -480,6 +509,7 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
             trackAnim(anim, () => {
               stageSplit.classList.remove('is-stage-entering');
               stageSplit.style.zIndex = prevZ;
+              delete stageSplit._flipPrevZ;
             });
             animatedStageSplit = stageSplit;
           }
@@ -505,7 +535,10 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
 
   // Batch animation cancellations before any geometry reads so layout invalidates once.
   for (const item of candidates) {
-    item.el.getAnimations?.().forEach((a) => a.cancel());
+    item.el.getAnimations?.().forEach((a) => {
+      a._anymuxSuperseded = true;
+      a.cancel();
+    });
   }
 
   // Pass 1 (read-only): measure every target rect and computed transform without interleaving writes.
@@ -524,6 +557,7 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
     if (!prev) {
       if ((role === 'main' || role === 'stage') && outgoingGhost) {
         const vec = resolveStageRoleVector(root, stageEl, null, next, { nativeMode });
+        el._flipPrevZ = prevZ;
         el.style.zIndex = '30';
         el.classList.add('is-stage-entering');
         const startTransform = vec.tilt
@@ -542,6 +576,7 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
         trackAnim(anim, () => {
           el.classList.remove('is-stage-entering');
           el.style.zIndex = prevZ;
+          delete el._flipPrevZ;
         });
         continue;
       }
@@ -560,6 +595,7 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
       const cxDiff = (prev.left + prev.width / 2) - (next.left + next.width / 2);
       const cyDiff = (prev.top + prev.height / 2) - (next.top + next.height / 2);
       if (role === 'main' || role === 'stage') {
+        el._flipPrevZ = prevZ;
         el.style.zIndex = '30';
         el.classList.add('is-stage-entering');
         const vec = resolveStageRoleVector(root, stageEl, prev, next, { nativeMode });
@@ -579,6 +615,7 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
         trackAnim(anim, () => {
           el.classList.remove('is-stage-entering');
           el.style.zIndex = prevZ;
+          delete el._flipPrevZ;
         });
       } else if (role === 'wing') {
         const tx = clampVal(cxDiff * 0.32, -180, 180);
@@ -624,7 +661,10 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
     if (Math.abs(dx) < 1.5 && Math.abs(dy) < 1.5 && Math.abs(sx - 1) < 0.015 && Math.abs(sy - 1) < 0.015) continue;
 
     const isPromoted = role === 'main' || role === 'stage' || (activePaneId && el.dataset.paneId === activePaneId);
-    if (isPromoted) el.style.zIndex = '40';
+    if (isPromoted) {
+      el._flipPrevZ = prevZ;
+      el.style.zIndex = '40';
+    }
 
     let keyframes;
     if (!hasEndT) {
@@ -642,12 +682,17 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
     }
 
     const anim = el.animate(keyframes, { duration: 300, easing: STAGE_EASING });
-    trackAnim(anim, () => { if (isPromoted) el.style.zIndex = prevZ; });
+    trackAnim(anim, () => {
+      if (isPromoted) {
+        el.style.zIndex = prevZ;
+        delete el._flipPrevZ;
+      }
+    });
   }
 
   if (pendingAnims === 0 && !doneCalled) {
     doneCalled = true;
-    onDone?.();
+    if (root._flipGen === flipGen) onDone?.();
   }
 }
 
