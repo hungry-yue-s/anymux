@@ -480,6 +480,13 @@ describe('native window transparency', () => {
 
     expect(workbenchCss).toContain('.seam-wing-card, .seam-deck-back, .seam-wp-sheet');
     expect(workbenchCss).toContain('.seam-edge-drawer, .seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-ratio-bubble');
+    expect(workbenchCss).toContain('[data-status="done"].is-unread');
+    expect(workbenchCss).toContain('[data-status="done"].is-read');
+    expect(workbenchCss).toContain('.seam-wing-card[data-status="needs_you"]::before');
+    expect(workbenchCss).toContain('html[data-color-scheme="light"] :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="needs_you"]');
+    expect(workbenchCss).toContain('html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="working"]');
+    expect(workbenchCss).toContain('html[data-backdrop-active] :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="working"]');
+    expect(workbenchCss).toContain('#lp-view-popover:not([hidden])');
     expect(layoutPickerJs).toContain('html[data-backdrop-active] .lp-view-popover');
 
     const Theme = loadTheme('tokyo-night', { native: true, transparency: '25' });

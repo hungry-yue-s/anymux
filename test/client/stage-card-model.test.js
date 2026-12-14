@@ -8,7 +8,10 @@ const entry = (meta = {}) => ({ paneId: '%3', meta: { index: 2, command: 'zsh', 
 function withTerminal(lines, meta) {
   return {
     ...entry(meta),
-    term: { buffer: { active: { length: lines.length, getLine: (i) => ({ translateToString: () => lines[i] }) } } },
+    term: { buffer: { active: { length: lines.length, getLine: (i) => ({
+      isWrapped: typeof lines[i] === 'object' && lines[i].isWrapped === true,
+      translateToString: () => typeof lines[i] === 'object' ? lines[i].text : lines[i],
+    }) } } },
   };
 }
 
@@ -27,6 +30,22 @@ describe('terminal excerpts', () => {
     const noise = Array(38).fill('────');
     expect(cleanTerminalLines(['old', 'newer', ...noise, 'newest'].join('\n'))).toEqual(['newer', 'newest']);
     expect(cleanTerminalLines(['old', ...noise, '────', 'fresh'], 3)).toEqual(['fresh']);
+  });
+
+  it('joins soft-wrapped xterm lines before extracting a terminal excerpt', () => {
+    const model = buildPaneCardModel(withTerminal([
+      { text: 'A paragraph that was ', isWrapped: false },
+      { text: 'soft wrapped by xterm', isWrapped: true },
+    ]), { status: 'idle' });
+    expect(model.primaryText).toBe('A paragraph that was soft wrapped by xterm');
+  });
+
+  it('filters Antigravity, Codex, and Claude TUI footer chrome', () => {
+    expect(cleanTerminalLines([
+      'A useful answer',
+      'ctx █▓░▒· 18.2%', '· Orchestrator ·', '5h 73% ·', 'esc to cancel', 'Press up to edit queued messages',
+      '57% context left', 'tab to queue', 'accept edits on', 'plan mode on', 'auto-compact', '❯ Try "..."',
+    ])).toEqual(['A useful answer']);
   });
 });
 
@@ -121,6 +140,45 @@ describe('pane card models', () => {
     expect(model).toMatchObject({
       scenario: 'agent_working', compact: false, primaryText: 'Building native app', iconSvg: '<svg/>',
     });
+  });
+
+  it.each([[69.9, null], [70, 'warn'], [84.9, 'warn'], [85, 'danger']])(
+    'sets the context threshold for %s percent', (contextPct, contextLevel) => {
+      expect(buildPaneCardModel(entry(), { status: 'working', agentInfo: { contextPct } }))
+        .toMatchObject({ contextPct, contextLevel });
+    },
+  );
+
+  it('keeps idle agent summaries semantic and never repeats the CLI binary', () => {
+    const model = buildPaneCardModel(entry({ command: 'agy' }), {
+      status: 'idle', agentInfo: { agentType: 'antigravity', lastMessage: 'Indexing the project', command: 'agy' },
+    });
+    expect(model).toMatchObject({ scenario: 'agent_idle', compact: false, primaryText: 'Indexing the project' });
+    expect(model.metaItems).not.toContain('agy');
+  });
+
+  it('deduplicates shared window context and preserves dirty counts and tool verbs', () => {
+    const model = buildPaneCardModel(entry({ cwd: '/work/anymux', branch: 'feature' }), {
+      status: 'working',
+      agentInfo: { agentType: 'codex', toolName: 'edit_file', contextPct: 82 },
+      gitInfo: [{ branch: 'feature', dirtyCount: 3 }],
+      windowContext: { sharedCwd: 'anymux', sharedBranch: 'feature' },
+    });
+    expect(model).toMatchObject({
+      actionVerb: '编辑', contextPct: 82, contextLevel: 'warn', metaItems: ['feature', '±3'], metaLeft: ['feature', '±3'],
+    });
+    const clean = buildPaneCardModel(entry({ cwd: '/work/anymux', branch: 'feature' }), {
+      status: 'working', agentInfo: { agentType: 'codex' }, gitInfo: { branch: 'feature', dirtyCount: 0 },
+      windowContext: { sharedCwd: 'anymux', sharedBranch: 'feature' },
+    });
+    expect(clean.metaItems).toEqual([]);
+  });
+
+  it('exposes a confirmation verb without changing the primary prompt text', () => {
+    const model = buildPaneCardModel(entry(), {
+      status: 'needs_you', agentInfo: { agentType: 'codex', prompt: 'Approve this change?', interactivePrompt: true },
+    });
+    expect(model).toMatchObject({ actionVerb: '待确认', primaryText: 'Approve this change?' });
   });
 });
 

@@ -172,6 +172,41 @@ function nativeFixture() {
 }
 
 describe('native Seam window stream', () => {
+  it('refreshes spatial cards on pane Git changes and handles locate and add-pane signals', async () => {
+    const f = nativeFixture();
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    try {
+      await session.ready;
+      const { id } = f.messages.find((message) => message.action === 'open');
+      const event = (type, props = {}) => f.win.__anymuxNativeTerminalEvent({ ...props, id, type });
+      event('open');
+      const socket = { onmessage: ({ data }) => event('message', { data }) };
+      sendLayout(socket);
+
+      const refresh = vi.spyOn(session, '_refreshSpatialCards');
+      const addPane = vi.spyOn(session, '_requestAddPane').mockReturnValue(Promise.resolve());
+      f.win.dispatchEvent(new f.win.CustomEvent('pane-git-updated', { detail: { paneIds: ['%2'] } }));
+      expect(refresh).toHaveBeenCalledWith({ deferDuringFlip: true });
+
+      f.win.dispatchEvent(new f.win.CustomEvent('anymux-locate-pane', {
+        detail: { serverId: 'dev', windowId: '@1', paneId: '%2' },
+      }));
+      expect(session.panes.get('%2').el.classList.contains('is-locate-flash')).toBe(true);
+      f.win.dispatchEvent(new f.win.CustomEvent('anymux-new-pane', {
+        detail: { serverId: 'dev', windowId: '@1', options: { mode: 'standalone', kind: 'terminal' } },
+      }));
+      expect(addPane).toHaveBeenCalledWith({ mode: 'standalone', kind: 'terminal' });
+
+      session.dispose();
+      refresh.mockClear();
+      f.win.dispatchEvent(new f.win.CustomEvent('pane-git-updated', { detail: { paneIds: ['%2'] } }));
+      expect(refresh).not.toHaveBeenCalled();
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
   it('uses native placeholders and only enables input after the matching snapshot and lease', async () => {
     const f = nativeFixture();
     const contexts = [];

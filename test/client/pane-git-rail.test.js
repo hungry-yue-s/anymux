@@ -129,6 +129,26 @@ const flush = async () => {
 };
 
 describe('per-pane Git rail & worktree-aware Git preview', () => {
+  it('exposes cached pane repositories and emits only when serialized rail data changes', async () => {
+    let branch = 'main';
+    const { win, get } = setupEnv({
+      paneReposAnswer: () => ({ panes: {
+        '%1': { cwd: '/Users/me/proj/app-main', repos: [{ root: '/Users/me/proj/app-main', branch, dirtyCount: 1 }] },
+        '%2': { cwd: '/Users/me/proj', repos: [] },
+      } }),
+    });
+    const updates = [];
+    win.addEventListener('pane-git-updated', (event) => updates.push(event.detail.paneIds));
+
+    await win.Blocks._paneGit.refresh(true);
+    expect(win.Blocks._paneGit.get('%1')).toEqual([{ root: '/Users/me/proj/app-main', branch: 'main', dirtyCount: 1 }]);
+    expect(updates).toEqual([['%1', '%2']]);
+    branch = 'feature';
+    await win.Blocks._paneGit.refresh(true);
+    expect(updates).toEqual([['%1', '%2'], ['%1']]);
+    expect(get).toHaveBeenCalledTimes(2);
+  });
+
   it('never renders global .pane-git-chip in .ms-topbar .crumbs', async () => {
     const { win, doc } = setupEnv({
       paneReposAnswer: {

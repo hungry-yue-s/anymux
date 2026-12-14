@@ -328,6 +328,122 @@ describe('stage-view helpers and renderers', () => {
     dom.window.close();
   });
 
+  it('splits card metadata and preserves unread/read, context, and time state', () => {
+    const dom = new JSDOM('<div></div>');
+    const doc = dom.window.document;
+    const entry = makeMockEntry(doc, '%2', 1, 'worker');
+    const cardModel = {
+      paneId: '%2', index: 1, title: 'worker', status: 'done', unread: true, compact: false,
+      actionVerb: '读取', primaryText: 'Reviewed the changes', primaryTone: 'default', progress: null,
+      metaItems: ['repo', '±2'], contextPct: 86, contextLevel: 'danger', updatedAt: Date.now() - 60_000,
+    };
+    const card = createWingCard(doc, entry, { status: 'done', cardModel });
+    expect(card.classList.contains('is-unread')).toBe(true);
+    expect(card.querySelector('.seam-wing-verb')?.textContent).toBe('读取');
+    expect(card.querySelector('.seam-wing-meta-left')?.textContent).toBe('repo · ±2');
+    expect(card.querySelector('.seam-ctx-chip.is-danger')?.textContent).toBe('86%');
+    expect(card.querySelector('.seam-wing-time')?.dataset.ts).toBe(String(cardModel.updatedAt));
+    const readCard = createWingCard(doc, entry, { status: 'done', cardModel: { ...cardModel, unread: false } });
+    expect(readCard.classList.contains('is-read')).toBe(true);
+    dom.window.close();
+  });
+
+  it('passes pane Git and port context into fallback workplane card models', () => {
+    const dom = new JSDOM('<div id="workplane"></div>');
+    const doc = dom.window.document;
+    const host = doc.getElementById('workplane');
+    const entry = makeMockEntry(doc, '%2', 1, 'server');
+    entry.meta.command = 'node';
+    entry.meta.cwd = '/workspace/project';
+    renderWorkplaneView({
+      doc, host, entries: [entry], activePaneId: '%2',
+      workplaneState: { panX: 0, panY: 0, zoom: 1, positions: new Map() },
+      getStatus: () => 'idle', gitInfo: () => [{ branch: 'main', dirtyCount: 2 }], ports: [{ paneId: '%2', port: 5173 }],
+      windowContext: { sharedCwd: 'project', sharedBranch: 'main' },
+      onZoomPane: vi.fn(), onZoomChange: vi.fn(), onReset: vi.fn(),
+    });
+    const tail = host.querySelector('.seam-wp-tail');
+    expect(tail.textContent).toContain('http://localhost:5173');
+    expect(tail.textContent).toContain('±2');
+    expect(tail.textContent).not.toContain('project');
+    dom.window.close();
+  });
+
+  it('renders semantic state on deck cards and consumes supplied workplane card models', () => {
+    const dom = new JSDOM('<div id="deck"></div><div id="workplane"></div>', { url: 'https://panel.test' });
+    const doc = dom.window.document;
+    const deck = doc.getElementById('deck');
+    const workplane = doc.getElementById('workplane');
+    const main = makeMockEntry(doc, '%1', 0, 'main');
+    const back = makeMockEntry(doc, '%2', 1, 'back');
+    const model = {
+      paneId: '%2', index: 1, title: 'back', status: 'done', unread: true, actionVerb: '读取',
+      primaryText: 'Reviewed the change', metaItems: ['±2'], spineSnippet: 'Reviewed the change',
+    };
+    const getCardModel = vi.fn(() => model);
+    renderDeckView({
+      doc, host: deck, activeEntry: main, bgEntries: [back], viewportWidth: 1000,
+      getStatus: () => 'done', getCardModel,
+    });
+    const deckCard = deck.querySelector('.seam-deck-back[data-pane-id="%2"]');
+    expect(deckCard.classList.contains('is-unread')).toBe(true);
+    expect(deckCard.querySelector('.seam-deck-body .seam-wing-verb')?.textContent).toBe('读取');
+    expect(deckCard.querySelector('.seam-deck-summary')?.textContent).toBe('Reviewed the change');
+
+    const onZoomPane = vi.fn();
+    renderWorkplaneView({
+      doc, host: workplane, entries: [back], activePaneId: '%2', workplaneState: { panX: 0, panY: 0, zoom: 1, positions: new Map() },
+      getStatus: () => 'done', getCardModel, onZoomPane, onZoomChange: vi.fn(), onReset: vi.fn(),
+    });
+    const sheet = workplane.querySelector('.seam-wp-sheet[data-pane-id="%2"]');
+    expect(sheet.dataset.status).toBe('done');
+    expect(sheet.classList.contains('is-unread')).toBe(true);
+    expect(sheet.querySelector('.seam-wp-tail .seam-wing-verb')?.textContent).toBe('读取');
+    expect(sheet.querySelector('.seam-wp-tail .seam-wing-meta-left')?.textContent).toBe('±2');
+    expect(getCardModel).toHaveBeenCalledWith(back);
+    dom.window.close();
+  });
+
+  it('uses the card transform origin for the final FLIP frames', () => {
+    const dom = new JSDOM('<div id="host"><div data-flip-id="card" data-flip-role="wing" style="transform: rotateY(-8deg); transform-origin: right center"></div></div>');
+    const host = dom.window.document.getElementById('host');
+    const card = host.firstElementChild;
+    card.getBoundingClientRect = () => ({ left: 10, top: 20, width: 100, height: 80 });
+    card.getAnimations = () => [];
+    let frames;
+    card.animate = vi.fn((value) => { frames = value; return { onfinish: null, oncancel: null }; });
+    const before = new Map([['card', { left: 10, top: 0, width: 100, height: 80, role: 'wing' }]]);
+    playFlip(host, before);
+    expect(frames[0].transformOrigin).toBe('right center');
+    expect(frames[1].transformOrigin).toBe('right center');
+    dom.window.close();
+  });
+
+  it('animates wing cards that move vertically when their order changes', () => {
+    const dom = new JSDOM('<div id="host"></div>');
+    const doc = dom.window.document;
+    const host = doc.getElementById('host');
+    const activeEntry = makeMockEntry(doc, '%1', 0, 'main');
+    const first = makeMockEntry(doc, '%2', 1, 'first');
+    const second = makeMockEntry(doc, '%3', 2, 'second');
+    renderCockpitView({ doc, host, activeEntry, bgEntries: [first, second], cockpitLayout: 'right', getStatus: () => 'idle' });
+    const original = host.querySelector('.seam-wing-card[data-pane-id="%2"]');
+    original.getBoundingClientRect = () => ({ left: 0, top: 30, width: 200, height: 60 });
+    const animations = [];
+    const animate = dom.window.HTMLElement.prototype.animate;
+    dom.window.HTMLElement.prototype.animate = function (frames, options) {
+      animations.push({ element: this, frames, options });
+      return { onfinish: null, oncancel: null };
+    };
+    try {
+      refreshWingContainer(host, { bgEntries: [second, first] });
+      expect(animations.some(({ element, options }) => element.dataset.paneId === '%2' && options.duration === 200)).toBe(true);
+    } finally {
+      dom.window.HTMLElement.prototype.animate = animate;
+      dom.window.close();
+    }
+  });
+
   it('formats NN% | NN% on createRatioBubble and removes node cleanly', () => {
     const dom = new JSDOM('<div></div>');
     const doc = dom.window.document;
@@ -1468,7 +1584,7 @@ describe('native-bridge spatial obstructions', () => {
     overlay.getBoundingClientRect = () => ({ x: 500, y: 40, width: 420, height: 320 });
     const panes = new Map([['%1', { paneId: '%1', nativePlaceholder: paneEl }]]);
 
-    for (const cls of ['lp-view-popover', 'seam-edge-drawer is-open']) {
+    for (const cls of ['lp-view-popover', 'rail-radar-popover', 'seam-edge-drawer is-open']) {
       overlay.id = 'overlay';
       overlay.className = cls;
       overlay.hidden = false;
@@ -2888,7 +3004,7 @@ describe('collapsed pane close actions across spatial views', () => {
       expect(geoMessages).toHaveLength(1);
       expect(geoMessages[0].focusedPaneId).toBe('%2');
       expect(geoMessages[0].transition).toMatchObject({
-        durationMs: 360,
+        durationMs: 270,
         stageClip: { x: 8, y: 8, width: 700, height: 660 },
         incoming: [expect.objectContaining({ paneId: '%2', scale: 0.86, opacity: 0.15 })],
         outgoing: [expect.objectContaining({ paneId: '%1', scale: 0.88, opacity: 0 })],

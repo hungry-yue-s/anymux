@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
 import { createWorkbench } from '../../plugins/workbench/client/index.js';
+import { registerWorkbenchShell } from '../../plugins/workbench/client/shell.js';
 
 const remote = { instanceId: '42:123', sessionId: '$1', windowId: '@1', paneId: '%1' };
 function fixture({ copiedTab, legacyTab, locks } = {}) {
@@ -31,6 +32,39 @@ function fixture({ copiedTab, legacyTab, locks } = {}) {
 }
 
 describe('native workbench UI', () => {
+  it('opens the selected workbench, locates its pane, and dispatches the new-pane action', async () => {
+    const dom = new JSDOM('<main></main>', { url: 'https://panel.test' });
+    const win = dom.window;
+    const target = { serverId: 'dev', instanceId: '42:123', sessionId: '$1', windowId: '@1' };
+    const workspace = { instanceId: '42:123', sessions: [{ id: '$1', name: 'dev', windows: [{ id: '@1', name: 'main' }] }] };
+    let entry;
+    win.PanelSlots = { terminalViews: { register: (value) => { entry = value; return vi.fn(); } } };
+    win.AppShell = {
+      workspace: () => workspace,
+      _findSession: (_workspace, sessionId) => sessionId === '$1' ? workspace.sessions[0] : null,
+      noteRecent: vi.fn(),
+    };
+    win.AgentStatus = { acknowledge: vi.fn() };
+    const session = { target };
+    const api = {
+      list: () => [], create: vi.fn(async () => ({ id: 'view-1' })),
+      open: vi.fn(), selectPane: vi.fn(), focusedSession: () => session, unmount: vi.fn(),
+    };
+    const unregister = registerWorkbenchShell(win, api);
+    const signals = [];
+    win.addEventListener('anymux-locate-pane', (event) => signals.push(event.type));
+    win.addEventListener('anymux-new-pane', (event) => signals.push(event.type + ':' + event.detail.windowId));
+    const node = win.document.createElement('button');
+    Object.assign(node.dataset, { session: '$1', window: '@1', pane: '%2', locate: '1' });
+
+    await entry.actions['new-pane']({ serverId: 'dev', node, row: null, isCurrent: () => true });
+    expect(api.open).toHaveBeenCalledWith('view-1');
+    expect(api.selectPane).toHaveBeenCalledWith('%2');
+    expect(signals).toEqual(['anymux-locate-pane', 'anymux-new-pane:@1']);
+    unregister();
+    dom.window.close();
+  });
+
   it.each([false, true])('can collapse the prominent pause card without reconnecting (mobile=%s)', async mobile => {
     const f = fixture(); f.win.MobileUI.isMobile = () => mobile;
     const view = await f.api.create({ serverId: 'dev', ...remote }); await f.api.render('dev', view.id, { container: f.host });
