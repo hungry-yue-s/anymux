@@ -3,6 +3,8 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 
 const source = readFileSync('plugins/ui/client/js/mobile-ui.js', 'utf8');
+const mobileCss = readFileSync(new URL('../../plugins/ui/client/css/mobile.css', import.meta.url), 'utf8');
+const workspaceCss = readFileSync(new URL('../../plugins/ui/client/css/workspace.css', import.meta.url), 'utf8');
 let win;
 afterEach(() => win?.close());
 function setup({ width = 390, height = 844, landscape = false } = {}) {
@@ -20,6 +22,13 @@ function setup({ width = 390, height = 844, landscape = false } = {}) {
 }
 
 describe('mobile workspace viewport', () => {
+  it('keeps Scheme A window rows readable in the mobile workspace sheet', () => {
+    expect(mobileCss).toMatch(/\.ms-mobile-workspace-tree \.tree-window-row \.tree-item\.active\s*\{[^}]*background:color-mix\(in srgb,var\(--workspace-accent\) 14%,transparent\)/);
+    expect(workspaceCss).toMatch(/\.ms-mobile-workspace-tree \.sb-win-pills\s*\{[^}]*gap:3px/);
+    expect(workspaceCss).toMatch(/\.ms-mobile-workspace-tree \.tree-window-row>\.tree-item\s*\{[^}]*min-height:44px/);
+    expect(workspaceCss).toMatch(/\.sb-win-pill\s*\{[^}]*font-size:9\.5px/);
+  });
+
   it.each([
     [{ width: 390 }, true],
     [{ width: 1440 }, false],

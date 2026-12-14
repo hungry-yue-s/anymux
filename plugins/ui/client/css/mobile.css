@@ -170,9 +170,12 @@
   .ms-mobile-workspace-tree .tree-window-row { display:flex; align-items:center; min-width:0; }
   .ms-mobile-workspace-tree .tree-window-row .tree-item { display:flex; justify-content:space-between; gap:8px; }
   .ms-mobile-workspace-tree .tree-window-row .tree-item.active {
-    color:var(--workspace-text); background:color-mix(in srgb,var(--workspace-accent) 16%,var(--workspace-panel));
-    border:1px solid color-mix(in srgb,var(--workspace-accent) 42%,transparent); box-shadow:none; font-weight:600;
+    position:relative; color:var(--workspace-text); background:color-mix(in srgb,var(--workspace-accent) 14%,transparent);
+    border:1px solid color-mix(in srgb,var(--workspace-accent) 32%,transparent); box-shadow:none; font-weight:600;
   }
+  .ms-mobile-workspace-tree .tree-window-row .sb-active-bar { height:20px; }
+  .ms-mobile-workspace-tree .sb-win-pills { margin-left:auto; }
+  .ms-mobile-workspace-tree .sb-win-pill { min-width:20px; height:19px; font-size:10px; }
   .ms-mobile-workspace-tree .tree-add-button { min-width:44px; min-height:44px; border:0; background:none; color:var(--workspace-muted); }
   .ms-mobile-workspace-tools { display:flex; flex-wrap:wrap; overflow:visible; gap:8px; border-color:var(--workspace-line); }
   .ms-mobile-workspace-tools:empty { display:none; }

@@ -63,10 +63,10 @@ describe('AgentIcons & AgentStatus UI integration', () => {
     expect(rows[0].querySelector('.tree-item').textContent.startsWith('dev')).toBe(true);
     expect(rows[1].querySelector('.tree-item').textContent.startsWith('docs')).toBe(true);
 
-    // Expanded window row keeps rolled-up status icon and suppresses redundant parent app icon
+    // Window rows keep the status and brand icons at the window level.
     expect(rows[0].querySelector('.agent-state-ico.is-working .agent-spinner')).not.toBeNull();
-    expect(rows[0].querySelector('.agent-app-icon')).toBeNull();
-    expect(tree.querySelector('.tree-agent-list[data-window="@1"] .agent-app-icon.is-kind-claude svg')).not.toBeNull();
+    expect(rows[0].querySelector('.agent-app-icon.is-kind-claude svg')).not.toBeNull();
+    expect(tree.querySelector('.tree-agent-list')).toBeNull();
     // Single-pane unexpanded rows still show their app icon on the window row
     expect(rows[2].querySelector('.agent-app-icon.is-kind-antigravity img.agent-app-img')).not.toBeNull();
     // Letter fallback uses data-letter CSS pseudo-element so textContent stays empty
@@ -76,7 +76,7 @@ describe('AgentIcons & AgentStatus UI integration', () => {
     expect(letterIcon.textContent).toBe('');
   });
 
-  it('renders session rollup indicator and Orca-style nested .tree-agent-row items with model, subagents, and time', () => {
+  it('renders window-level status pills and non-current activity, then clears unread state on acknowledge', () => {
     const w = bootSidebarDom();
     const now = Date.now() - 120_000;
     w.Store.setWorkspace('local', {
@@ -97,6 +97,7 @@ describe('AgentIcons & AgentStatus UI integration', () => {
                 { id: '%2', index: 1, command: 'codex', active: false },
               ],
             },
+            { id: '@2', index: 1, name: 'review', panes: [{ id: '%3', index: 0, command: 'codex', active: true }] },
           ],
         },
       ],
@@ -128,12 +129,17 @@ describe('AgentIcons & AgentStatus UI integration', () => {
           unread: true,
           updatedAt: now,
         },
+        '%3': {
+          paneId: '%3', agentType: 'codex', appKind: 'codex', status: 'done',
+          prompt: 'Review the change', unread: true, updatedAt: now,
+        },
       },
       windows: {
         '@1': { windowId: '@1', status: 'working', appKind: 'claude', agentCount: 2, unread: true, updatedAt: now },
+        '@2': { windowId: '@2', status: 'done', appKind: 'codex', agentCount: 1, unread: true, updatedAt: now },
       },
       sessions: {
-        '$1': { sessionId: '$1', sessionName: 'orca-port', status: 'working', appKind: 'claude', agentCount: 2, unread: true, updatedAt: now },
+        '$1': { sessionId: '$1', sessionName: 'orca-port', status: 'working', appKind: 'claude', agentCount: 3, unread: true, updatedAt: now },
       },
     });
 
@@ -141,44 +147,34 @@ describe('AgentIcons & AgentStatus UI integration', () => {
     tree.innerHTML = w.AppShell._renderTree('local', { name: 'terminal', params: { serverId: 'local', sessionId: '$1', windowId: '@1' } });
 
     expect(tree.querySelector('.tree-session-status .agent-state-ico.is-working')).not.toBeNull();
-    const agentRows = tree.querySelectorAll('.tree-agent-row');
-    expect(agentRows).toHaveLength(2);
-    expect(agentRows[0].dataset.pane).toBe('%1');
-    expect(agentRows[0].querySelector('.agent-row-title').textContent).toBe('Tighten validation');
-    expect(agentRows[0].querySelector('.agent-row-subagents').textContent).toBe('×3');
-    expect(agentRows[0].querySelector('.agent-row-model').textContent).toBe('opus-4.5');
-    expect(agentRows[0].querySelector('.agent-row-time').textContent).toBe('2m');
-    expect(agentRows[1].classList.contains('is-done-unread')).toBe(true);
-    expect(agentRows[1].querySelector('.agent-app-icon.is-kind-codex')).not.toBeNull();
+    expect(tree.querySelector('.tree-agent-list')).toBeNull();
+    const currentWindow = tree.querySelector('.tree-window-row[data-window="@1"]');
+    expect(currentWindow.querySelector('.sb-win-pill.is-working').textContent).toBe('●1');
+    expect(currentWindow.querySelector('.sb-win-pill.is-done-unread').textContent).toBe('✓1');
+    const liveItem = tree.querySelector('.sb-live-item[data-pane="%3"]');
+    expect(liveItem).not.toBeNull();
+    expect(liveItem.dataset.locate).toBe('1');
+    expect(liveItem.querySelector('.agent-app-icon.is-kind-codex')).not.toBeNull();
+    expect(liveItem.querySelector('.sb-live-time').textContent).toBe('2m');
 
-    // Custom pane label matches pane header name even when agent prompt/title exists
-    w.Store.setWorkspace('local', {
-      provider: 'tmux',
-      instanceId: '1:1',
-      actions: {},
-      sessions: [{
-        id: '$1',
-        name: 'orca-port',
-        windows: [{
-          id: '@1',
-          index: 0,
-          name: 'checkout',
-          panes: [
-            { id: '%1', index: 0, command: 'claude', label: '自更新', active: true },
-            { id: '%2', index: 1, command: 'codex', active: false },
-          ],
-        }],
-      }],
-    });
-    tree.innerHTML = w.AppShell._renderTree('local', { name: 'terminal', params: { serverId: 'local', sessionId: '$1', windowId: '@1' } });
-    const namedRow = tree.querySelector('.tree-agent-row[data-pane="%1"]');
-    expect(namedRow.querySelector('.agent-row-title').textContent).toBe('自更新');
-    expect(namedRow.querySelector('.tree-agent-btn').getAttribute('title')).toContain('Tighten validation');
+    // Relative-time ticks include the new live strip.
+    const liveTime = tree.querySelector('.sb-live-time');
+    liveTime.setAttribute('data-ts', String(Date.now() - 60_000));
+    liveTime.textContent = 'stale';
+    w.AgentStatus.refreshRelativeTimes();
+    expect(liveTime.textContent).toBe('1m');
 
-    // Acknowledge finished pane clears done unread and posts ack
+    // Acknowledge finished pane clears the window pill and posts ack.
     w.AgentStatus.acknowledge('local', { windowId: '@1', paneId: '%2', sessionId: '$1' });
     expect(w.AgentStatus.getPane('local', '%2').unread).toBe(false);
     expect(w.Api.post).toHaveBeenCalledWith('/api/agent-status/ack', { paneId: '%2', windowId: '@1', sessionId: '$1' });
+    tree.innerHTML = w.AppShell._renderTree('local', { name: 'terminal', params: { serverId: 'local', sessionId: '$1', windowId: '@1' } });
+    expect(tree.querySelector('.tree-window-row[data-window="@1"] .sb-win-pill.is-done-unread')).toBeNull();
+    expect(tree.querySelector('.sb-live-item[data-pane="%3"]')).not.toBeNull();
+    w.AgentStatus.acknowledge('local', { windowId: '@2', paneId: '%3', sessionId: '$1' });
+    tree.innerHTML = w.AppShell._renderTree('local', { name: 'terminal', params: { serverId: 'local', sessionId: '$1', windowId: '@1' } });
+    expect(tree.querySelector('.sb-live-item')).toBeNull();
+    expect(tree.querySelector('.sb-live-collapse.is-open')).toBeNull();
   });
 
   it('merges zero-config attention panes into NotificationPanel.needsYou() and auto-clears stale items when working', async () => {
@@ -466,33 +462,26 @@ describe('AgentIcons & AgentStatus UI integration', () => {
     expect(win1Row.querySelector('.agent-state-ico.is-done')).toBeNull();
     expect(win2Row.querySelector('.agent-state-ico.is-done-dot.is-unread')).not.toBeNull();
 
-    // Unread done sorts ahead of expired read done; stale read done becomes neutral .is-idle dot
-    const agentRows = tree.querySelectorAll('.tree-agent-list[data-window="@1"] .tree-agent-row');
-    expect(agentRows).toHaveLength(2);
-    expect(agentRows[0].dataset.pane).toBe('%2');
-    expect(agentRows[0].classList.contains('is-done-unread')).toBe(true);
-    expect(agentRows[0].querySelector('.agent-state-ico.is-done.is-unread')).not.toBeNull();
-    expect(agentRows[1].dataset.pane).toBe('%1');
-    expect(agentRows[1].querySelector('.agent-state-ico.is-idle')).not.toBeNull();
-    expect(agentRows[1].querySelector('.agent-state-ico.is-done')).toBeNull();
-    expect(agentRows[1].querySelector('.agent-row-title').textContent).toBe('Expired read task');
+    expect(tree.querySelector('.tree-agent-list')).toBeNull();
+    expect(win1Row.querySelector('.sb-win-pill.is-done-unread').textContent).toBe('✓1');
+    expect(tree.querySelector('.sb-live-item[data-pane="%3"]')).not.toBeNull();
 
-    // Acknowledge @1 (%2): session remains unread due to @2, @1 drops green dot to .is-idle, %2 turns quiet outline .is-read
+    // Acknowledge @1 (%2): session remains unread due to @2, and @1 drops its unread status and pill.
     w.AgentStatus.acknowledge('local', { windowId: '@1', paneId: '%2' });
     renderTree();
     expect(tree.querySelector('.tree-session-status .agent-state-ico.is-done-dot.is-unread')).not.toBeNull();
     const win1AfterAck = tree.querySelector('.tree-window-row[data-window="@1"]');
     expect(win1AfterAck.querySelector('.agent-state-ico.is-done-dot')).toBeNull();
-    expect(win1AfterAck.querySelector('.agent-state-ico.is-idle')).not.toBeNull();
-    const pane2AfterAck = tree.querySelector('.tree-agent-row[data-pane="%2"]');
-    const readDoneIco = pane2AfterAck.querySelector('.agent-state-ico.is-done.is-read');
-    expect(readDoneIco).not.toBeNull();
-    expect(Number(readDoneIco.getAttribute('data-done-expires-at'))).toBe(freshTs + w.AgentIcons.DONE_FRESH_MS);
+    expect(win1AfterAck.querySelector('.agent-state-ico')).toBeNull();
+    expect(win1AfterAck.querySelector('.sb-win-pill.is-done-unread')).toBeNull();
+    expect(tree.querySelector('.sb-live-item[data-pane="%3"]')).not.toBeNull();
 
     // Acknowledge @2 (%3): session clears green dot completely; single-pane collapsed window restores appIcon
     w.AgentStatus.acknowledge('local', { windowId: '@2', paneId: '%3' });
     renderTree();
     expect(tree.querySelector('.tree-session-status')).toBeNull();
+    expect(tree.querySelector('.sb-live-item')).toBeNull();
+    expect(tree.querySelector('.sb-live-collapse.is-open')).toBeNull();
     const win2AfterAck = tree.querySelector('.tree-window-row[data-window="@2"]');
     expect(win2AfterAck.querySelector('.agent-state-ico')).toBeNull();
     expect(win2AfterAck.querySelector('.agent-app-icon.is-kind-claude')).not.toBeNull();
@@ -506,8 +495,10 @@ describe('AgentIcons & AgentStatus UI integration', () => {
     w.addEventListener('agent-status-changed', onChanged);
     const prevRender = w.AppShell.render;
     w.AppShell.render = vi.fn();
-    tree.querySelector('.tree-agent-row[data-pane="%2"] .agent-state-ico.is-done.is-read')
-      .setAttribute('data-done-expires-at', String(Date.now() - 1000));
+    const expiry = w.document.createElement('span');
+    expiry.className = 'agent-state-ico is-done is-read';
+    expiry.setAttribute('data-done-expires-at', String(Date.now() - 1000));
+    w.document.body.appendChild(expiry);
     w.AgentStatus.refreshRelativeTimes();
     expect(onChanged).toHaveBeenCalledTimes(1);
     expect(w.AppShell.render).toHaveBeenCalledTimes(1);

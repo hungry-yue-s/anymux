@@ -9,13 +9,15 @@ const ROUTER = readFileSync('plugins/ui/client/js/router.js', 'utf8');
 const STORE = readFileSync('plugins/ui/client/js/store.js', 'utf8');
 const SHELL = readFileSync('plugins/ui/client/js/app-shell.js', 'utf8');
 const SERVERS = readFileSync('plugins/ui/client/js/servers.js', 'utf8');
+const INDEX = readFileSync('plugins/ui/client/index.html', 'utf8');
 
 const SHELL_DOM = `<!DOCTYPE html><html><body>
   <div class="ms-app sidebar-collapsed">
-    <aside class="ms-sidebar">
+    <aside class="ms-sidebar" id="ms-sidebar">
       <div class="sidebar-resizer"></div>
       <button class="sidebar-toggle"></button>
       <div class="server-context" id="ms-server-context"></div>
+      <div class="sidebar-footer"><div class="rail-radar" id="ms-rail-radar"></div></div>
     </aside>
     <main class="ms-main">
       <header class="mobile-header">
@@ -33,6 +35,7 @@ const SHELL_DOM = `<!DOCTYPE html><html><body>
   <button data-route="#/servers"></button>
   <button data-route="#/settings"></button>
   <div id="ms-server-popover" hidden></div>
+  <div id="ms-rail-radar-popover" hidden></div>
   <div id="ms-toast"></div>
 </body></html>`;
 
@@ -122,6 +125,70 @@ describe('AppShell sidebar tree', () => {
     expect(groups).toHaveLength(1);
     expect(groups[0].classList.contains('active')).toBe(true);
     expect(ctx.document.querySelectorAll('.tree-window-row')).toHaveLength(2);
+  });
+
+  it('marks the sidebar mutation subtree and renders an SVG session chevron', () => {
+    const ctx = loadShell();
+    seedLocalTmux(ctx.Store);
+    ctx.Shell.render();
+    expect(INDEX).toContain('<aside class="ms-sidebar" id="ms-sidebar">');
+    expect(ctx.document.getElementById('ms-sidebar')).not.toBeNull();
+    const toggle = ctx.document.querySelector('.tree-session-row [data-session-toggle]');
+    expect(toggle.querySelector('.tree-chev svg path').getAttribute('d')).toBe('M4 2.5 8 6 4 9.5');
+    expect(toggle.querySelector('.tree-chev').getAttribute('aria-hidden')).toBe('true');
+    expect(toggle.getAttribute('aria-expanded')).toBe('true');
+    ctx.win.close();
+  });
+
+  it('renders six collapsed radar anchors in priority order and opens the window summary', () => {
+    const ctx = loadShell();
+    const windows = [
+      { id: '@0', index: 0, name: 'current', panes: [{ id: '%0', command: 'zsh', active: true }] },
+      { id: '@1', index: 1, name: 'approve', panes: [{ id: '%1', command: 'codex', active: true }] },
+      { id: '@2', index: 2, name: 'failed', panes: [{ id: '%2', command: 'claude', active: true }] },
+      { id: '@3', index: 3, name: 'working', panes: [{ id: '%3', command: 'agy', active: true }] },
+      { id: '@4', index: 4, name: 'done', panes: [{ id: '%4', command: 'codex', active: true }] },
+      { id: '@5', index: 5, name: 'read', panes: [{ id: '%5', command: 'codex', active: true }] },
+      { id: '@6', index: 6, name: 'more', panes: [{ id: '%6', command: 'claude', active: true }] },
+    ];
+    seedLocalTmux(ctx.Store, { sessions: [{ id: '$0', name: 'Work', windows }] });
+    const activity = {
+      '@1': { status: 'permission', prompt: 'Build needs approval', unread: true },
+      '@2': { status: 'failed', prompt: 'Build failed', unread: true },
+      '@3': { status: 'working', prompt: 'Running checks', unread: false },
+      '@4': { status: 'done', prompt: 'Review complete', unread: true },
+      '@5': { status: 'done', prompt: 'Read result', unread: false },
+      '@6': { status: 'permission', prompt: 'Review a command', unread: true },
+    };
+    ctx.win.AgentStatus = {
+      getWindowAgentPanes: (_serverId, win) => activity[win.id]
+        ? [{ pane: win.panes[0], info: { ...activity[win.id], appKind: 'codex', agentType: 'codex' } }]
+        : [],
+    };
+    ctx.win.AgentIcons = {
+      resolveKind: () => 'codex',
+      appIcon: (kind) => '<span class="agent-app-icon is-kind-' + kind + '"></span>',
+      statusIcon: (status) => '<span class="agent-state-ico is-' + status + '"></span>',
+    };
+    const route = { name: 'terminal', params: { serverId: 'local', sessionId: '$0', windowId: '@0', paneId: '%0' } };
+    ctx.Shell._renderCollapsedRadar('local', route);
+    const radar = ctx.document.getElementById('ms-rail-radar');
+    const buttons = [...radar.querySelectorAll('.radar-dot-btn')];
+    expect(buttons).toHaveLength(6);
+    expect(buttons.map((button) => button.dataset.window)).toEqual(['@0', '@1', '@6', '@2', '@3', '@4']);
+    expect(buttons[0].dataset).toMatchObject({ pane: '%0', status: 'current', locate: '1' });
+    expect(buttons.every((button) => button.dataset.serverId === 'local')).toBe(true);
+    expect(buttons.some((button) => button.dataset.window === '@5')).toBe(false);
+
+    ctx.Shell.showRailRadarPopover(buttons[1], 'local', '$0', '@1');
+    const popover = ctx.document.getElementById('ms-rail-radar-popover');
+    expect(popover.hidden).toBe(false);
+    expect(popover.textContent).toContain('approve');
+    expect(popover.textContent).toContain('Work');
+    expect(popover.textContent).toContain('Build needs approval');
+    ctx.Shell.hideRailRadarPopover();
+    expect(popover.hidden).toBe(true);
+    ctx.win.close();
   });
 
   it('puts stable server, provider and entity identity on sidebar rows', () => {
@@ -1058,6 +1125,68 @@ describe('AppShell server picker', () => {
     ctx.win.close();
   });
 
+  it('renders a fourth-level pane trigger, keeps its text exact, and rebinds an open picker', () => {
+    const ctx = loadShell();
+    seedLocalTmux(ctx.Store, { sessions: [{
+      id: '$0', name: 'DataAnt', active: true, windows: [{
+        id: '@0', index: 1, name: '三绿', active: true,
+        panes: [
+          { id: '%95', index: 0, command: 'codex', active: true },
+          { id: '%12', index: 1, command: 'fish', label: '日志', active: false },
+        ],
+      }],
+    }] });
+    const workspace = ctx.Store.getState().entities.workspaceByServerId.local;
+    workspace.actions.splitPane = true;
+    ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$0', windowId: '@0', paneId: '%95' });
+    const pageTitle = ctx.document.getElementById('ms-page-title');
+    const trigger = pageTitle.querySelector('.crumb-pane.crumb-trigger[data-action="pane-switcher"]');
+    expect(trigger).not.toBeNull();
+    expect(trigger.dataset).toMatchObject({ serverId: 'local', session: '$0', window: '@0', pane: '%95' });
+    expect(pageTitle.textContent).toBe('codex');
+    expect(ctx.document.getElementById('ms-topbar').classList.contains('has-pane-crumb')).toBe(true);
+
+    const popover = ctx.document.getElementById('ms-server-popover');
+    ctx.Shell.showPanePicker(trigger, 'local', '$0', '@0', '%95');
+    expect(popover.hidden).toBe(false);
+    expect(popover.dataset.pickerKind).toBe('pane');
+    expect(popover.getAttribute('aria-label')).toBe('切换窗格');
+    const options = [...popover.querySelectorAll('.crumb-option')];
+    expect(options.map((option) => option.querySelector('.crumb-option-name').textContent)).toEqual(['#1 codex', '#2 日志']);
+    expect(options[0].dataset.route).toBe('#/terminal/local/%240/%400/%2595');
+    expect(popover.querySelector('[data-action="new-pane"]')?.dataset.pane).toBe('%95');
+
+    ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$0', windowId: '@0', paneId: '%95' });
+    const rebound = pageTitle.querySelector('.crumb-pane.crumb-trigger');
+    expect(rebound.getAttribute('aria-expanded')).toBe('true');
+    expect(ctx.document.getElementById('ms-server-popover').hidden).toBe(false);
+    ctx.win.close();
+  });
+
+  it('animates terminal window changes and respects reduced motion', () => {
+    const ctx = loadShell();
+    seedLocalTmux(ctx.Store);
+    const workspace = ctx.Store.getState().entities.workspaceByServerId.local;
+    const view = ctx.document.getElementById('ms-view');
+    view.animate = vi.fn();
+    ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$0', windowId: '@0' });
+    ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$0', windowId: '@2' });
+    expect(view.animate).toHaveBeenCalledOnce();
+    expect(view.animate.mock.calls[0][1].duration).toBe(200);
+    ctx.win.close();
+
+    const reduced = loadShell();
+    seedLocalTmux(reduced.Store);
+    const reducedWorkspace = reduced.Store.getState().entities.workspaceByServerId.local;
+    const reducedView = reduced.document.getElementById('ms-view');
+    reducedView.animate = vi.fn();
+    reduced.win.matchMedia = () => ({ matches: true });
+    reduced.Shell.setTerminalHeader('local', reducedWorkspace, { sessionId: '$0', windowId: '@0' });
+    reduced.Shell.setTerminalHeader('local', reducedWorkspace, { sessionId: '$0', windowId: '@2' });
+    expect(reducedView.animate).not.toHaveBeenCalled();
+    reduced.win.close();
+  });
+
   it('opens session picker excluding _anymux-internal, marks current session, toggles, and handles keyboard focus', () => {
     const ctx = loadShell();
     seedLocalTmux(ctx.Store, {
@@ -1456,6 +1585,14 @@ describe('AppShell sidebar width applies immediately', () => {
     expect(sidebar).not.toMatch(/transition:[^;]*\bwidth\b/);
   });
 
+  it('keeps the collapsed terminal rail at 54px and exposes the radar popover', () => {
+    const workspaceCss = readFileSync('plugins/ui/client/css/workspace.css', 'utf8');
+    expect(workspaceCss).toMatch(/\.ms-app\.mode-terminal\.sidebar-collapsed\s*\{[^}]*--ms-sidebar-effective-width:\s*54px/);
+    expect(workspaceCss).toMatch(/\.ms-app\.mode-terminal\.sidebar-collapsed\s+\.rail-radar\s*\{[^}]*overflow-y:auto/);
+    expect(INDEX).toContain('id="ms-rail-radar" aria-label="窗口雷达"');
+    expect(INDEX).toContain('id="ms-rail-radar-popover" hidden');
+  });
+
   it('hides the controls that cannot change a mode-scoped width', () => {
     // In status and settings mode the width is fixed by the mode, so a collapse
     // toggle there would only flip a preference with no visible effect.
@@ -1716,7 +1853,8 @@ describe('native titlebar drag regions', () => {
   });
 
   it('reports interactive holes and updates them after a toolbar change', async () => {
-    const dom = new JSDOM('<header class="workspace-chrome"><span>工作台</span><button>通知</button><summary>更多</summary></header>',
+    const dom = new JSDOM('<header class="workspace-chrome"><span>工作台</span><button>通知</button><summary>更多</summary></header>'
+      + '<div id="ms-rail-radar-popover" hidden></div><div id="ms-sidebar-context-menu" hidden></div>',
       { url: 'http://localhost/', runScripts: 'outside-only' });
     const win = dom.window;
     const header = win.document.querySelector('header');
@@ -1752,6 +1890,16 @@ describe('native titlebar drag regions', () => {
     picker.hidden = false; await Promise.resolve();
     expect(messages.at(-1).height).toBe(0);
     picker.hidden = true; await Promise.resolve();
+    expect(messages.at(-1).height).toBe(44);
+    const radarPopover = win.document.getElementById('ms-rail-radar-popover');
+    radarPopover.hidden = false; await Promise.resolve();
+    expect(messages.at(-1)).toMatchObject({ height: 0, exclusions: [] });
+    radarPopover.hidden = true; await Promise.resolve();
+    expect(messages.at(-1).height).toBe(44);
+    const sidebarMenu = win.document.getElementById('ms-sidebar-context-menu');
+    sidebarMenu.hidden = false; await Promise.resolve();
+    expect(messages.at(-1)).toMatchObject({ height: 0, exclusions: [] });
+    sidebarMenu.hidden = true; await Promise.resolve();
     expect(messages.at(-1).height).toBe(44);
     const dialog = win.document.createElement('dialog'); dialog.className = 'wb-history'; dialog.setAttribute('open', '');
     win.document.body.append(dialog); await Promise.resolve();
@@ -1910,6 +2058,14 @@ describe('native titlebar drag regions', () => {
     expect(groupedText).toContain('Windows');
     expect(groupedText).not.toContain('team-run_1');
     expect(groupedText).not.toContain('_anymux-internal');
+    const groupedRow = ctx.document.querySelector('#ms-server-context .tree-window-row');
+    expect(groupedRow.dataset).toMatchObject({
+      sidebarEntity: 'window', serverId: 'local', provider: 'tmux', session: '$0',
+      window: '@0', windowIndex: '1', entityName: 'Windows',
+    });
+    expect(groupedRow.querySelector('.tree-item[data-route]')).not.toBeNull();
+    expect(groupedRow.querySelector('.tree-menu-button')).not.toBeNull();
+    expect(groupedRow.querySelector('.tree-item .sb-win-pills')).toBeNull();
 
     const fallbackTarget = ctx.Shell.resolveDefaultTarget('local');
     expect(fallbackTarget?.params?.sessionId).toBe('$0');

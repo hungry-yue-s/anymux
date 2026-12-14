@@ -494,10 +494,11 @@ const TARGET_SRC = readFileSync('plugins/ui/client/js/terminal-target.js', 'utf8
 
 const STATUS_DOM = `<!DOCTYPE html><html><body>
   <div class="ms-app">
-    <aside class="ms-sidebar">
+    <aside class="ms-sidebar" id="ms-sidebar">
       <div class="sidebar-resizer"></div>
       <button class="sidebar-toggle"></button>
       <div class="server-context" id="ms-server-context"></div>
+      <div class="sidebar-footer"><div class="rail-radar" id="ms-rail-radar"></div></div>
     </aside>
     <main class="ms-main">
       <header class="mobile-header">
@@ -512,6 +513,7 @@ const STATUS_DOM = `<!DOCTYPE html><html><body>
     </main>
   </div>
   <div id="ms-server-popover" hidden></div>
+  <div id="ms-rail-radar-popover" hidden></div>
   <div id="ms-modal" hidden></div>
   <div id="ms-toast"></div>
 </body></html>`;
@@ -2325,7 +2327,7 @@ describe('MsApp closing active Seam workbench windows and sessions', () => {
     ctx.Store.setWorkspace('local', {
       provider: 'tmux',
       instanceId: 'inst-1',
-      actions: { createSession: true, createWindow: true },
+      actions: { createSession: true, createWindow: true, splitPane: true },
       sessions: [
         {
           id: '$1',
@@ -2384,6 +2386,52 @@ describe('MsApp closing active Seam workbench windows and sessions', () => {
     await Promise.resolve();
     expect(popover.hidden).toBe(true);
     expect(opened).toEqual([{ session: '$1', window: '@2' }]);
+
+    const paneTrigger = ctx.document.querySelector('#ms-page-title .crumb-pane.crumb-trigger[data-action="pane-switcher"]');
+    expect(paneTrigger).not.toBeNull();
+    paneTrigger.click();
+    expect(popover.hidden).toBe(false);
+    expect(popover.dataset.pickerKind).toBe('pane');
+    expect(popover.querySelectorAll('.crumb-option')).toHaveLength(2);
+    expect(popover.querySelector('[data-action="new-pane"]').textContent).toContain('新建窗格');
+    ctx.win.close();
+  });
+
+  it('creates a horizontal split and routes the new pane into the terminal', async () => {
+    const ctx = loadStatusShell();
+    const route = { name: 'terminal', params: { serverId: 'local', sessionId: '$1', windowId: '@1', paneId: '%1' } };
+    ctx.Router.current = () => route;
+    ctx.Router.isSame = (a, b) => a === b;
+    ctx.Router.go = vi.fn();
+    ctx.win.Api.post = vi.fn(async () => ({ id: '%4' }));
+    ctx.MsApp.refreshWorkspace = vi.fn(async () => {});
+
+    const trigger = ctx.document.createElement('button');
+    Object.assign(trigger.dataset, { serverId: 'local', session: '$1', window: '@1', pane: '%1' });
+    await ctx.MsApp._handleAction('new-pane', trigger);
+
+    expect(ctx.win.Api.post).toHaveBeenCalledWith(expect.stringContaining('/windows/%401/panes'), {
+      paneId: '%1', direction: 'horizontal',
+    });
+    expect(ctx.MsApp.refreshWorkspace).toHaveBeenCalledWith('local');
+    expect(ctx.Router.go).toHaveBeenCalledWith({ name: 'terminal', params: { ...route.params, paneId: '%4' } });
+    ctx.win.close();
+  });
+
+  it('opens the rail radar summary on focus and closes it on Escape', () => {
+    const ctx = loadStatusShell();
+    ctx.MsApp._bindEvents();
+    const anchor = ctx.document.createElement('button');
+    Object.assign(anchor.dataset, { serverId: 'local', session: '$1', window: '@1' });
+    anchor.className = 'radar-dot-btn';
+    ctx.document.getElementById('ms-rail-radar').append(anchor);
+    const show = vi.spyOn(ctx.win.AppShell, 'showRailRadarPopover');
+    const hide = vi.spyOn(ctx.win.AppShell, 'hideRailRadarPopover');
+
+    anchor.dispatchEvent(new ctx.win.FocusEvent('focusin', { bubbles: true }));
+    expect(show).toHaveBeenCalledWith(anchor, 'local', '$1', '@1');
+    ctx.document.dispatchEvent(new ctx.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(hide).toHaveBeenCalled();
     ctx.win.close();
   });
 });

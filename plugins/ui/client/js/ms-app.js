@@ -38,6 +38,7 @@
     _resolvingDefaultWindow: false,
     _explicitLegacyTerminal: null,
     _upgradingTerminalRoute: false,
+    _railRadarHideTimer: null,
 
     /**
      * A failed render used to leave a blank page with no trace. Always leave
@@ -1123,6 +1124,61 @@
         });
       });
 
+      const inRadarSurface = (node) => Boolean(node && node.closest
+        && node.closest('#ms-rail-radar, #ms-rail-radar-popover'));
+      const clearRadarHide = () => {
+        global.clearTimeout(this._railRadarHideTimer);
+        this._railRadarHideTimer = null;
+      };
+      const scheduleRadarHide = () => {
+        clearRadarHide();
+        this._railRadarHideTimer = global.setTimeout(() => {
+          this._railRadarHideTimer = null;
+          global.AppShell.hideRailRadarPopover();
+        }, 120);
+      };
+      global.document.addEventListener('pointerover', (event) => {
+        const anchor = event.target.closest && event.target.closest('#ms-rail-radar .radar-dot-btn');
+        if (anchor) {
+          clearRadarHide();
+          global.AppShell.showRailRadarPopover(anchor, anchor.dataset.serverId, anchor.dataset.session, anchor.dataset.window);
+        } else if (event.target.closest && event.target.closest('#ms-rail-radar-popover')) {
+          clearRadarHide();
+        }
+        const strip = event.target.closest && event.target.closest('.sb-live-strip');
+        if (strip && (!event.relatedTarget || !strip.contains(event.relatedTarget))) {
+          global.AppShell.setCrossWindowActivityFrozen(strip.closest('[data-server-id]')?.dataset.serverId
+            || global.AppShell.activeServerId(), true);
+        }
+      });
+      global.document.addEventListener('pointerout', (event) => {
+        if (inRadarSurface(event.target) && !inRadarSurface(event.relatedTarget)) scheduleRadarHide();
+        const strip = event.target.closest && event.target.closest('.sb-live-strip');
+        if (strip && !strip.contains(event.relatedTarget)) {
+          global.AppShell.setCrossWindowActivityFrozen(global.AppShell.activeServerId(), false);
+        }
+      });
+      global.document.addEventListener('focusin', (event) => {
+        const anchor = event.target.closest && event.target.closest('#ms-rail-radar .radar-dot-btn');
+        if (anchor) {
+          clearRadarHide();
+          global.AppShell.showRailRadarPopover(anchor, anchor.dataset.serverId, anchor.dataset.session, anchor.dataset.window);
+        } else if (event.target.closest && event.target.closest('#ms-rail-radar-popover')) clearRadarHide();
+        const strip = event.target.closest && event.target.closest('.sb-live-strip');
+        if (strip) global.AppShell.setCrossWindowActivityFrozen(global.AppShell.activeServerId(), true);
+      });
+      global.document.addEventListener('focusout', (event) => {
+        if (inRadarSurface(event.target) && !inRadarSurface(event.relatedTarget)) scheduleRadarHide();
+        const strip = event.target.closest && event.target.closest('.sb-live-strip');
+        if (strip && !strip.contains(event.relatedTarget)) {
+          global.AppShell.setCrossWindowActivityFrozen(global.AppShell.activeServerId(), false);
+        }
+      });
+      global.document.addEventListener('click', () => {
+        clearRadarHide();
+        global.AppShell.hideRailRadarPopover();
+      }, true);
+
       global.document.addEventListener('contextmenu', (event) => {
         const sidebar = event.target.closest('.ms-sidebar, #ms-mobile-workspace-tree');
         if (!sidebar) return;
@@ -1151,15 +1207,26 @@
         } else {
           global.AppShell.hideServerPicker();
         }
+        global.clearTimeout(this._railRadarHideTimer);
+        this._railRadarHideTimer = null;
+        global.AppShell.hideRailRadarPopover();
         const menu = global.document.getElementById('ms-sidebar-context-menu');
         if (!menu || menu.hidden) return;
         event.preventDefault();
         this._hideSidebarContextMenu({ restoreFocus: true });
       });
-      global.document.addEventListener('scroll', () => this._hideSidebarContextMenu(), true);
+      global.document.addEventListener('scroll', () => {
+        this._hideSidebarContextMenu();
+        global.clearTimeout(this._railRadarHideTimer);
+        this._railRadarHideTimer = null;
+        global.AppShell.hideRailRadarPopover();
+      }, true);
       global.addEventListener('resize', () => {
         this._hideSidebarContextMenu();
         global.AppShell.hideServerPicker();
+        global.clearTimeout(this._railRadarHideTimer);
+        this._railRadarHideTimer = null;
+        global.AppShell.hideRailRadarPopover();
         if (!(global.MobileUI ? global.MobileUI.isMobile() : global.innerWidth < 768)) global.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
       });
 
@@ -1256,6 +1323,31 @@
       }
       if (action === 'window-switcher') {
         global.AppShell.showWindowPicker(node, serverId, node.dataset.session || null, node.dataset.window || null);
+        return;
+      }
+      if (action === 'pane-switcher') {
+        global.AppShell.showPanePicker(node, serverId, node.dataset.session || null, node.dataset.window || null, node.dataset.pane || null);
+        return;
+      }
+      if (action === 'new-pane') {
+        const sessionId = node.dataset.session || (row && row.dataset.session);
+        const windowId = node.dataset.window || (row && row.dataset.window);
+        if (!sessionId || !windowId) throw new Error('窗格目标已失效，请重新打开窗格列表');
+        const route = global.Router.current();
+        const generation = this._routeGeneration;
+        const created = await global.Api.post(global.Api.workspaceUrl(
+          serverId, '/windows/' + encodeURIComponent(windowId) + '/panes',
+        ), { paneId: node.dataset.pane || undefined, direction: 'horizontal' });
+        await this.refreshWorkspace(serverId);
+        const paneId = created && (created.id || created.paneId);
+        const isCurrent = () => generation === this._routeGeneration && global.Router.isSame(global.Router.current(), route);
+        if (!paneId || !isCurrent()) return;
+        const workbench = (global.PanelSlots?.terminalViews?.list() || []).find(entry => entry.id === 'workbench' && entry.openTarget);
+        if (route.name === 'workbench' && workbench) {
+          await workbench.openTarget({ serverId, sessionId, windowId, paneId, isCurrent });
+        } else if (route.name === 'terminal') {
+          global.Router.go({ name: 'terminal', params: { ...route.params, serverId, sessionId, windowId, paneId } });
+        }
         return;
       }
       if (action === 'mobile-search') {

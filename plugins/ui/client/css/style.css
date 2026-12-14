@@ -2616,19 +2616,9 @@ textarea:focus-visible {
 
 .tree-window-list .tree-item.active {
   position: relative;
-  color: var(--text-primary);
-  background: color-mix(in srgb, var(--accent-blue) 13%, transparent);
+  color: var(--workspace-text, var(--text-primary));
+  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 14%, transparent);
   box-shadow: none;
-}
-
-.tree-window-list .tree-item.active::before {
-  content: "";
-  position: absolute;
-  left: 0;
-  width: 2px;
-  height: 16px;
-  border-radius: 2px;
-  background: var(--accent-blue);
 }
 
 .tree-item {
