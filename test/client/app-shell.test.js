@@ -2351,9 +2351,10 @@ describe('native titlebar drag regions', () => {
     expect(popover.querySelector('[style*="padding:7px"]')).toBeNull();
     win.AppShell.hideServerPicker();
 
-    // Radar dot omits duplicate title, includes aria-describedby, and radar popover renders clickable buttons + overflow count
+    // Radar dot provides full native <session> / <window> tooltip + aria-describedby, and radar popover renders clickable buttons + overflow count
     const radarDot = win.document.querySelector('#ms-rail-radar .radar-dot-btn');
-    expect(radarDot.hasAttribute('title')).toBe(false);
+    expect(radarDot.getAttribute('title')).toBe('Work / zsh');
+    expect(radarDot.getAttribute('aria-label')).toBe('Work / zsh');
     expect(radarDot.getAttribute('aria-describedby')).toBe('ms-rail-radar-popover');
     win.AppShell.showRailRadarPopover(radarDot, 'local', '$0', '@2');
     const radarPop = win.document.getElementById('ms-rail-radar-popover');
@@ -2620,5 +2621,129 @@ describe('native titlebar drag regions', () => {
     await Promise.resolve();
     expect(msgs.length).toBe(countBefore);
     dom2.window.close();
+  });
+
+  it('Variant A: syncs Omnibox topbar cue/shortcut cap and renders universal 54px window rail across all sessions up to 12', () => {
+    const html = SHELL_DOM
+      .replace(
+        '<div id="ms-top-actions"></div>',
+        '<button type="button" class="workspace-jump"><svg></svg><span>快速切换</span><kbd>⌘K</kbd></button><div id="ms-top-actions"></div>',
+      )
+      .replace(
+        '<div id="ms-server-popover" hidden></div>',
+        '<div id="ms-rail-radar"></div><div id="ms-server-popover" hidden></div><div id="ms-rail-radar-popover" hidden></div>',
+      );
+
+    // 1. Omnibox syncs platform shortcut cap & concise live cue on macOS and non-macOS
+    const macDom = new JSDOM(html, { url: 'http://localhost/', runScripts: 'outside-only' });
+    const macWin = macDom.window;
+    Object.defineProperty(macWin.navigator, 'platform', { value: 'MacIntel', configurable: true });
+    loadSlots(macWin);
+    macWin.eval(ROUTER);
+    macWin.eval(STORE);
+    macWin.eval(SHELL);
+    const macJump = macWin.document.querySelector('.workspace-jump');
+    expect(macJump.querySelector('span').textContent).toBe('跳转窗口或命令');
+    expect(macJump.querySelector('kbd').textContent).toBe('⌘K');
+    expect(macJump.getAttribute('aria-label')).toBe('跳转窗口或命令 (⌘K)');
+    macWin.close();
+
+    const linDom = new JSDOM(html, { url: 'http://localhost/', runScripts: 'outside-only' });
+    const linWin = linDom.window;
+    Object.defineProperty(linWin.navigator, 'platform', { value: 'Linux x86_64', configurable: true });
+    Object.defineProperty(linWin.navigator, 'userAgent', { value: 'Mozilla/5.0 (X11; Linux x86_64)', configurable: true });
+    loadSlots(linWin);
+    linWin.eval(ROUTER);
+    linWin.eval(STORE);
+    linWin.eval(SHELL);
+    const linJump = linWin.document.querySelector('.workspace-jump');
+    expect(linJump.querySelector('span').textContent).toBe('跳转窗口或命令');
+    expect(linJump.querySelector('kbd').textContent).toBe('Ctrl+K');
+    expect(linJump.title).toBe('跳转窗口或命令 (Ctrl+K)');
+
+    // 2. Universal 54px rail includes ALL plain & agent windows across sessions, with session separators and live status dots
+    const agentByPane = {
+      '%a2': { status: 'working', updatedAt: 100 },
+      '%b1': { status: 'needs_you', updatedAt: 200 },
+      '%b2': { status: 'done', unread: true, updatedAt: 300 },
+      '%b3': { status: 'done', unread: false, updatedAt: 400 },
+    };
+    linWin.AgentStatus = {
+      getPane: (_sid, pid) => agentByPane[pid] || null,
+      getWindowAgentPanes: (_sid, w) => (w?.panes || [])
+        .map((p) => ({ pane: p, info: agentByPane[p.id] }))
+        .filter((x) => x.info),
+    };
+    seedLocalTmux(linWin.Store, {
+      sessions: [
+        {
+          id: '$0',
+          name: 'Core',
+          active: true,
+          windows: [
+            { id: '@0', index: 0, name: 'shell', active: true, panes: [{ id: '%a1', command: 'zsh', active: true }] },
+            { id: '@1', index: 1, name: 'agent', active: false, panes: [{ id: '%a2', command: 'claude', active: true }] },
+          ],
+        },
+        {
+          id: '$1',
+          name: 'Ops',
+          active: false,
+          windows: [
+            { id: '@2', index: 0, name: '部署', active: false, panes: [{ id: '%b1', command: 'codex', active: true }] },
+            { id: '@3', index: 1, name: 'logs', active: false, panes: [{ id: '%b2', command: 'claude', active: true }] },
+            { id: '@4', index: 2, name: 'db', active: false, panes: [{ id: '%b3', command: 'psql', active: true }] },
+          ],
+        },
+      ],
+    });
+    linWin.Store.setRoute({ name: 'terminal', params: { serverId: 'local', sessionId: '$0', windowId: '@0', paneId: '%a1' } });
+    linWin.AppShell.render();
+
+    const chips = [...linWin.document.querySelectorAll('#ms-rail-radar .radar-dot-btn')];
+    expect(chips).toHaveLength(5);
+    expect(linWin.document.querySelectorAll('#ms-rail-radar .radar-session-sep')).toHaveLength(1);
+    expect(chips[0].classList.contains('is-current')).toBe(true);
+    expect(chips[0].getAttribute('aria-current')).toBe('page');
+    expect(chips[0].getAttribute('title')).toBe('Core / shell');
+    expect(chips[0].getAttribute('aria-label')).toBe('Core / shell');
+    expect(chips[0].querySelector('.radar-status-dot')).toBeNull();
+    expect(chips[1].querySelector('.radar-status-dot.is-working')).not.toBeNull();
+    expect(chips[2].querySelector('.radar-window-badge').textContent).toBe('部署');
+    expect(chips[2].querySelector('.radar-status-dot.is-permission')).not.toBeNull();
+    expect(chips[3].querySelector('.radar-status-dot.is-done')).not.toBeNull();
+    // Already-read done window stays clean without a noisy dot
+    expect(chips[4].querySelector('.radar-status-dot')).toBeNull();
+
+    // 3. Caps cleanly at 12 chips when > 12 windows exist while preserving current & urgent windows in spatial order
+    const manyWindows = Array.from({ length: 15 }, (_, idx) => ({
+      id: '@' + (10 + idx),
+      index: idx,
+      name: 'win' + idx,
+      active: idx === 14,
+      panes: [{ id: '%p' + idx, command: 'zsh', active: true }],
+    }));
+    agentByPane['%p13'] = { status: 'failed', updatedAt: 500 };
+    seedLocalTmux(linWin.Store, {
+      sessions: [{ id: '$many', name: 'Big', active: true, windows: manyWindows }],
+    });
+    linWin.Store.setRoute({ name: 'terminal', params: { serverId: 'local', sessionId: '$many', windowId: '@24', paneId: '%p14' } });
+    linWin.AppShell.render();
+    const capped = [...linWin.document.querySelectorAll('#ms-rail-radar .radar-dot-btn')];
+    expect(capped).toHaveLength(12);
+    const cappedWinIds = capped.map((btn) => btn.dataset.window);
+    expect(cappedWinIds).toContain('@24'); // current
+    expect(cappedWinIds).toContain('@23'); // failed agent
+    expect(capped[capped.length - 1].dataset.window).toBe('@24'); // spatial order preserved
+
+    // 4. CSS contracts for Omnibox responsive collapse & Liquid Glass + Universal Rail
+    const css = readFileSync('plugins/ui/client/css/workspace.css', 'utf8');
+    expect(css).toContain('@media (min-width:1121px)');
+    expect(css).toContain('body:not(.fp-side-open) .ms-app .workspace-chrome .workspace-jump');
+    expect(css).toContain('html[data-backdrop-active] body:not(.fp-side-open) .ms-app .workspace-chrome .workspace-jump');
+    expect(css).toContain('.radar-dot-btn.is-current::before');
+    expect(css).toContain('.radar-session-sep');
+
+    linWin.close();
   });
 });

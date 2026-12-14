@@ -1181,4 +1181,84 @@ describe('native workbench UI', () => {
     }
   });
 
+  it('Variant A: renders explicit 5-mode stage switcher and 1-click + 分屏 button with LayoutPicker toggle and double-click guard', async () => {
+    const fs = await import('node:fs');
+    const f = fixture();
+    let stageMode = 'tile';
+    let resolveSplit;
+    f.win.Api.post = vi.fn(() => new Promise((resolve) => { resolveSplit = resolve; }));
+    f.win.LayoutPicker = { toggle: vi.fn() };
+
+    const view = await f.api.create({ serverId: 'dev', ...remote });
+    await f.api.render('dev', view.id, { container: f.host });
+    const session = f.sessions[0];
+    session.getStageViewState = () => ({ mode: stageMode, paneCount: 2 });
+    session.setStageMode = vi.fn((next) => {
+      stageMode = next;
+      session.options.onStageViewChange?.({ mode: next, paneCount: 2 }, { persist: false });
+    });
+    session.recordStageSplitIntent = vi.fn();
+
+    const switcher = f.win.document.querySelector('.wb-stage-switcher[role="radiogroup"]');
+    expect(switcher).not.toBeNull();
+    const segs = [...switcher.querySelectorAll('.wb-stage-seg[role="radio"]')];
+    expect(segs.map((el) => el.textContent)).toEqual(['平铺', '驾驶舱', '纵深卡', '卷轴', '画布']);
+    expect(segs[0].classList.contains('is-active')).toBe(true);
+    expect(segs[0].getAttribute('aria-checked')).toBe('true');
+    expect(segs[0].tabIndex).toBe(0);
+    expect(segs[1].tabIndex).toBe(-1);
+
+    // Clicking active pill toggles LayoutPicker anchored to that pill
+    segs[0].click();
+    expect(f.win.LayoutPicker.toggle).toHaveBeenCalledExactlyOnceWith(segs[0]);
+    expect(session.setStageMode).not.toHaveBeenCalled();
+
+    // Clicking inactive pill switches directly to that stage mode
+    segs[1].click();
+    expect(session.setStageMode).toHaveBeenCalledWith('cockpit');
+    expect(segs[1].classList.contains('is-active')).toBe(true);
+    expect(segs[1].getAttribute('aria-checked')).toBe('true');
+    expect(segs[1].tabIndex).toBe(0);
+    expect(segs[0].classList.contains('is-active')).toBe(false);
+
+    // Keyboard ArrowRight / End navigation switches modes and moves focus
+    segs[1].focus();
+    segs[1].dispatchEvent(new f.win.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    expect(session.setStageMode).toHaveBeenLastCalledWith('deck');
+    expect(f.win.document.activeElement).toBe(segs[2]);
+    segs[2].dispatchEvent(new f.win.KeyboardEvent('keydown', { key: 'End', bubbles: true, cancelable: true }));
+    expect(session.setStageMode).toHaveBeenLastCalledWith('workplane');
+    expect(f.win.document.activeElement).toBe(segs[4]);
+
+    // 1-click + 分屏 button splits horizontally with stage intent, preserves terminal focus, and guards double-click
+    const splitBtn = f.win.document.querySelector('.wb-quick-split[aria-label="新增分屏"]');
+    expect(splitBtn).not.toBeNull();
+    const mdEv = new f.win.MouseEvent('mousedown', { bubbles: true, cancelable: true });
+    splitBtn.dispatchEvent(mdEv);
+    expect(mdEv.defaultPrevented).toBe(true);
+
+    splitBtn.click();
+    expect(splitBtn.disabled).toBe(true);
+    splitBtn.click(); // ignored while pending
+    await vi.waitFor(() => expect(f.win.Api.post).toHaveBeenCalledTimes(1));
+    expect(session.recordStageSplitIntent).toHaveBeenCalledExactlyOnceWith('right');
+    expect(f.win.Api.post).toHaveBeenCalledWith('/n/dev/api/workspace/windows/%401/panes', {
+      paneId: '%1',
+      direction: 'horizontal',
+    });
+    resolveSplit({ paneId: '%2' });
+    await vi.waitFor(() => expect(splitBtn.disabled).toBe(false));
+
+    // CSS contracts: wide-screen >=1280px reveal, dock-open collapse, mobile hide, Liquid Glass tokens
+    const wbCss = fs.readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
+    expect(wbCss).toContain('@media (min-width: 1280px)');
+    expect(wbCss).toContain('body:not(.fp-side-open) .wb-toolbar-actions:not(.wb-actions-mobile) .wb-stage-switcher');
+    expect(wbCss).toContain('.wb-actions-mobile .wb-stage-switcher');
+    expect(wbCss).toContain('html[data-backdrop-active] .wb-stage-switcher');
+    expect(wbCss).toContain('html[data-backdrop-active] .wb-quick-split');
+
+    f.api.unmount();
+    f.close();
+  });
+
 });

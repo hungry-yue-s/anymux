@@ -3,7 +3,7 @@ import { SeamWindowSession } from './seam-window-session.js';
 import { TileRegistry } from './tile-registry.js';
 import { openHistory } from './history.js';
 import { registerWorkbenchShell } from './shell.js';
-import { STAGE_MODE_ICONS, STAGE_MODE_LABELS } from './stage-view.js';
+import { STAGE_MODES, STAGE_MODE_ICONS, STAGE_MODE_LABELS } from './stage-view.js';
 import {
   STICKY_MODIFIER_DOUBLE_TAP_MS,
   encodeTerminalKeyForModes,
@@ -101,13 +101,34 @@ export function createWorkbench(global, options = {}) {
   }
   const mobile = () => global.MobileUI?.isMobile() ?? global.innerWidth < 768;
   function syncLayoutBtn(owner, st) {
-    if (mounted !== owner || !owner?.layoutBtn) return;
+    if (mounted !== owner) return;
     const mode = st?.mode || 'tile';
-    const label = '视图 · ' + (STAGE_MODE_LABELS[mode] || '平铺') + ' (⌘L)';
-    owner.layoutBtn.title = label;
-    owner.layoutBtn.setAttribute('aria-label', label);
-    owner.layoutBtn.innerHTML = STAGE_MODE_ICONS[mode] || STAGE_MODE_ICONS.tile;
-    owner.layoutBtn.hidden = (st?.paneCount || 0) < 2 && mode === 'tile';
+    if (owner?.layoutBtn) {
+      const label = '视图 · ' + (STAGE_MODE_LABELS[mode] || '平铺') + ' (⌘L)';
+      owner.layoutBtn.title = label;
+      owner.layoutBtn.setAttribute('aria-label', label);
+      owner.layoutBtn.innerHTML = STAGE_MODE_ICONS[mode] || STAGE_MODE_ICONS.tile;
+      owner.layoutBtn.hidden = (st?.paneCount || 0) < 2 && mode === 'tile';
+    }
+    if (owner?.stageSwitcher) {
+      owner.stageSwitcher.dataset.stageMode = mode;
+      owner.stageSwitcher.querySelectorAll('.wb-stage-seg').forEach((seg) => {
+        const segMode = seg.dataset.stageMode;
+        const active = segMode === mode;
+        const segLabel = STAGE_MODE_LABELS[segMode] || segMode;
+        seg.classList.toggle('is-active', active);
+        seg.setAttribute('aria-checked', String(active));
+        seg.tabIndex = active ? 0 : -1;
+        if (active) {
+          seg.setAttribute('aria-haspopup', 'dialog');
+          seg.title = segLabel + ' · 布局选项 (⌘L)';
+        } else {
+          seg.removeAttribute('aria-haspopup');
+          seg.removeAttribute('aria-expanded');
+          seg.title = segLabel;
+        }
+      });
+    }
   }
   const emit = (name, detail) => global.dispatchEvent(new global.CustomEvent(name, { detail }));
   const changed = () => emit('workbench-views-changed', {});
@@ -670,6 +691,7 @@ export function createWorkbench(global, options = {}) {
       onStickyModifierChange: (state) => { owner.syncStickyModifiers?.(state); },
       onStickyStateChange: (state) => { owner.syncStickyModifiers?.(state); },
       onPaneCount: (count) => {
+        owner.paneCount = count;
         if (mounted === owner && owner.layoutBtn) {
           const st = owner.session?.getStageViewState?.();
           owner.layoutBtn.hidden = count < 2 && (!st || st.mode === 'tile');
@@ -1158,18 +1180,92 @@ export function createWorkbench(global, options = {}) {
         });
         return node;
       };
+      const stageSwitcher = element('div', 'wb-stage-switcher');
+      stageSwitcher.setAttribute('role', 'radiogroup');
+      stageSwitcher.setAttribute('aria-label', '视图模式');
+      stageSwitcher.dataset.stageMode = 'tile';
+      const selectStageMode = (mode, triggerBtn) => {
+        const curMode = owner.session?.getStageViewState?.()?.mode || stageSwitcher.dataset.stageMode || 'tile';
+        if (curMode === mode) {
+          global.LayoutPicker?.toggle?.(triggerBtn);
+          return;
+        }
+        if (typeof owner.session?.setStageMode === 'function') {
+          owner.session.setStageMode(mode);
+        }
+        syncLayoutBtn(owner, owner.session?.getStageViewState?.() || { mode, paneCount: owner.paneCount || 0 });
+      };
+      STAGE_MODES.forEach(([mode, label]) => {
+        const seg = element('button', 'wb-stage-seg' + (mode === 'tile' ? ' is-active' : ''), label);
+        seg.type = 'button';
+        seg.setAttribute('role', 'radio');
+        seg.dataset.stageMode = mode;
+        seg.setAttribute('aria-checked', String(mode === 'tile'));
+        seg.setAttribute('aria-label', label);
+        seg.tabIndex = mode === 'tile' ? 0 : -1;
+        if (mode === 'tile') {
+          seg.setAttribute('aria-haspopup', 'dialog');
+          seg.title = label + ' · 布局选项 (⌘L)';
+        } else {
+          seg.title = label;
+        }
+        seg.addEventListener('mousedown', (event) => event.preventDefault());
+        seg.addEventListener('click', () => selectStageMode(mode, seg));
+        stageSwitcher.append(seg);
+      });
+      stageSwitcher.addEventListener('keydown', (event) => {
+        const segs = Array.from(stageSwitcher.querySelectorAll('.wb-stage-seg:not([disabled])'));
+        if (!segs.length) return;
+        const idx = segs.indexOf(doc.activeElement);
+        let next = -1;
+        if (event.key === 'ArrowRight' || event.key === 'ArrowDown') next = idx < 0 ? 0 : (idx + 1) % segs.length;
+        else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') next = idx < 0 ? segs.length - 1 : (idx - 1 + segs.length) % segs.length;
+        else if (event.key === 'Home') next = 0;
+        else if (event.key === 'End') next = segs.length - 1;
+        else return;
+        event.preventDefault();
+        event.stopPropagation();
+        const target = segs[next];
+        if (!target) return;
+        target.focus({ preventScroll: true });
+        const targetMode = target.dataset.stageMode;
+        if (targetMode && targetMode !== (owner.session?.getStageViewState?.()?.mode || stageSwitcher.dataset.stageMode)) {
+          selectStageMode(targetMode, target);
+        }
+      });
+      owner.stageSwitcher = stageSwitcher;
       const quickLayout = quickIconBtn('layout', '视图 · 平铺 (⌘L)', STAGE_MODE_ICONS.tile, () => global.LayoutPicker?.toggle?.(quickLayout));
       quickLayout.hidden = true;
       quickLayout.setAttribute('aria-haspopup', 'dialog');
       quickLayout.setAttribute('aria-expanded', 'false');
       owner.layoutBtn = quickLayout;
+      const quickSplit = element('button', 'wb-quick-split');
+      quickSplit.type = 'button';
+      quickSplit.dataset.wbAction = 'quick-split';
+      quickSplit.title = '新增分屏';
+      quickSplit.setAttribute('aria-label', '新增分屏');
+      quickSplit.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="wb-quick-split-label">分屏</span>';
+      quickSplit.addEventListener('mousedown', (event) => event.preventDefault());
+      let splitPending = false;
+      quickSplit.addEventListener('click', () => {
+        if (splitPending) return;
+        splitPending = true;
+        quickSplit.disabled = true;
+        Promise.resolve(api.split('horizontal', null, {
+          onBeforeRequest: () => owner.session?.recordStageSplitIntent?.('right'),
+        })).catch(notify).finally(() => {
+          splitPending = false;
+          quickSplit.disabled = false;
+        });
+      });
+      owner.splitBtn = quickSplit;
       const quickFiles = quickIconBtn('files', '浏览文件', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9H3Z"/></svg>', () => {
         const cur = context();
         const paneId = cur.paneId || view?.paneId;
         if (!paneId || !global.FilePreview?.openFile) return;
         return global.FilePreview.openFile('.', paneId, { source: cur.source || { serverId, paneId } });
       });
-      more.append(summary, menu); owner.menu = more; owner.actions.append(quickLayout, quickFiles, more); owner.toolbar.append(owner.actions);
+      more.append(summary, menu); owner.menu = more; owner.actions.append(stageSwitcher, quickLayout, quickSplit, quickFiles, more); owner.toolbar.append(owner.actions);
       owner.dismissMenu = (event) => {
         if (!more.open) return;
         if (event.key === 'Escape') {

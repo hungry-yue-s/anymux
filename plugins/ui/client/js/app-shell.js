@@ -678,39 +678,73 @@
       var focused = global.Blocks?.ui?.selectedContext?.();
       var currentWindowId = params.windowId
         || (focused && focused.onTerminal && focused.serverId === serverId ? focused.windowId : null);
+      var currentSessionId = params.sessionId
+        || (focused && focused.onTerminal && focused.serverId === serverId ? focused.sessionId : null);
       var currentPaneId = params.paneId
         || (focused && focused.onTerminal && focused.serverId === serverId ? focused.paneId : null);
       var rank = { permission: 0, needs_you: 0, failed: 1, working: 2, done: 3 };
       var hasAgentPanes = Boolean(global.AgentStatus && typeof global.AgentStatus.getWindowAgentPanes === 'function');
+      var RAIL_MAX = 12;
       var windows = [];
+      var order = 0;
       sessions.forEach(function (session) {
         (session.windows || []).forEach(function (win) {
           var paneEntries = hasAgentPanes ? global.AgentStatus.getWindowAgentPanes(serverId, win) : [];
-          var activePrimary = paneEntries.find(function (entry) {
-            var status = entry.info && entry.info.status;
-            return status === 'permission' || status === 'needs_you' || status === 'failed' || status === 'working'
-              || (status === 'done' && entry.info.unread === true);
-          }) || null;
-          var primary = activePrimary || paneEntries[0] || null;
+          var activePrimary = null;
+          var activeRank = 99;
+          paneEntries.forEach(function (entry) {
+            var rawStatus = entry.info && entry.info.status;
+            var normalized = rawStatus === 'needs_you' ? 'permission' : rawStatus;
+            var isLive = normalized === 'permission' || normalized === 'failed' || normalized === 'working'
+              || (normalized === 'done' && entry.info && entry.info.unread === true);
+            if (!isLive) return;
+            var r = rank[normalized] == null ? 9 : rank[normalized];
+            if (r < activeRank) {
+              activeRank = r;
+              activePrimary = { entry: entry, status: normalized };
+            }
+          });
           var isCurrent = win.id === currentWindowId;
-          if (!isCurrent && !primary) return;
-          var status = primary && primary.info.status === 'needs_you' ? 'permission'
-            : primary && primary.info.status || (isCurrent ? 'current' : '');
+          var liveStatus = activePrimary ? activePrimary.status : '';
           var pane = (currentPaneId && isCurrent && (win.panes || []).find(function (item) { return item.id === currentPaneId; }))
-            || (activePrimary && activePrimary.pane)
+            || (activePrimary && activePrimary.entry.pane)
             || (win.panes || []).find(function (item) { return item.active; }) || (win.panes || [])[0] || null;
-          windows.push({ session: session, win: win, pane: pane, info: primary && primary.info, status: status, current: isCurrent });
+          windows.push({
+            order: order,
+            session: session,
+            win: win,
+            pane: pane,
+            info: activePrimary ? activePrimary.entry.info : null,
+            liveStatus: liveStatus,
+            status: liveStatus || (isCurrent ? 'current' : 'idle'),
+            current: isCurrent,
+            sameSession: Boolean(currentSessionId && session.id === currentSessionId),
+          });
+          order += 1;
         });
       });
-      windows.sort(function (a, b) {
-        if (a.current !== b.current) return a.current ? -1 : 1;
-        return (rank[a.status] == null ? 9 : rank[a.status]) - (rank[b.status] == null ? 9 : rank[b.status])
-          || Number(a.win.index || 0) - Number(b.win.index || 0);
-      });
+      var visible = windows;
+      if (windows.length > RAIL_MAX) {
+        visible = windows.slice().sort(function (a, b) {
+          if (a.current !== b.current) return a.current ? -1 : 1;
+          var ra = a.liveStatus ? (rank[a.liveStatus] == null ? 9 : rank[a.liveStatus]) : 9;
+          var rb = b.liveStatus ? (rank[b.liveStatus] == null ? 9 : rank[b.liveStatus]) : 9;
+          if (ra !== rb) return ra - rb;
+          if (a.sameSession !== b.sameSession) return a.sameSession ? -1 : 1;
+          return a.order - b.order;
+        }).slice(0, RAIL_MAX).sort(function (a, b) {
+          return a.order - b.order;
+        });
+      }
       var windowAction = terminalViews().map(function (entry) {
         return entry.windowAction && entry.windowAction(serverId);
       }).find(Boolean);
-      var html = windows.slice(0, 6).map(function (entry) {
+      var prevSessionId = null;
+      var html = visible.map(function (entry) {
+        var sep = prevSessionId && prevSessionId !== entry.session.id
+          ? '<span class="radar-session-sep" aria-hidden="true"></span>'
+          : '';
+        prevSessionId = entry.session.id;
         var target = { name: 'terminal', params: {
           serverId: serverId, sessionId: entry.session.id, windowId: entry.win.id,
         } };
@@ -720,19 +754,29 @@
           : ' data-route="' + esc(global.Router.serialize(target)) + '"'
             + ' data-server-id="' + esc(serverId) + '" data-session="' + esc(entry.session.id) + '" data-window="' + esc(entry.win.id) + '"';
         var winNameStr = String(entry.win.name || entry.win.id || '?').trim();
-        var isAsciiWin = /^[A-Za-z0-9]/.test(winNameStr);
-        var badge = isAsciiWin ? winNameStr.slice(0, 2) : winNameStr.slice(0, 1);
-        return '<button type="button" class="radar-dot-btn' + (entry.current ? ' is-current' : '') + '"'
+        var badge = Array.from(winNameStr).slice(0, 2).join('') || '?';
+        var sessionNameStr = String(entry.session.name || entry.session.id || '').trim();
+        var tooltip = sessionNameStr ? (sessionNameStr + ' / ' + winNameStr) : winNameStr;
+        var statusDot = entry.liveStatus
+          ? '<span class="radar-status-dot is-' + esc(entry.liveStatus) + '" aria-hidden="true"></span>'
+          : '';
+        return sep + '<button type="button" class="radar-dot-btn' + (entry.current ? ' is-current' : '') + '"'
           + navAttrs + ' data-locate="1"'
           + ' data-status="' + esc(entry.status) + '"'
-          + ' aria-label="' + esc(entry.win.name + ' · ' + entry.session.name) + '"'
+          + (entry.current ? ' aria-current="page"' : '')
+          + ' title="' + esc(tooltip) + '"'
+          + ' aria-label="' + esc(tooltip) + '"'
           + ' aria-describedby="ms-rail-radar-popover">'
           + '<span class="radar-window-badge">' + esc(badge) + '</span>'
-          + '<span class="radar-status-dot is-' + esc(entry.status || 'current') + '" aria-hidden="true"></span></button>';
+          + statusDot + '</button>';
       }).join('');
       if (radar._lastHtml !== html) {
         radar._lastHtml = html;
         radar.innerHTML = html;
+        var activeChip = radar.querySelector('.radar-dot-btn.is-current');
+        if (activeChip && radar.scrollHeight > radar.clientHeight && typeof activeChip.scrollIntoView === 'function') {
+          activeChip.scrollIntoView({ block: 'nearest' });
+        }
       }
     },
 
@@ -2409,7 +2453,11 @@
       var modK = this._isMacPlatform() ? '⌘K' : 'Ctrl+K';
       var jump = global.document.querySelector('.workspace-jump');
       if (jump) {
-        jump.title = '搜索窗口与命令 (' + modK + ')';
+        var jumpLabel = '跳转窗口或命令 (' + modK + ')';
+        jump.title = jumpLabel;
+        jump.setAttribute('aria-label', jumpLabel);
+        var cue = jump.querySelector('span');
+        if (cue) cue.textContent = '跳转窗口或命令';
         var kbd = jump.querySelector('kbd');
         if (kbd) kbd.textContent = modK;
       }

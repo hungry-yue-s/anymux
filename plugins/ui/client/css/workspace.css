@@ -68,7 +68,7 @@ html[data-color-scheme="light"] .workspace-chrome .sidebar-toggle {
   box-shadow:none; backdrop-filter:none; -webkit-backdrop-filter:none;
 }
 .workspace-chrome .crumbs,.workspace-chrome .terminal-layout .crumbs {
-  display:flex; align-items:center; gap:6px; min-width:0; flex:1; margin-right:6px; text-align:left;
+  display:flex; align-items:center; gap:6px; min-width:0; flex:1 1 0; margin-right:6px; text-align:left; overflow:hidden;
 }
 .workspace-chrome .window-context {
   display:inline-flex; align-items:center; gap:0; min-width:0; max-width:100%;
@@ -160,6 +160,10 @@ html[data-color-scheme="light"] .workspace-chrome .ms-topbar .crumb-host {
 .workspace-chrome .crumb-session { flex:0 1 auto; min-width:48px; max-width:180px; }
 .workspace-chrome .crumb-window { flex:0 1 auto; min-width:52px; max-width:180px; }
 @media (max-width:1360px) {
+  .workspace-chrome .crumb-host { max-width:112px; }
+  .workspace-chrome .crumb-session { max-width:128px; }
+  .workspace-chrome .crumb-window { max-width:136px; }
+  .workspace-chrome .page-title,.workspace-chrome .terminal-layout .page-title { min-width:56px; max-width:196px; }
   body.fp-side-open .ms-app:not(.sidebar-collapsed) .ms-topbar.has-pane-crumb .crumb-session {
     position:relative; flex:0 0 auto; min-width:26px; max-width:26px; padding:0 4px; justify-content:center;
   }
@@ -290,11 +294,76 @@ html[data-color-scheme="light"] .needs-you-pill:hover {
   display:inline-flex; align-items:center; justify-content:center; width:28px; min-width:28px; height:28px;
   flex:0 0 28px; border:0; background:none;
   color:var(--workspace-muted); padding:0; border-radius:7px; white-space:nowrap; cursor:pointer;
+  transition:background var(--dur-fast,120ms) ease,border-color var(--dur-fast,120ms) ease,color var(--dur-fast,120ms) ease,box-shadow var(--dur-fast,120ms) ease,transform 100ms ease;
 }
 .ms-app.mode-terminal.sidebar-collapsed .workspace-chrome .workspace-jump { display:none; }
 .workspace-jump span,.workspace-jump kbd { display:none; }
-.workspace-jump svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.75; }
+.workspace-jump svg { width:16px; height:16px; flex:none; fill:none; stroke:currentColor; stroke-width:1.75; }
 .workspace-jump:hover { background:var(--workspace-hover); color:var(--workspace-text); }
+.workspace-jump:active { transform:scale(.98); }
+@media (min-width:1121px) {
+  body:not(.fp-side-open) .ms-app .workspace-chrome .workspace-jump,
+  body:not(.fp-side-open) .ms-app.mode-terminal.sidebar-collapsed .workspace-chrome .workspace-jump {
+    display:inline-flex; align-items:center; justify-content:flex-start; gap:7px;
+    flex:0 1 clamp(220px,19vw,340px); width:clamp(220px,19vw,340px); min-width:220px; max-width:340px;
+    height:28px; margin:0 4px; padding:0 10px;
+    border:1px solid var(--workspace-line-strong); border-radius:8px;
+    background:var(--workspace-panel); color:var(--workspace-muted);
+    box-shadow:inset 0 1px 0 color-mix(in srgb,var(--workspace-text) 4%,transparent);
+  }
+  body:not(.fp-side-open) .ms-app .workspace-chrome .workspace-jump svg { width:14px; height:14px; opacity:.74; }
+  body:not(.fp-side-open) .ms-app .workspace-chrome .workspace-jump span {
+    display:block; flex:1 1 auto; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+    text-align:left; font-size:12px; font-weight:450; line-height:1; color:var(--workspace-muted);
+  }
+  body:not(.fp-side-open) .ms-app .workspace-chrome .workspace-jump kbd {
+    display:inline-flex; align-items:center; justify-content:center; flex:none;
+    height:18px; padding:0 5px; border-radius:5px;
+    border:1px solid var(--workspace-line);
+    background:color-mix(in srgb,var(--workspace-text) 6%,var(--workspace-bg));
+    color:var(--workspace-muted); font-family:var(--font-mono); font-size:10.5px; font-weight:550; line-height:1;
+    font-variant-numeric:tabular-nums;
+  }
+  body:not(.fp-side-open) .ms-app .workspace-chrome .workspace-jump:hover,
+  body:not(.fp-side-open) .ms-app.mode-terminal.sidebar-collapsed .workspace-chrome .workspace-jump:hover {
+    background:color-mix(in srgb,var(--workspace-hover) 62%,var(--workspace-panel));
+    border-color:color-mix(in srgb,var(--workspace-accent) 46%,var(--workspace-line-strong));
+    color:var(--workspace-text);
+  }
+  body:not(.fp-side-open) .ms-app .workspace-chrome .workspace-jump:hover svg { opacity:1; color:var(--workspace-text); }
+  body:not(.fp-side-open) .ms-app .workspace-chrome .workspace-jump:hover span { color:var(--workspace-text); }
+  body:not(.fp-side-open) .ms-app .workspace-chrome .workspace-jump:hover kbd {
+    border-color:color-mix(in srgb,var(--workspace-accent) 40%,var(--workspace-line-strong));
+    color:var(--workspace-text);
+  }
+  body:not(.fp-side-open) .ms-app .workspace-chrome .workspace-jump:focus-visible,
+  body:not(.fp-side-open) .ms-app.mode-terminal.sidebar-collapsed .workspace-chrome .workspace-jump:focus-visible {
+    outline:2px solid var(--workspace-accent); outline-offset:1px;
+  }
+  body:not(.fp-side-open) .ms-app.mode-terminal.sidebar-collapsed .sidebar-footer .nav-rail-search { display:none; }
+  html[data-color-scheme="light"] body:not(.fp-side-open) .ms-app .workspace-chrome .workspace-jump {
+    background:var(--ui-surface-raised,var(--workspace-panel));
+    box-shadow:0 1px 2px color-mix(in srgb,var(--workspace-text) 5%,transparent);
+  }
+  html[data-backdrop-active] body:not(.fp-side-open) .ms-app .workspace-chrome .workspace-jump,
+  html[data-backdrop-active] body:not(.fp-side-open) .ms-app.mode-terminal.sidebar-collapsed .workspace-chrome .workspace-jump {
+    background:var(--glass-pill-bg);
+    border-color:var(--glass-hairline);
+    box-shadow:inset 0 1px 0 var(--glass-specular-soft);
+    backdrop-filter:blur(12px) saturate(150%);
+    -webkit-backdrop-filter:blur(12px) saturate(150%);
+  }
+  html[data-backdrop-active] body:not(.fp-side-open) .ms-app .workspace-chrome .workspace-jump:hover,
+  html[data-backdrop-active] body:not(.fp-side-open) .ms-app.mode-terminal.sidebar-collapsed .workspace-chrome .workspace-jump:hover {
+    background:var(--glass-pill-hover-bg);
+    border-color:color-mix(in srgb,var(--workspace-accent) 46%,var(--glass-hairline));
+    box-shadow:inset 0 1px 0 var(--glass-specular-top);
+  }
+  html[data-backdrop-active] body:not(.fp-side-open) .ms-app .workspace-chrome .workspace-jump kbd {
+    background:color-mix(in srgb,var(--workspace-text) 8%,transparent);
+    border-color:var(--glass-hairline-soft);
+  }
+}
 /* Unified spineless sidebar when expanded; 44px pure icon rail when collapsed in terminal mode. */
 .ms-app .ms-sidebar {
   grid-row:2; grid-column:1; position:relative; top:auto; min-height:0; height:auto; max-height:none;
@@ -486,34 +555,49 @@ html[data-color-scheme="light"] .needs-you-pill:hover {
 .ms-app.mode-terminal.sidebar-collapsed .sidebar-footer .nav-item:last-child { margin-top:auto; }
 .rail-radar { display:none; }
 .ms-app.mode-terminal.sidebar-collapsed .sidebar-footer .rail-radar {
-  display:flex; flex-direction:column; align-items:center; gap:6px;
-  width:100%; flex:1 1 auto; min-height:0; overflow-y:auto; overflow-x:hidden;
-  padding:6px 0; margin:2px 0; scrollbar-width:none;
+  display:flex; flex-direction:column; align-items:center; gap:5px;
+  width:calc(100% + 12px); flex:1 1 auto; min-height:0; overflow-y:auto; overflow-x:hidden;
+  padding:8px 0; margin:2px -6px; scrollbar-width:none; scroll-behavior:smooth;
   border-top:1px solid color-mix(in srgb,var(--workspace-line) 70%,transparent);
   border-bottom:1px solid color-mix(in srgb,var(--workspace-line) 70%,transparent);
 }
 .ms-app.mode-terminal.sidebar-collapsed .sidebar-footer .rail-radar::-webkit-scrollbar { display:none; }
 .ms-app.mode-terminal.sidebar-collapsed .sidebar-footer .rail-radar:empty { display:none; }
+.radar-session-sep {
+  width:18px; height:1px; flex:0 0 1px; margin:2px 0;
+  background:color-mix(in srgb,var(--workspace-line-strong) 72%,transparent);
+  border-radius:999px; pointer-events:none;
+}
 .radar-dot-btn {
-  position:relative; width:36px; height:36px; flex:0 0 36px;
+  position:relative; width:36px; height:34px; flex:0 0 34px;
   display:inline-flex; align-items:center; justify-content:center; padding:0;
-  border:1px solid transparent; border-radius:9px;
-  background:color-mix(in srgb,var(--workspace-text) 4%,transparent);
+  border:1px solid transparent; border-radius:8px;
+  background:color-mix(in srgb,var(--workspace-text) 4.5%,transparent);
   color:var(--workspace-muted); cursor:pointer;
-  transition:background 140ms ease,border-color 140ms ease,color 140ms ease,transform 120ms ease;
+  transition:background 140ms ease,border-color 140ms ease,color 140ms ease,transform 100ms ease;
 }
 .radar-dot-btn:hover,.radar-dot-btn:focus-visible {
   background:var(--workspace-hover); color:var(--workspace-text);
-  border-color:color-mix(in srgb,var(--workspace-text) 14%,transparent);
+  border-color:color-mix(in srgb,var(--workspace-text) 16%,transparent);
 }
+.radar-dot-btn:active { transform:scale(.95); }
+.radar-dot-btn:focus-visible { outline:2px solid var(--workspace-accent); outline-offset:1px; }
 .radar-dot-btn.is-current {
   background:color-mix(in srgb,var(--workspace-accent) 16%,transparent);
-  border-color:color-mix(in srgb,var(--workspace-accent) 44%,transparent);
+  border-color:color-mix(in srgb,var(--workspace-accent) 48%,transparent);
   color:var(--workspace-text);
 }
-.radar-window-badge { font-size:12px; font-weight:650; letter-spacing:-.02em; line-height:1; color:inherit; }
+.radar-dot-btn.is-current::before {
+  content:""; position:absolute; left:-8px; top:50%; width:3px; height:18px;
+  transform:translateY(-50%); border-radius:999px;
+  background:var(--workspace-accent); pointer-events:none;
+}
+.radar-window-badge {
+  font-size:11px; font-weight:620; letter-spacing:-.02em; line-height:1; color:inherit;
+  max-width:30px; overflow:hidden; text-overflow:clip; white-space:nowrap;
+}
 .radar-status-dot {
-  position:absolute; right:4px; bottom:4px; width:7px; height:7px;
+  position:absolute; right:3px; bottom:3px; width:6.5px; height:6.5px;
   border-radius:50%; background:var(--workspace-accent);
   box-shadow:0 0 0 1.5px var(--workspace-sidebar);
 }
@@ -843,6 +927,22 @@ html[data-backdrop-active] .sb-live-strip {
   border-color:var(--glass-hairline-soft);
   background:var(--glass-pill-bg);
 }
+html[data-backdrop-active] .ms-app.mode-terminal.sidebar-collapsed .sidebar-footer .rail-radar {
+  border-top-color:var(--glass-hairline-soft);
+  border-bottom-color:var(--glass-hairline-soft);
+}
+html[data-backdrop-active] .radar-session-sep { background:var(--glass-hairline-soft); }
+html[data-backdrop-active] .radar-dot-btn { background:var(--glass-pill-bg); }
+html[data-backdrop-active] .radar-dot-btn:hover,
+html[data-backdrop-active] .radar-dot-btn:focus-visible {
+  background:var(--glass-pill-hover-bg);
+  border-color:var(--glass-hairline-soft);
+}
+html[data-backdrop-active] .radar-dot-btn.is-current {
+  background:color-mix(in srgb,var(--workspace-accent) 22%,var(--glass-pill-bg));
+  border-color:color-mix(in srgb,var(--workspace-accent) 52%,var(--glass-hairline));
+  box-shadow:inset 0 1px 0 var(--glass-specular-soft);
+}
 html[data-backdrop-active] .rail-radar-rows { border-top-color:var(--glass-hairline-soft); }
 html[data-backdrop-active] :is(.ms-modal,.ms-popover,#ms-sidebar-context-menu,.workspace-terminal-menu,.workspace-pane-menu,.ms-toast,.rail-radar-popover) {
   border-radius:var(--radius-float,14px);
@@ -919,7 +1019,7 @@ html[data-backdrop-active] :is(.ms-app .subnav,.ms-app .ms-content,.ms-app .ms-s
 button { touch-action:manipulation; }
 @media (prefers-reduced-motion:reduce) {
   .ms-app *,.cmd-palette-overlay *,#ms-server-popover,#ms-sidebar-context-menu,.rail-radar-popover,.notification-panel,.agent-state-ico.is-working .agent-spinner {
-    animation:none!important; transition:none!important;
+    animation:none!important; transition:none!important; scroll-behavior:auto!important;
   }
 }
 @media (max-width:1200px) {
@@ -1203,11 +1303,15 @@ html[data-color-scheme="light"] {
   }
   .cmd-palette-overlay,
   html[data-backdrop-active] .needs-you-pill,
+  html[data-backdrop-active] body:not(.fp-side-open) .ms-app .workspace-chrome .workspace-jump,
+  html[data-backdrop-active] body:not(.fp-side-open) .ms-app.mode-terminal.sidebar-collapsed .workspace-chrome .workspace-jump,
   html[data-backdrop-active] :is(.ms-modal,.ms-popover,#ms-sidebar-context-menu,.workspace-terminal-menu,.workspace-pane-menu,.ms-toast,.rail-radar-popover),
   html[data-backdrop-active] .cmd-palette-modal {
     backdrop-filter:none;
     -webkit-backdrop-filter:none;
   }
+  html[data-backdrop-active] body:not(.fp-side-open) .ms-app .workspace-chrome .workspace-jump,
+  html[data-backdrop-active] body:not(.fp-side-open) .ms-app.mode-terminal.sidebar-collapsed .workspace-chrome .workspace-jump,
   html[data-backdrop-active] :is(.ms-modal,.ms-popover,#ms-sidebar-context-menu,.workspace-terminal-menu,.workspace-pane-menu,.ms-toast,.rail-radar-popover),
   html[data-backdrop-active] .cmd-palette-modal {
     background:var(--workspace-panel);
