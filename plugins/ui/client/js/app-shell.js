@@ -664,6 +664,71 @@
       if (!state.frozen && global.Router && typeof global.Router.current === 'function') this.render(global.Router.current());
     },
 
+    _unreadPreviewWindows: function (serverId, workspace) {
+      var map = Object.create(null);
+      if (!serverId) return map;
+      if (global.NotificationPanel && typeof global.NotificationPanel.unreadPreviewWindowIds === 'function') {
+        try {
+          var liveIds = global.NotificationPanel.unreadPreviewWindowIds(serverId);
+          if (Array.isArray(liveIds)) {
+            for (var li = 0; li < liveIds.length; li += 1) {
+              if (liveIds[li]) map[liveIds[li]] = true;
+            }
+          }
+        } catch (_e0) { /* ignore */ }
+      }
+      var instanceId = workspace && workspace.instanceId ? String(workspace.instanceId) : '';
+      try {
+        var raw = global.localStorage && global.localStorage.getItem('anymux_document_notifications_v1');
+        if (raw) {
+          var list = JSON.parse(raw);
+          if (Array.isArray(list)) {
+            for (var i = 0; i < list.length; i += 1) {
+              var n = list[i];
+              if (!n || n.read || n.reminderSeen) continue;
+              if (n.type !== 'document' && n.type !== 'git') continue;
+              if ((n.serverId || 'local') !== serverId) continue;
+              var target = n.target;
+              if (!target || !target.windowId) continue;
+              if (instanceId && target.instanceId && target.instanceId !== instanceId) continue;
+              map[target.windowId] = true;
+            }
+          }
+        }
+      } catch (_e) { /* storage unavailable */ }
+      if (instanceId && workspace && Array.isArray(workspace.sessions) && global.localStorage) {
+        for (var s = 0; s < workspace.sessions.length; s += 1) {
+          var wins = workspace.sessions[s].windows || [];
+          for (var w = 0; w < wins.length; w += 1) {
+            var wid = wins[w] && wins[w].id;
+            if (!wid || map[wid]) continue;
+            try {
+              var key = 'tmux_file_preview_dock_v4:' + encodeURIComponent(serverId + '\u0000' + instanceId + '\u0000' + wid);
+              var dockRaw = global.localStorage.getItem(key);
+              if (!dockRaw) continue;
+              var dockParsed = JSON.parse(dockRaw);
+              if (dockParsed && Array.isArray(dockParsed.tabs)
+                && dockParsed.tabs.some(function (t) { return t && t.unread === true; })) {
+                map[wid] = true;
+              }
+            } catch (_e2) { /* ignore malformed dock entry */ }
+          }
+        }
+      }
+      return map;
+    },
+
+    _normalizeAttentionStatus: function (info) {
+      if (!info || !info.status) return '';
+      var st = info.status;
+      if (st === 'permission' || st === 'needs_you' || st === 'needs_input' || st === 'waiting_attention') {
+        return 'permission';
+      }
+      if (st === 'failed') return 'failed';
+      if (st === 'done' && info.unread === true) return 'done';
+      return '';
+    },
+
     _renderCollapsedRadar: function (serverId, route) {
       var radar = el('ms-rail-radar');
       if (!radar) return;
@@ -678,28 +743,65 @@
       var focused = global.Blocks?.ui?.selectedContext?.();
       var currentWindowId = params.windowId
         || (focused && focused.onTerminal && focused.serverId === serverId ? focused.windowId : null);
+      if (!currentWindowId) {
+        var defaultTarget = this.resolveDefaultTarget(serverId);
+        if (defaultTarget && defaultTarget.params && defaultTarget.params.windowId) {
+          currentWindowId = defaultTarget.params.windowId;
+        }
+      }
       var currentPaneId = params.paneId
         || (focused && focused.onTerminal && focused.serverId === serverId ? focused.paneId : null);
-      var rank = { permission: 0, needs_you: 0, failed: 1, working: 2, done: 3 };
+      var rank = { permission: 0, failed: 1, done: 2, 'unread-doc': 3, working: 4, current: 5 };
       var hasAgentPanes = Boolean(global.AgentStatus && typeof global.AgentStatus.getWindowAgentPanes === 'function');
+      var hasWindowStatus = Boolean(global.AgentStatus && typeof global.AgentStatus.getWindow === 'function');
+      var unreadPreviewWins = this._unreadPreviewWindows(serverId, workspace);
+      var self = this;
       var windows = [];
       sessions.forEach(function (session) {
         (session.windows || []).forEach(function (win) {
           var paneEntries = hasAgentPanes ? global.AgentStatus.getWindowAgentPanes(serverId, win) : [];
-          var activePrimary = paneEntries.find(function (entry) {
-            var status = entry.info && entry.info.status;
-            return status === 'permission' || status === 'needs_you' || status === 'failed' || status === 'working'
-              || (status === 'done' && entry.info.unread === true);
-          }) || null;
-          var primary = activePrimary || paneEntries[0] || null;
+          var bestAttention = null;
+          var bestAttentionStatus = '';
+          var bestAttentionRank = 99;
+          var workingEntry = null;
+          for (var i = 0; i < paneEntries.length; i += 1) {
+            var entry = paneEntries[i];
+            var attStatus = self._normalizeAttentionStatus(entry && entry.info);
+            if (attStatus) {
+              var attRank = rank[attStatus];
+              if (attRank < bestAttentionRank) {
+                bestAttentionRank = attRank;
+                bestAttention = entry;
+                bestAttentionStatus = attStatus;
+              }
+            } else if (!workingEntry && entry && entry.info && entry.info.status === 'working') {
+              workingEntry = entry;
+            }
+          }
+          if (!bestAttentionStatus && hasWindowStatus) {
+            bestAttentionStatus = self._normalizeAttentionStatus(global.AgentStatus.getWindow(serverId, win));
+          }
+          var hasUnreadDoc = Boolean(unreadPreviewWins[win.id]);
+          var needsAttention = Boolean(bestAttentionStatus || hasUnreadDoc);
           var isCurrent = win.id === currentWindowId;
-          if (!isCurrent && !primary) return;
-          var status = primary && primary.info.status === 'needs_you' ? 'permission'
-            : primary && primary.info.status || (isCurrent ? 'current' : '');
+          // Quiet attention-only rail: show only the current window and windows actively needing attention.
+          if (!isCurrent && !needsAttention) return;
+          var status = bestAttentionStatus
+            || (hasUnreadDoc ? 'unread-doc' : (isCurrent && workingEntry ? 'working' : 'current'));
           var pane = (currentPaneId && isCurrent && (win.panes || []).find(function (item) { return item.id === currentPaneId; }))
-            || (activePrimary && activePrimary.pane)
+            || (bestAttention && bestAttention.pane)
+            || (workingEntry && workingEntry.pane)
             || (win.panes || []).find(function (item) { return item.active; }) || (win.panes || [])[0] || null;
-          windows.push({ session: session, win: win, pane: pane, info: primary && primary.info, status: status, current: isCurrent });
+          windows.push({
+            session: session,
+            win: win,
+            pane: pane,
+            info: (bestAttention && bestAttention.info) || (workingEntry && workingEntry.info) || null,
+            status: status,
+            current: isCurrent,
+            needsAttention: needsAttention,
+            hasUnreadDoc: hasUnreadDoc,
+          });
         });
       });
       windows.sort(function (a, b) {
@@ -722,10 +824,15 @@
         var winNameStr = String(entry.win.name || entry.win.id || '?').trim();
         var isAsciiWin = /^[A-Za-z0-9]/.test(winNameStr);
         var badge = isAsciiWin ? winNameStr.slice(0, 2) : winNameStr.slice(0, 1);
+        var labelSuffix = entry.status === 'permission' ? ' · 需处理'
+          : entry.status === 'failed' ? ' · 失败'
+            : entry.status === 'done' ? ' · 未读完成'
+              : entry.status === 'unread-doc' ? ' · 未读文档' : '';
         return '<button type="button" class="radar-dot-btn' + (entry.current ? ' is-current' : '') + '"'
           + navAttrs + ' data-locate="1"'
+          + (entry.needsAttention ? ' data-attention="1"' : '')
           + ' data-status="' + esc(entry.status) + '"'
-          + ' aria-label="' + esc(entry.win.name + ' · ' + entry.session.name) + '"'
+          + ' aria-label="' + esc(entry.win.name + ' · ' + entry.session.name + labelSuffix) + '"'
           + ' aria-describedby="ms-rail-radar-popover">'
           + '<span class="radar-window-badge">' + esc(badge) + '</span>'
           + '<span class="radar-status-dot is-' + esc(entry.status || 'current') + '" aria-hidden="true"></span></button>';
@@ -2416,6 +2523,7 @@
       var railSearch = global.document.querySelector('.nav-rail-search');
       if (railSearch) {
         railSearch.title = '快速切换 (' + modK + ')';
+        railSearch.setAttribute('data-shortcut', this._isMacPlatform() ? '⌘K' : '^K');
         var railKbd = railSearch.querySelector('kbd');
         if (railKbd) railKbd.textContent = modK;
       }
@@ -2593,6 +2701,12 @@
   global.addEventListener('storage', function (event) {
     if (!event || !event.key || event.key === AppShell.RECENT_KEY) {
       AppShell._recentCache = null;
+    }
+    if (event && event.key && (event.key === 'anymux_document_notifications_v1' || event.key.indexOf('tmux_file_preview_dock_v4:') === 0)) {
+      var route = global.Store && typeof global.Store.getState === 'function' ? global.Store.getState().route : null;
+      if (route && AppShell.mode(route) === 'terminal') {
+        AppShell._renderCollapsedRadar(AppShell.activeServerId(), route);
+      }
     }
   });
 

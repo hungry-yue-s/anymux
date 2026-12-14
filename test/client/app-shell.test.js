@@ -2621,4 +2621,131 @@ describe('native titlebar drag regions', () => {
     expect(msgs.length).toBe(countBefore);
     dom2.window.close();
   });
+
+  it('enforces Variant B 38px web chrome (44px native titlebar), 2-level expanded breadcrumb, and quiet topbar icon opacity', () => {
+    const workspaceCss = readFileSync('plugins/ui/client/css/workspace.css', 'utf8');
+    const fpWorkspaceCss = readFileSync('plugins/files/client/css/file-preview-workspace.css', 'utf8');
+
+    // Fork 1B: 38px Zen web chrome while preserving 44px macOS native titlebar clearance
+    expect(workspaceCss).toContain('html:not(.tmux-native-titlebar) body { --workspace-chrome-height:38px; }');
+    expect(workspaceCss).toContain('html.tmux-native-titlebar body { --workspace-chrome-height:44px; }');
+    expect(fpWorkspaceCss).toContain('min-height: var(--workspace-chrome-height, 38px);');
+    expect(fpWorkspaceCss).toContain('height: var(--workspace-chrome-height, 38px);');
+
+    // Fork 1B: Expanded sidebar hides redundant session crumb + adjacent separator; collapsed sidebar reveals all 4 levels
+    expect(workspaceCss).toContain('.ms-app:not(.sidebar-collapsed) .workspace-chrome .ms-topbar.terminal-layout .crumb-session,');
+    expect(workspaceCss).toContain('.ms-app:not(.sidebar-collapsed) .workspace-chrome .ms-topbar.terminal-layout .crumb-sep:has(+ .crumb-session) { display:none; }');
+    expect(workspaceCss).not.toMatch(/\.ms-app\.sidebar-collapsed[^{]*\.crumb-session\s*\{[^}]*display:\s*none/);
+
+    // Fork 1B: Quiet hairline topbar icon opacity (0.72 inactive -> 1 on hover/focus)
+    expect(workspaceCss).toMatch(/\.workspace-chrome \.sidebar-toggle[\s\S]*?opacity:\.72;/);
+    expect(workspaceCss).toMatch(/\.workspace-chrome \.wb-icon-button:focus-visible[\s\S]*?opacity:1;/);
+
+    // Fork 2B: Top-positioned ⌘K search trigger on collapsed 54px rail
+    expect(workspaceCss).toMatch(/\.ms-app\.mode-terminal\.sidebar-collapsed \.sidebar-footer \.nav-rail-search\s*\{[^}]*order:0;/);
+    expect(workspaceCss).toMatch(/\.ms-app\.mode-terminal\.sidebar-collapsed \.sidebar-footer \.rail-radar\s*\{[^}]*order:1;/);
+  });
+
+  it('keeps the collapsed 54px rail strictly attention-only (active + needs_input/waiting_attention/failed/unread done/unread docs) with platform shortcut hint', () => {
+    const dom = new JSDOM(
+      SHELL_DOM
+        .replace('<div id="ms-server-popover" hidden></div>', '<button class="nav-rail-search" title="⌘K"></button><div id="ms-rail-radar"></div><div id="ms-server-popover" hidden></div><div id="ms-rail-radar-popover" hidden></div>'),
+      { url: 'http://localhost/', runScripts: 'outside-only' },
+    );
+    const win = dom.window;
+    Object.defineProperty(win.navigator, 'platform', { value: 'MacIntel', configurable: true });
+    loadSlots(win);
+    win.eval(ROUTER);
+    win.eval(STORE);
+    win.eval(SHELL);
+
+    const statusByPane = {
+      '%1': { status: 'idle', agentType: 'claude', updatedAt: 100 },
+      '%2': { status: 'idle', agentType: 'claude', updatedAt: 100 },
+      '%3': { status: 'working', agentType: 'codex', updatedAt: 200 },
+      '%4': { status: 'done', unread: false, agentType: 'claude', updatedAt: 250 },
+      '%5': { status: 'needs_input', agentType: 'claude', updatedAt: 300 },
+      '%6': { status: 'waiting_attention', agentType: 'codex', updatedAt: 310 },
+      '%7': { status: 'failed', agentType: 'claude', updatedAt: 320 },
+      '%8': { status: 'done', unread: true, agentType: 'claude', updatedAt: 330 },
+    };
+    win.AgentStatus = {
+      getPane: (_sid, pid) => statusByPane[pid] || null,
+      getWindowAgentPanes: (_sid, w) => (w?.panes || [])
+        .map((p) => ({ pane: p, info: statusByPane[p.id] }))
+        .filter((x) => x.info),
+      getWindow: () => null,
+      subscribe: () => () => {},
+    };
+
+    // Unread preview doc notice for @9, read notice for @10, and persisted unread dock tab for @11
+    win.localStorage.setItem('anymux_document_notifications_v1', JSON.stringify([
+      { id: 'doc-1', type: 'document', read: false, reminderSeen: false, serverId: 'local', path: '/tmp/plan.md', target: { instanceId: '999:1700000000', windowId: '@9' } },
+      { id: 'doc-2', type: 'document', read: true, reminderSeen: false, serverId: 'local', path: '/tmp/old.md', target: { instanceId: '999:1700000000', windowId: '@10' } },
+    ]));
+    win.localStorage.setItem(
+      'tmux_file_preview_dock_v4:' + encodeURIComponent('local\u0000999:1700000000\u0000@11'),
+      JSON.stringify({ version: 1, tabs: [{ path: '/tmp/report.md', unread: true }] }),
+    );
+
+    win.Store.setServers([{ id: 'local', name: '本机', kind: 'local', immutable: true }]);
+    win.Store.setHealth('local', { state: 'online', latencyMs: 2, capabilities: {} });
+    win.Store.setWorkspace('local', {
+      serverId: 'local',
+      instanceId: '999:1700000000',
+      provider: 'tmux',
+      actions: TMUX_ACTIONS,
+      sessions: [{
+        id: '$0',
+        name: 'anymux-release',
+        active: true,
+        windows: [
+          { id: '@1', index: 0, name: 'ui-polish', active: true, panes: [{ id: '%1', command: 'claude', active: true }] },
+          { id: '@2', index: 1, name: 'idle-agent', active: false, panes: [{ id: '%2', command: 'claude', active: true }] },
+          { id: '@3', index: 2, name: 'bg-working', active: false, panes: [{ id: '%3', command: 'codex', active: true }] },
+          { id: '@4', index: 3, name: 'read-done', active: false, panes: [{ id: '%4', command: 'claude', active: true }] },
+          { id: '@5', index: 4, name: 'ask-input', active: false, panes: [{ id: '%5', command: 'claude', active: true }] },
+          { id: '@6', index: 5, name: 'wait-attn', active: false, panes: [{ id: '%6', command: 'codex', active: true }] },
+          { id: '@7', index: 6, name: 'failed-job', active: false, panes: [{ id: '%7', command: 'claude', active: true }] },
+          { id: '@8', index: 7, name: 'done-unread', active: false, panes: [{ id: '%8', command: 'claude', active: true }] },
+          { id: '@9', index: 8, name: 'doc-unread', active: false, panes: [{ id: '%9', command: 'zsh', active: true }] },
+          { id: '@10', index: 9, name: 'doc-read', active: false, panes: [{ id: '%10', command: 'zsh', active: true }] },
+          { id: '@11', index: 10, name: 'dock-unread', active: false, panes: [{ id: '%11', command: 'zsh', active: true }] },
+        ],
+      }],
+    });
+    win.Store.setRoute({ name: 'terminal', params: { serverId: 'local', sessionId: '$0', windowId: '@1', paneId: '%1' } });
+    win.AppShell.applyUiPrefs();
+    win.AppShell.render();
+
+    expect(win.document.querySelector('.nav-rail-search').getAttribute('data-shortcut')).toBe('⌘K');
+
+    // Cap is 6 items: current (@1) + highest-priority attention windows (@5, @6, @7, @8, @9)
+    const buttons = [...win.document.querySelectorAll('#ms-rail-radar .radar-dot-btn')];
+    const windowIds = buttons.map((b) => b.dataset.window);
+    expect(windowIds).toEqual(['@1', '@5', '@6', '@7', '@8', '@9']);
+    expect(windowIds).not.toContain('@2'); // idle agent excluded
+    expect(windowIds).not.toContain('@3'); // quiet background working excluded
+    expect(windowIds).not.toContain('@4'); // read done excluded
+    expect(windowIds).not.toContain('@10'); // read doc excluded
+
+    expect(buttons[0].classList.contains('is-current')).toBe(true);
+    expect(buttons[1].dataset.status).toBe('permission');
+    expect(buttons[1].dataset.attention).toBe('1');
+    expect(buttons[2].dataset.status).toBe('permission');
+    expect(buttons[3].dataset.status).toBe('failed');
+    expect(buttons[4].dataset.status).toBe('done');
+    expect(buttons[5].dataset.status).toBe('unread-doc');
+    expect(buttons[5].getAttribute('aria-label')).toContain('未读文档');
+
+    // Clear agent alerts so persisted unread dock tab (@11) surfaces alongside @1 and @9
+    delete statusByPane['%5'];
+    delete statusByPane['%6'];
+    delete statusByPane['%7'];
+    delete statusByPane['%8'];
+    win.AppShell.render();
+    const docButtons = [...win.document.querySelectorAll('#ms-rail-radar .radar-dot-btn')].map((b) => b.dataset.window);
+    expect(docButtons).toEqual(['@1', '@9', '@11']);
+    win.close();
+  });
 });
