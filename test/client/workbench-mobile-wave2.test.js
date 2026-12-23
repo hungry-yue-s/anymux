@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 
 import {
@@ -37,6 +38,14 @@ import {
   sendSmartKeySequence,
   tapStickyModifier,
 } from '../../plugins/workbench/client/mobile/sticky-and-smart-keys.js';
+import {
+  bindFlickGesture,
+  createPrimaryStrip,
+  createTrackpadScrubber,
+  openFallbackPasteSheet,
+} from '../../plugins/workbench/client/mobile/toolbar-strip.js';
+import { createWorkbench } from '../../plugins/workbench/client/index.js';
+import { SeamWindowSession } from '../../plugins/workbench/client/seam-window-session.js';
 
 function createDomStub() {
   const dom = new JSDOM('<!doctype html><html><body><div class="seam-pane"><div class="pane-body"><div class="xterm"><div class="xterm-screen"></div></div></div></div></body></html>');
@@ -528,5 +537,414 @@ describe('mobile agent/shell input-zone detection and touch tap click encoding',
     expect(resolveHorizontalPaneSwipe(45, 4, 0)).toBe(0);
     expect(resolveHorizontalPaneSwipe(-70, 68, 120)).toBe(0);
     expect(resolveHorizontalPaneSwipe(-30, 0, 40)).toBe(0);
+  });
+});
+
+describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip', () => {
+  it('applies sticky Ctrl/Alt/Shift to DECCKM SS3 arrows, special Ctrl chords, Tab/Enter combos, and leaves macros untouched', () => {
+    const ctrlOnce = { ctrl: 'once', alt: 'off', shift: 'off' };
+    const altOnce = { ctrl: 'off', alt: 'once', shift: 'off' };
+    const shiftOnce = { ctrl: 'off', alt: 'off', shift: 'once' };
+    const allLocked = { ctrl: 'locked', alt: 'locked', shift: 'locked' };
+
+    // DECCKM SS3 cursor keys + sticky modifiers -> modified CSI
+    expect(applyStickyModifiersToInput('\x1bOA', ctrlOnce, { applicationCursorKeysMode: true })).toBe('\x1b[1;5A');
+    expect(applyStickyModifiersToInput('\x1bOB', altOnce, { applicationCursorKeysMode: true })).toBe('\x1b[1;3B');
+    expect(applyStickyModifiersToInput('\x1bOC', shiftOnce, { applicationCursorKeysMode: true })).toBe('\x1b[1;2C');
+    expect(applyStickyModifiersToInput('\x1bOD', allLocked, { applicationCursorKeysMode: true })).toBe('\x1b[1;8D');
+    expect(applyStickyModifiersToInput('\x1bOH', ctrlOnce, { applicationCursorKeysMode: true })).toBe('\x1b[1;5H');
+    expect(applyStickyModifiersToInput('\x1bOF', shiftOnce, { applicationCursorKeysMode: true })).toBe('\x1b[1;2F');
+
+    // Special Ctrl chords
+    expect(applyStickyModifiersToInput(' ', ctrlOnce)).toBe('\x00');
+    expect(applyStickyModifiersToInput('/', ctrlOnce)).toBe('\x1f');
+    expect(applyStickyModifiersToInput('?', ctrlOnce)).toBe('\x7f');
+    expect(applyStickyModifiersToInput('[', ctrlOnce)).toBe('\x1b');
+    expect(applyStickyModifiersToInput(']', ctrlOnce)).toBe('\x1d');
+    expect(applyStickyModifiersToInput('\\', ctrlOnce)).toBe('\x1c');
+    expect(applyStickyModifiersToInput('^', ctrlOnce)).toBe('\x1e');
+    expect(applyStickyModifiersToInput('_', ctrlOnce)).toBe('\x1f');
+
+    // Shift+Tab and modified Enter encodings
+    expect(applyStickyModifiersToInput('\t', shiftOnce)).toBe('\x1b[Z');
+    expect(applyStickyModifiersToInput('\r', shiftOnce, { kittyKeyboardFlags: 1 })).toBe('\x1b[13;2u');
+    expect(applyStickyModifiersToInput('\r', shiftOnce, { modifyOtherKeys: 2 })).toBe('\x1b[27;2;13~');
+    expect(applyStickyModifiersToInput('\r', shiftOnce, {})).toBe('\x1b\r');
+
+    expect(applyStickyModifiersToInput('\r', altOnce, { kittyKeyboardFlags: 1 })).toBe('\x1b[13;3u');
+    expect(applyStickyModifiersToInput('\r', altOnce, { modifyOtherKeys: 2 })).toBe('\x1b[27;3;13~');
+    expect(applyStickyModifiersToInput('\r', altOnce, {})).toBe('\x1b\r');
+
+    expect(applyStickyModifiersToInput('\r', ctrlOnce, { kittyKeyboardFlags: 1 })).toBe('\x1b[13;5u');
+    expect(applyStickyModifiersToInput('\r', ctrlOnce, { modifyOtherKeys: 2 })).toBe('\x1b[27;5;13~');
+    expect(applyStickyModifiersToInput('\r', ctrlOnce, {})).toBe('\r');
+
+    // Never mangle multi-char macros/commands
+    expect(applyStickyModifiersToInput('/compact\r', allLocked, {})).toBe('/compact\r');
+    expect(applyStickyModifiersToInput('\x1b[5~', allLocked, {})).toBe('\x1b[5~');
+    expect(applyStickyModifiersToInput('git status', altOnce, {})).toBe('git status');
+  });
+
+  it('resolves expanded smart keys for idle/failed/interrupted, interactiveKind, generic agents, and tmux copy-mode', () => {
+    const codexIdle = resolveAgentSmartKeys({ agentType: 'codex', status: 'idle' });
+    expect(codexIdle.keys.map((k) => k.label)).toEqual(['模式', '历史', '回退']);
+    expect(codexIdle.keys[0].writes).toEqual(['\x1b[Z']);
+    expect(codexIdle.keys[1].writes).toEqual(['\x1b[A']);
+    expect(codexIdle.keys[2].writes).toEqual(['\x1b', '\x1b']);
+
+    expect(resolveAgentSmartKeys({ agentType: 'gemini', status: 'working' }).agent).toBe('gemini');
+    expect(resolveAgentSmartKeys({ agentType: 'gemini', status: 'permission' }).keys[0].primary).toBe(true);
+    expect(resolveAgentSmartKeys({ agentType: 'gemini', status: 'idle' }).keys.map((k) => k.id)).toContain('yolo');
+    expect(resolveAgentSmartKeys({ agentType: 'opencode', status: 'idle' }).agent).toBe('opencode');
+    expect(resolveAgentSmartKeys({ agentType: 'aider', status: 'idle' }).agent).toBe('aider');
+    expect(resolveAgentSmartKeys({ agentType: 'antigravity', status: 'done' }).agent).toBe('antigravity');
+
+    for (const agent of ['dsh', 'qoder', 'cursor', 'goose', 'amp', 'kiro', 'cline', 'kimi', 'qwen', 'trae']) {
+      const res = resolveAgentSmartKeys({ agentType: agent, status: 'working' });
+      expect(res).not.toBeNull();
+      expect(res.keys.length).toBeGreaterThanOrEqual(2);
+    }
+
+    expect(resolveAgentSmartKeys({ agentType: 'claude', status: 'failed' }).state).toBe('failed');
+    expect(resolveAgentSmartKeys({ agentType: 'claude', status: 'interrupted' }).state).toBe('interrupted');
+
+    // interactiveKind awareness
+    expect(resolveAgentSmartKeys({ agentType: 'claude', status: 'permission', interactiveKind: 'plan' }).keys[0].id).toBe('approve');
+    expect(resolveAgentSmartKeys({ agentType: 'claude', status: 'permission', interactiveKind: 'question' }).keys.map((k) => k.id)).toContain('toggle');
+    expect(resolveAgentSmartKeys({ agentType: 'claude', status: 'permission', interactiveKind: 'trust' }).keys[0].id).toBe('trust');
+    expect(resolveAgentSmartKeys({ agentType: 'claude', status: 'permission', interactiveKind: 'menu' }).keys[0].id).toBe('up');
+    expect(resolveAgentSmartKeys({ agentType: 'claude', status: 'permission', interactiveKind: 'auth' }).keys[0].id).toBe('confirm');
+    // approval preserves agent-specific claude 1/2/Esc
+    expect(resolveAgentSmartKeys({ agentType: 'claude', status: 'permission', interactiveKind: 'approval' }).keys.map((k) => k.id)).toEqual(['yes', 'always', 'no']);
+
+    // tmux copy-mode overrides agent
+    const copyMode = resolveAgentSmartKeys({ agentType: 'claude', status: 'working', paneInMode: true });
+    expect(copyMode).toMatchObject({ agent: 'tmux', state: 'copy-mode' });
+    expect(copyMode.keys.map((k) => k.writes[0])).toEqual(['\x1b[5~', '\x1b[6~', '/', 'q']);
+  });
+
+  it('supports flick-up preview, hold-repeat scroll cancel, trackpad scrubbing, and fallback paste sheet', () => {
+    vi.useFakeTimers();
+    try {
+      const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>');
+      const win = dom.window;
+      const doc = win.document;
+      const host = doc.getElementById('host');
+      const ptr = (type, x, y) => Object.assign(
+        new win.Event(type, { bubbles: true, cancelable: true }),
+        { clientX: x, clientY: y, pointerId: 1 },
+      );
+
+      // 1. bindFlickGesture: flick-up fires popup and cancels hold-repeat/tap; >10px move cancels repeat
+      const flickBtn = doc.createElement('button');
+      host.append(flickBtn);
+      let taps = 0;
+      let flicks = 0;
+      const stopFlick = bindFlickGesture(flickBtn, {
+        repeatable: true,
+        popupLabel: 'Home',
+        onTap: () => { taps += 1; },
+        onFlick: () => { flicks += 1; },
+        globalObj: win,
+        previewHost: host,
+      });
+
+      // Horizontal move > 10px cancels hold-repeat
+      flickBtn.dispatchEvent(ptr('pointerdown', 100, 100));
+      flickBtn.dispatchEvent(ptr('pointermove', 115, 100));
+      vi.advanceTimersByTime(450);
+      flickBtn.dispatchEvent(ptr('pointerup', 115, 100));
+      expect(taps).toBe(1);
+      expect(flicks).toBe(0);
+
+      // Flick up (dy <= -18px) shows .wb-flick-preview and triggers onFlick on release
+      taps = 0;
+      flickBtn.dispatchEvent(ptr('pointerdown', 100, 100));
+      flickBtn.dispatchEvent(ptr('pointermove', 100, 76));
+      expect(host.querySelector('.wb-flick-preview')?.textContent).toBe('Home');
+      vi.advanceTimersByTime(450);
+      flickBtn.dispatchEvent(ptr('pointerup', 100, 76));
+      expect(host.querySelector('.wb-flick-preview')).toBeNull();
+      expect(flicks).toBe(1);
+      expect(taps).toBe(1);
+      stopFlick();
+
+      // 2. createTrackpadScrubber: DECCKM scrub, Alt/Shift Home/End/PgUp/PgDn, 4ms haptic, flick-up ^J
+      const tpBtn = doc.createElement('button');
+      host.append(tpBtn);
+      const vibrate = vi.fn();
+      Object.defineProperty(win.navigator, 'vibrate', { value: vibrate, configurable: true });
+      const steps = [];
+      let tpTaps = 0;
+      let tpFlicks = 0;
+      let scrubEnds = 0;
+      let modState = { ctrl: 'off', alt: 'off', shift: 'off' };
+      let modes = { applicationCursorKeysMode: true, kittyKeyboardFlags: 0 };
+      const stopTp = createTrackpadScrubber(tpBtn, {
+        popupLabel: '^J',
+        onTap: () => { tpTaps += 1; },
+        onFlick: () => { tpFlicks += 1; },
+        onStep: (seq, meta) => steps.push({ seq, meta }),
+        onScrubEnd: () => { scrubEnds += 1; },
+        getModes: () => modes,
+        getStickyModifiers: () => modState,
+        globalObj: win,
+        previewHost: host,
+      });
+
+      // Drag right 28px -> 2 right DECCKM steps (\x1bOC)
+      tpBtn.dispatchEvent(ptr('pointerdown', 50, 50));
+      tpBtn.dispatchEvent(ptr('pointermove', 78, 50));
+      tpBtn.dispatchEvent(ptr('pointerup', 78, 50));
+      expect(steps.map((s) => s.seq)).toEqual(['\x1bOC', '\x1bOC']);
+      expect(vibrate).toHaveBeenCalledWith(4);
+      expect(scrubEnds).toBe(1);
+
+      // Hold 160ms + drag up 16px with Alt armed -> PgUp (\x1b[5~), left 14px -> Home (\x1bOH)
+      steps.length = 0;
+      modState = { ctrl: 'off', alt: 'once', shift: 'off' };
+      tpBtn.dispatchEvent(ptr('pointerdown', 50, 50));
+      vi.advanceTimersByTime(170);
+      expect(tpBtn.classList.contains('is-scrubbing')).toBe(true);
+      tpBtn.dispatchEvent(ptr('pointermove', 50, 34));
+      tpBtn.dispatchEvent(ptr('pointermove', 36, 34));
+      tpBtn.dispatchEvent(ptr('pointerup', 36, 34));
+      expect(steps.map((s) => s.seq)).toEqual(['\x1b[5~', '\x1bOH']);
+      expect(steps.every((s) => s.meta.raw)).toBe(true);
+      expect(scrubEnds).toBe(2);
+
+      // Quick flick up -> ^J
+      tpBtn.dispatchEvent(ptr('pointerdown', 50, 50));
+      tpBtn.dispatchEvent(ptr('pointermove', 50, 26));
+      expect(host.querySelector('.wb-flick-preview')?.textContent).toBe('^J');
+      tpBtn.dispatchEvent(ptr('pointerup', 50, 26));
+      expect(tpFlicks).toBe(1);
+      expect(tpTaps).toBe(0);
+      stopTp();
+
+      // 3. createPrimaryStrip: 3 pages × 5 keys, 3 dots, contextual 5th key across scenes
+      const sent = [];
+      const strip = createPrimaryStrip({
+        doc,
+        globalObj: win,
+        previewHost: host,
+        pasteSheetHost: host,
+        onSend: (seq, opts) => sent.push({ seq, opts }),
+      });
+      host.append(strip.slotEl);
+      expect(strip.keysEl.querySelectorAll('.wb-key-page')).toHaveLength(3);
+      for (const page of strip.keysEl.querySelectorAll('.wb-key-page')) {
+        expect(page.querySelectorAll('button')).toHaveLength(5);
+      }
+      expect(strip.dotsEl.querySelectorAll('.wb-page-dot')).toHaveLength(3);
+      for (const btn of strip.keysEl.querySelectorAll('button')) {
+        expect(btn.tabIndex).toBe(-1);
+      }
+      expect(strip.keysEl.querySelector('[data-wb-key="ctx"] .wb-key-main')?.textContent).toBe('|');
+      strip.setScene('claude');
+      expect(strip.keysEl.querySelector('[data-wb-key="ctx"] .wb-key-main')?.textContent).toBe('/');
+      strip.setScene('vim');
+      expect(strip.keysEl.querySelector('[data-wb-key="ctx"] .wb-key-main')?.textContent).toBe(':');
+      strip.setScene('tmux');
+      expect(strip.keysEl.querySelector('[data-wb-key="ctx"] .wb-key-main')?.textContent).toBe('C-b');
+      strip.setScene('monitor');
+      expect(strip.keysEl.querySelector('[data-wb-key="ctx"] .wb-key-main')?.textContent).toBe('q');
+      strip.keysEl.querySelector('[data-wb-key="ctx"]').click();
+      expect(sent.at(-1).seq).toBe('q');
+      strip.destroy();
+
+      // 4. openFallbackPasteSheet: submits text & closes
+      const pasted = [];
+      const sheet = openFallbackPasteSheet({ container: host, doc, onSubmit: (t) => pasted.push(t) });
+      expect(host.querySelector('.wb-paste-sheet')).not.toBeNull();
+      sheet.textarea.value = 'pasted-line';
+      host.querySelector('.wb-paste-sheet-btn.is-primary').click();
+      expect(pasted).toEqual(['pasted-line']);
+      expect(host.querySelector('.wb-paste-sheet')).toBeNull();
+
+      dom.window.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('wires SeamWindowSession.send raw bypass & DECCKM+sticky order, active-pane-only scene sync, viewport lift, and fallback paste in Workbench', async () => {
+    const dom = new JSDOM('<main id="host"></main><nav class="mobile-dock"></nav>', { url: 'https://panel.test' });
+    const win = dom.window;
+    const remote = { instanceId: '42:123', sessionId: '$1', windowId: '@1', paneId: '%1' };
+    win.Api = {
+      nodeUrl: (server, path) => '/n/' + server + path,
+      workspaceUrl: (server, path) => '/n/' + server + '/api/workspace' + path,
+      get: vi.fn(async () => ({ available: true, protocol: 1 })),
+      post: vi.fn(async () => ({})),
+      del: vi.fn(),
+    };
+    win.Router = { go: vi.fn() };
+    win.MobileUI = { isMobile: () => true };
+
+    const drawerCalls = [];
+    const drawerApi = {
+      setScene: vi.fn(),
+      setPaneKey: vi.fn(),
+      syncStickyModifiers: vi.fn(),
+      setSmartKeys: vi.fn(),
+      destroy: vi.fn(),
+    };
+    win.FabDrawer = {
+      mount: (_node, opts) => {
+        drawerCalls.push(opts);
+        return drawerApi;
+      },
+    };
+    win.FabScene = {
+      loadScenes: () => [
+        { id: 'terminal', name: '终端', icon: '>_', detect: [] },
+        { id: 'vim', name: 'Vim', icon: '⌨', detect: ['vim'] },
+        { id: 'claude', name: 'Claude', icon: '✦', detect: ['claude'] },
+      ],
+      matchScene: (cmd) => (String(cmd || '').includes('vim') ? 'vim' : 'terminal'),
+      resolveScene: (ctx) => ({
+        sceneId: ctx?.agentInfo?.agentType === 'claude' ? 'claude' : (String(ctx?.command || '').includes('vim') ? 'vim' : 'terminal'),
+        source: 'command',
+        pinned: false,
+      }),
+    };
+    win.AgentStatus = {
+      getPane: vi.fn((_sid, pid) => (pid === '%1' ? { agentType: 'claude', status: 'working' } : null)),
+    };
+
+    const sessions = [];
+    class MockSession {
+      constructor(globalObj, options) {
+        this.options = options;
+        this.target = options.target;
+        this.status = 'live';
+        this.activePaneId = '%1';
+        this.context = { ...options.target, paneId: '%1', command: 'claude' };
+        this.term = { options: { fontSize: 14 }, textarea: globalObj.document.createElement('textarea'), getSelection: () => '' };
+        this.term.textarea.className = 'xterm-helper-textarea';
+        options.container.append(this.term.textarea);
+        this.ready = Promise.resolve();
+        this.stickyModifiers = createStickyModifiersState();
+        this.modes = { applicationCursorKeysMode: true, kittyKeyboardFlags: 0, modifyOtherKeys: 0 };
+        sessions.push(this);
+      }
+      requestContext() { return Promise.resolve(this.context); }
+      getPaneMeta() { return { command: this.context.command, cwd: '/srv/repo' }; }
+      getActivePaneModes() { return this.modes; }
+      setStickyModifier(name, mode) {
+        this.stickyModifiers = { ...this.stickyModifiers, [name]: mode === 'locked' ? 'locked' : (mode ? 'once' : 'off') };
+      }
+      applyMobileKeyboardLift = vi.fn();
+      fit() {}
+      setVisible() {}
+      focus() { this.term.textarea.focus(); }
+      paste = vi.fn(() => true);
+      send = vi.fn(() => true);
+      dispose() { this.disposed = true; }
+    }
+
+    const host = win.document.getElementById('host');
+    const api = createWorkbench(win, { storageScope: 'test-wave3', Session: MockSession });
+    const view = await api.create({ serverId: 'dev', ...remote });
+    await api.render('dev', view.id, { container: host });
+    const session = sessions[0];
+    session.options.onContext(session.context);
+
+    // Smart keys send with { raw: true }
+    const smartStop = host.querySelector('.wb-smart-key[data-smart-key="stop"]');
+    expect(smartStop).not.toBeNull();
+    smartStop.click();
+    expect(session.send).toHaveBeenCalledWith('\x1b', { raw: true });
+
+    // Open drawer -> passes paneKey, getPaneModes, getStickyModifiers, onToggleModifier
+    host.querySelector('.fab-tool').click();
+    expect(drawerCalls[0].paneKey).toBe('dev:%1');
+    expect(typeof drawerCalls[0].getPaneModes).toBe('function');
+    expect(typeof drawerCalls[0].getStickyModifiers).toBe('function');
+    expect(typeof drawerCalls[0].onToggleModifier).toBe('function');
+    expect(drawerApi.setScene).toHaveBeenCalledWith('claude', { auto: true });
+
+    // Background pane pane-cmd-changed must NOT hijack active pane %1
+    drawerApi.setScene.mockClear();
+    win.dispatchEvent(new win.CustomEvent('pane-cmd-changed', {
+      detail: { serverId: 'dev', paneId: '%99', cmd: 'vim', sceneId: 'vim' },
+    }));
+    expect(drawerApi.setScene).not.toHaveBeenCalled();
+
+    // Active pane %1 pane-cmd-changed updates .fab-tool glyph, contextual 5th key, and drawer scene
+    win.AgentStatus.getPane.mockReturnValue(null);
+    win.dispatchEvent(new win.CustomEvent('pane-cmd-changed', {
+      detail: { serverId: 'dev', paneId: '%1', cmd: 'vim', sceneId: 'vim' },
+    }));
+    expect(drawerApi.setScene).toHaveBeenCalledWith('vim', { auto: true });
+    expect(host.querySelector('.fab-tool .wb-tool-glyph').textContent).toBe('⌨');
+    expect(host.querySelector('[data-wb-key="ctx"] .wb-key-main').textContent).toBe(':');
+
+    // anymux:mobile-viewport-changed drives applyMobileKeyboardLift and resets when closed
+    win.dispatchEvent(new win.CustomEvent('anymux:mobile-viewport-changed', {
+      detail: { mobile: true, keyboardOpen: true, viewportHeight: 500, expandedHeight: 800 },
+    }));
+    expect(session.applyMobileKeyboardLift).toHaveBeenCalledWith(300);
+    win.dispatchEvent(new win.CustomEvent('anymux:mobile-viewport-changed', {
+      detail: { mobile: true, keyboardOpen: false, viewportHeight: 800, expandedHeight: 800 },
+    }));
+    expect(session.applyMobileKeyboardLift).toHaveBeenLastCalledWith(0);
+
+    // Clipboard readText error opens fallback paste sheet
+    Object.defineProperty(win.navigator, 'clipboard', {
+      value: { readText: vi.fn(async () => { throw new Error('blocked'); }) },
+      configurable: true,
+    });
+    host.querySelector('[data-wb-key="paste"]').click();
+    await vi.waitFor(() => expect(host.querySelector('.wb-paste-sheet')).not.toBeNull());
+    host.querySelector('.wb-paste-input').value = 'fallback text';
+    host.querySelector('.wb-paste-sheet-btn.is-primary').click();
+    expect(session.paste).toHaveBeenCalledWith('fallback text');
+
+    // Real SeamWindowSession.send raw bypass + DECCKM + sticky modifier ordering
+    const protoSent = [];
+    const fakeSess = {
+      disposed: false,
+      stickyModifiers: { ctrl: 'once', alt: 'off', shift: 'off' },
+      stickyCtrl: true,
+      inputVersion: 0,
+      panes: new Map([['%1', { paneId: '%1', hydrated: true, term: { modes: { applicationCursorKeysMode: true } } }]]),
+      activePaneId: '%1',
+      global: { performance: { now: () => 100 } },
+      _canSendPaneInput: () => true,
+      getActivePaneModes: SeamWindowSession.prototype.getActivePaneModes,
+      _emitStickyState: vi.fn(),
+      _sendInput: (_pid, data) => { protoSent.push(data); return true; },
+    };
+    // { raw: true } bypasses sticky Ctrl and keeps it armed
+    expect(SeamWindowSession.prototype.send.call(fakeSess, '/help\r', { raw: true })).toBe(true);
+    expect(protoSent.at(-1)).toBe('/help\r');
+    expect(fakeSess.stickyModifiers.ctrl).toBe('once');
+
+    // Normal send('\x1b[A') with DECCKM + sticky Ctrl -> \x1b[1;5A (and consumes once)
+    expect(SeamWindowSession.prototype.send.call(fakeSess, '\x1b[A')).toBe(true);
+    expect(protoSent.at(-1)).toBe('\x1b[1;5A');
+    expect(fakeSess.stickyModifiers.ctrl).toBe('off');
+
+    // Normal send('\x1b[A') with DECCKM & no sticky modifier -> \x1bOA
+    expect(SeamWindowSession.prototype.send.call(fakeSess, '\x1b[A')).toBe(true);
+    expect(protoSent.at(-1)).toBe('\x1bOA');
+
+    // CSS contract checks: 44px targets, keyboard/dismiss swap, landscape IME fold, glass backdrop
+    const css = readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
+    expect(css).toMatch(/\.seam-mobile-pane-bar\s*\{[^}]*height:\s*48px;/);
+    expect(css).toMatch(/\.seam-mobile-pane-step\s*\{[^}]*width:\s*44px;\s*height:\s*44px;/);
+    expect(css).toMatch(/\.pane-btn\.is-pane-menu,\s*\.pane-btn\.is-close\s*\{\s*width:\s*44px;\s*height:\s*44px;/);
+    expect(css).toMatch(/\.wb-smart-key\s*\{[^}]*min-height:\s*44px;/);
+    expect(css).toContain('html.mobile-keyboard-open .wb-mobile .wb-mobile-tools .mobile-terminal-keyboard { display: none; }');
+    expect(css).toContain('html.mobile-keyboard-open .wb-mobile .wb-mobile-tools .wb-mobile-kbd-dismiss { display: inline-flex; }');
+    expect(css).toMatch(/@media\s*\(pointer:\s*coarse\)\s*and\s*\(max-height:\s*560px\)\s*\{\s*html\.mobile-keyboard-open\s*\.wb-smart-keys\s*\{\s*display:\s*none;\s*\}/);
+    expect(css).toContain('html[data-wallpaper-active] .wb-mobile .wb-mobile-tools');
+    expect(css).toContain('html[data-native-transparency] .wb-mobile .wb-mobile-tools');
+    expect(css).toContain('@media (prefers-reduced-transparency: reduce)');
+
+    api.unmount();
+    dom.window.close();
   });
 });

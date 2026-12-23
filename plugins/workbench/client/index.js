@@ -22,6 +22,7 @@ import {
   resolveAgentSmartKeys,
   sendSmartKeySequence,
 } from './mobile/sticky-and-smart-keys.js';
+import { createPrimaryStrip } from './mobile/toolbar-strip.js';
 export { registerWorkbenchShell, TileRegistry };
 
 export const name = 'workbench';
@@ -577,7 +578,21 @@ export function createWorkbench(global, options = {}) {
     });
   }
   function installTools(owner) {
+    const SCENE_GLYPHS = {
+      terminal: '>_',
+      claude: '✦',
+      codex: '◎',
+      gemini: '◇',
+      opencode: '◈',
+      tmux: '⊞',
+      vim: '⌨',
+      lazygit: '⎇',
+      monitor: '◉',
+      repl: '❯',
+    };
     const tools = element('div', 'mobile-terminal-controls wb-mobile-tools');
+    tools.setAttribute('role', 'toolbar');
+    tools.setAttribute('aria-label', '移动端终端快捷键');
     const upload = element('input', 'wb-upload-input');
     upload.type = 'file';
     upload.multiple = true;
@@ -634,203 +649,85 @@ export function createWorkbench(global, options = {}) {
         }
       } catch (error) { notify(error); }
     };
-    const send = (data) => {
-      if (mounted !== owner) return;
-      if (data === '__upload__' || data === '__upload_image__') triggerUpload();
-      else if (!owner.session?.send(data)) notify('终端尚未连接，按键未发送');
-    };
-    const toggleDrawer = (open) => {
-      if (mounted && mounted !== owner) return;
-      const next = Boolean(open);
-      if (next === drawerOpen) return;
-      drawerOpen = next;
-      if (open && owner.menu) owner.menu.open = false;
-      if (open) doc.activeElement?.blur?.();
-      if (open && !hasPlugin('keypad', owner.serverId)) return;
-      if (open && !drawerApi && global.FabDrawer) {
-        global.FabMigrate?.runOnce();
-        drawerApi = global.FabDrawer.mount(drawer, {
-          sendKey: send,
-          onUpload: hasPlugin('upload', owner.serverId) ? () => triggerUpload() : null,
-          onKeyboard: focusKeyboard,
-          onClose: () => toggleDrawer(false),
-        });
+    const send = (data, opts) => {
+      if (mounted !== owner) return false;
+      if (data === '__upload__' || data === '__upload_image__') {
+        triggerUpload();
+        return true;
       }
-      if (open && drawerApi) {
-        const target = mounted?.session?.context;
-        const workspace = target && global.AppShell?.workspace(target.serverId);
-        const pane = workspace?.sessions?.find((item) => item.id === target.sessionId)?.windows?.find((item) => item.id === target.windowId)?.panes?.find((item) => item.id === target.paneId);
-        const scene = pane?.command && global.FabScene ? global.FabScene.matchScene(pane.command, global.FabScene.loadScenes()) : 'terminal';
-        drawerApi.setScene(scene);
-      }
-      drawer.classList.toggle('open', open); drawer.inert = !open;
-      drawer.setAttribute('aria-hidden', String(!open));
-      trigger.setAttribute('aria-expanded', String(open));
-      owner.root.classList.toggle('drawer-pushed', open);
-      doc.documentElement.classList.toggle('mobile-tools-open', open);
-      doc.querySelectorAll('.mobile-dock').forEach((node) => { node.inert = open; });
-      global.clearTimeout(owner.fitTimer);
-      owner.fitTimer = global.setTimeout(() => { if (mounted === owner) owner.session?.fit(); }, 270);
+      const ok = opts?.raw
+        ? owner.session?.send(data, { raw: true })
+        : owner.session?.send(data);
+      if (!ok) notify('终端尚未连接，按键未发送');
+      return Boolean(ok);
     };
-    function focusKeyboard() {
-      if (mounted !== owner) return;
-      toggleDrawer(false);
-      // Direct synchronous call in the trusted click, required by iOS Safari.
-      owner.session?.focus();
-    }
-    const trigger = element('button', 'fab-tool', '工具'); trigger.type = 'button';
-    trigger.setAttribute('aria-expanded', 'false'); trigger.setAttribute('aria-controls', drawer.id); trigger.setAttribute('aria-label', '打开终端工具');
-    trigger.addEventListener('click', () => toggleDrawer(true));
-    const keys = element('div', 'mobile-terminal-quick-keys');
-    const quick = (id, label, run, { repeatable = false, ariaLabel = label } = {}) => {
-      const key = element('button', '', label);
-      key.type = 'button';
-      key.dataset.wbKey = id;
-      key.setAttribute('aria-label', ariaLabel);
-      const invoke = () => {
-        try { Promise.resolve(run(key)).catch(notify); } catch (error) { notify(error); }
-      };
-      if (!repeatable) {
-        key.addEventListener('mousedown', (event) => event.preventDefault());
-        key.addEventListener('click', invoke);
-      } else {
-        let holdTimer = null, repeatTimer = null, pointerHandled = false;
-        const stopRepeat = () => {
-          global.clearTimeout(holdTimer);
-          global.clearInterval(repeatTimer);
-          holdTimer = null;
-          repeatTimer = null;
-        };
-        key.addEventListener('pointerdown', (event) => {
-          event.preventDefault();
-          pointerHandled = true;
-          stopRepeat();
-          invoke();
-          holdTimer = global.setTimeout(() => {
-            holdTimer = null;
-            repeatTimer = global.setInterval(invoke, 65);
-          }, 360);
-        });
-        for (const ev of ['pointerup', 'pointercancel', 'pointerleave', 'lostpointercapture']) {
-          key.addEventListener(ev, stopRepeat);
+    const sendRawSmartKey = (item) => {
+      if (!item?.writes?.length) return;
+      const modes = owner.session?.getActivePaneModes?.();
+      sendSmartKeySequence(
+        item.writes,
+        (seq) => send(encodeTerminalKeyForModes(seq, modes), { raw: true }),
+        global,
+      );
+    };
+
+    const resolveActivePaneSignal = () => {
+      const ctx = context();
+      const serverId = ctx.serverId || owner.serverId || null;
+      const paneId = ctx.paneId || owner.session?.activePaneId || null;
+      const paneKey = (serverId && paneId) ? `${serverId}:${paneId}` : null;
+      const meta = paneId ? owner.session?.getPaneMeta?.(paneId) : null;
+      const workspace = serverId ? global.AppShell?.workspace?.(serverId) : null;
+      const wsPane = workspace?.sessions?.find((item) => item.id === ctx.sessionId)
+        ?.windows?.find((item) => item.id === ctx.windowId)
+        ?.panes?.find((item) => item.id === paneId) || null;
+      const agentInfo = (serverId && paneId) ? global.AgentStatus?.getPane?.(serverId, paneId) : null;
+      const modes = paneId ? owner.session?.getActivePaneModes?.(paneId) : owner.session?.getActivePaneModes?.();
+      const command = meta?.command || ctx.target?.command || wsPane?.command || '';
+      const title = meta?.title || ctx.paneTitle || wsPane?.title || '';
+      const paneInMode = Boolean(meta?.paneInMode ?? meta?.inMode ?? wsPane?.paneInMode ?? wsPane?.inMode ?? agentInfo?.paneInMode);
+      const isAlternateScreen = Boolean(modes?.isAlternateScreen);
+      return { ctx, serverId, paneId, paneKey, agentInfo, command, title, paneInMode, isAlternateScreen };
+    };
+
+    const resolveActiveScene = (overrideCmd = null, fallbackSceneId = null) => {
+      const signal = resolveActivePaneSignal();
+      const cmd = overrideCmd != null ? overrideCmd : signal.command;
+      let sceneId = 'terminal';
+      let sceneObj = null;
+      if (global.FabScene) {
+        const scenes = global.FabScene.loadScenes?.() || [];
+        if (typeof global.FabScene.resolveScene === 'function') {
+          const resolved = global.FabScene.resolveScene({
+            paneKey: signal.paneKey,
+            agentInfo: signal.agentInfo,
+            command: cmd,
+            title: signal.title,
+            paneInMode: signal.paneInMode,
+            isAlternateScreen: signal.isAlternateScreen,
+          }, scenes);
+          sceneId = typeof resolved === 'string' ? resolved : (resolved?.sceneId || 'terminal');
+        } else if (cmd && typeof global.FabScene.matchScene === 'function') {
+          sceneId = global.FabScene.matchScene(cmd, scenes) || 'terminal';
+        } else if (fallbackSceneId) {
+          sceneId = fallbackSceneId;
         }
-        key.addEventListener('click', () => {
-          if (pointerHandled) { pointerHandled = false; return; }
-          invoke();
-        });
-        repeatCleanups.push(stopRepeat);
+        sceneObj = scenes.find((item) => item.id === sceneId) || null;
+      } else if (fallbackSceneId) {
+        sceneId = fallbackSceneId;
       }
-      keys.append(key);
-      return key;
+      return { signal, sceneId, sceneObj };
     };
-    const repeatCleanups = [];
-    const smartKeysBar = element('div', 'wb-smart-keys');
-    smartKeysBar.hidden = true;
-    const modButtons = { ctrl: null, alt: null, shift: null };
+
     const modStates = { ctrl: 'off', alt: 'off', shift: 'off' };
     const lastModTap = { ctrl: 0, alt: 0, shift: 0 };
 
-    const applyModVisual = (name, mode) => {
-      const btn = modButtons[name];
-      if (!btn) return;
-      modStates[name] = mode;
-      const active = mode !== 'off';
-      const locked = mode === 'locked';
-      btn.classList.toggle('is-active', active);
-      btn.classList.toggle('is-locked', locked);
-      btn.setAttribute('aria-pressed', String(active));
-    };
-
-    owner.syncStickyModifiers = (state = {}) => {
-      if (state.modes) {
-        for (const k of ['ctrl', 'alt', 'shift']) applyModVisual(k, state.modes[k] || 'off');
-        return;
-      }
-      if ('ctrl' in state) applyModVisual('ctrl', state.ctrl === 'locked' ? 'locked' : (state.ctrl ? 'once' : 'off'));
-      if ('alt' in state) applyModVisual('alt', state.alt === 'locked' ? 'locked' : (state.alt ? 'once' : 'off'));
-      if ('shift' in state) applyModVisual('shift', state.shift === 'locked' ? 'locked' : (state.shift ? 'once' : 'off'));
-    };
-
-    const toggleStickyMod = (name) => {
-      const now = Date.now();
-      const isDoubleTap = now - lastModTap[name] <= STICKY_MODIFIER_DOUBLE_TAP_MS;
-      lastModTap[name] = isDoubleTap ? 0 : now;
-      if (isDoubleTap) {
-        owner.session?.setStickyModifier?.(name, 'locked');
-        applyModVisual(name, 'locked');
-        return;
-      }
-      const nextBool = modStates[name] === 'off';
-      owner.session?.setStickyModifier?.(name, nextBool);
-      applyModVisual(name, nextBool ? 'once' : 'off');
-    };
-
-    const refreshSmartKeys = () => {
-      if (mounted !== owner || !mobile()) {
-        smartKeysBar.hidden = true;
-        smartKeysBar.replaceChildren();
-        return;
-      }
-      const ctx = context();
-      const paneInfo = ctx.serverId && ctx.paneId ? global.AgentStatus?.getPane?.(ctx.serverId, ctx.paneId) : null;
-      const resolved = resolveAgentSmartKeys(paneInfo);
-      if (!resolved) {
-        smartKeysBar.hidden = true;
-        smartKeysBar.replaceChildren();
-        return;
-      }
-      const nodes = resolved.keys.map((item) => {
-        const btn = element('button', 'wb-smart-key' + (item.primary ? ' is-primary' : ''));
-        btn.type = 'button';
-        btn.dataset.smartKey = item.id;
-        btn.setAttribute('aria-label', `${item.label} (${item.combo})`);
-        const title = element('span', 'wb-smart-key-label', item.label);
-        const combo = element('kbd', 'wb-smart-key-combo', item.combo);
-        btn.append(title, combo);
-        btn.addEventListener('mousedown', (event) => event.preventDefault());
-        btn.addEventListener('click', () => {
-          const modes = owner.session?.getActivePaneModes?.();
-          sendSmartKeySequence(item.writes, (seq) => send(encodeTerminalKeyForModes(seq, modes)), global);
+    const pasteFromClipboardOrSheet = async () => {
+      const fallbackSheet = () => {
+        primaryStrip.openPasteSheet((text) => {
+          if (!owner.session?.paste(text)) notify('终端尚未连接，内容未发送');
         });
-        return btn;
-      });
-      smartKeysBar.replaceChildren(...nodes);
-      smartKeysBar.hidden = false;
-    };
-    owner.refreshSmartKeys = refreshSmartKeys;
-
-    for (const item of [
-      { id: 'esc', label: 'Esc', seq: '\x1b' },
-      { id: 'tab', label: 'Tab', seq: '\t' },
-      { id: 'shift-tab', label: 'S-Tab', ariaLabel: 'Shift+Tab', seq: '\x1b[Z' },
-    ]) {
-      quick(item.id, item.label, () => send(item.seq), { ariaLabel: item.ariaLabel });
-    }
-    modButtons.ctrl = quick('ctrl-mod', 'Ctrl', () => toggleStickyMod('ctrl'), { ariaLabel: 'Ctrl 修饰键（双击锁定）' });
-    modButtons.ctrl.setAttribute('aria-pressed', 'false');
-    modButtons.alt = quick('alt-mod', 'Alt', () => toggleStickyMod('alt'), { ariaLabel: 'Alt 修饰键（双击锁定）' });
-    modButtons.alt.setAttribute('aria-pressed', 'false');
-    modButtons.shift = quick('shift-mod', 'Shift', () => toggleStickyMod('shift'), { ariaLabel: 'Shift 修饰键（双击锁定）' });
-    modButtons.shift.setAttribute('aria-pressed', 'false');
-    for (const item of [
-      { id: 'ctrl', label: 'Ctrl+C', seq: '\x03' },
-      { id: 'ctrl-d', label: 'Ctrl+D', seq: '\x04' },
-      { id: 'ctrl-l', label: 'Ctrl+L', seq: '\x0c' },
-      { id: 'enter', label: '↵', ariaLabel: 'Enter', seq: '\r', modeAware: true },
-      { id: 'up', label: '↑', ariaLabel: '向上方向键', seq: '\x1b[A', repeatable: true, modeAware: true },
-      { id: 'down', label: '↓', ariaLabel: '向下方向键', seq: '\x1b[B', repeatable: true, modeAware: true },
-      { id: 'left', label: '←', ariaLabel: '向左方向键', seq: '\x1b[D', repeatable: true, modeAware: true },
-      { id: 'right', label: '→', ariaLabel: '向右方向键', seq: '\x1b[C', repeatable: true, modeAware: true },
-      { id: 'backspace', label: '⌫', ariaLabel: '退格', seq: '\x7f', repeatable: true },
-    ]) {
-      quick(item.id, item.label, () => {
-        const seq = item.modeAware
-          ? encodeTerminalKeyForModes(item.seq, owner.session?.getActivePaneModes?.())
-          : item.seq;
-        send(seq);
-      }, { repeatable: item.repeatable, ariaLabel: item.ariaLabel });
-    }
-    quick('paste', '粘贴', async () => {
+      };
       if (typeof global.navigator.clipboard?.read === 'function' && hasPlugin('upload', owner.serverId)) {
         try {
           const items = await global.navigator.clipboard.read();
@@ -850,36 +747,264 @@ export function createWorkbench(global, options = {}) {
             if (images.length) { await handleFiles(images, 'image'); return; }
             if (textBlob) {
               const text = await textBlob.text();
-              if (!text) { notify('剪贴板为空'); return; }
-              if (!owner.session?.paste(text)) notify('终端尚未连接，内容未发送');
-              return;
+              if (text) {
+                if (!owner.session?.paste(text)) notify('终端尚未连接，内容未发送');
+                return;
+              }
             }
           }
-        } catch { /* fall back to readText when clipboard.read is unavailable or denied */ }
+        } catch { /* fall back to readText / paste sheet */ }
       }
-      if (!global.navigator.clipboard?.readText) throw new Error('当前浏览器不支持读取剪贴板');
-      const text = await global.navigator.clipboard.readText();
-      if (!text) { notify('剪贴板为空'); return; }
-      if (!owner.session?.paste(text)) notify('终端尚未连接，内容未发送');
+      if (!global.navigator.clipboard?.readText) {
+        fallbackSheet();
+        return;
+      }
+      try {
+        const text = await global.navigator.clipboard.readText();
+        if (!text) {
+          fallbackSheet();
+          return;
+        }
+        if (!owner.session?.paste(text)) notify('终端尚未连接，内容未发送');
+      } catch {
+        fallbackSheet();
+      }
+    };
+
+    const toggleStickyMod = (name, explicitMode = null) => {
+      if (explicitMode === 'off' || explicitMode === 'once' || explicitMode === 'locked') {
+        owner.session?.setStickyModifier?.(name, explicitMode);
+        applyModVisual(name, explicitMode);
+        return;
+      }
+      const now = Date.now();
+      const isDoubleTap = now - lastModTap[name] <= STICKY_MODIFIER_DOUBLE_TAP_MS;
+      lastModTap[name] = isDoubleTap ? 0 : now;
+      if (isDoubleTap) {
+        owner.session?.setStickyModifier?.(name, 'locked');
+        applyModVisual(name, 'locked');
+        return;
+      }
+      const nextBool = modStates[name] === 'off';
+      owner.session?.setStickyModifier?.(name, nextBool);
+      applyModVisual(name, nextBool ? 'once' : 'off');
+    };
+
+    const primaryStrip = createPrimaryStrip({
+      doc,
+      globalObj: global,
+      previewHost: owner.root,
+      pasteSheetHost: owner.root,
+      scene: 'terminal',
+      getModes: () => owner.session?.getActivePaneModes?.(),
+      getStickyModifiers: () => ({ ...modStates }),
+      onToggleModifier: (name) => toggleStickyMod(name),
+      onConsumeStickyOneShots: () => {
+        if (typeof owner.session?.consumeStickyOneShots === 'function') {
+          owner.session.consumeStickyOneShots();
+        } else {
+          for (const k of ['ctrl', 'alt', 'shift']) {
+            if (modStates[k] === 'once') {
+              owner.session?.setStickyModifier?.(k, false);
+              applyModVisual(k, 'off');
+            }
+          }
+        }
+      },
+      onSend: send,
+      onSendSequence: (writes, opts) => sendSmartKeySequence(
+        writes,
+        (seq) => send(seq, opts?.raw ? { raw: true } : undefined),
+        global,
+      ),
+      onPaste: pasteFromClipboardOrSheet,
+      onUpload: triggerUpload,
+      onNotify: notify,
     });
+
+    const applyModVisual = (name, mode) => {
+      modStates[name] = mode;
+      primaryStrip.syncStickyModifiers({ modes: modStates });
+      drawerApi?.syncStickyModifiers?.({ ...modStates });
+    };
+
+    owner.syncStickyModifiers = (state = {}) => {
+      if (state.modes) {
+        for (const k of ['ctrl', 'alt', 'shift']) applyModVisual(k, state.modes[k] || 'off');
+        return;
+      }
+      if ('ctrl' in state) applyModVisual('ctrl', state.ctrl === 'locked' ? 'locked' : (state.ctrl ? 'once' : 'off'));
+      if ('alt' in state) applyModVisual('alt', state.alt === 'locked' ? 'locked' : (state.alt ? 'once' : 'off'));
+      if ('shift' in state) applyModVisual('shift', state.shift === 'locked' ? 'locked' : (state.shift ? 'once' : 'off'));
+    };
+
+    const trigger = element('button', 'fab-tool');
+    trigger.type = 'button';
+    trigger.tabIndex = -1;
+    trigger.setAttribute('aria-expanded', 'false');
+    trigger.setAttribute('aria-controls', drawer.id);
+    trigger.setAttribute('aria-label', '打开终端工具');
+    const triggerDot = element('span', 'wb-tool-dot');
+    triggerDot.setAttribute('aria-hidden', 'true');
+    const triggerGlyph = element('span', 'wb-tool-glyph', '>_');
+    triggerGlyph.setAttribute('aria-hidden', 'true');
+    trigger.append(triggerDot, triggerGlyph);
+    trigger.addEventListener('mousedown', (event) => event.preventDefault());
+
+    const syncSceneIndicators = (overrideCmd = null, fallbackSceneId = null) => {
+      if (mounted !== owner) return { signal: resolveActivePaneSignal(), sceneId: 'terminal', sceneObj: null };
+      const { signal, sceneId, sceneObj } = resolveActiveScene(overrideCmd, fallbackSceneId);
+      trigger.dataset.scene = sceneId;
+      triggerGlyph.textContent = sceneObj?.icon || SCENE_GLYPHS[sceneId] || '>_';
+      primaryStrip.setScene(sceneId);
+      if (drawerApi) {
+        drawerApi.setPaneKey?.(signal.paneKey);
+        drawerApi.setScene?.(sceneId, { auto: true });
+      }
+      return { signal, sceneId, sceneObj };
+    };
+
+    const smartKeysBar = element('div', 'wb-smart-keys');
+    smartKeysBar.hidden = true;
+
+    const refreshSmartKeys = () => {
+      if (mounted !== owner || !mobile()) {
+        smartKeysBar.hidden = true;
+        smartKeysBar.replaceChildren();
+        drawerApi?.setSmartKeys?.(null, sendRawSmartKey);
+        return;
+      }
+      const { signal } = syncSceneIndicators();
+      const smartInput = signal.paneInMode
+        ? { ...(signal.agentInfo || {}), paneInMode: true }
+        : signal.agentInfo;
+      const resolved = resolveAgentSmartKeys(smartInput);
+      if (!resolved) {
+        smartKeysBar.hidden = true;
+        smartKeysBar.replaceChildren();
+        drawerApi?.setSmartKeys?.(null, sendRawSmartKey);
+        return;
+      }
+      const nodes = resolved.keys.map((item) => {
+        const btn = element('button', 'wb-smart-key' + (item.primary ? ' is-primary' : ''));
+        btn.type = 'button';
+        btn.tabIndex = -1;
+        btn.dataset.smartKey = item.id;
+        btn.setAttribute('aria-label', `${item.label} (${item.combo})`);
+        const title = element('span', 'wb-smart-key-label', item.label);
+        const combo = element('kbd', 'wb-smart-key-combo', item.combo);
+        btn.append(title, combo);
+        btn.addEventListener('mousedown', (event) => event.preventDefault());
+        btn.addEventListener('click', () => sendRawSmartKey(item));
+        return btn;
+      });
+      smartKeysBar.replaceChildren(...nodes);
+      smartKeysBar.hidden = false;
+      drawerApi?.setSmartKeys?.(resolved, sendRawSmartKey);
+    };
+    owner.refreshSmartKeys = refreshSmartKeys;
+    owner.syncActivePaneScene = (overrideCmd = null) => syncSceneIndicators(overrideCmd);
+
+    const toggleDrawer = (open) => {
+      if (mounted && mounted !== owner) return;
+      const next = Boolean(open);
+      if (next === drawerOpen) return;
+      drawerOpen = next;
+      if (open && owner.menu) owner.menu.open = false;
+      if (open) doc.activeElement?.blur?.();
+      if (open && !hasPlugin('keypad', owner.serverId)) return;
+      if (open && !drawerApi && global.FabDrawer) {
+        global.FabMigrate?.runOnce();
+        const { signal } = resolveActiveScene();
+        drawerApi = global.FabDrawer.mount(drawer, {
+          sendKey: send,
+          onUpload: hasPlugin('upload', owner.serverId) ? () => triggerUpload() : null,
+          onKeyboard: focusKeyboard,
+          onClose: () => toggleDrawer(false),
+          paneKey: signal.paneKey,
+          getPaneModes: () => owner.session?.getActivePaneModes?.(),
+          getStickyModifiers: () => ({ ...modStates }),
+          onToggleModifier: (name, mode) => toggleStickyMod(name, mode),
+          onScenePinned: () => syncSceneIndicators(),
+        });
+      }
+      if (open && drawerApi) {
+        const { signal, sceneId } = syncSceneIndicators();
+        drawerApi.setPaneKey?.(signal.paneKey);
+        drawerApi.setScene?.(sceneId, { auto: true });
+        drawerApi.syncStickyModifiers?.({ ...modStates });
+        const smartInput = signal.paneInMode
+          ? { ...(signal.agentInfo || {}), paneInMode: true }
+          : signal.agentInfo;
+        drawerApi.setSmartKeys?.(resolveAgentSmartKeys(smartInput), sendRawSmartKey);
+      }
+      drawer.classList.toggle('open', open); drawer.inert = !open;
+      drawer.setAttribute('aria-hidden', String(!open));
+      trigger.setAttribute('aria-expanded', String(open));
+      owner.root.classList.toggle('drawer-pushed', open);
+      doc.documentElement.classList.toggle('mobile-tools-open', open);
+      doc.querySelectorAll('.mobile-dock').forEach((node) => { node.inert = open; });
+      global.clearTimeout(owner.fitTimer);
+      owner.fitTimer = global.setTimeout(() => { if (mounted === owner) owner.session?.fit(); }, 270);
+    };
+    function focusKeyboard() {
+      if (mounted !== owner) return;
+      toggleDrawer(false);
+      // Direct synchronous call in the trusted click, required by iOS Safari.
+      owner.session?.focus();
+    }
+    trigger.addEventListener('click', () => toggleDrawer(true));
+
+    const keyboard = element('button', 'mobile-terminal-keyboard');
+    keyboard.type = 'button';
+    keyboard.tabIndex = -1;
+    keyboard.setAttribute('aria-label', '打开键盘输入');
+    keyboard.title = '打开键盘输入';
+    keyboard.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 15h10"/></svg>';
+    keyboard.addEventListener('mousedown', (event) => event.preventDefault());
+    keyboard.addEventListener('click', focusKeyboard);
+
     const dismissKbd = element('button', 'wb-mobile-kbd-dismiss');
     dismissKbd.type = 'button';
+    dismissKbd.tabIndex = -1;
     dismissKbd.title = '收起键盘';
     dismissKbd.setAttribute('aria-label', '收起键盘');
     dismissKbd.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+    dismissKbd.addEventListener('mousedown', (event) => event.preventDefault());
     dismissKbd.addEventListener('click', () => { doc.activeElement?.blur?.(); });
-    const keyboard = element('button', 'mobile-terminal-keyboard', '输入'); keyboard.type = 'button'; keyboard.setAttribute('aria-label', '打开键盘输入'); keyboard.addEventListener('click', focusKeyboard);
+
     tools.append(
-      dismissKbd,
       ...(hasPlugin('keypad', owner.serverId) ? [trigger] : []),
-      keys,
+      primaryStrip.slotEl,
       keyboard,
+      dismissKbd,
     );
     owner.root.append(smartKeysBar, tools, upload, drawer);
     const sentinel = (event) => { if (drawerOpen && event.target.classList?.contains('xterm-helper-textarea')) toggleDrawer(false); };
     doc.addEventListener('focusin', sentinel);
     const onAgentStatusChanged = () => refreshSmartKeys();
+    const onPaneCmdChanged = (event) => {
+      if (mounted !== owner) return;
+      const detail = event?.detail;
+      if (!detail?.paneId) return;
+      const ctx = context();
+      const activeServer = ctx.serverId || owner.serverId;
+      const activePane = ctx.paneId || owner.session?.activePaneId;
+      if (!activePane || detail.paneId !== activePane) return;
+      if (detail.serverId && activeServer && detail.serverId !== activeServer) return;
+      syncSceneIndicators(detail.cmd || null, detail.sceneId || null);
+    };
+    const onMobileViewportChanged = (event) => {
+      if (mounted !== owner) return;
+      const detail = event?.detail || {};
+      const lift = (detail.mobile && detail.keyboardOpen)
+        ? Math.max(0, (Number(detail.expandedHeight) || 0) - (Number(detail.viewportHeight) || 0))
+        : 0;
+      owner.session?.applyMobileKeyboardLift?.(lift);
+    };
     global.addEventListener?.('agent-status-changed', onAgentStatusChanged);
+    global.addEventListener?.('pane-cmd-changed', onPaneCmdChanged);
+    global.addEventListener?.('anymux:mobile-viewport-changed', onMobileViewportChanged);
     upload.addEventListener('change', () => {
       const picked = Array.from(upload.files || []).filter(Boolean);
       try { upload.value = ''; } catch { /* ignore */ }
@@ -888,8 +1013,11 @@ export function createWorkbench(global, options = {}) {
     owner.triggerUpload = triggerUpload;
     owner.tools = tools; owner.smartKeysBar = smartKeysBar; owner.closeDrawer = () => toggleDrawer(false);
     owner.toolsCleanup = () => {
-      for (const stop of repeatCleanups) stop();
+      primaryStrip.destroy();
       global.removeEventListener?.('agent-status-changed', onAgentStatusChanged);
+      global.removeEventListener?.('pane-cmd-changed', onPaneCmdChanged);
+      global.removeEventListener?.('anymux:mobile-viewport-changed', onMobileViewportChanged);
+      owner.session?.applyMobileKeyboardLift?.(0);
       toggleDrawer(false); doc.removeEventListener('focusin', sentinel); drawerApi?.destroy();
     };
   }

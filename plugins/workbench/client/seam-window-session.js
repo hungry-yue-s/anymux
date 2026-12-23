@@ -8264,6 +8264,7 @@ export class SeamWindowSession {
       mouseTrackingMode: entry.term?.modes?.mouseTrackingMode || entry.mobileModes?.mouseTrackingMode || 'none',
       sgrMouseMode: Boolean(entry.mobileModes?.sgrMouseMode),
       sgrMousePixelsMode: Boolean(entry.mobileModes?.sgrMousePixelsMode),
+      isAlternateScreen: Boolean(entry.term?.buffer?.active?.type === 'alternate' || entry.kittyTracker?.isAlternateScreen),
     };
   }
 
@@ -8284,6 +8285,18 @@ export class SeamWindowSession {
     }
   }
 
+  getStickyModifiers() {
+    return { ...this.stickyModifiers };
+  }
+
+  consumeStickyOneShots() {
+    if (this.disposed || !hasActiveStickyModifier(this.stickyModifiers)) return;
+    const prevCtrl = this.stickyCtrl;
+    const prevSerialized = `${this.stickyModifiers.ctrl}|${this.stickyModifiers.alt}|${this.stickyModifiers.shift}`;
+    this.stickyModifiers = consumeOneShotModifiers(this.stickyModifiers);
+    this._emitStickyState(prevCtrl, prevSerialized);
+  }
+
   setStickyModifier(name, armedOrMode) {
     if (this.disposed || !(name in this.stickyModifiers)) return false;
     const prevCtrl = this.stickyCtrl;
@@ -8296,18 +8309,33 @@ export class SeamWindowSession {
     return nextMode !== 'off';
   }
 
-  send(data, trackIntent = true, paneId = this.activePaneId) {
-    const entry = paneId && this.panes.get(paneId);
+  send(data, trackIntentOrOpts = true, paneId = this.activePaneId, maybeOpts = null) {
+    let trackIntent = true;
+    let targetPaneId = paneId;
+    let opts = {};
+    if (typeof trackIntentOrOpts === 'object' && trackIntentOrOpts !== null) {
+      opts = trackIntentOrOpts;
+      trackIntent = opts.trackIntent !== false;
+      targetPaneId = opts.paneId ?? (typeof paneId === 'string' ? paneId : this.activePaneId);
+    } else {
+      trackIntent = Boolean(trackIntentOrOpts);
+      if (maybeOpts && typeof maybeOpts === 'object') opts = maybeOpts;
+    }
+    const entry = targetPaneId && this.panes.get(targetPaneId);
     if (!this._canSendPaneInput(entry) || typeof data !== 'string') return false;
-    if (hasActiveStickyModifier(this.stickyModifiers)) {
-      const prevCtrl = this.stickyCtrl;
-      const prevSerialized = `${this.stickyModifiers.ctrl}|${this.stickyModifiers.alt}|${this.stickyModifiers.shift}`;
-      data = applyStickyModifiersToInput(data, this.stickyModifiers, this.getActivePaneModes(paneId));
-      this.stickyModifiers = consumeOneShotModifiers(this.stickyModifiers);
-      this._emitStickyState(prevCtrl, prevSerialized);
+    if (opts.raw !== true) {
+      const modes = this.getActivePaneModes(targetPaneId);
+      if (hasActiveStickyModifier(this.stickyModifiers)) {
+        const prevCtrl = this.stickyCtrl;
+        const prevSerialized = `${this.stickyModifiers.ctrl}|${this.stickyModifiers.alt}|${this.stickyModifiers.shift}`;
+        data = applyStickyModifiersToInput(data, this.stickyModifiers, modes);
+        this.stickyModifiers = consumeOneShotModifiers(this.stickyModifiers);
+        this._emitStickyState(prevCtrl, prevSerialized);
+      }
+      data = encodeTerminalKeyForModes(data, modes);
     }
     if (trackIntent) this.inputVersion++;
-    const sent = this._sendInput(paneId, data, false);
+    const sent = this._sendInput(targetPaneId, data, false);
     if (sent && trackIntent && data.length <= 32 && entry.webglAddon
       && this.global.__anymuxNativeTerminal === false && !this._lastMobileMode) {
       entry.echoUntil = this.global.performance.now() + 80;
@@ -9194,15 +9222,21 @@ export class SeamWindowSession {
     const totalScale = entry.fitScale * userScale;
     let keyboardOffsetY = 0;
     const keyboardOpen = Boolean(this.global.document?.documentElement?.classList?.contains('mobile-keyboard-open'));
+    if (!keyboardOpen || (entry._expandedAvailW != null && Math.abs(entry._expandedAvailW - availW) >= 4)) {
+      entry._expandedAvailH = availH;
+      entry._expandedAvailW = availW;
+    }
     const rawLift = this._mobileKeyboardLift || 0;
     if (keyboardOpen && rawLift > 0) {
       const buf = entry.term.buffer?.active;
+      const shrunkBy = (entry._expandedAvailH && entry._expandedAvailH > availH) ? (entry._expandedAvailH - availH) : 0;
+      const effectiveFrameHeight = availH + Math.min(rawLift, shrunkBy);
       keyboardOffsetY = computeActiveTerminalKeyboardLift({
         keyboardLift: rawLift,
         rows: entry.term.rows || 24,
         cursorY: buf?.cursorY || 0,
         rowPitch: cell.height,
-        terminalFrameHeight: availH,
+        terminalFrameHeight: effectiveFrameHeight,
         altScreen: buf?.type === 'alternate',
       });
     }

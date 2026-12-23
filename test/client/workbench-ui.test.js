@@ -297,8 +297,9 @@ describe('native workbench UI', () => {
 
     const quickBtns = [...f.host.querySelectorAll('.mobile-terminal-quick-keys button')].map((b) => b.dataset.wbKey);
     expect(quickBtns).toEqual([
-      'esc', 'tab', 'shift-tab', 'ctrl-mod', 'alt-mod', 'shift-mod', 'ctrl', 'ctrl-d', 'ctrl-l',
-      'enter', 'up', 'down', 'left', 'right', 'backspace', 'paste',
+      'esc', 'tab', 'ctrl-mod', 'alt-mod', 'enter',
+      'shift-mod', 'ctrl-d', 'ctrl-l', 'backspace', 'paste',
+      'left', 'down', 'up', 'right', 'ctx',
     ]);
 
     f.host.querySelector('[data-wb-key="up"]').click();
@@ -455,14 +456,23 @@ describe('native workbench UI', () => {
       return armed;
     });
 
-    const shiftTabBtn = f.host.querySelector('[data-wb-key="shift-tab"]');
+    const tabBtn = f.host.querySelector('[data-wb-key="tab"]');
     const ctrlBtn = f.host.querySelector('[data-wb-key="ctrl-mod"]');
     const upBtn = f.host.querySelector('[data-wb-key="up"]');
-    expect(shiftTabBtn).not.toBeNull();
+    expect(tabBtn).not.toBeNull();
     expect(ctrlBtn).not.toBeNull();
     expect(upBtn).not.toBeNull();
 
-    shiftTabBtn.click();
+    // Flicking up on Tab shows preview pill and sends Shift+Tab (\x1b[Z)
+    const ptrEv = (type, clientX, clientY) => Object.assign(
+      new f.win.Event(type, { bubbles: true, cancelable: true }),
+      { clientX, clientY, pointerId: 1 },
+    );
+    tabBtn.dispatchEvent(ptrEv('pointerdown', 60, 100));
+    tabBtn.dispatchEvent(ptrEv('pointermove', 60, 74));
+    expect(f.host.querySelector('.wb-flick-preview')?.textContent).toBe('⇧Tab');
+    tabBtn.dispatchEvent(ptrEv('pointerup', 60, 74));
+    expect(f.host.querySelector('.wb-flick-preview')).toBeNull();
     expect(session.send).toHaveBeenCalledWith('\x1b[Z');
 
     // Toggle sticky Ctrl on, then simulate session disarming it after keystroke
