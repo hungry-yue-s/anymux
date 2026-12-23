@@ -25,25 +25,55 @@ function boot() {
 
 function button(win, label, selector = '.fab-drawer-btn') {
   const found = Array.from(win.document.querySelectorAll(selector))
-    .find(el => el.firstChild.textContent === label);
+    .find(el => el.firstChild && el.firstChild.textContent === label);
   expect(found, label).toBeDefined();
   return found;
 }
 
-afterEach(() => dom?.window.close());
+afterEach(() => {
+  vi.useRealTimers();
+  dom?.window.close();
+  dom = null;
+});
 
 describe('scene discovery', () => {
-  it('asks the server in view once, through the authenticated client, and seeds from the answer', async () => {
+  it('asks each server once, merges discovered items into selectable scene entries, and seeds their real IDs', async () => {
     const win = boot();
     win.localStorage.removeItem('fab-discover-v1');
-    const get = vi.fn(() => Promise.resolve({ terminal: { topFullCommands: [{ command: 'npm test' }] } }));
-    win.Api = { activeUrl: (path) => '/n/box' + path, get };
-    win.FabDrawer.mount(win.document.getElementById('host'));
+    let serverId = 'box';
+    const send = vi.fn();
+    const get = vi.fn(() => Promise.resolve({
+      terminal: { topFullCommands: [{ command: 'npm test' }] },
+      claude: { slashCommands: [{ id: 'review-pr', description: 'Review PR' }] },
+      vim: { leaderKey: ' ', customKeymaps: [{ key: '<leader>ff', desc: 'Find' }] },
+    }));
+    win.Api = {
+      activeServerId: () => serverId,
+      activeUrl: (path) => '/n/' + serverId + path,
+      get,
+    };
+
+    const api = win.FabDrawer.mount(win.document.getElementById('host'), { sendKey: send });
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(get).toHaveBeenCalledWith('/n/box/api/scene/discover');
     expect(win.localStorage.getItem('fab-discover-v1')).toContain('"at"');
+    expect(win.localStorage.getItem('fab-discover-v1')).toContain('"box"');
+
+    // Discovered item is selectable right on the drawer and sends its command
+    button(win, 'npm test').click();
+    expect(send).toHaveBeenLastCalledWith('npm test\r');
+
+    // Second mount on same server skips fetch
     win.FabDrawer.mount(win.document.getElementById('host'));
     expect(get).toHaveBeenCalledTimes(1);
+
+    // Different server fetches once for that server
+    serverId = 'prod';
+    api.destroy();
+    win.FabDrawer.mount(win.document.getElementById('host'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(get).toHaveBeenCalledWith('/n/prod/api/scene/discover');
+    expect(get).toHaveBeenCalledTimes(2);
   });
 });
 
@@ -108,7 +138,7 @@ describe('Codex mobile drawer', () => {
     expect(win.document.querySelector('.fab-override-menu').textContent).toContain('Codex');
   });
 
-  it('inherits Codex fixtures and reachable tabs into a persistent custom scene', () => {
+  it('inherits Codex fixtures and reachable tabs into a persistent custom scene with normalized tab keys', () => {
     const win = boot();
     const api = win.FabDrawer.mount(win.document.getElementById('host'));
     win.document.querySelector('.scene-inline').click();
@@ -128,6 +158,19 @@ describe('Codex mobile drawer', () => {
     button(win, '/model');
     button(win, '模板', '.fab-drawer-tab').click();
     button(win, '运行相关测试并修复失败项');
+
+    // Empty fallback scene must use 'commands'/'templates', never 'cmd'/'tpl'
+    win.document.querySelector('.scene-inline').click();
+    win.document.querySelector('.mitem.add').click();
+    const emptyForm = win.document.querySelector('.fab-form-modal');
+    emptyForm.querySelector('input').value = 'Blank Scene';
+    const emptySelects = emptyForm.querySelectorAll('select');
+    emptySelects[0].value = 'none';
+    emptySelects[1].value = 'empty';
+    emptyForm.querySelector('.save').click();
+    const created = win.FabScene.loadScenes().find(s => s.name === 'Blank Scene');
+    expect(created.tabs.map(t => t.key)).toEqual(['common', 'keys', 'commands', 'templates']);
+    expect(Object.keys(created.defaultItems)).toEqual(['common', 'keys', 'commands', 'templates']);
   });
 });
 
@@ -265,5 +308,192 @@ describe('mobile input deck', () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(win.showConfirm).toHaveBeenCalledOnce();
     api.destroy();
+  });
+});
+
+describe('upgraded FabDrawer features (pinning, sub-rail, flick-up, DECCKM, 120ms writes, edit mode)', () => {
+  it('respects paneKey pinning on setScene(..., { auto: true }) and toggles pin from override menu', () => {
+    const win = boot();
+    const onScenePinned = vi.fn();
+    const api = win.FabDrawer.mount(win.document.getElementById('host'), {
+      paneKey: 'box:%9',
+      onScenePinned,
+    });
+
+    api.setScene('codex', { auto: true });
+    expect(api.getState().currentScene).toBe('codex');
+
+    win.document.querySelector('.scene-inline').click();
+    win.document.querySelector('.mitem.pin-toggle').click();
+    expect(win.FabScene.getPinnedScene('box:%9')).toBe('codex');
+    expect(onScenePinned).toHaveBeenLastCalledWith('box:%9', 'codex');
+
+    // Auto update must keep pinned scene
+    api.setScene('vim', { auto: true });
+    expect(api.getState().currentScene).toBe('codex');
+
+    // Unpin restores auto updates
+    win.document.querySelector('.scene-inline').click();
+    win.document.querySelector('.mitem.pin-toggle').click();
+    expect(win.FabScene.getPinnedScene('box:%9')).toBeNull();
+    api.setScene('vim', { auto: true });
+    expect(api.getState().currentScene).toBe('vim');
+
+    api.setPaneKey('box:%10');
+    expect(api.getState().paneKey).toBe('box:%10');
+  });
+
+  it('renders synced modifier & smart sub-rail with 3-state modifiers and permission banner', () => {
+    const win = boot();
+    const send = vi.fn();
+    const onToggleModifier = vi.fn();
+    const onSendSmartKey = vi.fn();
+    const api = win.FabDrawer.mount(win.document.getElementById('host'), {
+      sendKey: send,
+      getStickyModifiers: () => ({ ctrl: 'once', alt: 'off', shift: 'off' }),
+      onToggleModifier,
+    });
+
+    const rail = win.document.querySelector('.fab-mod-rail');
+    expect(rail.hasAttribute('hidden')).toBe(false);
+    const ctrlBtn = rail.querySelector('[data-mod="ctrl"]');
+    expect(ctrlBtn.classList.contains('is-active')).toBe(true);
+    expect(ctrlBtn.classList.contains('is-locked')).toBe(false);
+
+    api.syncStickyModifiers({ ctrl: 'locked', alt: 'off', shift: 'once' });
+    expect(rail.querySelector('[data-mod="ctrl"]').classList.contains('is-locked')).toBe(true);
+    expect(rail.querySelector('[data-mod="shift"]').classList.contains('is-active')).toBe(true);
+
+    rail.querySelector('[data-mod="alt"]').click();
+    expect(onToggleModifier).toHaveBeenCalledWith('alt', 'once');
+
+    api.setSmartKeys({
+      agent: 'claude',
+      state: 'permission',
+      keys: [
+        { id: 'yes', label: '允许', combo: '1', writes: ['1'], primary: true },
+        { id: 'no', label: '拒绝', combo: 'Esc', writes: ['\x1b'] },
+      ],
+    }, onSendSmartKey);
+
+    const banner = rail.querySelector('.fab-smart-banner.is-permission');
+    expect(banner).not.toBeNull();
+    banner.querySelector('[data-smart-key="yes"]').click();
+    expect(onSendSmartKey).toHaveBeenCalledWith(expect.objectContaining({ id: 'yes' }));
+  });
+
+  it('encodes DECCKM arrows, paces 120ms multi-writes, supports flick-up popups, and cancels repeat on scroll move', async () => {
+    vi.useFakeTimers();
+    const win = boot();
+    const send = vi.fn();
+    let appCursor = true;
+    const api = win.FabDrawer.mount(win.document.getElementById('host'), {
+      sendKey: send,
+      getPaneModes: () => ({ applicationCursorKeysMode: appCursor, kittyKeyboardFlags: 0 }),
+    });
+    api.setScene('claude');
+
+    // DECCKM arrow encoding
+    button(win, '↑').click();
+    expect(send).toHaveBeenLastCalledWith('\x1bOA');
+    appCursor = false;
+    button(win, '↑').click();
+    expect(send).toHaveBeenLastCalledWith('\x1b[A');
+
+    // Flick-up on Ctrl+O fires Esc×2 paced 120ms apart without firing Ctrl+O
+    send.mockClear();
+    const ctrlOBtn = button(win, 'Ctrl+O');
+    const down = new win.Event('touchstart', { bubbles: true, cancelable: true });
+    down.touches = [{ clientX: 100, clientY: 120 }];
+    ctrlOBtn.dispatchEvent(down);
+
+    const moveUp = new win.Event('touchmove', { bubbles: true, cancelable: true });
+    moveUp.touches = [{ clientX: 100, clientY: 90 }];
+    ctrlOBtn.dispatchEvent(moveUp);
+
+    const preview = win.document.querySelector('.fab-flick-preview');
+    expect(preview.hasAttribute('hidden')).toBe(false);
+    expect(preview.textContent).toBe('Esc×2');
+
+    const up = new win.Event('touchend', { bubbles: true, cancelable: true });
+    ctrlOBtn.dispatchEvent(up);
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenLastCalledWith('\x1b');
+    await vi.advanceTimersByTimeAsync(125);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenLastCalledWith('\x1b');
+
+    // Hold repeat on ↑ vs scroll move > 10px cancel
+    send.mockClear();
+    const upArrow = button(win, '↑');
+    const s1 = new win.Event('touchstart', { bubbles: true });
+    s1.touches = [{ clientX: 50, clientY: 50 }];
+    upArrow.dispatchEvent(s1);
+    await vi.advanceTimersByTimeAsync(380);
+    expect(send.mock.calls.length).toBeGreaterThanOrEqual(2);
+    upArrow.dispatchEvent(new win.Event('touchend', { bubbles: true }));
+
+    send.mockClear();
+    const s2 = new win.Event('touchstart', { bubbles: true });
+    s2.touches = [{ clientX: 50, clientY: 50 }];
+    upArrow.dispatchEvent(s2);
+    const scrollMove = new win.Event('touchmove', { bubbles: true });
+    scrollMove.touches = [{ clientX: 50, clientY: 66 }]; // >10px downward scroll
+    upArrow.dispatchEvent(scrollMove);
+    await vi.advanceTimersByTimeAsync(450);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it('supports inline Edit Mode non-destructive hide/add/reset via fab-scene-patches-v1', async () => {
+    const win = boot();
+    const send = vi.fn();
+    const api = win.FabDrawer.mount(win.document.getElementById('host'), { sendKey: send });
+    api.setScene('claude');
+
+    win.showConfirm = vi.fn().mockResolvedValue(true);
+    win.document.querySelector('.fab-drawer-edit-btn').click();
+    expect(win.document.querySelector('.fab-drawer.is-edit-mode')).not.toBeNull();
+
+    button(win, 'Slash', '.fab-drawer-tab').click();
+    const doctorBtn = button(win, '/doctor');
+    doctorBtn.querySelector('.fab-edit-del').click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(win.showConfirm).toHaveBeenCalledOnce();
+    expect(win.localStorage.getItem('fab-scenes-v1')).toBeNull();
+    expect(win.FabScene.getScenePatch('claude').hiddenIds).toContain('doctor');
+    expect(win.document.querySelector('.fab-drawer-body').textContent).not.toContain('/doctor');
+
+    // Add a multi-step macro via + 添加按键/宏
+    win.document.querySelector('.fab-edit-add-btn').click();
+    const modal = win.document.querySelector('.fab-form-modal');
+    const inputs = modal.querySelectorAll('input');
+    modal.querySelector('select').value = 'macro';
+    inputs[0].value = 'DoubleEsc';
+    inputs[1].value = 'Esc,Esc';
+    inputs[2].checked = false;
+    modal.querySelector('.save').click();
+
+    const macroBtn = button(win, 'DoubleEsc');
+    expect(macroBtn).toBeDefined();
+    expect(win.FabScene.getScenePatch('claude').added.slash.some(it => it.label === 'DoubleEsc')).toBe(true);
+
+    // Exiting edit mode and tapping the new macro dispatches its writes spaced 120ms apart
+    win.document.querySelector('.fab-drawer-edit-btn').click();
+    vi.useFakeTimers();
+    button(win, 'DoubleEsc').click();
+    expect(send).toHaveBeenCalledTimes(1);
+    expect(send).toHaveBeenLastCalledWith('\x1b');
+    await vi.advanceTimersByTimeAsync(125);
+    expect(send).toHaveBeenCalledTimes(2);
+    expect(send).toHaveBeenLastCalledWith('\x1b');
+    vi.useRealTimers();
+
+    // Reset patch restores /doctor
+    win.document.querySelector('.fab-drawer-edit-btn').click();
+    win.document.querySelector('.fab-reset-patch-btn').click();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(win.FabScene.getScenePatch('claude').hiddenIds).toEqual([]);
+    button(win, '/doctor');
   });
 });

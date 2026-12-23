@@ -2,6 +2,15 @@
 (function (global) {
   'use strict';
 
+  var DOUBLE_TAP_MS = 350;
+  var SMART_STEP_MS = 120;
+  var FLICK_THRESHOLD_PX = 18;
+  var SCROLL_CANCEL_PX = 10;
+  var LONG_PRESS_CANCEL_PX = 8;
+  var REPEAT_DELAY_MS = 300;
+  var REPEAT_INTERVAL_MS = 70;
+  var LONG_PRESS_MS = 600;
+
   /**
    * Minimal virtual-DOM helper: creates a DOM element with attrs and children.
    * Supports: class, style (object), onXxx (event listeners), html (innerHTML),
@@ -27,7 +36,7 @@
         for (var j = 0; j < styleKeys.length; j++) {
           el.style[styleKeys[j]] = v[styleKeys[j]];
         }
-      } else {
+      } else if (v != null) {
         el.setAttribute(k, v);
       }
     }
@@ -39,35 +48,83 @@
     return el;
   }
 
+  function normalizeStickyState(raw) {
+    if (!raw || typeof raw !== 'object') return { ctrl: 'off', alt: 'off', shift: 'off' };
+    var src = raw.modes && typeof raw.modes === 'object' ? raw.modes : raw;
+    function norm(v) {
+      if (v === 'locked' || v === 'once' || v === 'off') return v;
+      return v ? 'once' : 'off';
+    }
+    return {
+      ctrl: norm(src.ctrl),
+      alt: norm(src.alt),
+      shift: norm(src.shift),
+    };
+  }
+
   /**
    * mount(container, options) — renders the drawer into `container`.
    *
    * options:
-   *   sendKey(str)  — called when a key button is tapped
-   *   onKeyboard()  — called when the keyboard icon button is tapped
-   *   onClose()     — called when the ✕ button or backdrop is tapped
-   *
-   * Returns an api object:
-   *   setScene(sceneId)  — externally switch the active scene (triggers flash)
-   *   getState()         — returns current mutable state snapshot
-   *   rerender()         — force a full re-render
+   *   sendKey(str)             — called when a key sequence is emitted
+   *   onUpload()               — optional upload trigger
+   *   onKeyboard()             — called when the keyboard icon button is tapped
+   *   onClose()                — called when the x button or backdrop is tapped
+   *   paneKey                  — active pane identifier for session-scoped pinning
+   *   getPaneModes()           — optional getter returning { applicationCursorKeysMode, kittyKeyboardFlags, modifyOtherKeys }
+   *   getStickyModifiers()     — optional getter returning { ctrl, alt, shift } or { modes }
+   *   onToggleModifier(name, mode) — optional handler when a modifier in .fab-mod-rail is tapped
+   *   onScenePinned(paneKey, sceneId|null) — optional callback when pane pin toggles
    */
   function mount(container, options) {
     options = options || {};
 
     seedBuiltinFallbackHeat();
-    runDiscoveryIfNeeded();
+
+    var hasModControls = Boolean(
+      typeof options.onToggleModifier === 'function' ||
+      typeof options.getStickyModifiers === 'function'
+    );
 
     var state = {
       currentScene: 'terminal',
       currentTab: 0,
       scenes: global.FabScene ? global.FabScene.loadScenes() : [],
-      sendKey: options.sendKey || function () {},
+      sendKey: options.sendKey || options.send || function () {},
       overrideMenuOpen: false,
+      editMode: false,
+      paneKey: options.paneKey || null,
+      manualPin: false,
+      hasSyncedModifiers: hasModControls,
+      stickyModifiers: typeof options.getStickyModifiers === 'function'
+        ? normalizeStickyState(options.getStickyModifiers())
+        : { ctrl: 'off', alt: 'off', shift: 'off' },
+      smartKeys: null,
+      onSendSmartKey: null,
     };
 
+    if (state.paneKey && global.FabScene && typeof global.FabScene.getPinnedScene === 'function') {
+      var initialPinned = global.FabScene.getPinnedScene(state.paneKey);
+      if (initialPinned && state.scenes.some(function (s) { return s.id === initialPinned; })) {
+        state.currentScene = initialPinned;
+      }
+    }
+
+    var destroyed = false;
     var repeatCleanups = [];
+    var pendingTimers = new Set();
     var formOverlays = [];
+    var lastModTap = { ctrl: 0, alt: 0, shift: 0 };
+
+    function scheduleTimer(fn, delayMs) {
+      var id = setTimeout(function () {
+        pendingTimers.delete(id);
+        if (!destroyed) fn();
+      }, delayMs);
+      pendingTimers.add(id);
+      return id;
+    }
+
     function stopRepeats() {
       repeatCleanups.forEach(function (stop) { stop(); });
       repeatCleanups = [];
@@ -78,12 +135,16 @@
     var headerEl = h('div', { class: 'fab-drawer-header' });
     var overrideEl = h('div', { class: 'fab-override-menu' });
     var tabbarEl = h('div', { class: 'fab-drawer-tabbar', role: 'group', 'aria-label': '快捷操作分类' });
+    var modRailEl = h('div', { class: 'fab-mod-rail', hidden: 'hidden' });
     var bodyEl = h('div', { class: 'fab-drawer-body' });
+    var flickPreviewEl = h('div', { class: 'fab-flick-preview', 'aria-hidden': 'true', hidden: 'hidden' });
 
     drawerEl.appendChild(overrideEl);
     drawerEl.appendChild(headerEl);
     drawerEl.appendChild(tabbarEl);
+    drawerEl.appendChild(modRailEl);
     drawerEl.appendChild(bodyEl);
+    drawerEl.appendChild(flickPreviewEl);
     container.appendChild(drawerEl);
 
     /* ── Helpers ──────────────────────────────────────────────────── */
@@ -96,53 +157,149 @@
       return scenes[0] || null;
     }
 
-    /* ── Scene badge ──────────────────────────────────────────────── */
+    function isScenePinned() {
+      if (state.paneKey && global.FabScene && typeof global.FabScene.getPinnedScene === 'function') {
+        return Boolean(global.FabScene.getPinnedScene(state.paneKey));
+      }
+      return Boolean(state.manualPin);
+    }
+
+    function getEffectivePinnedSceneId() {
+      if (state.paneKey && global.FabScene && typeof global.FabScene.getPinnedScene === 'function') {
+        return global.FabScene.getPinnedScene(state.paneKey);
+      }
+      return state.manualPin ? state.currentScene : null;
+    }
+
+    function encodeSequence(seq, modeAware) {
+      if (!modeAware || typeof seq !== 'string') return seq;
+      var modes = typeof options.getPaneModes === 'function' ? (options.getPaneModes() || {}) : {};
+      var kitty = Number(modes.kittyKeyboardFlags || 0);
+      var mok = Number(modes.modifyOtherKeys || 0);
+      if (seq === '\x1b[13;2u') {
+        if (kitty > 0) return '\x1b[13;2u';
+        return mok > 0 ? '\x1b[27;2;13~' : '\x1b\r';
+      }
+      if (seq === '\x1b[13;3u') {
+        if (kitty > 0) return '\x1b[13;3u';
+        return mok > 0 ? '\x1b[27;3;13~' : '\x1b\r';
+      }
+      if (seq === '\x1b[13;5u') {
+        if (kitty > 0) return '\x1b[13;5u';
+        return mok > 0 ? '\x1b[27;5;13~' : '\r';
+      }
+      if (modes.applicationCursorKeysMode === true && kitty === 0) {
+        var match = /^\x1b\[([ABCDHF])$/.exec(seq);
+        if (match) return '\x1bO' + match[1];
+      }
+      return seq;
+    }
+
+    function dispatchWrites(writes, modeAware) {
+      if (!Array.isArray(writes) || !writes.length) return;
+      state.sendKey(encodeSequence(writes[0], modeAware));
+      for (var i = 1; i < writes.length; i++) {
+        (function (seq, delay) {
+          scheduleTimer(function () {
+            state.sendKey(encodeSequence(seq, modeAware));
+          }, delay);
+        })(writes[i], i * SMART_STEP_MS);
+      }
+    }
+
+    function dispatchKeyDef(def) {
+      if (!def) return;
+      if (Array.isArray(def.writes) && def.writes.length) {
+        dispatchWrites(def.writes, def.modeAware);
+      } else if (def.send != null) {
+        state.sendKey(encodeSequence(def.send, def.modeAware));
+      } else {
+        return;
+      }
+      if (navigator.vibrate) {
+        try { navigator.vibrate(10); } catch (_e) {}
+      }
+    }
+
+    function showFlickPreview(btn, text) {
+      if (!flickPreviewEl || !text) return;
+      flickPreviewEl.textContent = text;
+      flickPreviewEl.removeAttribute('hidden');
+      flickPreviewEl.classList.add('show');
+      try {
+        var btnRect = btn.getBoundingClientRect();
+        var drawerRect = drawerEl.getBoundingClientRect();
+        if (drawerRect.width > 0 && btnRect.width > 0) {
+          var left = Math.max(36, Math.min(drawerRect.width - 36, btnRect.left - drawerRect.left + btnRect.width / 2));
+          var top = Math.max(30, btnRect.top - drawerRect.top - 8);
+          flickPreviewEl.style.left = left + 'px';
+          flickPreviewEl.style.top = top + 'px';
+        } else {
+          flickPreviewEl.style.left = '50%';
+          flickPreviewEl.style.top = '48px';
+        }
+      } catch (_e) {
+        flickPreviewEl.style.left = '50%';
+        flickPreviewEl.style.top = '48px';
+      }
+    }
+
+    function hideFlickPreview() {
+      if (!flickPreviewEl) return;
+      flickPreviewEl.classList.remove('show');
+      flickPreviewEl.setAttribute('hidden', 'hidden');
+    }
+
+    /* ── Scene badge & header ─────────────────────────────────────── */
 
     function renderBadge() {
       var s = getScene();
       if (!s) return h('span');
-      var badge = h('button', {
-        class: 'scene-inline',
-        'aria-label': '切换工具场景，当前' + s.name,
+      var pinned = isScenePinned();
+      var children = [
+        h('span', { class: 'dot', 'aria-hidden': 'true' }),
+      ];
+      if (s.icon) {
+        children.push(h('span', { class: 'scene-icon', 'aria-hidden': 'true' }, [s.icon]));
+      }
+      children.push(h('span', { class: 'scene-name' }, [s.name]));
+      children.push(h('span', { class: 'scene-source-tag' }, [pinned ? '📌' : '自动']));
+      children.push(h('span', {
+        class: 'scene-chevron',
+        'aria-hidden': 'true',
+        html: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m5 6 3 3 3-3"/></svg>',
+      }));
+      return h('button', {
+        class: 'scene-inline' + (pinned ? ' is-pinned' : ''),
+        'aria-label': '切换工具场景，当前' + s.name + (pinned ? '（已固定）' : '（自动）'),
         'aria-expanded': state.overrideMenuOpen ? 'true' : 'false',
         onclick: function () {
           state.overrideMenuOpen = !state.overrideMenuOpen;
           renderOverride();
         },
-      }, [
-        h('span', { class: 'dot', 'aria-hidden': 'true' }),
-        h('span', { class: 'scene-name' }, [s.name]),
-        h('span', { class: 'scene-chevron', 'aria-hidden': 'true', html: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m5 6 3 3 3-3"/></svg>' }),
-      ]);
-      return badge;
+      }, children);
     }
-
-    /* ── Tab bar ──────────────────────────────────────────────────── */
 
     function renderTabbar() {
       tabbarEl.innerHTML = '';
       headerEl.innerHTML = '';
-      headerEl.appendChild(h('div', { class: 'fab-drawer-heading' }, [
-        h('strong', {}, ['终端工具']), renderBadge(),
-      ]));
+      drawerEl.classList.toggle('is-edit-mode', state.editMode);
 
-      var s = getScene();
-      if (s && s.tabs) {
-        s.tabs.forEach(function (t, i) {
-          var btn = h('button', {
-            class: i === state.currentTab ? 'fab-drawer-tab active' : 'fab-drawer-tab',
-            'aria-pressed': i === state.currentTab ? 'true' : 'false',
-            onclick: function () {
-              var restoreFocus = document.activeElement === btn;
-              state.currentTab = i;
-              renderBody();
-              renderTabbar();
-              if (restoreFocus) tabbarEl.children[i].focus({ preventScroll: true });
-            },
-          }, [t.name]);
-          tabbarEl.appendChild(btn);
-        });
-      }
+      headerEl.appendChild(h('div', { class: 'fab-drawer-heading' }, [renderBadge()]));
+
+      // Edit mode toggle button
+      headerEl.appendChild(h('button', {
+        class: 'fab-drawer-edit-btn' + (state.editMode ? ' is-active' : ''),
+        title: state.editMode ? '完成编辑' : '编辑快捷按键',
+        'aria-label': state.editMode ? '完成编辑' : '编辑快捷按键',
+        'aria-pressed': state.editMode ? 'true' : 'false',
+        html: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+        onclick: function () {
+          state.editMode = !state.editMode;
+          state.overrideMenuOpen = false;
+          rerender();
+        },
+      }));
 
       if (typeof options.onUpload === 'function') {
         headerEl.appendChild(h('button', {
@@ -156,7 +313,6 @@
         }));
       }
 
-      // Keyboard switch button
       headerEl.appendChild(h('button', {
         class: 'fab-drawer-kbd-btn',
         'aria-label': '切换到键盘输入',
@@ -166,7 +322,6 @@
         },
       }));
 
-      // Close button
       headerEl.appendChild(h('button', {
         class: 'fab-drawer-close',
         'aria-label': '收起终端工具',
@@ -175,6 +330,132 @@
           if (options.onClose) options.onClose();
         },
       }));
+
+      var s = getScene();
+      if (s && s.tabs) {
+        s.tabs.forEach(function (t, i) {
+          var btn = h('button', {
+            class: i === state.currentTab ? 'fab-drawer-tab active' : 'fab-drawer-tab',
+            'aria-pressed': i === state.currentTab ? 'true' : 'false',
+            onclick: function () {
+              var restoreFocus = document.activeElement === btn;
+              state.currentTab = i;
+              renderBody();
+              renderTabbar();
+              if (restoreFocus && tabbarEl.children[i]) tabbarEl.children[i].focus({ preventScroll: true });
+            },
+          }, [t.name]);
+          tabbarEl.appendChild(btn);
+        });
+      }
+    }
+
+    /* ── Synced Modifier & Smart Sub-rail ─────────────────────────── */
+
+    function handleModifierTap(modName) {
+      var prev = state.stickyModifiers[modName] || 'off';
+      var now = Date.now();
+      var isDoubleTap = now - lastModTap[modName] <= DOUBLE_TAP_MS;
+      lastModTap[modName] = isDoubleTap ? 0 : now;
+      var nextMode = isDoubleTap ? 'locked' : (prev === 'off' ? 'once' : 'off');
+      state.stickyModifiers[modName] = nextMode;
+      state.hasSyncedModifiers = true;
+
+      if (typeof options.onToggleModifier === 'function') {
+        options.onToggleModifier(modName, nextMode);
+        if (typeof options.getStickyModifiers === 'function') {
+          var polled = options.getStickyModifiers();
+          if (polled) state.stickyModifiers = normalizeStickyState(polled);
+        }
+      }
+      renderModRail();
+    }
+
+    function renderModRail() {
+      modRailEl.innerHTML = '';
+      var hasSmart = Boolean(state.smartKeys && Array.isArray(state.smartKeys.keys) && state.smartKeys.keys.length > 0);
+      if (!state.hasSyncedModifiers && !hasSmart) {
+        modRailEl.setAttribute('hidden', 'hidden');
+        return;
+      }
+      modRailEl.removeAttribute('hidden');
+
+      if (state.hasSyncedModifiers) {
+        var modGroup = h('div', { class: 'fab-mod-group', role: 'group', 'aria-label': '修饰键与快速编辑' });
+        var mods = [
+          { key: 'ctrl', label: 'Ctrl', aria: 'Ctrl 修饰键（双击锁定）' },
+          { key: 'alt', label: 'Alt', aria: 'Alt 修饰键（双击锁定）' },
+          { key: 'shift', label: 'Shift', aria: 'Shift 修饰键（双击锁定）' },
+        ];
+        mods.forEach(function (m) {
+          var mode = state.stickyModifiers[m.key] || 'off';
+          var active = mode !== 'off';
+          var locked = mode === 'locked';
+          var btn = h('button', {
+            class: 'fab-mod-btn' + (active ? ' is-active' : '') + (locked ? ' is-locked' : ''),
+            tabindex: '-1',
+            'data-mod': m.key,
+            'aria-label': m.aria,
+            'aria-pressed': active ? 'true' : 'false',
+            onmousedown: function (e) { e.preventDefault(); },
+            onclick: function () { handleModifierTap(m.key); },
+          }, [m.label]);
+          modGroup.appendChild(btn);
+        });
+
+        // Repeatable Backspace & mode-aware Enter
+        var bkspBtn = h('button', {
+          class: 'fab-mod-btn fab-mod-action',
+          tabindex: '-1',
+          'data-mod-action': 'backspace',
+          'aria-label': '退格',
+        }, ['⌫']);
+        bindButtonGestures(bkspBtn, { id: 'mod-bksp', label: '⌫', send: '\x7f', repeatable: true }, { repeatable: true, trackHeat: false });
+        modGroup.appendChild(bkspBtn);
+
+        var enterBtn = h('button', {
+          class: 'fab-mod-btn fab-mod-action',
+          tabindex: '-1',
+          'data-mod-action': 'enter',
+          'aria-label': '回车',
+        }, ['↵']);
+        bindButtonGestures(enterBtn, { id: 'mod-enter', label: '↵', send: '\r', modeAware: true }, { trackHeat: false });
+        modGroup.appendChild(enterBtn);
+
+        modRailEl.appendChild(modGroup);
+      }
+
+      if (hasSmart) {
+        var isPerm = state.smartKeys.state === 'permission';
+        var banner = h('div', {
+          class: 'fab-smart-banner' + (isPerm ? ' is-permission' : ''),
+          role: 'group',
+          'aria-label': isPerm ? '等待确认操作' : '智能快捷操作',
+        });
+        state.smartKeys.keys.forEach(function (k) {
+          var sbtn = h('button', {
+            class: 'fab-smart-btn' + (k.primary ? ' is-primary' : ''),
+            tabindex: '-1',
+            'data-smart-key': k.id || '',
+            'aria-label': k.label + (k.combo ? ' (' + k.combo + ')' : ''),
+            onmousedown: function (e) { e.preventDefault(); },
+            onclick: function () {
+              if (typeof state.onSendSmartKey === 'function') {
+                state.onSendSmartKey(k);
+              } else if (Array.isArray(k.writes) && k.writes.length) {
+                dispatchWrites(k.writes, true);
+              } else if (k.send != null) {
+                state.sendKey(encodeSequence(k.send, true));
+              }
+            },
+          }, [
+            h('span', { class: 'fab-smart-label' }, [k.label]),
+            k.combo ? h('kbd', { class: 'fab-smart-combo' }, [k.combo]) : null,
+          ]);
+          banner.appendChild(sbtn);
+        });
+        modRailEl.appendChild(banner);
+      }
     }
 
     /* ── Override (scene picker) menu ─────────────────────────────── */
@@ -191,21 +472,49 @@
 
       overrideEl.appendChild(h('div', { class: 'mtitle' }, ['切换场景']));
 
+      var grid = h('div', { class: 'fab-override-grid' });
       state.scenes.forEach(function (s) {
         var isCurrent = s.id === state.currentScene;
-        overrideEl.appendChild(h('button', {
+        grid.appendChild(h('button', {
           class: 'mitem' + (isCurrent ? ' current' : ''),
           'aria-current': isCurrent ? 'true' : 'false',
           onclick: function () {
             state.currentScene = s.id;
             state.currentTab = 0;
             state.overrideMenuOpen = false;
+            if (isScenePinned()) {
+              if (state.paneKey && global.FabScene && typeof global.FabScene.setPinnedScene === 'function') {
+                global.FabScene.setPinnedScene(state.paneKey, s.id);
+              }
+              if (typeof options.onScenePinned === 'function') {
+                options.onScenePinned(state.paneKey, s.id);
+              }
+            }
             rerender();
           },
         }, [s.icon ? (s.icon + ' ' + s.name) : s.name]));
       });
+      overrideEl.appendChild(grid);
 
-      // Add scene entry point
+      var pinnedNow = isScenePinned();
+      overrideEl.appendChild(h('button', {
+        class: 'mitem pin-toggle' + (pinnedNow ? ' is-pinned' : ''),
+        'aria-pressed': pinnedNow ? 'true' : 'false',
+        onclick: function () {
+          var nextPinned = !pinnedNow;
+          var targetSceneId = nextPinned ? state.currentScene : null;
+          state.manualPin = nextPinned;
+          if (state.paneKey && global.FabScene && typeof global.FabScene.setPinnedScene === 'function') {
+            global.FabScene.setPinnedScene(state.paneKey, targetSceneId);
+          }
+          if (typeof options.onScenePinned === 'function') {
+            options.onScenePinned(state.paneKey, targetSceneId);
+          }
+          state.overrideMenuOpen = false;
+          rerender();
+        },
+      }, [pinnedNow ? '📌 已固定当前窗格（点击恢复自动）' : '📌 固定当前窗格']));
+
       overrideEl.appendChild(h('button', {
         class: 'mitem add',
         onclick: function () {
@@ -222,11 +531,9 @@
       }, ['＋ 添加新场景']));
     }
 
-    // Close override menu when clicking outside
     function onOutsideClick(e) {
       if (!state.overrideMenuOpen) return;
       if (overrideEl.contains(e.target)) return;
-      // Check if click was on the badge that toggles the menu
       var badge = headerEl.querySelector('.scene-inline');
       if (badge && badge.contains(e.target)) return;
       state.overrideMenuOpen = false;
@@ -267,30 +574,23 @@
       var detectInput = h('input', { type: 'text', value: existingScene ? (existingScene.detect || []).join(',') : '', placeholder: '进程名，逗号分隔 (如 python,ipython)' });
 
       var fixtureSel = h('select');
-      var fixtureOpts = [
+      [
         { value: 'terminal-set', label: '终端套（方向+Tab+C-c）' },
-        { value: 'vim-set', label: 'Vim 套（Esc+方向+:w）' },
-        { value: 'claude-set', label: 'Claude 套（方向+Alt+T）' },
-        { value: 'codex-set', label: 'Codex 套（方向+Tab+历史）' },
-        { value: 'arrow-only', label: '纯方向键' },
-        { value: 'none', label: '无' },
-      ];
-      fixtureOpts.forEach(function (opt) {
+        { value: 'vim-set',      label: 'Vim 套（Esc+方向+:w）' },
+        { value: 'claude-set',   label: 'Claude 套（方向+Alt+T）' },
+        { value: 'codex-set',    label: 'Codex 套（方向+Tab+历史）' },
+        { value: 'arrow-only',   label: '纯方向键' },
+        { value: 'none',         label: '无' },
+      ].forEach(function (opt) {
         fixtureSel.appendChild(h('option', { value: opt.value }, [opt.label]));
       });
 
       var inheritSel = h('select');
-      var inheritOpts = [
-        { value: 'terminal', label: '终端' },
-        { value: 'claude', label: 'Claude' },
-        { value: 'codex', label: 'Codex' },
-        { value: 'vim', label: 'Vim' },
-        { value: 'lazygit', label: 'Lazygit' },
-        { value: 'empty', label: '空白' },
-      ];
-      inheritOpts.forEach(function (opt) {
-        inheritSel.appendChild(h('option', { value: opt.value }, [opt.label]));
+      var builtins = global.FabScene ? global.FabScene.getBuiltinScenes() : [];
+      builtins.forEach(function (b) {
+        inheritSel.appendChild(h('option', { value: b.id }, [b.name]));
       });
+      inheritSel.appendChild(h('option', { value: 'empty' }, ['空白']));
 
       var close = registerFormOverlay(overlay);
 
@@ -305,13 +605,13 @@
           id: existingScene ? existingScene.id : ('custom-' + Date.now()),
           name: name,
           icon: iconInput.value.trim() || '⌘',
-          detect: detectInput.value.split(',').map(function(s) { return s.trim(); }).filter(Boolean),
+          detect: detectInput.value.split(',').map(function (s) { return s.trim(); }).filter(Boolean),
           fixtures: getFixtureTemplate(fixtureSel.value),
           tabs: inheritedScene ? inheritedScene.tabs : [
             { key: 'common', name: '常用' },
             { key: 'keys', name: '按键' },
-            { key: 'cmd', name: '命令' },
-            { key: 'tpl', name: '模板' },
+            { key: 'commands', name: '命令' },
+            { key: 'templates', name: '模板' },
           ],
           defaultItems: getInheritedItems(inheritSel.value),
         };
@@ -334,16 +634,29 @@
 
       overlay.appendChild(modal);
       document.body.appendChild(overlay);
-      setTimeout(function () { nameInput.focus(); }, 100);
+      scheduleTimer(function () { nameInput.focus(); }, 100);
     }
 
     function getFixtureTemplate(kind) {
       var pad = { type: 'arrow-pad' };
-      if (kind === 'terminal-set') return [pad, { id: 'tab', label: 'Tab', send: '\t' }, { id: 'c-c', label: 'C-c', send: '\x03', color: 'red' }];
-      if (kind === 'vim-set') return [{ id: 'esc-big', label: 'Esc', send: '\x1b', color: 'red', size: 'wide' }, pad, { id: 'colon-w', label: ':w', send: ':w\r' }];
-      if (kind === 'claude-set') return [pad, { id: 'alt-t', label: 'Alt+T', send: '\x1bt', color: 'orange' }, { id: 'c-o', label: 'Ctrl+O', send: '\x0f', color: 'orange' }];
+      var builtins = global.FabScene ? global.FabScene.getBuiltinScenes() : [];
+      function findBuiltin(id) {
+        return builtins.find(function (scene) { return scene.id === id; });
+      }
+      if (kind === 'terminal-set') {
+        var term = findBuiltin('terminal');
+        return term ? term.fixtures : [pad, { id: 'tab', label: 'Tab', send: '\t' }, { id: 'c-c', label: 'C-c', send: '\x03', color: 'red' }];
+      }
+      if (kind === 'vim-set') {
+        var vim = findBuiltin('vim');
+        return vim ? vim.fixtures : [{ id: 'esc-big', label: 'Esc', send: '\x1b', color: 'red', size: 'wide' }, pad, { id: 'colon-w', label: ':w', send: ':w\r' }];
+      }
+      if (kind === 'claude-set') {
+        var claude = findBuiltin('claude');
+        return claude ? claude.fixtures : [pad, { id: 'alt-t', label: 'Alt+T', send: '\x1bt', color: 'orange' }, { id: 'c-o', label: 'Ctrl+O', send: '\x0f', color: 'orange' }];
+      }
       if (kind === 'codex-set') {
-        var codex = global.FabScene.getBuiltinScenes().find(function (scene) { return scene.id === 'codex'; });
+        var codex = findBuiltin('codex');
         return codex ? codex.fixtures : [pad];
       }
       if (kind === 'arrow-only') return [pad];
@@ -351,100 +664,339 @@
     }
 
     function getInheritedItems(sourceId) {
-      if (sourceId === 'empty') return { common: [], keys: [], cmd: [], tpl: [] };
+      if (sourceId === 'empty') return { common: [], keys: [], commands: [], templates: [] };
       var builtins = global.FabScene ? global.FabScene.getBuiltinScenes() : [];
       for (var i = 0; i < builtins.length; i++) {
         if (builtins[i].id === sourceId) return JSON.parse(JSON.stringify(builtins[i].defaultItems));
       }
-      return { common: [], keys: [], cmd: [], tpl: [] };
+      return { common: [], keys: [], commands: [], templates: [] };
     }
 
-    /* ── Body content ─────────────────────────────────────────────── */
+    /* ── Body rendering & Gestures ────────────────────────────────── */
 
     function renderSection(title, meta, contentEl) {
       var sec = h('div', { class: 'fab-section' });
-      var lbl = h('div', {
-        class: 'fab-section-label',
-        html: '<span>' + title + '</span>' + (meta ? '<span class="meta">' + meta + '</span>' : ''),
-      });
-      sec.appendChild(lbl);
+      if (title || meta) {
+        var lbl = h('div', { class: 'fab-section-label' });
+        if (title) lbl.appendChild(h('span', {}, [title]));
+        if (meta) lbl.appendChild(h('span', { class: 'meta' }, [meta]));
+        sec.appendChild(lbl);
+      }
       sec.appendChild(contentEl);
       return sec;
+    }
+
+    function bindButtonGestures(btn, item, opts) {
+      opts = opts || {};
+      var hasPopup = Boolean(item.popup && (item.popup.send != null || (Array.isArray(item.popup.writes) && item.popup.writes.length)));
+      var repeatable = Boolean(opts.repeatable || item.repeatable);
+      var allowLongPress = Boolean(opts.allowLongPressDelete && !state.editMode);
+
+      var active = false;
+      var source = null;
+      var pointerId = null;
+      var startX = 0;
+      var startY = 0;
+      var flicking = false;
+      var scrollCanceled = false;
+      var repeatTimer = null;
+      var repeatInterval = null;
+      var repeatFired = false;
+      var lpTimer = null;
+      var lpFired = false;
+      var suppressNextClick = false;
+
+      function clearTimers() {
+        if (repeatTimer !== null) { clearTimeout(repeatTimer); repeatTimer = null; }
+        if (repeatInterval !== null) { clearInterval(repeatInterval); repeatInterval = null; }
+        if (lpTimer !== null) { clearTimeout(lpTimer); lpTimer = null; }
+      }
+
+      function cleanupGesture() {
+        clearTimers();
+        if (flicking) {
+          flicking = false;
+          btn.classList.remove('is-flicking');
+          hideFlickPreview();
+        }
+        active = false;
+        source = null;
+        pointerId = null;
+      }
+      repeatCleanups.push(cleanupGesture);
+
+      function startGesture(src, cx, cy, pid) {
+        clearTimers();
+        active = true;
+        source = src;
+        pointerId = pid != null ? pid : null;
+        startX = cx;
+        startY = cy;
+        flicking = false;
+        scrollCanceled = false;
+        repeatFired = false;
+        lpFired = false;
+
+        if (repeatable && !state.editMode) {
+          repeatTimer = setTimeout(function () {
+            repeatTimer = null;
+            if (flicking || scrollCanceled) return;
+            repeatFired = true;
+            dispatchItem(item);
+            repeatInterval = setInterval(function () {
+              dispatchItem(item);
+            }, REPEAT_INTERVAL_MS);
+          }, REPEAT_DELAY_MS);
+        } else if (allowLongPress) {
+          lpTimer = setTimeout(function () {
+            lpTimer = null;
+            if (flicking || scrollCanceled) return;
+            lpFired = true;
+            if (navigator.vibrate) {
+              try { navigator.vibrate(30); } catch (_e) {}
+            }
+            confirmDeleteItem(item.label, function () {
+              removeItemFromScene(state.currentScene, opts.tabKey, item.id);
+              rerender();
+            });
+          }, LONG_PRESS_MS);
+        }
+      }
+
+      function moveGesture(cx, cy, rawEvent) {
+        if (!active) return;
+        var dx = cx - startX;
+        var dy = cy - startY;
+        var distSq = dx * dx + dy * dy;
+
+        if (hasPopup && !state.editMode) {
+          if (dy <= -FLICK_THRESHOLD_PX && Math.abs(dy) >= Math.abs(dx)) {
+            clearTimers();
+            if (!flicking) {
+              flicking = true;
+              btn.classList.add('is-flicking');
+              showFlickPreview(btn, item.popup.label || '');
+            }
+            if (rawEvent && rawEvent.cancelable) rawEvent.preventDefault();
+            return;
+          }
+          if (flicking && dy > -12) {
+            flicking = false;
+            btn.classList.remove('is-flicking');
+            hideFlickPreview();
+          }
+        }
+
+        if (lpTimer !== null && distSq > LONG_PRESS_CANCEL_PX * LONG_PRESS_CANCEL_PX) {
+          clearTimeout(lpTimer);
+          lpTimer = null;
+          scrollCanceled = true;
+        }
+        if (distSq > SCROLL_CANCEL_PX * SCROLL_CANCEL_PX) {
+          if (repeatTimer !== null) { clearTimeout(repeatTimer); repeatTimer = null; }
+          if (repeatInterval !== null) { clearInterval(repeatInterval); repeatInterval = null; }
+          scrollCanceled = true;
+        }
+      }
+
+      function endGesture(canceled) {
+        clearTimers();
+        var wasFlicking = flicking;
+        var wasRepeat = repeatFired;
+        var wasLp = lpFired;
+        var wasScrolled = scrollCanceled;
+
+        if (flicking) {
+          flicking = false;
+          btn.classList.remove('is-flicking');
+          hideFlickPreview();
+        }
+        active = false;
+        source = null;
+        pointerId = null;
+
+        if (!canceled) {
+          if (wasFlicking && hasPopup) {
+            suppressNextClick = true;
+            scheduleTimer(function () { suppressNextClick = false; }, 60);
+            dispatchKeyDef(item.popup);
+            if (opts.trackHeat !== false && item.id && global.FabHeat) {
+              global.FabHeat.touch(state.currentScene, item.id);
+            }
+          } else if (wasRepeat || wasLp || wasScrolled) {
+            suppressNextClick = true;
+            scheduleTimer(function () { suppressNextClick = false; }, 60);
+          }
+        }
+        return wasLp;
+      }
+
+      btn.addEventListener('mousedown', function (e) { e.preventDefault(); });
+
+      btn.addEventListener('pointerdown', function (e) {
+        if (active) return;
+        startGesture('pointer', e.clientX || 0, e.clientY || 0, e.pointerId);
+      });
+      btn.addEventListener('pointermove', function (e) {
+        if (!active || source !== 'pointer') return;
+        if (pointerId != null && e.pointerId !== pointerId) return;
+        moveGesture(e.clientX || 0, e.clientY || 0, e);
+      });
+      btn.addEventListener('pointerup', function (e) {
+        if (!active || source !== 'pointer') return;
+        if (pointerId != null && e.pointerId !== pointerId) return;
+        endGesture(false);
+      });
+      btn.addEventListener('pointercancel', function (e) {
+        if (!active || source !== 'pointer') return;
+        if (pointerId != null && e.pointerId !== pointerId) return;
+        endGesture(true);
+      });
+
+      btn.addEventListener('touchstart', function (e) {
+        var touch = e.touches && e.touches[0];
+        if (!active) {
+          startGesture('touch', touch ? touch.clientX : 0, touch ? touch.clientY : 0, null);
+        }
+      }, { passive: true });
+      btn.addEventListener('touchmove', function (e) {
+        if (!active) return;
+        var touch = e.touches && e.touches[0];
+        if (!touch) return;
+        if (source === 'touch') {
+          moveGesture(touch.clientX, touch.clientY, e);
+        } else if (source === 'pointer' && hasPopup && !state.editMode && (touch.clientY - startY) <= -12) {
+          if (e.cancelable) e.preventDefault();
+        }
+      }, { passive: false });
+      btn.addEventListener('touchend', function (e) {
+        if (!active || source !== 'touch') return;
+        var wasLp = endGesture(false);
+        if (wasLp) { e.preventDefault(); e.stopPropagation(); }
+      });
+      btn.addEventListener('touchcancel', function () {
+        if (!active || source !== 'touch') return;
+        endGesture(true);
+      });
+
+      btn.addEventListener('click', function () {
+        if (suppressNextClick) {
+          suppressNextClick = false;
+          return;
+        }
+        if (state.editMode && opts.ignoreClickInEdit) return;
+        dispatchKeyDef(item);
+        if (opts.trackHeat !== false && item.id && global.FabHeat) {
+          global.FabHeat.touch(state.currentScene, item.id);
+        }
+      });
+
+      if (allowLongPress) {
+        btn.addEventListener('contextmenu', function (e) {
+          e.preventDefault();
+          confirmDeleteItem(item.label, function () {
+            removeItemFromScene(state.currentScene, opts.tabKey, item.id);
+            rerender();
+          });
+        });
+      }
+    }
+
+    function createDrawerKeyButton(item, opts) {
+      opts = opts || {};
+      var cls = 'fab-drawer-btn';
+      if (item.color) cls += ' ' + item.color;
+      if (item.size === 'wide') cls += ' fab-fixture-wide';
+      if (item.popup && item.popup.label) cls += ' has-popup';
+      if (item.discovered) cls += ' is-discovered';
+
+      var children = [item.label];
+      if (item.popup && item.popup.label) {
+        children.push(h('span', { class: 'fab-key-sub', 'aria-hidden': 'true' }, [item.popup.label]));
+      }
+      if (typeof opts.heatScore === 'number' && opts.heatScore >= 1 && !state.editMode) {
+        var badgeCls = 'fab-heat-badge' + (opts.heatScore < 5 ? ' dim' : '');
+        children.push(h('span', { class: badgeCls }, [String(Math.round(opts.heatScore))]));
+      }
+      if (state.editMode && opts.allowEditDelete && item.id) {
+        var delBadge = h('span', {
+          class: 'fab-edit-del',
+          role: 'button',
+          tabindex: '0',
+          'aria-label': '删除 ' + item.label,
+          onclick: function (e) {
+            e.stopPropagation();
+            e.preventDefault();
+            confirmDeleteItem(item.label, function () {
+              hideItemViaPatch(state.currentScene, item.id);
+              rerender();
+            });
+          },
+          onkeydown: function (e) {
+            if (e.key === 'Enter' || e.key === ' ') {
+              e.stopPropagation();
+              e.preventDefault();
+              confirmDeleteItem(item.label, function () {
+                hideItemViaPatch(state.currentScene, item.id);
+                rerender();
+              });
+            }
+          },
+        }, ['×']);
+        children.push(delBadge);
+      }
+
+      var b = h('button', { class: cls }, children);
+      bindButtonGestures(b, item, opts);
+      return b;
+    }
+
+    function dispatchItem(item) {
+      dispatchKeyDef(item);
     }
 
     function renderArrowPad() {
       var pad = h('div', { class: 'fab-arrow-pad' });
       var cells = [
-        { label: 'Esc', name: 'Escape', send: '\x1b' }, { label: '↑', name: '向上', send: '\x1b[A' }, { label: '↵', name: '回车', send: '\r' },
-        { label: '←', name: '向左', send: '\x1b[D' }, { label: '↓', name: '向下', send: '\x1b[B' }, { label: '→', name: '向右', send: '\x1b[C' },
+        { id: 'pad-esc',   label: 'Esc', name: 'Escape', send: '\x1b',   repeatable: false, modeAware: false, popup: { label: 'Esc×2', writes: ['\x1b', '\x1b'] } },
+        { id: 'pad-up',    label: '↑',   name: '向上',   send: '\x1b[A', repeatable: true,  modeAware: true },
+        { id: 'pad-enter', label: '↵',   name: '回车',   send: '\r',     repeatable: false, modeAware: true,  popup: { label: '⇧↵', send: '\x1b[13;2u', modeAware: true } },
+        { id: 'pad-left',  label: '←',   name: '向左',   send: '\x1b[D', repeatable: true,  modeAware: true },
+        { id: 'pad-down',  label: '↓',   name: '向下',   send: '\x1b[B', repeatable: true,  modeAware: true },
+        { id: 'pad-right', label: '→',   name: '向右',   send: '\x1b[C', repeatable: true,  modeAware: true },
       ];
       cells.forEach(function (c) {
-        var b = h('button', {
-          class: 'fab-drawer-btn',
-          'aria-label': '发送' + c.name,
-          onclick: function () {
-            state.sendKey(c.send);
-            if (navigator.vibrate) navigator.vibrate(10);
-          },
-        }, [c.label]);
-        // Long press repeat for arrow keys
-        if (c.label === '↑' || c.label === '↓' || c.label === '←' || c.label === '→') {
-          var rTimer = null;
-          var rInterval = null;
-          b.addEventListener('touchstart', function (e) {
-            e.stopPropagation();
-            rTimer = setTimeout(function () {
-              rInterval = setInterval(function () {
-                state.sendKey(c.send);
-                if (navigator.vibrate) navigator.vibrate(5);
-              }, 80);
-            }, 300);
-          }, { passive: true });
-          function stopRepeat() {
-            clearTimeout(rTimer);
-            clearInterval(rInterval);
-          }
-          repeatCleanups.push(stopRepeat);
-          b.addEventListener('touchend', stopRepeat);
-          b.addEventListener('touchcancel', stopRepeat);
+        var children = [c.label];
+        if (c.popup && c.popup.label) {
+          children.push(h('span', { class: 'fab-key-sub', 'aria-hidden': 'true' }, [c.popup.label]));
         }
+        var b = h('button', {
+          class: 'fab-drawer-btn' + (c.popup ? ' has-popup' : ''),
+          'aria-label': '发送' + c.name,
+        }, children);
+        bindButtonGestures(b, c, { repeatable: c.repeatable, trackHeat: false });
         pad.appendChild(b);
       });
       return pad;
     }
 
     function renderFixtureItem(f) {
-      var cls = 'fab-drawer-btn';
-      if (f.color) cls += ' ' + f.color;
-      if (f.size === 'wide') cls += ' fab-fixture-wide';
-      var b = h('button', {
-        class: cls,
-        onclick: function () {
-          if (f.send != null) {
-            state.sendKey(f.send);
-            if (navigator.vibrate) navigator.vibrate(10);
-          }
-          if (f.id && global.FabHeat) global.FabHeat.touch(state.currentScene, f.id);
-        },
-      }, [f.label]);
-      return b;
+      return createDrawerKeyButton(f, {
+        repeatable: Boolean(f.repeatable),
+        allowEditDelete: false,
+      });
     }
 
-    function renderHeatBtn(item) {
+    function renderHeatBtn(item, opts) {
+      opts = opts || {};
       var scoreVal = global.FabHeat ? global.FabHeat.score(state.currentScene, item.id) : 0;
-      var b = h('button', {
-        class: 'fab-drawer-btn',
-        onclick: function () {
-          state.sendKey(item.send);
-          if (navigator.vibrate) navigator.vibrate(10);
-          if (global.FabHeat) global.FabHeat.touch(state.currentScene, item.id);
-        },
-      }, [item.label]);
-      if (scoreVal >= 1) {
-        var badgeCls = 'fab-heat-badge' + (scoreVal < 5 ? ' dim' : '');
-        b.appendChild(h('span', { class: badgeCls }, [String(Math.round(scoreVal))]));
-      }
-      return b;
+      return createDrawerKeyButton(item, {
+        heatScore: scoreVal,
+        repeatable: Boolean(item.repeatable),
+        allowLongPressDelete: opts.allowLongPressDelete,
+        allowEditDelete: opts.allowEditDelete,
+        tabKey: opts.tabKey,
+      });
     }
 
     function getAllItems(scene) {
@@ -454,7 +1006,7 @@
       for (var i = 0; i < tabKeys.length; i++) {
         var items = scene.defaultItems[tabKeys[i]] || [];
         for (var j = 0; j < items.length; j++) {
-          if (!seen[items[j].id]) {
+          if (items[j] && !seen[items[j].id]) {
             seen[items[j].id] = true;
             all.push(items[j]);
           }
@@ -466,73 +1018,176 @@
     function renderCommonTab(scene) {
       var frag = document.createDocumentFragment();
 
-      // --- Fixture block ---
-      var fxWrap = h('div', { class: 'fab-fixture-wrap' });
-      var fxGrid = h('div', { class: 'fab-drawer-grid' });
+      // --- Side-by-side above-the-fold Fixture block (<= 104px, 0 orphan rows) ---
+      var fixtures = Array.isArray(scene.fixtures) ? scene.fixtures : [];
       var hasArrow = false;
-      scene.fixtures.forEach(function (f) {
-        if (f.type === 'arrow-pad') {
-          if (!hasArrow) { fxWrap.appendChild(renderArrowPad()); hasArrow = true; }
-        } else {
-          fxGrid.appendChild(renderFixtureItem(f));
-        }
+      var rightFixtures = [];
+      fixtures.forEach(function (f) {
+        if (f && f.type === 'arrow-pad') hasArrow = true;
+        else if (f) rightFixtures.push(f);
       });
-      if (fxGrid.children.length > 0) fxWrap.appendChild(fxGrid);
-      frag.appendChild(renderSection('快捷按键', '', fxWrap));
+
+      if (hasArrow || rightFixtures.length > 0) {
+        var rowCls = 'fab-fixture-wrap fab-fixtures-row' + (hasArrow ? '' : ' no-arrows');
+        var fxWrap = h('div', { class: rowCls });
+        if (hasArrow) {
+          fxWrap.appendChild(renderArrowPad());
+        }
+        if (rightFixtures.length > 0) {
+          var fxGrid = h('div', {
+            class: 'fab-fixture-grid is-count-' + rightFixtures.length,
+          });
+          rightFixtures.forEach(function (f) {
+            fxGrid.appendChild(renderFixtureItem(f));
+          });
+          fxWrap.appendChild(fxGrid);
+        }
+        frag.appendChild(renderSection('', '', fxWrap));
+      }
 
       // --- Heat Top 8 ---
       var fixtureIds = {};
-      scene.fixtures.forEach(function (f) { if (f.id) fixtureIds[f.id] = true; });
+      fixtures.forEach(function (f) { if (f && f.id) fixtureIds[f.id] = true; });
       var allItems = getAllItems(scene).filter(function (it) { return !fixtureIds[it.id]; });
       var top8 = global.FabHeat
         ? global.FabHeat.topN(state.currentScene, allItems, 8)
         : allItems.slice(0, 8);
 
       var heatGrid = h('div', { class: 'fab-drawer-grid' });
-      top8.forEach(function (item) { heatGrid.appendChild(renderHeatBtn(item)); });
+      top8.forEach(function (item) {
+        heatGrid.appendChild(renderHeatBtn(item, { allowEditDelete: true }));
+      });
       frag.appendChild(renderSection('常用操作', '', heatGrid));
+
+      if (state.editMode) {
+        frag.appendChild(renderEditFooter(scene, 'keys'));
+      }
 
       return frag;
     }
 
+    function parseEscSequences(str) {
+      return String(str || '')
+        .replace(/\\x([0-9a-fA-F]{2})/g, function (_, hex) {
+          return String.fromCharCode(parseInt(hex, 16));
+        })
+        .replace(/\\r/g, '\r')
+        .replace(/\\n/g, '\n')
+        .replace(/\\t/g, '\t');
+    }
+
+    function parseComboOrMacro(kind, rawText, autoEnter) {
+      var trimmed = String(rawText || '').trim();
+      if (kind === 'macro') {
+        var steps = trimmed.split(/\s*(?:\n|;;|,(?=\s*(?:\\x|Esc|Enter|Tab|[A-Za-z0-9/])))\s*/).filter(Boolean);
+        var writes = steps.map(function (step) {
+          if (/^esc$/i.test(step)) return '\x1b';
+          if (/^tab$/i.test(step)) return '\t';
+          if (/^enter$/i.test(step)) return '\r';
+          return parseEscSequences(step);
+        }).filter(Boolean);
+        if (autoEnter && writes.length) writes.push('\r');
+        return writes.length > 1 ? { writes: writes } : { send: writes[0] || '\r' };
+      }
+      if (kind === 'combo') {
+        var m = /^(?:ctrl|c)[+-]([a-zA-Z\[\\\]\^_\/?])$/i.exec(trimmed);
+        if (m) {
+          var ch = m[1];
+          if (ch === '/') return { send: '\x1f' };
+          if (ch === '?') return { send: '\x7f' };
+          var code = ch.toUpperCase().charCodeAt(0) & 0x1f;
+          return { send: String.fromCharCode(code) };
+        }
+        var altM = /^(?:alt|m)[+-]([a-zA-Z0-9.])$/i.exec(trimmed);
+        if (altM) return { send: '\x1b' + altM[1].toLowerCase() };
+        if (/^shift\+tab$/i.test(trimmed)) return { send: '\x1b[Z' };
+        var parsed = parseEscSequences(trimmed);
+        return { send: autoEnter ? (parsed + '\r') : parsed };
+      }
+      // command
+      var cmdText = parseEscSequences(trimmed);
+      return { send: autoEnter && !cmdText.endsWith('\r') ? (cmdText + '\r') : cmdText };
+    }
+
     function showAddItemForm(sceneId, tabKey, onDone) {
       var overlay = h('div', { class: 'fab-form-overlay show' });
-      var modal = h('div', { class: 'fab-form-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '添加快捷项' });
-      var labelInput = h('input', { type: 'text', placeholder: '显示名称（如 /pua:p9）' });
-      var sendInput = h('input', { type: 'text', placeholder: '发送内容（留空则同名称+回车）' });
-      var hint = h('div', { style: { fontSize: '11px', color: 'var(--text-muted)', marginTop: '4px' } },
-        ['\\x03=C-c  \\x1b=Esc  \\r=回车  或任意文本']);
+      var modal = h('div', { class: 'fab-form-modal', role: 'dialog', 'aria-modal': 'true', 'aria-label': '添加按键或宏' });
+      var labelInput = h('input', { type: 'text', placeholder: '显示名称（如 测试 / C-x / /review）' });
+
+      var typeSel = h('select');
+      [
+        { value: 'command', label: '指令（文本 / Slash）' },
+        { value: 'combo',   label: '组合键（如 Ctrl+X / \\x03）' },
+        { value: 'macro',   label: '多步宏（120ms 间隔，如 Esc,Esc）' },
+      ].forEach(function (opt) {
+        typeSel.appendChild(h('option', { value: opt.value }, [opt.label]));
+      });
+
+      var sendInput = h('input', { type: 'text', placeholder: '发送内容（指令留空默认同名称）' });
+      var autoEnterCb = h('input', { type: 'checkbox', checked: 'checked', style: { width: 'auto', minHeight: 'auto' } });
+      var autoEnterRow = h('label', { class: 'fab-form-check' }, [autoEnterCb, ' 自动发送回车 (Enter)']);
+
+      var popupLabelInput = h('input', { type: 'text', placeholder: '上滑备选键名称（可选，如 Esc×2）' });
+      var popupSendInput = h('input', { type: 'text', placeholder: '上滑备选发送内容（可选）' });
+
+      typeSel.addEventListener('change', function () {
+        autoEnterCb.checked = typeSel.value === 'command';
+      });
+
+      var hint = h('div', { style: { fontSize: '11px', color: 'var(--workspace-muted, var(--text-muted))', marginTop: '2px' } },
+        ['支持 \\x03=C-c  \\x1b=Esc  \\r=回车  Ctrl+X  或逗号分隔多步宏']);
 
       var close = registerFormOverlay(overlay);
-      function parseEsc(s) {
-        return s.replace(/\\x([0-9a-fA-F]{2})/g, function (_, hex) {
-          return String.fromCharCode(parseInt(hex, 16));
-        }).replace(/\\r/g, '\r').replace(/\\n/g, '\n').replace(/\\t/g, '\t');
-      }
 
       var cancelBtn = h('button', { class: 'fab-form-btn cancel', onclick: close }, ['取消']);
       var saveBtn = h('button', { class: 'fab-form-btn save', onclick: function () {
         var label = labelInput.value.trim();
         if (!label) { labelInput.focus(); return; }
-        var send = sendInput.value.trim();
-        if (!send) send = label + '\r';
-        else send = parseEsc(send);
+        var rawSend = sendInput.value.trim();
+        var itemPayload;
+        if (!rawSend && typeSel.value === 'command') {
+          itemPayload = { send: autoEnterCb.checked ? (label + '\r') : label };
+        } else {
+          itemPayload = parseComboOrMacro(typeSel.value, rawSend || label, autoEnterCb.checked);
+        }
+
         var id = 'user-' + Date.now() + '-' + label.replace(/[^a-zA-Z0-9]/g, '').slice(0, 10);
-        addItemToScene(sceneId, tabKey, { id: id, label: label, send: send });
+        var newItem = Object.assign({ id: id, label: label }, itemPayload);
+
+        var pLabel = popupLabelInput.value.trim();
+        var pSend = popupSendInput.value.trim();
+        if (pLabel && pSend) {
+          newItem.popup = Object.assign({ label: pLabel }, parseComboOrMacro(typeSel.value === 'macro' ? 'macro' : 'combo', pSend, false));
+        }
+
+        if (global.FabScene && typeof global.FabScene.patchSceneAddItem === 'function') {
+          global.FabScene.patchSceneAddItem(sceneId, tabKey, newItem);
+          if (global.FabHeat) global.FabHeat.seedHeat(sceneId, id, 12);
+          state.scenes = global.FabScene.loadScenes();
+        } else {
+          addItemToScene(sceneId, tabKey, newItem);
+        }
         close();
         if (onDone) onDone();
       }}, ['保存']);
 
-      modal.appendChild(h('h3', {}, ['添加快捷项']));
+      modal.appendChild(h('h3', {}, ['添加按键 / 宏']));
       modal.appendChild(h('label', {}, ['显示名称']));
       modal.appendChild(labelInput);
+      modal.appendChild(h('label', {}, ['类型']));
+      modal.appendChild(typeSel);
       modal.appendChild(h('label', {}, ['发送内容']));
       modal.appendChild(sendInput);
+      modal.appendChild(autoEnterRow);
+      modal.appendChild(h('label', {}, ['上滑备选名称（可选）']));
+      modal.appendChild(popupLabelInput);
+      modal.appendChild(h('label', {}, ['上滑备选内容（可选）']));
+      modal.appendChild(popupSendInput);
       modal.appendChild(hint);
       modal.appendChild(h('div', { class: 'fab-form-actions' }, [cancelBtn, saveBtn]));
       overlay.appendChild(modal);
       document.body.appendChild(overlay);
-      setTimeout(function () { labelInput.focus(); }, 100);
+      scheduleTimer(function () { labelInput.focus(); }, 100);
     }
 
     function loadCustomScenes() {
@@ -565,7 +1220,6 @@
     }
 
     function addItemToScene(sceneId, tabKey, item) {
-      // Persist into custom scene override
       var customs = loadCustomScenes();
       var target = ensureCustomScene(customs, sceneId);
       if (!target) return;
@@ -573,9 +1227,7 @@
       if (!target.defaultItems[tabKey]) target.defaultItems[tabKey] = [];
       target.defaultItems[tabKey].push(item);
       localStorage.setItem('fab-scenes-v1', JSON.stringify(customs));
-      // Seed initial heat
       if (global.FabHeat) global.FabHeat.seedHeat(sceneId, item.id, 10);
-      // Refresh scenes in state
       state.scenes = global.FabScene.loadScenes();
     }
 
@@ -585,7 +1237,17 @@
       if (!target || !target.defaultItems || !Array.isArray(target.defaultItems[tabKey])) return;
       target.defaultItems[tabKey] = target.defaultItems[tabKey].filter(function (it) { return it.id !== itemId; });
       localStorage.setItem('fab-scenes-v1', JSON.stringify(customs));
+      if (global.FabScene && typeof global.FabScene.patchSceneHideItem === 'function') {
+        global.FabScene.patchSceneHideItem(sceneId, itemId);
+      }
       state.scenes = global.FabScene.loadScenes();
+    }
+
+    function hideItemViaPatch(sceneId, itemId) {
+      if (global.FabScene && typeof global.FabScene.patchSceneHideItem === 'function') {
+        global.FabScene.patchSceneHideItem(sceneId, itemId);
+        state.scenes = global.FabScene.loadScenes();
+      }
     }
 
     function confirmDeleteItem(label, onConfirmed) {
@@ -602,85 +1264,90 @@
       }
     }
 
+    function renderEditFooter(scene, tabKey) {
+      var bar = h('div', { class: 'fab-edit-bar' });
+      var addFullBtn = h('button', {
+        class: 'fab-drawer-btn fab-add-btn fab-edit-add-btn',
+        onclick: function () {
+          showAddItemForm(scene.id, tabKey, function () { rerender(); });
+        },
+      }, ['+ 添加按键/宏']);
+      bar.appendChild(addFullBtn);
+
+      if (global.FabScene && typeof global.FabScene.getScenePatch === 'function') {
+        var patch = global.FabScene.getScenePatch(scene.id);
+        var hasPatch = patch.hiddenIds.length > 0 || Object.keys(patch.added).length > 0;
+        if (hasPatch) {
+          bar.appendChild(h('button', {
+            class: 'fab-drawer-btn fab-reset-patch-btn',
+            onclick: function () {
+              var msg = { title: '恢复默认', message: '恢复当前场景的默认按键？', confirmText: '恢复', danger: true };
+              var applyReset = function () {
+                global.FabScene.resetScenePatch(scene.id);
+                state.scenes = global.FabScene.loadScenes();
+                rerender();
+              };
+              if (typeof global.showConfirm === 'function') {
+                global.showConfirm(msg).then(function (ok) { if (ok) applyReset(); });
+              } else if (typeof global.confirm === 'function' && global.confirm(msg.message)) {
+                applyReset();
+              } else {
+                applyReset();
+              }
+            },
+          }, ['↺ 恢复默认']));
+        }
+      }
+      return bar;
+    }
+
     function renderOtherTab(scene, tabKey) {
-      var items = (scene.defaultItems && scene.defaultItems[tabKey]) || [];
-      // Sort by heat
+      var normTabKey = global.FabScene && typeof global.FabScene.normalizeTabKey === 'function'
+        ? global.FabScene.normalizeTabKey(scene, tabKey)
+        : tabKey;
+      var items = (scene.defaultItems && scene.defaultItems[normTabKey]) || [];
       if (global.FabHeat) {
         items = global.FabHeat.topN(state.currentScene, items, items.length);
       }
       var grid = h('div', { class: 'fab-drawer-grid' });
       items.forEach(function (item) {
-        var btn = renderHeatBtn(item);
-        // Long press to delete (cancel if finger moves > 8px while scrolling)
-        var lpTimer = null, lpFired = false, startX = 0, startY = 0;
-        function cancelLongPress() {
-          if (lpTimer !== null) {
-            clearTimeout(lpTimer);
-            lpTimer = null;
-          }
-        }
-        repeatCleanups.push(cancelLongPress);
-        btn.addEventListener('touchstart', function (e) {
-          cancelLongPress();
-          lpFired = false;
-          var touch = e.touches && e.touches[0];
-          startX = touch ? touch.clientX : 0;
-          startY = touch ? touch.clientY : 0;
-          lpTimer = setTimeout(function () {
-            lpTimer = null;
-            lpFired = true;
-            if (navigator.vibrate) navigator.vibrate(30);
-            confirmDeleteItem(item.label, function () {
-              removeItemFromScene(state.currentScene, tabKey, item.id);
-              rerender();
-            });
-          }, 600);
-        }, { passive: true });
-        btn.addEventListener('touchmove', function (e) {
-          if (lpTimer === null) return;
-          var touch = e.touches && e.touches[0];
-          if (!touch) return;
-          var dx = touch.clientX - startX;
-          var dy = touch.clientY - startY;
-          if (dx * dx + dy * dy > 64) cancelLongPress();
-        }, { passive: true });
-        btn.addEventListener('touchcancel', cancelLongPress);
-        btn.addEventListener('touchend', function (e) {
-          cancelLongPress();
-          if (lpFired) { e.preventDefault(); e.stopPropagation(); }
-        });
-        btn.addEventListener('contextmenu', function (e) {
-          e.preventDefault();
-          confirmDeleteItem(item.label, function () {
-            removeItemFromScene(state.currentScene, tabKey, item.id);
-            rerender();
-          });
+        var btn = renderHeatBtn(item, {
+          allowLongPressDelete: true,
+          allowEditDelete: true,
+          tabKey: normTabKey,
         });
         grid.appendChild(btn);
       });
 
-      // Add button
-      var addBtn = h('button', { class: 'fab-drawer-btn fab-add-btn', onclick: function () {
-        showAddItemForm(state.currentScene, tabKey, function () { rerender(); });
-      }}, ['+']);
+      var addBtn = h('button', {
+        class: 'fab-drawer-btn fab-add-btn',
+        'aria-label': '添加按键或宏',
+        onclick: function () {
+          showAddItemForm(state.currentScene, normTabKey, function () { rerender(); });
+        },
+      }, [state.editMode ? '+ 添加按键/宏' : '+']);
       grid.appendChild(addBtn);
 
-      var tabLabel = tabKey;
-      var s = getScene();
-      if (s) {
-        for (var i = 0; i < s.tabs.length; i++) {
-          if (s.tabs[i].key === tabKey) { tabLabel = s.tabs[i].name; break; }
+      var tabLabel = normTabKey;
+      if (scene && scene.tabs) {
+        for (var i = 0; i < scene.tabs.length; i++) {
+          if (scene.tabs[i].key === normTabKey) { tabLabel = scene.tabs[i].name; break; }
         }
       }
-      return renderSection(tabLabel, null, grid);
+      var sec = renderSection(tabLabel, null, grid);
+      if (state.editMode) {
+        sec.appendChild(renderEditFooter(scene, normTabKey));
+      }
+      return sec;
     }
 
     function renderBody() {
       stopRepeats();
+      hideFlickPreview();
       bodyEl.innerHTML = '';
       var scene = getScene();
-      if (!scene) return;
-      var tab = scene.tabs[state.currentTab];
+      if (!scene || !Array.isArray(scene.tabs)) return;
+      var tab = scene.tabs[state.currentTab] || scene.tabs[0];
       if (!tab) return;
 
       if (tab.key === 'common') {
@@ -693,18 +1360,26 @@
     /* ── Full re-render ───────────────────────────────────────────── */
 
     function rerender() {
+      if (destroyed) return;
       renderTabbar();
+      renderModRail();
       renderOverride();
       renderBody();
     }
 
     /* ── Public API ───────────────────────────────────────────────── */
 
-    /**
-     * setScene(sceneId) — switch to a different scene and flash the badge.
-     * Called from Task 14's WebSocket pane-cmd handler.
-     */
-    function setScene(sceneId) {
+    function setScene(sceneId, opts) {
+      opts = opts || {};
+      if (opts.auto && getEffectivePinnedSceneId()) {
+        return;
+      }
+      if (!state.scenes.some(function (s) { return s.id === sceneId; }) && global.FabScene) {
+        state.scenes = global.FabScene.loadScenes();
+      }
+      if (!state.scenes.some(function (s) { return s.id === sceneId; })) {
+        return;
+      }
       if (state.currentScene === sceneId) return;
       state.currentScene = sceneId;
       state.currentTab = 0;
@@ -717,15 +1392,48 @@
       }
     }
 
-    // Initial render
+    function setPaneKey(paneKey) {
+      state.paneKey = paneKey || null;
+      var pinned = getEffectivePinnedSceneId();
+      if (pinned && pinned !== state.currentScene && state.scenes.some(function (s) { return s.id === pinned; })) {
+        state.currentScene = pinned;
+        state.currentTab = 0;
+      }
+      rerender();
+    }
+
+    function syncStickyModifiers(stickyState) {
+      state.hasSyncedModifiers = true;
+      state.stickyModifiers = normalizeStickyState(stickyState);
+      renderModRail();
+    }
+
+    function setSmartKeys(resolved, onSendSmartKey) {
+      state.smartKeys = resolved && Array.isArray(resolved.keys) && resolved.keys.length ? resolved : null;
+      state.onSendSmartKey = typeof onSendSmartKey === 'function' ? onSendSmartKey : null;
+      renderModRail();
+    }
+
+    // Initial render + asynchronous discovery
     rerender();
+    runDiscoveryIfNeeded(function () {
+      if (destroyed || !global.FabScene) return;
+      state.scenes = global.FabScene.loadScenes();
+      rerender();
+    });
 
     var api = {
       setScene: setScene,
+      setPaneKey: setPaneKey,
+      syncStickyModifiers: syncStickyModifiers,
+      setSmartKeys: setSmartKeys,
       getState: function () { return state; },
       rerender: rerender,
       destroy: function () {
+        destroyed = true;
         stopRepeats();
+        pendingTimers.forEach(function (id) { clearTimeout(id); });
+        pendingTimers.clear();
         formOverlays.slice().forEach(function (entry) { entry.cleanup(); });
         formOverlays = [];
         document.removeEventListener('click', onOutsideClick);
@@ -741,42 +1449,207 @@
 
   var DISCOVER_MARK_KEY = 'fab-discover-v1';
 
-  function runDiscoveryIfNeeded() {
-    if (localStorage.getItem(DISCOVER_MARK_KEY)) return;
-    // Api.get carries the login token; a bare request was always refused (401)
-    // where a login is set up, so discovery never ran there.
-    Api.get(Api.activeUrl('/api/scene/discover')).then(function (data) {
+  function getCurrentServerKey() {
+    if (global.Api && typeof global.Api.activeServerId === 'function') {
+      var sid = global.Api.activeServerId();
+      if (sid) return String(sid);
+    }
+    if (global.Api && typeof global.Api.activeUrl === 'function') {
+      var url = global.Api.activeUrl('');
+      if (url) return String(url);
+    }
+    return 'local';
+  }
+
+  function hasServerDiscovery(serverKey) {
+    try {
+      var raw = localStorage.getItem(DISCOVER_MARK_KEY);
+      if (!raw) return false;
+      if (raw === '1') return true;
+      var parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object') return false;
+      if (parsed.servers && typeof parsed.servers === 'object') {
+        return Boolean(parsed.servers[serverKey]);
+      }
+      return Boolean(parsed.at);
+    } catch (_e) {
+      return false;
+    }
+  }
+
+  function saveServerDiscovery(serverKey) {
+    var now = Date.now();
+    var payload = { at: now, servers: {} };
+    try {
+      var raw = localStorage.getItem(DISCOVER_MARK_KEY);
+      if (raw && raw !== '1') {
+        var existing = JSON.parse(raw);
+        if (existing && typeof existing === 'object') {
+          if (existing.servers && typeof existing.servers === 'object') {
+            payload.servers = existing.servers;
+          }
+        }
+      }
+    } catch (_e) {}
+    payload.servers[serverKey] = { at: now };
+    localStorage.setItem(DISCOVER_MARK_KEY, JSON.stringify(payload));
+  }
+
+  function runDiscoveryIfNeeded(onComplete) {
+    var serverKey = getCurrentServerKey();
+    if (hasServerDiscovery(serverKey)) return;
+    if (!global.Api || typeof global.Api.get !== 'function' || typeof global.Api.activeUrl !== 'function') return;
+    global.Api.get(global.Api.activeUrl('/api/scene/discover')).then(function (data) {
       applyDiscovery(data);
-      localStorage.setItem(DISCOVER_MARK_KEY, JSON.stringify({ at: Date.now() }));
-    }).catch(function () { /* silent: the drawer works without seeds */ });
+      saveServerDiscovery(serverKey);
+      if (onComplete) onComplete();
+    }).catch(function () { /* silent: drawer works without discovery seeds */ });
+  }
+
+  function convertVimNotation(keyStr, leaderKey) {
+    var out = String(keyStr || '');
+    if (leaderKey) {
+      out = out.replace(/<leader>/gi, leaderKey);
+    }
+    out = out.replace(/<CR>/gi, '\r').replace(/<Esc>/gi, '\x1b').replace(/<Tab>/gi, '\t').replace(/<Space>/gi, ' ');
+    out = out.replace(/<C-([a-zA-Z])>/g, function (_, ch) {
+      return String.fromCharCode(ch.toUpperCase().charCodeAt(0) & 0x1f);
+    });
+    return out;
+  }
+
+  function findMatchingItemInScene(scene, predicate) {
+    if (!scene || !scene.defaultItems) return null;
+    var tabKeys = Object.keys(scene.defaultItems);
+    for (var i = 0; i < tabKeys.length; i++) {
+      var list = scene.defaultItems[tabKeys[i]] || [];
+      for (var j = 0; j < list.length; j++) {
+        if (list[j] && predicate(list[j])) return list[j];
+      }
+    }
+    return null;
+  }
+
+  function mergeDiscoveredItem(scenes, sceneId, tabKey, matchFn, makeItem, heatScore) {
+    var scene = scenes.find(function (s) { return s.id === sceneId; });
+    if (!scene) return;
+    var existing = findMatchingItemInScene(scene, matchFn);
+    if (existing) {
+      if (global.FabHeat) global.FabHeat.seedHeat(sceneId, existing.id, heatScore);
+      return;
+    }
+    var newItem = makeItem();
+    if (!newItem || !newItem.id || !newItem.label) return;
+    newItem.discovered = true;
+    if (global.FabScene && typeof global.FabScene.patchSceneAddItem === 'function') {
+      global.FabScene.patchSceneAddItem(sceneId, tabKey, newItem);
+      // Keep local snapshot in sync for subsequent entries in the same discovery batch
+      scene.defaultItems = scene.defaultItems || {};
+      scene.defaultItems[tabKey] = scene.defaultItems[tabKey] || [];
+      scene.defaultItems[tabKey].push(newItem);
+    }
+    if (global.FabHeat) global.FabHeat.seedHeat(sceneId, newItem.id, heatScore);
   }
 
   function applyDiscovery(data) {
-    // Terminal — top full commands become heat seeds
+    if (!data || typeof data !== 'object') return;
+    var scenes = global.FabScene ? global.FabScene.loadScenes() : [];
+
+    // Terminal — top full commands merged into terminal.commands and seeded on actual IDs
     var termCmds = (data.terminal && data.terminal.topFullCommands) || [];
     termCmds.slice(0, 8).forEach(function (entry, rank) {
-      var id = 'disc-' + slugify(entry.command);
-      if (global.FabHeat) global.FabHeat.seedHeat('terminal', id, Math.max(8, 20 - rank * 1.5));
+      if (!entry || !entry.command) return;
+      var cmdText = String(entry.command).trim();
+      if (!cmdText) return;
+      var score = Math.max(8, 20 - rank * 1.5);
+      mergeDiscoveredItem(
+        scenes,
+        'terminal',
+        'commands',
+        function (it) { return it.label === cmdText || it.send === cmdText + '\r'; },
+        function () {
+          return {
+            id: 'disc-term-' + slugify(cmdText),
+            label: cmdText.slice(0, 24),
+            send: cmdText + '\r',
+          };
+        },
+        score
+      );
     });
 
-    // Claude — slash commands
+    // Claude — slash commands merged into claude.slash
     var claudeCmds = (data.claude && data.claude.slashCommands) || [];
     claudeCmds.slice(0, 8).forEach(function (cmd, rank) {
-      var id = 'disc-' + slugify(cmd.id);
-      if (global.FabHeat) global.FabHeat.seedHeat('claude', id, Math.max(8, 20 - rank * 1.5));
+      if (!cmd || !cmd.id) return;
+      var slashLabel = '/' + String(cmd.id).replace(/^\/+/, '');
+      var score = Math.max(8, 20 - rank * 1.5);
+      mergeDiscoveredItem(
+        scenes,
+        'claude',
+        'slash',
+        function (it) { return it.label === slashLabel || it.id === cmd.id; },
+        function () {
+          return {
+            id: 'disc-claude-' + slugify(cmd.id),
+            label: slashLabel,
+            send: slashLabel + '\r',
+          };
+        },
+        score
+      );
     });
 
-    // Vim — custom keymaps
+    // Vim — custom keymaps merged into vim.keys
+    var vimLeader = (data.vim && data.vim.leaderKey) || '';
     var vimKeys = (data.vim && data.vim.customKeymaps) || [];
     vimKeys.slice(0, 8).forEach(function (k, rank) {
-      var id = 'disc-' + slugify(k.key);
-      if (global.FabHeat) global.FabHeat.seedHeat('vim', id, Math.max(8, 20 - rank * 1.5));
+      if (!k || !k.key) return;
+      var sendSeq = convertVimNotation(k.key, vimLeader);
+      var label = k.desc ? (k.key + ' ' + k.desc).slice(0, 20) : k.key;
+      var score = Math.max(8, 20 - rank * 1.5);
+      mergeDiscoveredItem(
+        scenes,
+        'vim',
+        'keys',
+        function (it) { return it.label === k.key || it.label === label || it.send === sendSeq; },
+        function () {
+          return {
+            id: 'disc-vim-' + slugify(k.key),
+            label: label,
+            send: sendSeq,
+          };
+        },
+        score
+      );
     });
-    // Lazygit — user is typically default; skip injection
+
+    // Lazygit — custom commands merged into lazygit.actions
+    var lgCmds = (data.lazygit && data.lazygit.customCommands) || [];
+    lgCmds.slice(0, 6).forEach(function (c, rank) {
+      if (!c || !c.key) return;
+      var sendSeq = convertVimNotation(c.key, '');
+      var label = c.description ? (c.key + ' ' + c.description).slice(0, 20) : c.key;
+      var score = Math.max(8, 18 - rank * 1.5);
+      mergeDiscoveredItem(
+        scenes,
+        'lazygit',
+        'actions',
+        function (it) { return it.label === label || it.send === sendSeq; },
+        function () {
+          return {
+            id: 'disc-lg-' + slugify(c.key),
+            label: label,
+            send: sendSeq,
+          };
+        },
+        score
+      );
+    });
   }
 
   function slugify(s) {
-    return String(s).replace(/[^a-zA-Z0-9]/g, '-').slice(0, 24);
+    return String(s).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 24) || 'item';
   }
 
   function seedBuiltinFallbackHeat() {
@@ -797,5 +1670,4 @@
   }
 
   global.FabDrawer = { mount: mount };
-
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -12,7 +12,7 @@
   background: var(--workspace-panel, var(--bg-card));
   border-top: 1px solid var(--workspace-line-strong, var(--border));
   border-radius: 0;
-  box-shadow: var(--ui-shadow-sheet, 0 -20px 50px rgba(0, 0, 0, 0.26));
+  box-shadow: var(--ui-shadow-sheet, 0 -10px 32px rgba(0, 0, 0, 0.28));
   z-index: 201;
   transform: translateY(100%);
   transition: transform 0.25s ease;
@@ -29,7 +29,8 @@
   pointer-events: auto;
   background: var(--workspace-panel, var(--bg-card));
   border-top: 1px solid var(--workspace-line-strong, var(--border));
-  border-radius: 16px 16px 0 0;
+  border-radius: 18px 18px 0 0;
+  box-shadow: var(--ui-shadow-sheet, 0 -10px 32px rgba(0, 0, 0, 0.28));
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -44,113 +45,491 @@
   transition: none;
 }
 
-.fab-drawer-close {
-  font-size: 18px;
-  line-height: 1;
-  color: var(--workspace-muted, var(--text-muted));
-  cursor: pointer;
-  padding: 4px 8px;
-  border: none;
-  background: none;
-  -webkit-tap-highlight-color: transparent;
+html[data-native-transparency] .fab-drawer-mount > .fab-drawer {
+  background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 84%, transparent);
+  -webkit-backdrop-filter: blur(14px) saturate(1.25);
+  backdrop-filter: blur(14px) saturate(1.25);
 }
 
-.fab-drawer-tabbar {
+html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
+  background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 84%, transparent);
+  -webkit-backdrop-filter: blur(var(--glass-float-blur, 14px)) saturate(var(--anymux-wp-saturate, 125%));
+  backdrop-filter: blur(var(--glass-float-blur, 14px)) saturate(var(--anymux-wp-saturate, 125%));
+}
+
+/* ── Header (48px) ──────────────────────────────────────────────────────────── */
+
+.fab-drawer-mount > .fab-drawer .fab-drawer-header,
+.fab-drawer-header {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 0 4px 4px 8px;
+  flex: 0 0 48px;
+  height: 48px;
+  min-height: 48px;
+  min-width: 0;
+  padding: 2px 8px 0 10px;
+}
+
+.fab-drawer-heading {
+  display: flex;
+  align-items: center;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.fab-drawer-header .scene-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  max-width: 100%;
+  min-width: 0;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 10%, var(--workspace-hover, var(--bg-hover)));
+  border: 1px solid color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 26%, transparent);
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--workspace-text, var(--text-primary));
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+}
+
+.scene-inline.is-pinned {
+  background: color-mix(in srgb, var(--accent-orange) 14%, var(--workspace-hover, var(--bg-hover)));
+  border-color: color-mix(in srgb, var(--accent-orange) 42%, transparent);
+}
+
+.scene-inline .dot {
+  flex: 0 0 6px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--workspace-accent, var(--accent-blue));
+}
+
+.scene-inline.is-pinned .dot {
+  background: var(--accent-orange);
+}
+
+.scene-inline .scene-icon {
+  flex: 0 0 auto;
+  font-size: 12px;
+  line-height: 1;
+}
+
+.scene-inline .scene-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.scene-inline .scene-source-tag {
+  flex: 0 0 auto;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: var(--workspace-muted, var(--text-muted));
+}
+
+.scene-inline .scene-chevron {
+  display: inline-flex;
+  flex: 0 0 auto;
+  color: var(--workspace-muted, var(--text-muted));
+}
+
+.scene-inline .scene-chevron svg {
+  width: 14px;
+  height: 14px;
+}
+
+.scene-inline.flash { animation: fab-scene-flash 0.6s ease; }
+
+.fab-drawer-header .fab-drawer-edit-btn,
+.fab-drawer-header .fab-drawer-upload-btn,
+.fab-drawer-header .fab-drawer-kbd-btn,
+.fab-drawer-header .fab-drawer-close {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 44px;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 11px;
+  background: transparent;
+  color: var(--workspace-muted, var(--text-muted));
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.fab-drawer-header .fab-drawer-edit-btn svg,
+.fab-drawer-header .fab-drawer-upload-btn svg,
+.fab-drawer-header .fab-drawer-kbd-btn svg,
+.fab-drawer-header .fab-drawer-close svg {
+  width: 20px;
+  height: 20px;
+}
+
+.fab-drawer-header .fab-drawer-edit-btn.is-active {
+  color: var(--workspace-accent, var(--accent-blue));
+  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 16%, transparent);
+}
+
+.fab-drawer-header .fab-drawer-kbd-btn:active,
+.fab-drawer-header .fab-drawer-edit-btn:active,
+.fab-drawer-header .fab-drawer-upload-btn:active,
+.fab-drawer-header .fab-drawer-close:active {
+  background: var(--workspace-hover, var(--bg-hover));
+  color: var(--workspace-text, var(--text-primary));
+}
+
+/* ── Tabbar ─────────────────────────────────────────────────────────────────── */
+
+.fab-drawer-mount > .fab-drawer .fab-drawer-tabbar,
+.fab-drawer-tabbar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 46px;
+  min-height: 46px;
+  margin: 0 10px;
+  padding: 0 0 2px;
   border-bottom: 1px solid var(--workspace-line, var(--border-subtle));
   overflow-x: auto;
-  flex-shrink: 0;
+  scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
 }
 
 .fab-drawer-tabbar::-webkit-scrollbar { display: none; }
 
-.fab-drawer-tabbar .fab-drawer-kbd-btn {
-  margin-left: auto;
-  flex-shrink: 0;
-  background: none;
-  border: none;
-  color: var(--workspace-muted, var(--text-muted));
-  cursor: pointer;
-  padding: 6px 8px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  -webkit-tap-highlight-color: transparent;
-}
-
-.fab-drawer-tabbar .fab-drawer-kbd-btn:active {
-  color: var(--accent-yellow);
-}
-
-.fab-drawer-tabbar .fab-drawer-close {
-  flex-shrink: 0;
-  padding: 6px 10px;
-  font-size: 18px;
-  line-height: 1;
-}
-
 .fab-drawer-tab {
   appearance: none;
+  flex: 1 0 auto;
+  min-height: 44px;
   background: none;
   border: none;
+  border-radius: 9px;
   color: var(--workspace-muted, var(--text-muted));
-  padding: 8px 14px;
-  font-size: 13px;
-  font-weight: 500;
+  padding: 0 12px;
+  font-size: 12.5px;
+  font-weight: 600;
   cursor: pointer;
-  border-bottom: 2px solid transparent;
   white-space: nowrap;
+  touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
 
 .fab-drawer-tab.active {
-  color: var(--accent-yellow);
-  border-bottom-color: var(--accent-yellow);
+  color: var(--workspace-text, var(--text-primary));
+  background: var(--workspace-hover, var(--bg-hover));
+  box-shadow: inset 0 0 0 1px var(--workspace-line, var(--border));
 }
 
+/* ── Synced Modifier & Smart Sub-rail ───────────────────────────────────────── */
+
+.fab-mod-rail {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-height: 50px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--workspace-line, var(--border-subtle));
+  background: color-mix(in srgb, var(--workspace-bg, var(--bg-primary)) 45%, var(--workspace-panel, var(--bg-card)));
+  overflow-x: auto;
+  scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+
+.fab-mod-rail::-webkit-scrollbar { display: none; }
+.fab-mod-rail[hidden] { display: none; }
+
+.fab-mod-group,
+.fab-smart-banner {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
+.fab-smart-banner {
+  margin-left: auto;
+}
+
+.fab-smart-banner.is-permission {
+  padding: 2px 4px;
+  border-radius: 11px;
+  background: color-mix(in srgb, var(--accent-orange) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent-orange) 42%, transparent);
+}
+
+.fab-mod-btn,
+.fab-smart-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-width: 44px;
+  min-height: 44px;
+  height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--workspace-line, var(--border));
+  border-radius: 9px;
+  background: var(--workspace-hover, var(--bg-hover));
+  color: var(--workspace-text, var(--text-primary));
+  font-family: var(--ms-mono, ui-monospace, monospace);
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* Crisp 3-state modifier visuals (off / once / locked) without underline or inset shadow */
+.fab-mod-btn.is-active:not(.is-locked) {
+  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 18%, var(--workspace-hover, var(--bg-hover)));
+  border-color: var(--workspace-accent, var(--accent-blue));
+  color: var(--workspace-accent, var(--accent-blue));
+}
+
+.fab-mod-btn.is-active:not(.is-locked)::after {
+  content: '';
+  position: absolute;
+  top: 5px;
+  right: 5px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--workspace-accent, var(--accent-blue));
+}
+
+.fab-mod-btn.is-locked {
+  background: var(--workspace-accent, var(--accent-blue));
+  border-color: var(--workspace-accent, var(--accent-blue));
+  color: var(--ui-on-accent, #ffffff);
+  font-weight: 700;
+}
+
+.fab-mod-btn.is-locked::after {
+  content: '';
+  position: absolute;
+  left: 8px;
+  right: 8px;
+  bottom: 4px;
+  height: 2px;
+  border-radius: 2px;
+  background: currentColor;
+}
+
+.fab-smart-btn {
+  font-family: inherit;
+  border-radius: 9px;
+}
+
+.fab-smart-btn.is-primary {
+  background: var(--workspace-accent, var(--accent-blue));
+  border-color: var(--workspace-accent, var(--accent-blue));
+  color: var(--ui-on-accent, #ffffff);
+  font-weight: 700;
+}
+
+.fab-smart-combo {
+  font-size: 10.5px;
+  opacity: 0.78;
+  font-family: var(--ms-mono, ui-monospace, monospace);
+}
+
+/* ── Drawer Body & Side-by-side Above-the-fold Fixtures ────────────────────── */
+
+.fab-drawer-mount > .fab-drawer .fab-drawer-body,
 .fab-drawer-body {
-  padding: 12px;
+  position: relative;
+  padding: 10px 12px 14px;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  flex: 1;
-  animation: fab-scene-swap 0.22s ease;
+  overscroll-behavior: contain;
+  flex: 1 1 auto;
+  min-height: 0;
+  animation: fab-scene-swap 0.18s ease;
+}
+
+.fab-section { margin-bottom: 10px; }
+.fab-section:last-child { margin-bottom: 0; }
+
+.fab-section-label {
+  font-size: 11px;
+  color: var(--workspace-muted, var(--text-muted));
+  margin-bottom: 6px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+
+.fab-drawer .fab-fixtures-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.06fr) minmax(0, 1fr);
+  gap: 8px;
+  align-items: stretch;
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.fab-drawer .fab-fixtures-row.no-arrows {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.fab-drawer .fab-arrow-pad {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 0;
+}
+
+.fab-drawer .fab-fixture-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+/* 5-item compact 2+3 grid (e.g. Codex) so there is zero orphan 3rd row */
+.fab-drawer .fab-fixture-grid.is-count-5 {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.fab-drawer .fab-fixture-grid.is-count-5 > :nth-child(-n+2) {
+  grid-column: span 3;
+}
+
+.fab-drawer .fab-fixture-grid.is-count-5 > :nth-child(n+3) {
+  grid-column: span 2;
+}
+
+.fab-drawer .fab-fixtures-row .fab-drawer-btn {
+  height: 44px;
+  min-height: 44px;
+  padding: 0 5px;
+  font-size: 12px;
+  line-height: 1.15;
+}
+
+.fab-drawer .fab-arrow-pad .fab-drawer-btn {
+  font-size: 15px;
+}
+
+.fab-drawer .fab-arrow-pad .fab-drawer-btn:first-child {
+  font-size: 12px;
+}
+
+.fab-drawer .fab-fixture-wide {
+  grid-column: 1 / -1;
+  height: 44px;
+  min-height: 44px;
+  font-size: 13px;
+  font-weight: 600;
 }
 
 .fab-drawer-grid {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 6px;
 }
 
 .fab-drawer-btn {
+  position: relative;
+  min-width: 0;
+  min-height: 44px;
   height: 44px;
+  padding: 0 6px;
   border: 1px solid var(--workspace-line, var(--border-subtle));
-  border-radius: var(--ui-radius-sm, 8px);
+  border-radius: var(--ui-radius-sm, 9px);
   background: var(--workspace-hover, var(--bg-hover));
   color: var(--workspace-text, var(--text-primary));
-  font-size: 13px;
+  font-size: 12.5px;
   font-family: var(--ms-mono, ui-monospace, monospace);
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
-  position: relative;
+  text-align: center;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
   user-select: none;
   -webkit-user-select: none;
   transition: background 120ms ease, border-color 120ms ease;
 }
 
-.fab-drawer-btn:active {
+.fab-drawer-btn.has-popup {
+  padding-top: 8px;
+}
+
+.fab-key-sub {
+  position: absolute;
+  top: 2px;
+  right: 5px;
+  max-width: calc(100% - 10px);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 9px;
+  line-height: 1;
+  font-weight: 500;
+  opacity: 0.65;
+  pointer-events: none;
+}
+
+.fab-drawer-btn.is-flicking {
+  border-color: var(--workspace-accent, var(--accent-blue));
+  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 18%, var(--workspace-hover, var(--bg-hover)));
+}
+
+.fab-flick-preview {
+  position: absolute;
+  z-index: 30;
+  pointer-events: none;
+  transform: translate(-50%, -100%);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: var(--workspace-accent, var(--accent-blue));
+  color: var(--ui-on-accent, #ffffff);
+  font-family: var(--ms-mono, ui-monospace, monospace);
+  font-size: 12.5px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  box-shadow: var(--ui-shadow-md, 0 6px 18px rgba(0, 0, 0, 0.3));
+}
+
+.fab-flick-preview[hidden] { display: none; }
+
+.fab-drawer-btn:active,
+.fab-mod-btn:active,
+.fab-smart-btn:active {
   background: var(--workspace-accent, var(--accent-blue));
   color: var(--ui-on-accent, var(--workspace-bg, var(--bg-primary)));
 }
 
 .fab-drawer-btn:focus-visible,
+.fab-mod-btn:focus-visible,
+.fab-smart-btn:focus-visible,
 .fab-form-btn:focus-visible,
 .fab-override-menu .mitem:focus-visible {
   outline: 2px solid var(--workspace-accent, var(--accent-blue));
@@ -188,52 +567,97 @@
 .fab-drawer-btn.green:active { background: var(--accent-green); color: var(--ui-on-accent, var(--workspace-bg, var(--bg-primary))); }
 .fab-drawer-btn.accent:active { background: var(--workspace-accent, var(--accent-blue)); color: var(--ui-on-accent, var(--workspace-bg, var(--bg-primary))); }
 
-.fab-drawer .skeleton {
-  background: var(--workspace-hover, var(--bg-hover));
-  border-radius: 4px;
-  position: relative;
-  overflow: hidden;
+.fab-heat-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  background: var(--accent-orange);
+  color: var(--ui-on-yellow, var(--ui-on-accent, var(--workspace-bg, var(--bg-primary))));
+  font-size: 9.5px;
+  font-weight: 700;
+  padding: 1px 4px;
+  border-radius: 7px;
+  min-width: 14px;
+  text-align: center;
+  font-family: var(--ms-mono, ui-monospace, monospace);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.3;
+  pointer-events: none;
 }
 
-.fab-drawer .skeleton::after {
+.fab-heat-badge.dim {
+  background: var(--workspace-muted, var(--text-muted));
+  color: var(--workspace-panel, var(--bg-card));
+}
+
+/* ── Inline Edit Mode ───────────────────────────────────────────────────────── */
+
+.fab-drawer.is-edit-mode .fab-heat-badge { display: none; }
+
+.fab-drawer.is-edit-mode .fab-drawer-btn {
+  overflow: visible;
+}
+
+.fab-edit-del {
+  position: absolute;
+  top: -6px;
+  right: -6px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--accent-red);
+  color: #ffffff;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.28);
+  cursor: pointer;
+  z-index: 2;
+}
+
+.fab-edit-del::after {
   content: '';
   position: absolute;
-  inset: 0;
-  background: linear-gradient(90deg, transparent 0%, color-mix(in srgb, var(--workspace-text, var(--text-primary)) 8%, transparent) 50%, transparent 100%);
-  animation: skeleton-shimmer 1.5s ease-in-out infinite;
+  inset: -11px;
 }
 
-.scene-inline {
+.fab-edit-bar {
   display: flex;
   align-items: center;
-  gap: 6px;
-  padding: 3px 9px;
-  border-radius: 10px;
-  background: color-mix(in srgb, var(--accent-orange) 15%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent-orange) 40%, transparent);
-  font-size: 11px;
-  color: var(--accent-orange);
-  font-weight: 600;
-  flex-shrink: 0;
-  cursor: pointer;
-  user-select: none;
-  -webkit-user-select: none;
-  -webkit-tap-highlight-color: transparent;
+  gap: 8px;
+  margin-top: 10px;
 }
 
-.scene-inline.flash { animation: fab-scene-flash 0.6s ease; }
+.fab-edit-add-btn {
+  flex: 1 1 auto;
+  font-size: 13px;
+}
+
+.fab-reset-patch-btn {
+  flex: 0 0 auto;
+  padding: 0 12px;
+  font-size: 12px;
+  color: var(--workspace-muted, var(--text-muted));
+}
+
+/* ── Profile Picker (.fab-override-menu) ────────────────────────────────────── */
 
 .fab-override-menu {
   position: absolute;
-  top: 48px;
-  left: 12px;
-  right: 12px;
+  top: 50px;
+  left: 10px;
+  right: 10px;
+  max-height: calc(100% - 60px);
+  overflow-y: auto;
   background: var(--workspace-panel, var(--bg-primary));
   border: 1px solid var(--workspace-line-strong, var(--border));
   border-radius: var(--radius-float, 12px);
   padding: 8px;
   z-index: 20;
-  box-shadow: var(--ui-shadow-md);
+  box-shadow: var(--ui-shadow-md, 0 8px 24px rgba(0, 0, 0, 0.28));
   display: none;
 }
 
@@ -242,18 +666,31 @@
 .fab-override-menu .mtitle {
   font-size: 11px;
   color: var(--workspace-muted, var(--text-muted));
-  padding: 4px 8px 6px;
+  padding: 2px 6px 6px;
+}
+
+.fab-override-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
 }
 
 .fab-override-menu .mitem {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 10px;
-  border-radius: 6px;
+  gap: 6px;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
   cursor: pointer;
-  font-size: 13px;
+  font-family: inherit;
+  font-size: 12.5px;
+  text-align: left;
   color: var(--workspace-text, var(--text-primary));
+  touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
 }
 
@@ -265,68 +702,26 @@
   font-weight: 600;
 }
 
+.fab-override-menu .mitem.pin-toggle {
+  border-top: 1px solid var(--workspace-line, var(--border-subtle));
+  margin-top: 6px;
+  padding-top: 8px;
+  color: var(--workspace-accent, var(--accent-blue));
+  font-weight: 600;
+}
+
+.fab-override-menu .mitem.pin-toggle.is-pinned {
+  color: var(--accent-orange);
+}
+
 .fab-override-menu .mitem.add {
   color: var(--accent-green);
   border-top: 1px solid var(--workspace-line, var(--border-subtle));
   margin-top: 4px;
-  padding-top: 10px;
+  padding-top: 8px;
 }
 
-.fab-section { margin-bottom: 14px; }
-
-.fab-section:last-child { margin-bottom: 0; }
-
-.fab-section-label {
-  font-size: 11px;
-  color: var(--workspace-muted, var(--text-muted));
-  margin-bottom: 7px;
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-}
-
-.fab-fixture-wrap {
-  background: color-mix(in srgb, var(--accent-purple) 5%, transparent);
-  border: 1px dashed color-mix(in srgb, var(--accent-purple) 25%, transparent);
-  border-radius: 8px;
-  padding: 8px;
-}
-
-.fab-fixture-wide {
-  grid-column: 1 / -1;
-  height: 48px;
-  font-size: 14px;
-  font-weight: 600;
-}
-
-.fab-arrow-pad {
-  display: grid;
-  grid-template-columns: repeat(3, 1fr);
-  gap: 6px;
-  margin-bottom: 6px;
-}
-
-.fab-heat-badge {
-  position: absolute;
-  top: -5px;
-  right: -5px;
-  background: var(--accent-orange);
-  color: var(--ui-on-yellow, var(--ui-on-accent, var(--workspace-bg, var(--bg-primary))));
-  font-size: 10px;
-  font-weight: 700;
-  padding: 1px 5px;
-  border-radius: 8px;
-  min-width: 14px;
-  text-align: center;
-  font-family: var(--ms-mono, ui-monospace, monospace);
-  font-variant-numeric: tabular-nums;
-  line-height: 1.4;
-}
-
-.fab-heat-badge.dim {
-  background: var(--workspace-muted, var(--text-muted));
-  color: var(--workspace-panel, var(--bg-card));
-}
+/* ── Forms & Modals ─────────────────────────────────────────────────────────── */
 
 .fab-form-overlay {
   position: fixed;
@@ -349,7 +744,7 @@
   box-shadow: var(--ui-shadow-md);
   padding: 18px;
   width: min(360px, 92vw);
-  max-height: 82vh;
+  max-height: calc(100dvh - 32px);
   overflow-y: auto;
   display: flex;
   flex-direction: column;
@@ -368,21 +763,32 @@
   margin-top: 4px;
 }
 
+.fab-form-modal .fab-form-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  color: var(--workspace-text, var(--text-primary));
+  cursor: pointer;
+}
+
 .fab-form-modal input,
 .fab-form-modal select {
   width: 100%;
+  min-height: 44px;
   padding: 8px 10px;
   border: 1px solid var(--workspace-line-strong, var(--border));
   border-radius: 8px;
   background: var(--workspace-bg, var(--bg-primary));
   color: var(--workspace-text, var(--text-primary));
   font-family: inherit;
-  font-size: 13px;
+  font-size: 14px;
 }
 
 .fab-form-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 10px; }
 
 .fab-form-btn {
+  min-height: 44px;
   padding: 7px 14px;
   border-radius: 7px;
   border: 1px solid var(--workspace-line-strong, var(--border));
@@ -404,23 +810,47 @@
   border: 1px dashed color-mix(in srgb, var(--accent-green) 42%, transparent);
   background: transparent;
   color: var(--accent-green);
-  font-size: 18px;
+  font-size: 15px;
+  font-weight: 600;
+}
+
+/* ── Responsive Portrait / Landscape Drawer Grid ───────────────────────────── */
+
+@media (min-width: 768px) {
+  .fab-drawer-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+}
+
+@media (pointer: coarse) and (max-height: 560px) {
+  .fab-drawer-mount > .fab-drawer .fab-drawer-body,
+  .fab-drawer-body {
+    padding: 8px 10px 10px;
+  }
+  .fab-drawer-grid {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
   .fab-drawer,
   .fab-drawer-body,
   .fab-drawer-btn,
-  .scene-inline.flash,
-  .fab-drawer .skeleton::after {
+  .scene-inline.flash {
     animation: none !important;
     transition: none !important;
   }
 }
 
 @media (prefers-reduced-transparency: reduce) {
-  .fab-form-overlay {
+  .fab-form-overlay,
+  html[data-native-transparency] .fab-drawer-mount > .fab-drawer,
+  html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
+  }
+  html[data-native-transparency] .fab-drawer-mount > .fab-drawer,
+  html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
+    background: var(--workspace-panel, var(--bg-card));
   }
 }
