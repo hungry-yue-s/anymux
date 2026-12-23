@@ -615,17 +615,17 @@ class StatusSocket {
           return;
         }
         if (data && data.type === 'pane-cmd') {
+          var sceneId = null;
           if (typeof FabScene !== 'undefined') {
             var scenes = FabScene.loadScenes();
-            var sceneId = FabScene.matchScene(data.cmd, scenes);
+            sceneId = FabScene.matchScene(data.cmd, scenes);
             // Store for drawer mount (pane-cmd may arrive before drawer exists)
             if (!window._paneSceneMap) window._paneSceneMap = {};
             window._paneSceneMap[data.paneId] = sceneId;
-            // Update drawer if already mounted
-            if (window._fabDrawerInstance) {
-              window._fabDrawerInstance.setScene(sceneId);
-            }
           }
+          window.dispatchEvent(new CustomEvent('pane-cmd-changed', {
+            detail: { serverId: serverId, paneId: data.paneId, cmd: data.cmd, sceneId: sceneId },
+          }));
           return;
         }
         self._handleStatusUpdate(data, serverId);

@@ -2,6 +2,8 @@
   var landscape = global.matchMedia && global.matchMedia('(pointer: coarse) and (max-height: 560px) and (max-width: 1023px)');
   var viewportWidth = global.innerWidth;
   var expandedHeight = global.innerHeight;
+  var lastKeyboardOpen = null;
+  var lastViewportHeight = null;
   var MobileUI = {
     isMobile: function () { return global.innerWidth < 768 || !!(landscape && landscape.matches); },
     syncViewport: function () {
@@ -12,25 +14,47 @@
         global.document.querySelectorAll('.mobile-server-operations').forEach(function (operations) { operations.open = !mobile; });
       }
       var focused = global.document.activeElement;
-      var editing = focused && focused.matches('input,textarea,[contenteditable="true"]');
+      var editing = !!(focused && focused.matches('input,textarea,[contenteditable="true"]'));
+      var viewportHeight = (viewport && typeof viewport.height === 'number') ? viewport.height : global.innerHeight;
+      var viewportTop = (viewport && typeof viewport.offsetTop === 'number') ? viewport.offsetTop : 0;
       // Some keyboards resize both viewports, leaving innerHeight === viewport.height.
       // A width change starts a fresh baseline so rotation does not look like an IME.
       if (viewportWidth !== global.innerWidth) {
         viewportWidth = global.innerWidth;
-        expandedHeight = global.innerHeight;
+        expandedHeight = Math.max(global.innerHeight, viewportHeight);
       }
-      expandedHeight = Math.max(expandedHeight, global.innerHeight);
       var notPinchZoomed = !viewport || (viewport.scale ?? 1) === 1;
+      if (!editing && notPinchZoomed) {
+        // Recalibrate baseline when idle so opening or rotating with IME open cannot leave it stuck low.
+        expandedHeight = Math.max(global.innerHeight, viewportHeight);
+      } else if (notPinchZoomed) {
+        expandedHeight = Math.max(expandedHeight, global.innerHeight, viewportHeight);
+      }
       var wasKeyboardOpen = root.classList.contains('mobile-keyboard-open');
-      var keyboardOpen = !!(mobile && viewport && notPinchZoomed && editing && expandedHeight - viewport.height > 120);
+      var keyboardOpen = !!(mobile && viewport && notPinchZoomed && editing && expandedHeight - viewportHeight > 120);
       root.classList.toggle('mobile-layout', mobile);
       root.classList.toggle('mobile-keyboard-open', keyboardOpen);
       if (wasKeyboardOpen && !keyboardOpen && notPinchZoomed && focused && focused.matches && focused.matches('.xterm-helper-textarea')) {
         focused.setAttribute('inputmode', 'none');
         focused.blur();
       }
-      root.style.setProperty('--mobile-viewport-height', (viewport ? viewport.height : global.innerHeight) + 'px');
-      root.style.setProperty('--mobile-viewport-top', (viewport ? viewport.offsetTop : 0) + 'px');
+      root.style.setProperty('--mobile-viewport-height', viewportHeight + 'px');
+      root.style.setProperty('--mobile-viewport-top', viewportTop + 'px');
+      if (keyboardOpen !== lastKeyboardOpen || viewportHeight !== lastViewportHeight) {
+        lastKeyboardOpen = keyboardOpen;
+        lastViewportHeight = viewportHeight;
+        if (typeof global.dispatchEvent === 'function' && typeof global.CustomEvent === 'function') {
+          global.dispatchEvent(new global.CustomEvent('anymux:mobile-viewport-changed', {
+            detail: {
+              mobile: mobile,
+              keyboardOpen: keyboardOpen,
+              viewportHeight: viewportHeight,
+              viewportTop: viewportTop,
+              expandedHeight: expandedHeight,
+            },
+          }));
+        }
+      }
     },
   };
   global.MobileUI = MobileUI;

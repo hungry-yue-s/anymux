@@ -89,6 +89,221 @@ function _sendTermData(data) {
 
 
 function _createFabPanel(container) {
+  var STICKY_DOUBLE_TAP_MS = 350;
+  var SMART_STEP_MS = 120;
+  var HOLD_DELAY_MS = 300;
+  var HOLD_REPEAT_MS = 70;
+  var FLICK_UP_PX = -18;
+  var SWIPE_CANCEL_PX = 10;
+
+  var activeTimeouts = new Set();
+  var activeIntervals = new Set();
+  var repeatStops = [];
+  var pasteOverlayEl = null;
+  var pasteKeyHandler = null;
+  var flickPreviewEl = null;
+
+  function addTimeout(fn, delay) {
+    var id = setTimeout(function () {
+      activeTimeouts.delete(id);
+      fn();
+    }, delay);
+    activeTimeouts.add(id);
+    return id;
+  }
+
+  function clearAllTimers() {
+    activeTimeouts.forEach(function (id) { clearTimeout(id); });
+    activeTimeouts.clear();
+    activeIntervals.forEach(function (id) { clearInterval(id); });
+    activeIntervals.clear();
+  }
+
+  function getActiveServerId() {
+    if (typeof TerminalTarget !== 'undefined' && TerminalTarget.serverId) return TerminalTarget.serverId;
+    if (typeof Api !== 'undefined' && typeof Api.activeServerId === 'function') return Api.activeServerId();
+    return 'local';
+  }
+
+  function getCurrentPaneKey() {
+    if (typeof state === 'undefined' || !state || !state.currentPane) return '';
+    return getActiveServerId() + ':' + state.currentPane;
+  }
+
+  function getCurrentPaneRecord() {
+    if (typeof state === 'undefined' || !state || !state.panes) return null;
+    for (var i = 0; i < state.panes.length; i++) {
+      if (state.panes[i] && state.panes[i].id === state.currentPane) return state.panes[i];
+    }
+    return null;
+  }
+
+  function getPaneModes() {
+    var t = terminalState.term;
+    var modes = t && t.modes;
+    return {
+      applicationCursorKeysMode: Boolean(modes && modes.applicationCursorKeysMode),
+      kittyKeyboardFlags: 0,
+      modifyOtherKeys: 0,
+    };
+  }
+
+  function encodeForModes(bytes) {
+    var modes = getPaneModes();
+    if (bytes === '\x1b[13;2u') {
+      if (modes.kittyKeyboardFlags > 0) return '\x1b[13;2u';
+      return modes.modifyOtherKeys > 0 ? '\x1b[27;2;13~' : '\x1b\r';
+    }
+    if (bytes === '\x1b[13;3u') {
+      if (modes.kittyKeyboardFlags > 0) return '\x1b[13;3u';
+      return modes.modifyOtherKeys > 0 ? '\x1b[27;3;13~' : '\x1b\r';
+    }
+    if (bytes === '\x1b[13;5u') {
+      return modes.kittyKeyboardFlags > 0 ? '\x1b[13;5u' : '\r';
+    }
+    if (modes.applicationCursorKeysMode && modes.kittyKeyboardFlags === 0) {
+      var m = /^\x1b\[([ABCDHF])$/.exec(bytes);
+      if (m) return '\x1bO' + m[1];
+    }
+    return bytes;
+  }
+
+  var stickyModifiers = { ctrl: 'off', alt: 'off', shift: 'off' };
+  var lastModTap = { ctrl: 0, alt: 0, shift: 0 };
+  var modButtons = { ctrl: null, alt: null, shift: null };
+
+  function getStickyModifiers() {
+    return { ctrl: stickyModifiers.ctrl, alt: stickyModifiers.alt, shift: stickyModifiers.shift };
+  }
+
+  function syncModifierButtons() {
+    ['ctrl', 'alt', 'shift'].forEach(function (name) {
+      var btn = modButtons[name];
+      if (!btn) return;
+      var mode = stickyModifiers[name];
+      var active = mode !== 'off';
+      btn.classList.toggle('is-active', active);
+      btn.classList.toggle('is-locked', mode === 'locked');
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  }
+
+  function setStickyModifierState(name, nextMode) {
+    if (!(name in stickyModifiers)) return;
+    if (stickyModifiers[name] === nextMode) return;
+    stickyModifiers[name] = nextMode;
+    syncModifierButtons();
+    if (fabDrawerApi && typeof fabDrawerApi.syncStickyModifiers === 'function') {
+      fabDrawerApi.syncStickyModifiers(getStickyModifiers());
+    }
+  }
+
+  function toggleModifier(name, explicitMode) {
+    if (!(name in stickyModifiers)) return stickyModifiers[name];
+    if (explicitMode === 'off' || explicitMode === 'once' || explicitMode === 'locked') {
+      setStickyModifierState(name, explicitMode);
+      return explicitMode;
+    }
+    if (typeof explicitMode === 'boolean') {
+      var nextBoolMode = explicitMode ? 'once' : 'off';
+      setStickyModifierState(name, nextBoolMode);
+      return nextBoolMode;
+    }
+    var now = Date.now();
+    var isDoubleTap = now - lastModTap[name] <= STICKY_DOUBLE_TAP_MS;
+    lastModTap[name] = isDoubleTap ? 0 : now;
+    var nextMode = isDoubleTap ? 'locked' : (stickyModifiers[name] === 'off' ? 'once' : 'off');
+    setStickyModifierState(name, nextMode);
+    return nextMode;
+  }
+
+  function hasActiveSticky() {
+    return stickyModifiers.ctrl !== 'off' || stickyModifiers.alt !== 'off' || stickyModifiers.shift !== 'off';
+  }
+
+  function consumeOnceModifiers() {
+    var changed = false;
+    ['ctrl', 'alt', 'shift'].forEach(function (name) {
+      if (stickyModifiers[name] === 'once') {
+        stickyModifiers[name] = 'off';
+        changed = true;
+      }
+    });
+    if (changed) {
+      syncModifierButtons();
+      if (fabDrawerApi && typeof fabDrawerApi.syncStickyModifiers === 'function') {
+        fabDrawerApi.syncStickyModifiers(getStickyModifiers());
+      }
+    }
+  }
+
+  function applyStickyToKey(data) {
+    if (!data || !hasActiveSticky()) return { data: encodeForModes(data), consumed: false };
+    var hasCtrl = stickyModifiers.ctrl !== 'off';
+    var hasAlt = stickyModifiers.alt !== 'off';
+    var hasShift = stickyModifiers.shift !== 'off';
+
+    if (data === '\t') {
+      if (hasShift && !hasCtrl && !hasAlt) return { data: '\x1b[Z', consumed: true };
+      if (hasAlt && !hasCtrl) return { data: '\x1b\t', consumed: true };
+      return { data: data, consumed: false };
+    }
+    if (data === '\r') {
+      if (hasCtrl) return { data: encodeForModes('\x1b[13;5u'), consumed: true };
+      if (hasAlt) return { data: encodeForModes('\x1b[13;3u'), consumed: true };
+      if (hasShift) return { data: encodeForModes('\x1b[13;2u'), consumed: true };
+    }
+    if (data.length === 1) {
+      var code = data.charCodeAt(0);
+      if (code < 32) return { data: data, consumed: false };
+      var ch = data;
+      if (hasCtrl) {
+        if (ch === ' ') ch = '\x00';
+        else if (ch === '/' || ch === '_') ch = '\x1f';
+        else if (ch === '?') ch = '\x7f';
+        else if (ch === '[') ch = '\x1b';
+        else if (ch === '\\') ch = '\x1c';
+        else if (ch === ']') ch = '\x1d';
+        else if (ch === '^') ch = '\x1e';
+        else {
+          if (hasShift && ch >= 'a' && ch <= 'z') ch = ch.toUpperCase();
+          var c = ch.charCodeAt(0);
+          if ((c >= 64 && c <= 95) || (c >= 97 && c <= 122)) ch = String.fromCharCode(c & 0x1f);
+        }
+      } else if (hasShift && ch >= 'a' && ch <= 'z') {
+        ch = ch.toUpperCase();
+      }
+      return { data: encodeForModes(hasAlt ? ('\x1b' + ch) : ch), consumed: true };
+    }
+    var cursorMatch = /^\x1b(?:\[|O)([ABCDHF])$/.exec(data);
+    if (cursorMatch) {
+      var mod = 1 + (hasShift ? 1 : 0) + (hasAlt ? 2 : 0) + (hasCtrl ? 4 : 0);
+      if (mod > 1) return { data: '\x1b[1;' + mod + cursorMatch[1], consumed: true };
+    }
+    return { data: encodeForModes(data), consumed: false };
+  }
+
+  function sendKeyData(seq, opts) {
+    if (!seq) return;
+    if (opts && opts.raw) {
+      _sendTermData(opts.modeAware ? encodeForModes(seq) : seq);
+      return;
+    }
+    var applied = applyStickyToKey(seq);
+    if (applied.consumed) consumeOnceModifiers();
+    _sendTermData(applied.data);
+  }
+
+  function sendKeyWrites(writes) {
+    if (!Array.isArray(writes) || !writes.length) return;
+    _sendTermData(writes[0]);
+    for (var i = 1; i < writes.length; i++) {
+      (function (chunk, idx) {
+        addTimeout(function () { _sendTermData(chunk); }, idx * SMART_STEP_MS);
+      })(writes[i], i);
+    }
+  }
+
   // -- File input for upload --
   var fileInput = document.createElement('input');
   fileInput.type = 'file';
@@ -98,6 +313,7 @@ function _createFabPanel(container) {
   fileInput.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0;pointer-events:none;';
   container.appendChild(fileInput);
   var uploadEnabled = typeof PanelSlots === 'undefined' || typeof Api === 'undefined' || PanelSlots.hasPlugin('upload', Api.activeServerId());
+  var keypadEnabled = typeof PanelSlots === 'undefined' || typeof Api === 'undefined' || PanelSlots.hasPlugin('keypad', Api.activeServerId());
   function openFilePicker() {
     if (fileInput.value) {
       try { fileInput.value = ''; } catch (_e) { /* ignore */ }
@@ -110,8 +326,8 @@ function _createFabPanel(container) {
     try { fileInput.value = ''; } catch (_e) { /* ignore */ }
     if (!files.length) return;
     toggleDrawer(false);
-    if (!TerminalTarget.hasNode()) {
-      _showToast('该服务器未安装面板服务，暂不支持上传');
+    if (typeof TerminalTarget !== 'undefined' && typeof TerminalTarget.hasNode === 'function' && !TerminalTarget.hasNode()) {
+      if (typeof _showToast === 'function') _showToast('该服务器未安装面板服务，暂不支持上传');
       return;
     }
     var kind = files.every(function (file) {
@@ -121,7 +337,7 @@ function _createFabPanel(container) {
     if (window.TerminalUpload && window.TerminalUpload.submit && window.TerminalUpload.submit(targetEl, files, kind)) {
       return;
     }
-    fabEl.classList.add('uploading');
+    if (fabEl) fabEl.classList.add('uploading');
     Promise.all(files.map(function (file) {
       var formData = new FormData();
       formData.append('file', file);
@@ -138,35 +354,460 @@ function _createFabPanel(container) {
     }))
       .then(function (paths) {
         var joined = paths.join(' ');
-        _copyToClipboard(joined);
-        _showToast('路径已复制: ' + joined);
+        if (typeof _copyToClipboard === 'function') _copyToClipboard(joined);
+        if (typeof _showToast === 'function') _showToast('路径已复制: ' + joined);
       })
       .catch(function (err) {
-        _showToast('上传失败: ' + err.message, 3000);
+        if (typeof _showToast === 'function') _showToast('上传失败: ' + err.message, 3000);
       })
       .finally(function () {
-        fabEl.classList.remove('uploading');
+        if (fabEl) fabEl.classList.remove('uploading');
       });
   });
+
+  function pasteToTerminal(text) {
+    if (!text) return false;
+    var ws = terminalState.ws;
+    if (!ws || ws._ended || ws.readyState !== WebSocket.OPEN) {
+      if (typeof _showToast === 'function') _showToast('终端尚未连接，内容未发送');
+      return false;
+    }
+    var term = terminalState.term;
+    if (term && typeof term.paste === 'function' && !(term.options && term.options.disableStdin)) {
+      term.paste(text);
+    } else {
+      _sendTermData(text);
+    }
+    return true;
+  }
+
+  function closePasteSheet() {
+    if (pasteKeyHandler) {
+      document.removeEventListener('keydown', pasteKeyHandler, true);
+      pasteKeyHandler = null;
+    }
+    if (pasteOverlayEl && pasteOverlayEl.parentNode) {
+      pasteOverlayEl.parentNode.removeChild(pasteOverlayEl);
+    }
+    pasteOverlayEl = null;
+  }
+
+  function openPasteSheet() {
+    if (pasteOverlayEl && pasteOverlayEl.isConnected) {
+      var existingTa = pasteOverlayEl.querySelector('.mobile-paste-textarea');
+      if (existingTa) existingTa.focus();
+      return;
+    }
+    closePasteSheet();
+    var overlay = document.createElement('div');
+    overlay.className = 'mobile-paste-overlay';
+    overlay.setAttribute('role', 'presentation');
+    overlay.innerHTML =
+      '<div class="mobile-paste-sheet" role="dialog" aria-modal="true" aria-label="粘贴内容到终端">' +
+      '<div class="mobile-paste-head"><strong>粘贴到终端</strong>' +
+      '<button type="button" class="mobile-paste-close" aria-label="关闭粘贴面板">&times;</button></div>' +
+      '<textarea class="mobile-paste-textarea" rows="4" placeholder="长按此处粘贴内容…"></textarea>' +
+      '<div class="mobile-paste-actions">' +
+      '<button type="button" class="mobile-paste-cancel">取消</button>' +
+      '<button type="button" class="mobile-paste-send">发送</button></div></div>';
+    var ta = overlay.querySelector('.mobile-paste-textarea');
+    overlay.querySelector('.mobile-paste-close').addEventListener('click', closePasteSheet);
+    overlay.querySelector('.mobile-paste-cancel').addEventListener('click', closePasteSheet);
+    overlay.querySelector('.mobile-paste-send').addEventListener('click', function () {
+      var val = ta.value;
+      if (val) pasteToTerminal(val);
+      closePasteSheet();
+    });
+    overlay.addEventListener('click', function (e) {
+      if (e.target === overlay) closePasteSheet();
+    });
+    pasteKeyHandler = function (e) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        closePasteSheet();
+      }
+    };
+    document.addEventListener('keydown', pasteKeyHandler, true);
+    document.body.appendChild(overlay);
+    pasteOverlayEl = overlay;
+    ta.focus();
+  }
+
+  function triggerPaste() {
+    var clip = navigator && navigator.clipboard;
+    if (clip && typeof clip.read === 'function' && uploadEnabled) {
+      clip.read().then(function (items) {
+        if (Array.isArray(items) && items.length) {
+          var images = [];
+          var textItem = null;
+          for (var i = 0; i < items.length; i++) {
+            var types = items[i] && items[i].types;
+            if (!types) continue;
+            var imgType = null;
+            for (var ti = 0; ti < types.length; ti++) {
+              if (/^image\//i.test(types[ti])) { imgType = types[ti]; break; }
+            }
+            if (imgType) {
+              images.push({ item: items[i], type: imgType });
+            } else if (!textItem && types.indexOf('text/plain') >= 0) {
+              textItem = items[i];
+            }
+          }
+          if (images.length) {
+            return Promise.all(images.map(function (entry) {
+              return entry.item.getType(entry.type).then(function (blob) {
+                var ext = entry.type.split('/')[1] ? entry.type.split('/')[1].replace(/[^a-z0-9]/gi, '') : 'png';
+                return typeof File === 'function'
+                  ? new File([blob], 'clipboard.' + (ext || 'png'), { type: entry.type })
+                  : blob;
+              });
+            })).then(function (files) {
+              var targetEl = (terminalState.term && terminalState.term.element) || terminalState.termContainer || container;
+              if (window.TerminalUpload && window.TerminalUpload.submit) {
+                window.TerminalUpload.submit(targetEl, files, 'image');
+              }
+            });
+          }
+          if (textItem) {
+            return textItem.getType('text/plain').then(function (blob) { return blob.text(); }).then(function (txt) {
+              if (txt) pasteToTerminal(txt);
+              else openPasteSheet();
+            });
+          }
+        }
+        return Promise.reject(new Error('empty'));
+      }).catch(function () {
+        if (clip && typeof clip.readText === 'function') {
+          clip.readText().then(function (txt) {
+            if (txt) pasteToTerminal(txt);
+            else openPasteSheet();
+          }).catch(openPasteSheet);
+        } else {
+          openPasteSheet();
+        }
+      });
+      return;
+    }
+    if (clip && typeof clip.readText === 'function') {
+      clip.readText().then(function (txt) {
+        if (txt) pasteToTerminal(txt);
+        else openPasteSheet();
+      }).catch(openPasteSheet);
+      return;
+    }
+    openPasteSheet();
+  }
+
+  function showFlickPreview(btn, label) {
+    if (!label) return;
+    if (!flickPreviewEl) {
+      flickPreviewEl = document.createElement('div');
+      flickPreviewEl.className = 'mobile-flick-preview';
+      flickPreviewEl.setAttribute('aria-hidden', 'true');
+      controlsEl.appendChild(flickPreviewEl);
+    }
+    flickPreviewEl.textContent = label;
+    var rect = btn.getBoundingClientRect ? btn.getBoundingClientRect() : { left: 0, top: 0, width: 44 };
+    var cx = Math.max(28, Math.min((window.innerWidth || 390) - 28, (rect.left || 0) + (rect.width || 44) / 2));
+    var top = Math.max(36, (rect.top || 48) - 8);
+    flickPreviewEl.style.left = cx + 'px';
+    flickPreviewEl.style.top = top + 'px';
+    flickPreviewEl.classList.add('show');
+  }
+
+  function hideFlickPreview() {
+    if (flickPreviewEl) flickPreviewEl.classList.remove('show');
+  }
 
   // The input deck stays in the layout, so no terminal cells sit behind a FAB.
   var controlsEl = document.createElement('div');
   controlsEl.className = 'mobile-terminal-controls';
   controlsEl.setAttribute('role', 'toolbar');
   controlsEl.setAttribute('aria-label', '终端输入');
-  controlsEl.innerHTML =
-    '<button type="button" class="fab-tool" aria-label="打开终端工具" aria-expanded="false" aria-controls="terminal-key-drawer">' +
-    '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 7 5 5-5 5"/><path d="M13 17h6"/></svg><span>工具</span></button>' +
-    '<div class="mobile-terminal-quick-keys" role="group" aria-label="常用按键">' +
-    '<button type="button" data-terminal-key="esc" aria-label="发送 Escape">Esc</button>' +
-    '<button type="button" data-terminal-key="tab" aria-label="发送 Tab">Tab</button></div>' +
-    '<button type="button" class="mobile-terminal-keyboard" aria-label="打开键盘输入">' +
-    '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 15h10"/></svg><span>输入</span></button>';
+
+  var fabEl = null;
+  if (keypadEnabled) {
+    fabEl = document.createElement('button');
+    fabEl.type = 'button';
+    fabEl.tabIndex = -1;
+    fabEl.className = 'fab-tool';
+    fabEl.setAttribute('aria-label', '打开终端工具');
+    fabEl.setAttribute('aria-expanded', 'false');
+    fabEl.setAttribute('aria-controls', 'terminal-key-drawer');
+    fabEl.innerHTML =
+      '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 7 5 5-5 5"/><path d="M13 17h6"/></svg><span>工具</span>';
+    fabEl.addEventListener('mousedown', function (e) { e.preventDefault(); });
+    fabEl.addEventListener('click', function () { toggleDrawer(true); });
+    controlsEl.appendChild(fabEl);
+  }
+
+  var quickWrap = document.createElement('div');
+  quickWrap.className = 'mobile-quick-wrap';
+  var quickKeysEl = document.createElement('div');
+  quickKeysEl.className = 'mobile-terminal-quick-keys';
+  quickKeysEl.setAttribute('role', 'group');
+  quickKeysEl.setAttribute('aria-label', '常用按键');
+  var dotsEl = document.createElement('div');
+  dotsEl.className = 'mobile-quick-dots';
+  dotsEl.setAttribute('aria-hidden', 'true');
+
+  var SCENE_CTX_KEYS = {
+    claude: { label: '/', send: '/', popup: { label: '@', send: '@' } },
+    codex: { label: '/', send: '/', popup: { label: '@', send: '@' } },
+    gemini: { label: '/', send: '/', popup: { label: '!', send: '!' } },
+    opencode: { label: '/', send: '/', popup: { label: '@', send: '@' } },
+    vim: { label: ':', send: ':', popup: { label: '/', send: '/' } },
+    tmux: { label: 'C-b', send: '\x02', raw: true, popup: { label: '[', send: '\x02[', raw: true } },
+    monitor: { label: 'q', send: 'q', popup: { label: '/', send: '/' } },
+    lazygit: { label: 'Space', send: ' ', popup: { label: 'q', send: 'q' } },
+    terminal: { label: '|', send: '|', popup: { label: '&&', send: '&&', raw: true } },
+  };
+  var currentCtxKey = SCENE_CTX_KEYS.terminal;
+
+  function buildQuickButton(spec) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.tabIndex = -1;
+    btn.setAttribute('data-terminal-key', spec.id);
+    btn.setAttribute('aria-label', spec.ariaLabel || spec.label);
+    if (spec.isMod) btn.setAttribute('aria-pressed', 'false');
+
+    var labelSpan = document.createElement('span');
+    labelSpan.className = 'mobile-key-label';
+    labelSpan.textContent = spec.label;
+    btn.appendChild(labelSpan);
+
+    var subSpan = null;
+    if (spec.popup) {
+      subSpan = document.createElement('span');
+      subSpan.className = 'mobile-key-sub';
+      subSpan.setAttribute('aria-hidden', 'true');
+      subSpan.textContent = spec.popup.label;
+      btn.appendChild(subSpan);
+    }
+
+    btn.addEventListener('mousedown', function (e) { e.preventDefault(); });
+
+    var startX = 0;
+    var startY = 0;
+    var hasActivePointer = false;
+    var pointerId = null;
+    var flickActive = false;
+    var swipeCancelled = false;
+    var repeated = false;
+    var holdTimer = null;
+    var repeatTimer = null;
+    var suppressNextClick = false;
+
+    function clearHold() {
+      if (holdTimer) {
+        clearTimeout(holdTimer);
+        activeTimeouts.delete(holdTimer);
+        holdTimer = null;
+      }
+      if (repeatTimer) {
+        clearInterval(repeatTimer);
+        activeIntervals.delete(repeatTimer);
+        repeatTimer = null;
+      }
+    }
+    repeatStops.push(clearHold);
+
+    function resetGesture() {
+      clearHold();
+      hasActivePointer = false;
+      pointerId = null;
+      flickActive = false;
+      swipeCancelled = false;
+      repeated = false;
+      btn.classList.remove('is-flick-active');
+      hideFlickPreview();
+    }
+
+    function runPopup() {
+      var pop = spec.getPopup ? spec.getPopup() : spec.popup;
+      if (pop && pop.run) pop.run();
+    }
+
+    btn.addEventListener('pointerdown', function (e) {
+      if (e.button && e.button !== 0) return;
+      clearHold();
+      hasActivePointer = true;
+      pointerId = e.pointerId;
+      startX = e.clientX || 0;
+      startY = e.clientY || 0;
+      flickActive = false;
+      swipeCancelled = false;
+      repeated = false;
+      if (spec.repeatable) {
+        holdTimer = addTimeout(function () {
+          holdTimer = null;
+          if (flickActive || swipeCancelled) return;
+          repeated = true;
+          spec.run();
+          repeatTimer = setInterval(spec.run, HOLD_REPEAT_MS);
+          activeIntervals.add(repeatTimer);
+        }, HOLD_DELAY_MS);
+      }
+    });
+
+    btn.addEventListener('pointermove', function (e) {
+      if (!hasActivePointer || e.pointerId !== pointerId) return;
+      var dx = (e.clientX || 0) - startX;
+      var dy = (e.clientY || 0) - startY;
+      var pop = spec.getPopup ? spec.getPopup() : spec.popup;
+      if (pop && dy <= FLICK_UP_PX && Math.abs(dy) > Math.abs(dx)) {
+        if (!flickActive) {
+          flickActive = true;
+          clearHold();
+          btn.classList.add('is-flick-active');
+          showFlickPreview(btn, pop.label);
+        }
+        return;
+      }
+      if (flickActive && dy > FLICK_UP_PX / 2) {
+        flickActive = false;
+        btn.classList.remove('is-flick-active');
+        hideFlickPreview();
+      }
+      if (!flickActive && Math.abs(dx) > SWIPE_CANCEL_PX) {
+        swipeCancelled = true;
+        clearHold();
+      }
+    });
+
+    function finishPointer(e) {
+      if (!hasActivePointer || (e.pointerId !== undefined && e.pointerId !== pointerId)) return;
+      var wasFlick = flickActive;
+      var wasCancelled = swipeCancelled;
+      var wasRepeated = repeated;
+      resetGesture();
+      suppressNextClick = true;
+      addTimeout(function () { suppressNextClick = false; }, 0);
+      if (wasFlick) {
+        runPopup();
+      } else if (!wasCancelled && !wasRepeated) {
+        spec.run();
+      }
+    }
+
+    btn.addEventListener('pointerup', finishPointer);
+    btn.addEventListener('pointercancel', resetGesture);
+    btn.addEventListener('lostpointercapture', resetGesture);
+    btn.addEventListener('click', function () {
+      if (suppressNextClick) {
+        suppressNextClick = false;
+        return;
+      }
+      spec.run();
+    });
+
+    return btn;
+  }
+
+  var pages = [
+    [
+      { id: 'esc', label: 'Esc', ariaLabel: '发送 Escape', run: function () { sendKeyData('\x1b'); }, popup: { label: 'Esc×2', run: function () { sendKeyWrites(['\x1b', '\x1b']); } } },
+      { id: 'tab', label: 'Tab', ariaLabel: '发送 Tab', run: function () { sendKeyData('\t'); }, popup: { label: '⇧Tab', run: function () { sendKeyData('\x1b[Z', { raw: true }); } } },
+      { id: 'ctrl-mod', label: 'Ctrl', ariaLabel: 'Ctrl 修饰键（双击锁定）', isMod: true, run: function () { toggleModifier('ctrl'); }, popup: { label: '^C', run: function () { sendKeyData('\x03', { raw: true }); } } },
+      { id: 'alt-mod', label: 'Alt', ariaLabel: 'Alt 修饰键（双击锁定）', isMod: true, run: function () { toggleModifier('alt'); }, popup: { label: '^J', run: function () { sendKeyData('\n', { raw: true }); } } },
+      { id: 'enter', label: '↵', ariaLabel: 'Enter', run: function () { sendKeyData('\r'); }, popup: { label: '^J', run: function () { sendKeyData('\n', { raw: true }); } } },
+    ],
+    [
+      { id: 'shift-mod', label: 'Shift', ariaLabel: 'Shift 修饰键（双击锁定）', isMod: true, run: function () { toggleModifier('shift'); }, popup: { label: '⇧Tab', run: function () { sendKeyData('\x1b[Z', { raw: true }); } } },
+      { id: 'ctrl-c', label: '^C', ariaLabel: '发送 Ctrl+C', run: function () { sendKeyData('\x03', { raw: true }); }, popup: { label: '^D', run: function () { sendKeyData('\x04', { raw: true }); } } },
+      { id: 'ctrl-l', label: '^L', ariaLabel: '发送 Ctrl+L', run: function () { sendKeyData('\x0c', { raw: true }); }, popup: { label: '^R', run: function () { sendKeyData('\x12', { raw: true }); } } },
+      { id: 'backspace', label: '⌫', ariaLabel: '退格', repeatable: true, run: function () { sendKeyData('\x7f', { raw: true }); }, popup: { label: 'Del', run: function () { sendKeyData('\x1b[3~', { raw: true }); } } },
+      { id: 'paste', label: '粘贴', ariaLabel: '粘贴', run: triggerPaste, popup: uploadEnabled ? { label: '上传', run: openFilePicker } : null },
+    ],
+    [
+      { id: 'left', label: '←', ariaLabel: '向左方向键', repeatable: true, run: function () { sendKeyData('\x1b[D'); }, popup: { label: 'Home', run: function () { sendKeyData('\x1b[H', { raw: true, modeAware: true }); } } },
+      { id: 'down', label: '↓', ariaLabel: '向下方向键', repeatable: true, run: function () { sendKeyData('\x1b[B'); }, popup: { label: 'PgDn', run: function () { sendKeyData('\x1b[6~', { raw: true }); } } },
+      { id: 'up', label: '↑', ariaLabel: '向上方向键', repeatable: true, run: function () { sendKeyData('\x1b[A'); }, popup: { label: 'PgUp', run: function () { sendKeyData('\x1b[5~', { raw: true }); } } },
+      { id: 'right', label: '→', ariaLabel: '向右方向键', repeatable: true, run: function () { sendKeyData('\x1b[C'); }, popup: { label: 'End', run: function () { sendKeyData('\x1b[F', { raw: true, modeAware: true }); } } },
+      {
+        id: 'ctx',
+        label: currentCtxKey.label,
+        ariaLabel: '场景常用键',
+        run: function () { sendKeyData(currentCtxKey.send, { raw: Boolean(currentCtxKey.raw) }); },
+        popup: currentCtxKey.popup,
+        getPopup: function () {
+          return {
+            label: currentCtxKey.popup.label,
+            run: function () { sendKeyData(currentCtxKey.popup.send, { raw: Boolean(currentCtxKey.popup.raw) }); },
+          };
+        },
+      },
+    ],
+  ];
+
+  pages.forEach(function (pageSpecs, pageIdx) {
+    var pageEl = document.createElement('div');
+    pageEl.className = 'mobile-key-page';
+    pageSpecs.forEach(function (spec) {
+      var btn = buildQuickButton(spec);
+      if (spec.id === 'ctrl-mod') modButtons.ctrl = btn;
+      else if (spec.id === 'alt-mod') modButtons.alt = btn;
+      else if (spec.id === 'shift-mod') modButtons.shift = btn;
+      pageEl.appendChild(btn);
+    });
+    quickKeysEl.appendChild(pageEl);
+
+    var dot = document.createElement('span');
+    dot.className = 'mobile-quick-dot' + (pageIdx === 0 ? ' is-active' : '');
+    dotsEl.appendChild(dot);
+  });
+
+  function updatePageDots() {
+    var w = quickKeysEl.clientWidth || 1;
+    var activePage = Math.max(0, Math.min(pages.length - 1, Math.round(quickKeysEl.scrollLeft / w)));
+    var dots = dotsEl.children;
+    for (var i = 0; i < dots.length; i++) {
+      dots[i].classList.toggle('is-active', i === activePage);
+    }
+  }
+  quickKeysEl.addEventListener('scroll', updatePageDots, { passive: true });
+
+  quickWrap.appendChild(quickKeysEl);
+  quickWrap.appendChild(dotsEl);
+  controlsEl.appendChild(quickWrap);
+
+  var keyboardBtn = document.createElement('button');
+  keyboardBtn.type = 'button';
+  keyboardBtn.tabIndex = -1;
+  keyboardBtn.className = 'mobile-terminal-keyboard';
+  keyboardBtn.title = '打开键盘输入';
+  keyboardBtn.setAttribute('aria-label', '打开键盘输入');
+  keyboardBtn.innerHTML =
+    '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 15h10"/></svg>';
+  keyboardBtn.addEventListener('mousedown', function (e) { e.preventDefault(); });
+  keyboardBtn.addEventListener('click', focusKeyboard);
+  controlsEl.appendChild(keyboardBtn);
+
+  var dismissBtn = document.createElement('button');
+  dismissBtn.type = 'button';
+  dismissBtn.tabIndex = -1;
+  dismissBtn.className = 'wb-mobile-kbd-dismiss';
+  dismissBtn.title = '收起键盘';
+  dismissBtn.setAttribute('aria-label', '收起键盘');
+  dismissBtn.innerHTML =
+    '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+  dismissBtn.addEventListener('mousedown', function (e) { e.preventDefault(); });
+  dismissBtn.addEventListener('click', function () {
+    var ta = terminalState.term && terminalState.term.textarea;
+    if (ta) {
+      ta.setAttribute('inputmode', 'none');
+      if (document.activeElement === ta && ta.blur) {
+        try { ta.blur(); } catch (_e) { /* ignore */ }
+      }
+    }
+    if (document.activeElement && document.activeElement.blur) {
+      try { document.activeElement.blur(); } catch (_e) { /* ignore */ }
+    }
+  });
+  controlsEl.appendChild(dismissBtn);
+
   container.appendChild(controlsEl);
-  var fabEl = controlsEl.querySelector('.fab-tool');
-  controlsEl.querySelector('[data-terminal-key="esc"]').addEventListener('click', function () { _sendTermData('\x1b'); });
-  controlsEl.querySelector('[data-terminal-key="tab"]').addEventListener('click', function () { _sendTermData('\t'); });
-  controlsEl.querySelector('.mobile-terminal-keyboard').addEventListener('click', focusKeyboard);
 
   // -- Scene-aware drawer (FabDrawer) --
   var fabDrawerApi = null;
@@ -174,10 +815,81 @@ function _createFabPanel(container) {
   var drawerMountEl = null;
   var fitTimer = null;
 
+  function resolveActiveSceneId(cmdOverride) {
+    if (!window.FabScene) return 'terminal';
+    var scenes = window.FabScene.loadScenes();
+    var pane = getCurrentPaneRecord();
+    var cmd = typeof cmdOverride === 'string' ? cmdOverride : ((pane && pane.command) || '');
+    var title = (pane && pane.title) || '';
+    var paneInMode = Boolean(pane && (pane.inMode || pane.paneInMode));
+    var serverId = getActiveServerId();
+    var paneId = typeof state !== 'undefined' && state ? state.currentPane : '';
+    var agentInfo = (paneId && window.AgentStatus && typeof window.AgentStatus.getPane === 'function')
+      ? window.AgentStatus.getPane(serverId, paneId)
+      : null;
+    var isAlt = Boolean(terminalState.term && terminalState.term.buffer && terminalState.term.buffer.active && terminalState.term.buffer.active.type === 'alternate');
+    var hasPaneSignal = Boolean(cmd || agentInfo || title || paneInMode);
+
+    if (typeof window.FabScene.resolveScene === 'function') {
+      var res = window.FabScene.resolveScene({
+        paneKey: getCurrentPaneKey(),
+        agentInfo: agentInfo,
+        command: cmd,
+        title: title,
+        paneInMode: paneInMode,
+        isAlternateScreen: isAlt,
+      }, scenes);
+      if (res && (res.pinned || hasPaneSignal)) return res.sceneId || 'terminal';
+      if (paneId && window._paneSceneMap && window._paneSceneMap[paneId]) {
+        return window._paneSceneMap[paneId];
+      }
+      return (res && res.sceneId) || 'terminal';
+    }
+
+    if (cmd) return window.FabScene.matchScene(cmd, scenes);
+    if (paneId && window._paneSceneMap && window._paneSceneMap[paneId]) {
+      return window._paneSceneMap[paneId];
+    }
+    return 'terminal';
+  }
+
+  function updateContextKeyForScene(sceneId) {
+    currentCtxKey = SCENE_CTX_KEYS[sceneId] || SCENE_CTX_KEYS.terminal;
+    var ctxBtn = quickKeysEl.querySelector('[data-terminal-key="ctx"]');
+    if (ctxBtn) {
+      var lbl = ctxBtn.querySelector('.mobile-key-label');
+      var sub = ctxBtn.querySelector('.mobile-key-sub');
+      if (lbl) lbl.textContent = currentCtxKey.label;
+      if (sub && currentCtxKey.popup) sub.textContent = currentCtxKey.popup.label;
+    }
+    if (fabEl) fabEl.classList.toggle('has-scene', Boolean(sceneId && sceneId !== 'terminal'));
+  }
+
+  function syncSceneForActivePane(cmdOverride, auto) {
+    var sceneId = resolveActiveSceneId(cmdOverride);
+    updateContextKeyForScene(sceneId);
+    if (fabDrawerApi) {
+      if (typeof fabDrawerApi.setPaneKey === 'function') {
+        fabDrawerApi.setPaneKey(getCurrentPaneKey());
+      }
+      if (typeof fabDrawerApi.setScene === 'function') {
+        fabDrawerApi.setScene(sceneId, auto ? { auto: true } : undefined);
+      }
+    }
+    return sceneId;
+  }
+
   function focusKeyboard() {
     toggleDrawer(false);
     // Keep this synchronous in the trusted click: iOS otherwise rejects IME focus.
     if (terminalState.term) {
+      var ta = terminalState.term.textarea;
+      if (ta) {
+        if (document.activeElement === ta && !document.documentElement.classList.contains('mobile-keyboard-open')) {
+          try { ta.blur(); } catch (_e) { /* ignore */ }
+        }
+        ta.removeAttribute('inputmode');
+      }
       try { terminalState.term.focus(); } catch (_e) { /* ignore */ }
     }
   }
@@ -189,6 +901,10 @@ function _createFabPanel(container) {
     if (willOpen) {
       // Mutually exclusive with soft keyboard: blur xterm textarea to
       // collapse the system keyboard before sliding the drawer up.
+      var ta = terminalState.term && terminalState.term.textarea;
+      if (ta && document.activeElement === ta) {
+        ta.setAttribute('inputmode', 'none');
+      }
       if (document.activeElement && document.activeElement.blur) {
         try { document.activeElement.blur(); } catch (_e) { /* ignore */ }
       }
@@ -207,11 +923,15 @@ function _createFabPanel(container) {
       if (window.FabMigrate) window.FabMigrate.runOnce();
 
       fabDrawerApi = window.FabDrawer.mount(drawerMountEl, {
+        paneKey: getCurrentPaneKey(),
+        getPaneModes: getPaneModes,
+        getStickyModifiers: getStickyModifiers,
+        onToggleModifier: toggleModifier,
         sendKey: function (seq) {
           if (seq === '__upload__') {
             openFilePicker();
           } else {
-            _sendTermData(seq);
+            sendKeyData(seq);
           }
         },
         onUpload: uploadEnabled ? function () { openFilePicker(); } : null,
@@ -220,34 +940,29 @@ function _createFabPanel(container) {
       });
     }
 
-    // The multi-server shell supplies pane commands directly. Resolve on every
-    // open so switching panes cannot leave the drawer on the previous scene.
-    if (willOpen && fabDrawerApi && window.FabScene) {
-      var currentPane = (state.panes || []).find(function (pane) { return pane.id === state.currentPane; });
-      var sceneId = currentPane && currentPane.command
-        ? window.FabScene.matchScene(currentPane.command, window.FabScene.loadScenes())
-        : (window._paneSceneMap && window._paneSceneMap[state.currentPane]) || 'terminal';
-      fabDrawerApi.setScene(sceneId);
+    // Resolve on every open so switching panes cannot leave the drawer on the previous scene.
+    if (willOpen) {
+      syncSceneForActivePane(null, true);
     }
 
     var restoreTriggerFocus = !willOpen && drawerMountEl.contains(document.activeElement);
     drawerMountEl.classList.toggle('open', willOpen);
     drawerVisible = willOpen;
-    fabEl.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
+    if (fabEl) fabEl.setAttribute('aria-expanded', willOpen ? 'true' : 'false');
     drawerMountEl.setAttribute('aria-hidden', willOpen ? 'false' : 'true');
     drawerMountEl.inert = !willOpen;
     document.documentElement.classList.toggle('mobile-tools-open', willOpen);
     document.querySelectorAll('.mobile-dock').forEach(function (dock) { dock.inert = willOpen; });
 
     // Hide the FAB itself while the drawer is open
-    fabEl.classList.toggle('hidden-by-drawer', willOpen);
+    if (fabEl) fabEl.classList.toggle('hidden-by-drawer', willOpen);
 
     // Push .terminal-view up so the terminal re-fits above the drawer
     var tv = container.classList && container.classList.contains('terminal-view')
       ? container
       : (container.closest ? container.closest('.terminal-view') : null);
     if (tv) tv.classList.toggle('drawer-pushed', willOpen);
-    if (restoreTriggerFocus) {
+    if (restoreTriggerFocus && fabEl) {
       fabEl.focus({ preventScroll: true });
     }
 
@@ -275,14 +990,47 @@ function _createFabPanel(container) {
   }
   document.addEventListener('focusin', _onTerminalFocus);
 
-  // Native click activation cancels a scrolling gesture and works with assistive input.
-  fabEl.addEventListener('click', function () { toggleDrawer(true); });
+  function onPaneCmdChanged(e) {
+    var detail = e && e.detail;
+    if (!detail || typeof state === 'undefined' || !state || detail.paneId !== state.currentPane) return;
+    if (detail.serverId && detail.serverId !== getActiveServerId()) return;
+    var nextCmd = typeof detail.cmd === 'string' ? detail.cmd : '';
+    var pane = getCurrentPaneRecord();
+    if (pane && typeof detail.cmd === 'string') pane.command = nextCmd;
+    syncSceneForActivePane(nextCmd, true);
+  }
+
+  function onAgentStatusChanged(e) {
+    var detail = e && e.detail;
+    if (detail && detail.paneId && (typeof state === 'undefined' || !state || detail.paneId !== state.currentPane)) return;
+    if (detail && detail.serverId && detail.serverId !== getActiveServerId()) return;
+    syncSceneForActivePane(null, true);
+  }
+
+  function onPaneSelected() {
+    syncSceneForActivePane(null, true);
+  }
+
+  window.addEventListener('pane-cmd-changed', onPaneCmdChanged);
+  window.addEventListener('agent-status-changed', onAgentStatusChanged);
+  window.addEventListener('terminal-pane-selected', onPaneSelected);
+
+  syncSceneForActivePane(null, true);
 
   // Return cleanup function
   return function () {
     clearTimeout(fitTimer);
+    clearAllTimers();
+    repeatStops.forEach(function (stop) { stop(); });
+    repeatStops = [];
+    hideFlickPreview();
+    closePasteSheet();
     document.removeEventListener('focusin', _onTerminalFocus);
+    window.removeEventListener('pane-cmd-changed', onPaneCmdChanged);
+    window.removeEventListener('agent-status-changed', onAgentStatusChanged);
+    window.removeEventListener('terminal-pane-selected', onPaneSelected);
     if (fabDrawerApi && fabDrawerApi.destroy) fabDrawerApi.destroy();
+    fabDrawerApi = null;
     controlsEl.remove();
     fileInput.remove();
     container.classList.remove('drawer-pushed');
