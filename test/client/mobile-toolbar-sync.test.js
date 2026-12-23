@@ -501,5 +501,15 @@ describe('mobile.css & mobile-terminal.css layout, touch targets, shadow, and gl
     host.querySelector('.scene-inline').click();
     host.querySelector('.mitem.pin-toggle').click();
     expect(host.querySelector('[data-terminal-key="ctx"] .mobile-key-label').textContent).toBe('|');
+
+    // Background agent-status-changed tick with unchanged auto-scene must NOT clobber open manual scene choice
+    host.querySelector('.scene-inline').click();
+    const lazygitOption = [...host.querySelectorAll('.fab-override-grid .mitem')].find((b) => b.textContent.includes('Lazygit'));
+    lazygitOption.click();
+    expect(host.querySelector('[data-terminal-key="ctx"] .mobile-key-label').textContent).toBe('q');
+    expect(win._fabDrawerInstance.getState().currentScene).toBe('lazygit');
+    win.dispatchEvent(new win.CustomEvent('agent-status-changed'));
+    expect(win._fabDrawerInstance.getState().currentScene).toBe('lazygit');
+    expect(host.querySelector('[data-terminal-key="ctx"] .mobile-key-label').textContent).toBe('q');
   });
 });

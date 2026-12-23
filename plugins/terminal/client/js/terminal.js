@@ -556,10 +556,13 @@ function _createFabPanel(container) {
     codex: { label: '/', send: '/', popup: { label: '@', send: '@' } },
     gemini: { label: '/', send: '/', popup: { label: '!', send: '!' } },
     opencode: { label: '/', send: '/', popup: { label: '@', send: '@' } },
+    aider: { label: '/', send: '/', popup: { label: '@', send: '@' } },
+    antigravity: { label: '/', send: '/', popup: { label: '@', send: '@' } },
     vim: { label: ':', send: ':', popup: { label: '/', send: '/' } },
     tmux: { label: 'C-b', send: '\x02', raw: true, popup: { label: '[', send: '\x02[', raw: true } },
     monitor: { label: 'q', send: 'q', popup: { label: '/', send: '/' } },
-    lazygit: { label: 'Space', send: ' ', popup: { label: 'q', send: 'q' } },
+    lazygit: { label: 'q', send: 'q', popup: { label: '/', send: '/' } },
+    repl: { label: '|', send: '|', popup: { label: '&&', send: '&&', raw: true } },
     terminal: { label: '|', send: '|', popup: { label: '&&', send: '&&', raw: true } },
   };
   var currentCtxKey = SCENE_CTX_KEYS.terminal;
@@ -740,7 +743,7 @@ function _createFabPanel(container) {
     btn.addEventListener('pointermove', onPointerMove);
     btn.addEventListener('pointerup', finishPointer);
     btn.addEventListener('pointercancel', onPointerCancel);
-    btn.addEventListener('lostpointercapture', resetGesture);
+    btn.addEventListener('lostpointercapture', clearHold);
     btn.addEventListener('click', function () {
       if (suppressNextClick) {
         clearSuppressTimer();
@@ -862,6 +865,8 @@ function _createFabPanel(container) {
   var drawerVisible = false;
   var drawerMountEl = null;
   var fitTimer = null;
+  var lastAutoSceneId = null;
+  var lastSyncedPaneKey = '';
 
   function resolveActiveSceneId(cmdOverride) {
     if (!window.FabScene) return 'terminal';
@@ -913,15 +918,25 @@ function _createFabPanel(container) {
     if (fabEl) fabEl.classList.toggle('has-scene', Boolean(sceneId && sceneId !== 'terminal'));
   }
 
-  function syncSceneForActivePane(cmdOverride, auto) {
+  function syncSceneForActivePane(cmdOverride, auto, forceSync) {
+    var paneKey = getCurrentPaneKey();
+    var paneChanged = paneKey !== lastSyncedPaneKey;
+    if (paneChanged) {
+      lastSyncedPaneKey = paneKey;
+      lastAutoSceneId = null;
+    }
     var sceneId = resolveActiveSceneId(cmdOverride);
-    updateContextKeyForScene(sceneId);
-    if (fabDrawerApi) {
-      if (typeof fabDrawerApi.setPaneKey === 'function') {
-        fabDrawerApi.setPaneKey(getCurrentPaneKey());
-      }
-      if (typeof fabDrawerApi.setScene === 'function') {
-        fabDrawerApi.setScene(sceneId, auto ? { auto: true } : undefined);
+    var autoChanged = sceneId !== lastAutoSceneId;
+    lastAutoSceneId = sceneId;
+    if (forceSync || autoChanged || paneChanged || !drawerVisible) {
+      updateContextKeyForScene(sceneId);
+      if (fabDrawerApi) {
+        if (typeof fabDrawerApi.setPaneKey === 'function') {
+          fabDrawerApi.setPaneKey(paneKey);
+        }
+        if (typeof fabDrawerApi.setScene === 'function') {
+          fabDrawerApi.setScene(sceneId, auto ? { auto: true } : undefined);
+        }
       }
     }
     return sceneId;
@@ -975,7 +990,7 @@ function _createFabPanel(container) {
         getPaneModes: getPaneModes,
         getStickyModifiers: getStickyModifiers,
         onToggleModifier: toggleModifier,
-        onScenePinned: function () { syncSceneForActivePane(null, true); },
+        onScenePinned: function () { syncSceneForActivePane(null, true, true); },
         onSceneChange: function (sceneId) { updateContextKeyForScene(sceneId); },
         sendKey: function (seq) {
           if (seq === '__upload__') {
@@ -992,7 +1007,7 @@ function _createFabPanel(container) {
 
     // Resolve on every open so switching panes cannot leave the drawer on the previous scene.
     if (willOpen) {
-      syncSceneForActivePane(null, true);
+      syncSceneForActivePane(null, true, true);
     }
 
     var restoreTriggerFocus = !willOpen && drawerMountEl.contains(document.activeElement);
@@ -1047,18 +1062,18 @@ function _createFabPanel(container) {
     var nextCmd = typeof detail.cmd === 'string' ? detail.cmd : '';
     var pane = getCurrentPaneRecord();
     if (pane && typeof detail.cmd === 'string') pane.command = nextCmd;
-    syncSceneForActivePane(nextCmd, true);
+    syncSceneForActivePane(nextCmd, true, true);
   }
 
   function onAgentStatusChanged(e) {
     var detail = e && e.detail;
     if (detail && detail.paneId && (typeof state === 'undefined' || !state || detail.paneId !== state.currentPane)) return;
     if (detail && detail.serverId && detail.serverId !== getActiveServerId()) return;
-    syncSceneForActivePane(null, true);
+    syncSceneForActivePane(null, true, false);
   }
 
   function onPaneSelected() {
-    syncSceneForActivePane(null, true);
+    syncSceneForActivePane(null, true, true);
   }
 
   window.addEventListener('pane-cmd-changed', onPaneCmdChanged);

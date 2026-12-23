@@ -496,4 +496,67 @@ describe('upgraded FabDrawer features (pinning, sub-rail, flick-up, DECCKM, 120m
     expect(win.FabScene.getScenePatch('claude').hiddenIds).toEqual([]);
     button(win, '/doctor');
   });
+
+  it('keeps mod-rail compact (Ctrl/Alt/Shift only), deduplicates Esc/Enter in common tab, avoids no-op setPaneKey rerender, and tracks document pointer release', async () => {
+    vi.useFakeTimers();
+    const win = boot();
+    const send = vi.fn();
+    const api = win.FabDrawer.mount(win.document.getElementById('host'), {
+      paneKey: 'box:%1',
+      sendKey: send,
+      getStickyModifiers: () => ({ ctrl: 'off', alt: 'off', shift: 'off' }),
+      onToggleModifier: vi.fn(),
+    });
+    api.setScene('claude');
+
+    const rail = win.document.querySelector('.fab-mod-rail');
+    expect([...rail.querySelectorAll('.fab-mod-btn')].map((b) => b.getAttribute('data-mod'))).toEqual(['ctrl', 'alt', 'shift']);
+    expect(rail.querySelector('[data-mod-action]')).toBeNull();
+
+    // Common tab hides redundant caption and excludes duplicate esc/enter from heat grid when D-pad is present
+    const body = win.document.querySelector('.fab-drawer-body');
+    expect(body.classList.contains('is-common-tab')).toBe(true);
+    expect(body.textContent).not.toContain('常用操作');
+    const heatBtns = [...body.querySelectorAll('.fab-drawer-grid .fab-drawer-btn')].map((b) => b.firstChild.textContent);
+    expect(heatBtns).not.toContain('Esc');
+    expect(heatBtns).not.toContain('Enter');
+
+    // No-op setPaneKey('box:%1') must NOT clear scroll or rebuild DOM
+    const firstGrid = body.querySelector('.fab-drawer-grid');
+    api.setPaneKey('box:%1');
+    expect(body.querySelector('.fab-drawer-grid')).toBe(firstGrid);
+
+    // Document-level pointerup stops hold-repeat even when released outside btn, and suppresses delayed click within 350ms
+    send.mockClear();
+    const upBtn = button(win, '↑');
+    const pDown = new win.Event('pointerdown', { bubbles: true, cancelable: true });
+    Object.defineProperty(pDown, 'pointerId', { value: 7 });
+    Object.defineProperty(pDown, 'clientX', { value: 20 });
+    Object.defineProperty(pDown, 'clientY', { value: 20 });
+    upBtn.dispatchEvent(pDown);
+    await vi.advanceTimersByTimeAsync(380);
+    const countOnRelease = send.mock.calls.length;
+    expect(countOnRelease).toBeGreaterThanOrEqual(2);
+
+    const pUp = new win.Event('pointerup', { bubbles: true, cancelable: true });
+    Object.defineProperty(pUp, 'pointerId', { value: 7 });
+    win.document.dispatchEvent(pUp);
+    await vi.advanceTimersByTimeAsync(80);
+    upBtn.click();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(send).toHaveBeenCalledTimes(countOnRelease);
+
+    // Common tab edit footer on lazygit adds into 'actions' (first non-common tab), not an unreachable 'keys' bucket
+    api.setScene('lazygit');
+    win.document.querySelector('.fab-drawer-edit-btn').click();
+    win.document.querySelector('.fab-edit-add-btn').click();
+    const addModal = win.document.querySelector('.fab-form-modal');
+    addModal.querySelector('input').value = 'Stage';
+    addModal.querySelectorAll('input')[1].value = 'a';
+    addModal.querySelectorAll('input')[2].checked = false;
+    addModal.querySelector('.save').click();
+    expect(win.FabScene.getScenePatch('lazygit').added.actions.some((it) => it.label === 'Stage')).toBe(true);
+    expect(win.FabScene.getScenePatch('lazygit').added.keys).toBeUndefined();
+    api.destroy();
+  });
 });

@@ -155,11 +155,11 @@ const BUILTIN_SCENES = [
     createdAt: 0,
     fixtures: [
       ARROW_PAD,
-      { id: 'tab',        label: 'Tab 排队', send: '\t',        color: 'accent', popup: { label: 'Shift+Tab', send: '\x1b[Z' } },
-      { id: 'ctrl-r',     label: 'C-r 历史', send: '\x12',                         popup: { label: 'Alt+R',     send: '\x1br' } },
-      { id: 'ctrl-o',     label: 'C-o 复制', send: '\x0f',                         popup: { label: 'C-t',       send: '\x14' } },
-      { id: 'ctrl-g',     label: 'C-g 编辑', send: '\x07',                         popup: { label: 'Shift+↑',   send: '\x1b[1;2A' } },
-      { id: 'shift-left', label: 'Shift+←',  send: '\x1b[1;2D',                    popup: { label: 'Shift+↓',   send: '\x1b[1;2B' } },
+      { id: 'tab',        label: 'Tab 排队', send: '\t',        color: 'accent', popup: { label: '⇧Tab', send: '\x1b[Z' } },
+      { id: 'ctrl-r',     label: 'C-r 历史', send: '\x12',                         popup: { label: '⌥R',   send: '\x1br' } },
+      { id: 'ctrl-o',     label: 'C-o 复制', send: '\x0f',                         popup: { label: '⌃T',   send: '\x14' } },
+      { id: 'ctrl-g',     label: 'C-g 编辑', send: '\x07',                         popup: { label: '⇧↑',   send: '\x1b[1;2A' } },
+      { id: 'shift-left', label: 'Shift+←',  send: '\x1b[1;2D',                    popup: { label: '⇧↓',   send: '\x1b[1;2B' } },
     ],
     tabs: [
       { key: 'common',    name: '常用' },

@@ -68,6 +68,7 @@ export function applyStickyModifiersToInput(data, state, modes = {}) {
   }
 
   if (data.length === 1) {
+    if (data.charCodeAt(0) < 32) return data;
     let ch = data;
     if (hasShift && ch >= 'a' && ch <= 'z') ch = ch.toUpperCase();
     if (hasCtrl) {

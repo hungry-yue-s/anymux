@@ -74,6 +74,7 @@ export function bindFlickGesture(el, {
   let startY = 0;
   let flickActive = false;
   let movedOut = false;
+  let repeated = false;
   let pillEl = null;
 
   const hidePill = () => {
@@ -138,13 +139,15 @@ export function bindFlickGesture(el, {
     startY = Number(event.clientY) || 0;
     flickActive = false;
     movedOut = false;
+    repeated = false;
     suppressNextClick = false;
 
     if (repeatable) {
-      pointerHandled = true;
-      onTap();
       holdTimer = globalObj.setTimeout?.(() => {
         holdTimer = null;
+        if (flickActive || movedOut) return;
+        repeated = true;
+        onTap();
         repeatTimer = globalObj.setInterval?.(() => {
           onTap();
         }, HOLD_REPEAT_INTERVAL_MS) ?? null;
@@ -192,7 +195,11 @@ export function bindFlickGesture(el, {
     unbindDocTracking();
     stopRepeat();
     const shouldFlick = !canceled && flickActive && typeof onFlick === 'function';
+    const wasMoved = movedOut;
+    const wasRepeated = repeated;
     flickActive = false;
+    movedOut = false;
+    repeated = false;
     hidePill();
     if (shouldFlick) {
       suppressNextClick = true;
@@ -202,18 +209,16 @@ export function bindFlickGesture(el, {
     }
     if (canceled) {
       pointerHandled = false;
-      movedOut = false;
       return;
     }
-    if (movedOut) {
-      movedOut = false;
+    if (wasMoved || wasRepeated) {
       suppressNextClick = true;
       scheduleResetFlags();
       return;
     }
-    if (repeatable) {
-      scheduleResetFlags();
-    }
+    suppressNextClick = true;
+    scheduleResetFlags();
+    onTap();
   }
 
   function onPointerUp(event) { finishPointer(event, false); }
@@ -706,7 +711,7 @@ export function createPrimaryStrip({
         label: 'Tab',
         ariaLabel: 'Tab（上滑 ⇧Tab）',
         seq: '\t',
-        popup: { label: '⇧Tab', seq: '\x1b[Z' },
+        popup: { label: '⇧Tab', seq: '\x1b[Z', raw: true },
       },
       {
         id: 'ctrl-mod',

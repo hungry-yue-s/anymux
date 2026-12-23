@@ -473,7 +473,7 @@ describe('native workbench UI', () => {
     expect(f.host.querySelector('.wb-flick-preview')?.textContent).toBe('⇧Tab');
     tabBtn.dispatchEvent(ptrEv('pointerup', 60, 74));
     expect(f.host.querySelector('.wb-flick-preview')).toBeNull();
-    expect(session.send).toHaveBeenCalledWith('\x1b[Z');
+    expect(session.send).toHaveBeenCalledWith('\x1b[Z', { raw: true });
 
     // Toggle sticky Ctrl on, then simulate session disarming it after keystroke
     ctrlBtn.click();

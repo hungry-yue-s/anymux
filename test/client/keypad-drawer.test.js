@@ -56,12 +56,18 @@ describe('FabDrawer P0-7 built-in delete cloning & touchmove long-press guard', 
     await vi.advanceTimersByTimeAsync(650);
 
     expect(win.showConfirm).toHaveBeenCalledOnce();
-    // Custom scenes storage now contains a cloned 'codex' scene without the deleted item
-    const saved = JSON.parse(win.localStorage.getItem('fab-scenes-v1') || '[]');
-    const customCodex = saved.find((s) => s.id === 'codex');
-    expect(customCodex).toBeTruthy();
+    // Non-destructive delta patch hides the item without cloning the builtin scene
+    expect(win.localStorage.getItem('fab-scenes-v1')).toBeNull();
+    const patch = win.FabScene.getScenePatch('codex');
+    expect(patch.hiddenIds.length).toBeGreaterThan(0);
     const remainingLabels = [...doc.querySelectorAll('.fab-drawer-btn')].map((b) => b.firstChild.textContent);
     expect(remainingLabels).not.toContain(removedLabel);
+
+    // Reset patch restores the deleted builtin item cleanly
+    win.FabScene.resetScenePatch('codex');
+    drawer.rerender();
+    const restoredLabels = [...doc.querySelectorAll('.fab-drawer-btn')].map((b) => b.firstChild.textContent);
+    expect(restoredLabels).toContain(removedLabel);
   });
 
   it('cancels the 600ms long-press timer when touchmove exceeds 8px so scrolling does not trigger delete', async () => {

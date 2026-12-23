@@ -579,10 +579,11 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
     expect(applyStickyModifiersToInput('\r', ctrlOnce, { modifyOtherKeys: 2 })).toBe('\x1b[27;5;13~');
     expect(applyStickyModifiersToInput('\r', ctrlOnce, {})).toBe('\r');
 
-    // Never mangle multi-char macros/commands
+    // Never mangle multi-char macros/commands or single-byte control chords (<32)
     expect(applyStickyModifiersToInput('/compact\r', allLocked, {})).toBe('/compact\r');
     expect(applyStickyModifiersToInput('\x1b[5~', allLocked, {})).toBe('\x1b[5~');
     expect(applyStickyModifiersToInput('git status', altOnce, {})).toBe('git status');
+    expect(applyStickyModifiersToInput('\x03', altOnce, {})).toBe('\x03');
   });
 
   it('resolves expanded smart keys for idle/failed/interrupted, interactiveKind, generic agents, and tmux copy-mode', () => {
@@ -649,15 +650,15 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
         previewHost: host,
       });
 
-      // Horizontal move > 10px cancels hold-repeat
+      // Horizontal move > 10px cancels hold-repeat and suppresses tap (no eager pointerdown tap!)
       flickBtn.dispatchEvent(ptr('pointerdown', 100, 100));
       flickBtn.dispatchEvent(ptr('pointermove', 115, 100));
       vi.advanceTimersByTime(450);
       flickBtn.dispatchEvent(ptr('pointerup', 115, 100));
-      expect(taps).toBe(1);
+      expect(taps).toBe(0);
       expect(flicks).toBe(0);
 
-      // Flick up (dy <= -18px) shows .wb-flick-preview and triggers onFlick on release
+      // Flick up (dy <= -18px) shows .wb-flick-preview and triggers ONLY onFlick on release
       taps = 0;
       flickBtn.dispatchEvent(ptr('pointerdown', 100, 100));
       flickBtn.dispatchEvent(ptr('pointermove', 100, 76));
@@ -666,6 +667,13 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
       flickBtn.dispatchEvent(ptr('pointerup', 100, 76));
       expect(host.querySelector('.wb-flick-preview')).toBeNull();
       expect(flicks).toBe(1);
+      expect(taps).toBe(0);
+
+      // Clean short tap fires once on pointerup and suppresses browser click at +20ms
+      flickBtn.dispatchEvent(ptr('pointerdown', 100, 100));
+      flickBtn.dispatchEvent(ptr('pointerup', 100, 100));
+      vi.advanceTimersByTime(20);
+      flickBtn.click();
       expect(taps).toBe(1);
       stopFlick();
 
@@ -932,6 +940,11 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
     // { raw: true } bypasses sticky Ctrl and keeps it armed
     expect(SeamWindowSession.prototype.send.call(fakeSess, '/help\r', { raw: true })).toBe(true);
     expect(protoSent.at(-1)).toBe('/help\r');
+    expect(fakeSess.stickyModifiers.ctrl).toBe('once');
+
+    // Unmodified drawer commands/control keys do NOT consume sticky one-shots
+    expect(SeamWindowSession.prototype.send.call(fakeSess, '/status\r')).toBe(true);
+    expect(SeamWindowSession.prototype.send.call(fakeSess, '\x03')).toBe(true);
     expect(fakeSess.stickyModifiers.ctrl).toBe('once');
 
     // Normal send('\x1b[A') with DECCKM + sticky Ctrl -> \x1b[1;5A (and consumes once)

@@ -8326,11 +8326,14 @@ export class SeamWindowSession {
     if (opts.raw !== true) {
       const modes = this.getActivePaneModes(targetPaneId);
       if (hasActiveStickyModifier(this.stickyModifiers)) {
-        const prevCtrl = this.stickyCtrl;
-        const prevSerialized = `${this.stickyModifiers.ctrl}|${this.stickyModifiers.alt}|${this.stickyModifiers.shift}`;
-        data = applyStickyModifiersToInput(data, this.stickyModifiers, modes);
-        this.stickyModifiers = consumeOneShotModifiers(this.stickyModifiers);
-        this._emitStickyState(prevCtrl, prevSerialized);
+        const transformed = applyStickyModifiersToInput(data, this.stickyModifiers, modes);
+        if (transformed !== data) {
+          const prevCtrl = this.stickyCtrl;
+          const prevSerialized = `${this.stickyModifiers.ctrl}|${this.stickyModifiers.alt}|${this.stickyModifiers.shift}`;
+          data = transformed;
+          this.stickyModifiers = consumeOneShotModifiers(this.stickyModifiers);
+          this._emitStickyState(prevCtrl, prevSerialized);
+        }
       }
       data = encodeTerminalKeyForModes(data, modes);
     }

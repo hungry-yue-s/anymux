@@ -381,7 +381,7 @@
       modRailEl.removeAttribute('hidden');
 
       if (state.hasSyncedModifiers) {
-        var modGroup = h('div', { class: 'fab-mod-group', role: 'group', 'aria-label': '修饰键与快速编辑' });
+        var modGroup = h('div', { class: 'fab-mod-group', role: 'group', 'aria-label': '修饰键' });
         var mods = [
           { key: 'ctrl', label: 'Ctrl', aria: 'Ctrl 修饰键（双击锁定）' },
           { key: 'alt', label: 'Alt', aria: 'Alt 修饰键（双击锁定）' },
@@ -402,25 +402,6 @@
           }, [m.label]);
           modGroup.appendChild(btn);
         });
-
-        // Repeatable Backspace & mode-aware Enter
-        var bkspBtn = h('button', {
-          class: 'fab-mod-btn fab-mod-action',
-          tabindex: '-1',
-          'data-mod-action': 'backspace',
-          'aria-label': '退格',
-        }, ['⌫']);
-        bindButtonGestures(bkspBtn, { id: 'mod-bksp', label: '⌫', send: '\x7f', repeatable: true }, { repeatable: true, trackHeat: false });
-        modGroup.appendChild(bkspBtn);
-
-        var enterBtn = h('button', {
-          class: 'fab-mod-btn fab-mod-action',
-          tabindex: '-1',
-          'data-mod-action': 'enter',
-          'aria-label': '回车',
-        }, ['↵']);
-        bindButtonGestures(enterBtn, { id: 'mod-enter', label: '↵', send: '\r', modeAware: true }, { trackHeat: false });
-        modGroup.appendChild(enterBtn);
 
         modRailEl.appendChild(modGroup);
       }
@@ -708,7 +689,15 @@
       var repeatFired = false;
       var lpTimer = null;
       var lpFired = false;
+      var suppressTimer = null;
       var suppressNextClick = false;
+      var handledDocEvents = typeof WeakSet === 'function' ? new WeakSet() : null;
+
+      function unbindDocPointer() {
+        document.removeEventListener('pointermove', onDocPointerMove);
+        document.removeEventListener('pointerup', onDocPointerUp);
+        document.removeEventListener('pointercancel', onDocPointerCancel);
+      }
 
       function clearTimers() {
         if (repeatTimer !== null) { clearTimeout(repeatTimer); repeatTimer = null; }
@@ -716,8 +705,18 @@
         if (lpTimer !== null) { clearTimeout(lpTimer); lpTimer = null; }
       }
 
+      function clearSuppressTimer() {
+        if (suppressTimer !== null) {
+          clearTimeout(suppressTimer);
+          pendingTimers.delete(suppressTimer);
+          suppressTimer = null;
+        }
+      }
+
       function cleanupGesture() {
         clearTimers();
+        clearSuppressTimer();
+        unbindDocPointer();
         if (flicking) {
           flicking = false;
           btn.classList.remove('is-flicking');
@@ -731,6 +730,8 @@
 
       function startGesture(src, cx, cy, pid) {
         clearTimers();
+        clearSuppressTimer();
+        suppressNextClick = false;
         active = true;
         source = src;
         pointerId = pid != null ? pid : null;
@@ -760,7 +761,7 @@
               try { navigator.vibrate(30); } catch (_e) {}
             }
             confirmDeleteItem(item.label, function () {
-              removeItemFromScene(state.currentScene, opts.tabKey, item.id);
+              deleteOrHideItem(state.currentScene, opts.tabKey, item.id);
               rerender();
             });
           }, LONG_PRESS_MS);
@@ -805,6 +806,7 @@
 
       function endGesture(canceled) {
         clearTimers();
+        unbindDocPointer();
         var wasFlicking = flicking;
         var wasRepeat = repeatFired;
         var wasLp = lpFired;
@@ -822,17 +824,49 @@
         if (!canceled) {
           if (wasFlicking && hasPopup) {
             suppressNextClick = true;
-            scheduleTimer(function () { suppressNextClick = false; }, 60);
+            clearSuppressTimer();
+            suppressTimer = scheduleTimer(function () { suppressTimer = null; suppressNextClick = false; }, 350);
             dispatchKeyDef(item.popup);
             if (opts.trackHeat !== false && item.id && global.FabHeat) {
               global.FabHeat.touch(state.currentScene, item.id);
             }
           } else if (wasRepeat || wasLp || wasScrolled) {
             suppressNextClick = true;
-            scheduleTimer(function () { suppressNextClick = false; }, 60);
+            clearSuppressTimer();
+            suppressTimer = scheduleTimer(function () { suppressTimer = null; suppressNextClick = false; }, 350);
           }
         }
         return wasLp;
+      }
+
+      function onDocPointerMove(e) {
+        if (!active || source !== 'pointer') return;
+        if (pointerId != null && e.pointerId !== pointerId) return;
+        if (handledDocEvents) {
+          if (handledDocEvents.has(e)) return;
+          handledDocEvents.add(e);
+        }
+        moveGesture(e.clientX || 0, e.clientY || 0, e);
+      }
+
+      function onDocPointerUp(e) {
+        if (!active || source !== 'pointer') return;
+        if (pointerId != null && e.pointerId !== pointerId) return;
+        if (handledDocEvents) {
+          if (handledDocEvents.has(e)) return;
+          handledDocEvents.add(e);
+        }
+        endGesture(false);
+      }
+
+      function onDocPointerCancel(e) {
+        if (!active || source !== 'pointer') return;
+        if (pointerId != null && e.pointerId !== pointerId) return;
+        if (handledDocEvents) {
+          if (handledDocEvents.has(e)) return;
+          handledDocEvents.add(e);
+        }
+        endGesture(true);
       }
 
       btn.addEventListener('mousedown', function (e) { e.preventDefault(); });
@@ -840,22 +874,17 @@
       btn.addEventListener('pointerdown', function (e) {
         if (active) return;
         startGesture('pointer', e.clientX || 0, e.clientY || 0, e.pointerId);
+        if (e.pointerId != null && typeof btn.setPointerCapture === 'function') {
+          try { btn.setPointerCapture(e.pointerId); } catch (_e) {}
+        }
+        document.addEventListener('pointermove', onDocPointerMove);
+        document.addEventListener('pointerup', onDocPointerUp);
+        document.addEventListener('pointercancel', onDocPointerCancel);
       });
-      btn.addEventListener('pointermove', function (e) {
-        if (!active || source !== 'pointer') return;
-        if (pointerId != null && e.pointerId !== pointerId) return;
-        moveGesture(e.clientX || 0, e.clientY || 0, e);
-      });
-      btn.addEventListener('pointerup', function (e) {
-        if (!active || source !== 'pointer') return;
-        if (pointerId != null && e.pointerId !== pointerId) return;
-        endGesture(false);
-      });
-      btn.addEventListener('pointercancel', function (e) {
-        if (!active || source !== 'pointer') return;
-        if (pointerId != null && e.pointerId !== pointerId) return;
-        endGesture(true);
-      });
+      btn.addEventListener('pointermove', onDocPointerMove);
+      btn.addEventListener('pointerup', onDocPointerUp);
+      btn.addEventListener('pointercancel', onDocPointerCancel);
+      btn.addEventListener('lostpointercapture', clearTimers);
 
       btn.addEventListener('touchstart', function (e) {
         var touch = e.touches && e.touches[0];
@@ -885,6 +914,7 @@
 
       btn.addEventListener('click', function () {
         if (suppressNextClick) {
+          clearSuppressTimer();
           suppressNextClick = false;
           return;
         }
@@ -899,7 +929,7 @@
         btn.addEventListener('contextmenu', function (e) {
           e.preventDefault();
           confirmDeleteItem(item.label, function () {
-            removeItemFromScene(state.currentScene, opts.tabKey, item.id);
+            deleteOrHideItem(state.currentScene, opts.tabKey, item.id);
             rerender();
           });
         });
@@ -1052,6 +1082,10 @@
       // --- Heat Top 8 ---
       var fixtureIds = {};
       fixtures.forEach(function (f) { if (f && f.id) fixtureIds[f.id] = true; });
+      if (hasArrow) {
+        fixtureIds.esc = true;
+        fixtureIds.enter = true;
+      }
       var allItems = getAllItems(scene).filter(function (it) { return !fixtureIds[it.id]; });
       var top8 = global.FabHeat
         ? global.FabHeat.topN(state.currentScene, allItems, 8)
@@ -1061,10 +1095,13 @@
       top8.forEach(function (item) {
         heatGrid.appendChild(renderHeatBtn(item, { allowEditDelete: true }));
       });
-      frag.appendChild(renderSection('常用操作', '', heatGrid));
+      frag.appendChild(renderSection('', '', heatGrid));
 
       if (state.editMode) {
-        frag.appendChild(renderEditFooter(scene, 'keys'));
+        var firstEditableTab = Array.isArray(scene.tabs)
+          ? scene.tabs.find(function (t) { return t && t.key && t.key !== 'common'; })
+          : null;
+        frag.appendChild(renderEditFooter(scene, (firstEditableTab && firstEditableTab.key) || 'keys'));
       }
 
       return frag;
@@ -1254,6 +1291,14 @@
       }
     }
 
+    function deleteOrHideItem(sceneId, tabKey, itemId) {
+      if (global.FabScene && typeof global.FabScene.patchSceneHideItem === 'function') {
+        hideItemViaPatch(sceneId, itemId);
+        return;
+      }
+      removeItemFromScene(sceneId, tabKey, itemId);
+    }
+
     function confirmDeleteItem(label, onConfirmed) {
       var opts = {
         title: '删除快捷项',
@@ -1350,10 +1395,17 @@
       hideFlickPreview();
       bodyEl.innerHTML = '';
       var scene = getScene();
-      if (!scene || !Array.isArray(scene.tabs)) return;
+      if (!scene || !Array.isArray(scene.tabs)) {
+        bodyEl.classList.remove('is-common-tab');
+        return;
+      }
       var tab = scene.tabs[state.currentTab] || scene.tabs[0];
-      if (!tab) return;
+      if (!tab) {
+        bodyEl.classList.remove('is-common-tab');
+        return;
+      }
 
+      bodyEl.classList.toggle('is-common-tab', tab.key === 'common');
       if (tab.key === 'common') {
         bodyEl.appendChild(renderCommonTab(scene));
       } else {
@@ -1365,6 +1417,7 @@
 
     function rerender() {
       if (destroyed) return;
+      if (global.FabScene) state.scenes = global.FabScene.loadScenes();
       renderTabbar();
       renderModRail();
       renderOverride();
@@ -1397,8 +1450,17 @@
     }
 
     function setPaneKey(paneKey) {
-      state.paneKey = paneKey || null;
-      var pinned = getEffectivePinnedSceneId();
+      var normalized = paneKey || null;
+      var pinned = normalized && global.FabScene && typeof global.FabScene.getPinnedScene === 'function'
+        ? global.FabScene.getPinnedScene(normalized)
+        : null;
+      if (normalized === state.paneKey && (!pinned || pinned === state.currentScene)) {
+        return;
+      }
+      if (normalized !== state.paneKey) {
+        state.manualPin = false;
+      }
+      state.paneKey = normalized;
       if (pinned && pinned !== state.currentScene && state.scenes.some(function (s) { return s.id === pinned; })) {
         state.currentScene = pinned;
         state.currentTab = 0;

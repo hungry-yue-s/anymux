@@ -200,10 +200,10 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
   display: flex;
   align-items: center;
   gap: 4px;
-  flex: 0 0 46px;
-  min-height: 46px;
+  flex: 0 0 44px;
+  min-height: 44px;
   margin: 0 10px;
-  padding: 0 0 2px;
+  padding: 0;
   border-bottom: 1px solid var(--workspace-line, var(--border-subtle));
   overflow-x: auto;
   scrollbar-width: none;
@@ -243,13 +243,15 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
   align-items: center;
   gap: 6px;
   flex: 0 0 auto;
-  min-height: 50px;
-  padding: 4px 10px;
+  min-height: 46px;
+  padding: 1px 10px;
   border-bottom: 1px solid var(--workspace-line, var(--border-subtle));
   background: color-mix(in srgb, var(--workspace-bg, var(--bg-primary)) 45%, var(--workspace-panel, var(--bg-card)));
   overflow-x: auto;
   scrollbar-width: none;
   overscroll-behavior-x: contain;
+  -webkit-mask-image: linear-gradient(90deg, transparent 0, #000 4px, #000 calc(100% - 6px), transparent 100%);
+  mask-image: linear-gradient(90deg, transparent 0, #000 4px, #000 calc(100% - 6px), transparent 100%);
 }
 
 .fab-mod-rail::-webkit-scrollbar { display: none; }
@@ -280,11 +282,11 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 4px;
+  gap: 3px;
   min-width: 44px;
   min-height: 44px;
   height: 44px;
-  padding: 0 10px;
+  padding: 0 9px;
   border: 1px solid var(--workspace-line, var(--border));
   border-radius: 9px;
   background: var(--workspace-hover, var(--bg-hover));
@@ -359,7 +361,7 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 .fab-drawer-mount > .fab-drawer .fab-drawer-body,
 .fab-drawer-body {
   position: relative;
-  padding: 10px 12px 14px;
+  padding: 6px 10px 8px;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
@@ -368,7 +370,7 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
   animation: fab-scene-swap 0.18s ease;
 }
 
-.fab-section { margin-bottom: 10px; }
+.fab-section { margin-bottom: 6px; }
 .fab-section:last-child { margin-bottom: 0; }
 
 .fab-section-label {
@@ -382,7 +384,7 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 
 .fab-drawer .fab-fixtures-row {
   display: grid;
-  grid-template-columns: minmax(0, 1.06fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
   gap: 8px;
   align-items: stretch;
   padding: 0;
@@ -423,9 +425,23 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 .fab-drawer .fab-fixtures-row .fab-drawer-btn {
   height: 44px;
   min-height: 44px;
-  padding: 0 5px;
+  padding: 0 4px;
   font-size: 12px;
   line-height: 1.15;
+}
+
+.fab-drawer .fab-fixtures-row .fab-drawer-btn.has-popup {
+  padding: 10px 4px 2px;
+}
+
+.fab-drawer .fab-fixture-grid.is-count-5 > :nth-child(n+3) {
+  padding-left: 2px;
+  padding-right: 2px;
+  font-size: 11px;
+}
+
+.fab-drawer .fab-fixture-grid.is-count-5 > :nth-child(n+3).has-popup {
+  padding: 10px 2px 2px;
 }
 
 .fab-drawer .fab-arrow-pad .fab-drawer-btn {
@@ -478,7 +494,7 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 }
 
 .fab-drawer-btn.has-popup {
-  padding-top: 8px;
+  padding: 10px 6px 2px;
 }
 
 .fab-key-sub {
@@ -823,12 +839,43 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 }
 
 @media (pointer: coarse) and (max-height: 560px) {
+  .fab-drawer-mount > .fab-drawer .fab-drawer-header,
+  .fab-drawer-header {
+    flex: 0 0 44px;
+    height: 44px;
+    min-height: 44px;
+    padding-top: 0;
+  }
+  .fab-drawer-mount > .fab-drawer .fab-drawer-tabbar,
+  .fab-drawer-tabbar {
+    flex: 0 0 44px;
+    min-height: 44px;
+  }
+  .fab-mod-rail {
+    min-height: 45px;
+    padding: 0 10px;
+  }
   .fab-drawer-mount > .fab-drawer .fab-drawer-body,
   .fab-drawer-body {
-    padding: 8px 10px 10px;
+    padding: 6px 10px;
+  }
+  .fab-drawer-body.is-common-tab {
+    display: grid;
+    grid-template-columns: minmax(0, 1.05fr) minmax(0, 1fr);
+    gap: 8px;
+    align-items: start;
+  }
+  .fab-drawer-body.is-common-tab .fab-section {
+    margin-bottom: 0;
+  }
+  .fab-drawer-body.is-common-tab .fab-edit-bar {
+    grid-column: 1 / -1;
   }
   .fab-drawer-grid {
     grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .fab-drawer-body.is-common-tab .fab-drawer-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 }
 
