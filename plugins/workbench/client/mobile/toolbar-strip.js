@@ -101,7 +101,7 @@ export function bindFlickGesture(el, {
       resetClickTimer = null;
       pointerHandled = false;
       suppressNextClick = false;
-    }, 0) ?? null;
+    }, 350) ?? null;
   };
 
   const unbindDocTracking = () => {
@@ -119,6 +119,11 @@ export function bindFlickGesture(el, {
     event.preventDefault();
     stopRepeat();
     hidePill();
+    if (resetClickTimer != null) {
+      globalObj.clearTimeout?.(resetClickTimer);
+      resetClickTimer = null;
+    }
+    pointerHandled = false;
     tracking = true;
     activePointerId = event.pointerId ?? null;
     if (activePointerId != null) {
@@ -219,10 +224,13 @@ export function bindFlickGesture(el, {
 
   const onClick = () => {
     if (suppressNextClick) {
+      if (resetClickTimer != null) { globalObj.clearTimeout?.(resetClickTimer); resetClickTimer = null; }
       suppressNextClick = false;
+      pointerHandled = false;
       return;
     }
     if (pointerHandled) {
+      if (resetClickTimer != null) { globalObj.clearTimeout?.(resetClickTimer); resetClickTimer = null; }
       pointerHandled = false;
       return;
     }
@@ -349,6 +357,10 @@ export function createTrackpadScrubber(el, {
     event.preventDefault();
     clearHoldTimer();
     hidePill();
+    if (resetClickTimer != null) {
+      globalObj.clearTimeout?.(resetClickTimer);
+      resetClickTimer = null;
+    }
     active = true;
     activePointerId = event.pointerId ?? null;
     if (activePointerId != null) {
@@ -457,7 +469,7 @@ export function createTrackpadScrubber(el, {
       resetClickTimer = globalObj.setTimeout?.(() => {
         resetClickTimer = null;
         suppressNextClick = false;
-      }, 0) ?? null;
+      }, 350) ?? null;
     }
   }
 
@@ -465,6 +477,7 @@ export function createTrackpadScrubber(el, {
   function onPointerCancel(event) { finish(event, true); }
   const onClick = () => {
     if (suppressNextClick) {
+      if (resetClickTimer != null) { globalObj.clearTimeout?.(resetClickTimer); resetClickTimer = null; }
       suppressNextClick = false;
       return;
     }

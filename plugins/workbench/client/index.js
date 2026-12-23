@@ -851,15 +851,32 @@ export function createWorkbench(global, options = {}) {
     trigger.append(triggerDot, triggerGlyph);
     trigger.addEventListener('mousedown', (event) => event.preventDefault());
 
-    const syncSceneIndicators = (overrideCmd = null, fallbackSceneId = null) => {
+    let lastAutoSceneId = null;
+    let lastResolvedPaneKey = null;
+
+    const applySceneVisuals = (sceneId, sceneObj = null) => {
+      const resolvedId = sceneId || 'terminal';
+      trigger.dataset.scene = resolvedId;
+      triggerGlyph.textContent = sceneObj?.icon || SCENE_GLYPHS[resolvedId] || '>_';
+      primaryStrip.setScene(resolvedId);
+    };
+
+    const syncSceneIndicators = (overrideCmd = null, fallbackSceneId = null, { forceDrawerSync = false } = {}) => {
       if (mounted !== owner) return { signal: resolveActivePaneSignal(), sceneId: 'terminal', sceneObj: null };
       const { signal, sceneId, sceneObj } = resolveActiveScene(overrideCmd, fallbackSceneId);
-      trigger.dataset.scene = sceneId;
-      triggerGlyph.textContent = sceneObj?.icon || SCENE_GLYPHS[sceneId] || '>_';
-      primaryStrip.setScene(sceneId);
-      if (drawerApi) {
-        drawerApi.setPaneKey?.(signal.paneKey);
-        drawerApi.setScene?.(sceneId, { auto: true });
+      const paneChanged = signal.paneKey !== lastResolvedPaneKey;
+      if (paneChanged) {
+        lastResolvedPaneKey = signal.paneKey;
+        lastAutoSceneId = null;
+      }
+      const autoChanged = sceneId !== lastAutoSceneId;
+      lastAutoSceneId = sceneId;
+      if (forceDrawerSync || autoChanged || paneChanged || !drawerOpen) {
+        applySceneVisuals(sceneId, sceneObj);
+        if (drawerApi) {
+          drawerApi.setPaneKey?.(signal.paneKey);
+          drawerApi.setScene?.(sceneId, { auto: true });
+        }
       }
       return { signal, sceneId, sceneObj };
     };
@@ -909,10 +926,11 @@ export function createWorkbench(global, options = {}) {
       if (mounted && mounted !== owner) return;
       const next = Boolean(open);
       if (next === drawerOpen) return;
+      if (next && !hasPlugin('keypad', owner.serverId)) return;
+      const restoreTriggerFocus = !next && drawer.contains(doc.activeElement);
       drawerOpen = next;
       if (open && owner.menu) owner.menu.open = false;
       if (open) doc.activeElement?.blur?.();
-      if (open && !hasPlugin('keypad', owner.serverId)) return;
       if (open && !drawerApi && global.FabDrawer) {
         global.FabMigrate?.runOnce();
         const { signal } = resolveActiveScene();
@@ -925,11 +943,16 @@ export function createWorkbench(global, options = {}) {
           getPaneModes: () => owner.session?.getActivePaneModes?.(),
           getStickyModifiers: () => ({ ...modStates }),
           onToggleModifier: (name, mode) => toggleStickyMod(name, mode),
-          onScenePinned: () => syncSceneIndicators(),
+          onScenePinned: () => syncSceneIndicators(null, null, { forceDrawerSync: true }),
+          onSceneChange: (manualSceneId) => {
+            const scenes = global.FabScene?.loadScenes?.() || [];
+            const sceneObj = scenes.find((item) => item.id === manualSceneId) || null;
+            applySceneVisuals(manualSceneId, sceneObj);
+          },
         });
       }
       if (open && drawerApi) {
-        const { signal, sceneId } = syncSceneIndicators();
+        const { signal, sceneId } = syncSceneIndicators(null, null, { forceDrawerSync: true });
         drawerApi.setPaneKey?.(signal.paneKey);
         drawerApi.setScene?.(sceneId, { auto: true });
         drawerApi.syncStickyModifiers?.({ ...modStates });
@@ -944,6 +967,7 @@ export function createWorkbench(global, options = {}) {
       owner.root.classList.toggle('drawer-pushed', open);
       doc.documentElement.classList.toggle('mobile-tools-open', open);
       doc.querySelectorAll('.mobile-dock').forEach((node) => { node.inert = open; });
+      if (restoreTriggerFocus) trigger.focus?.({ preventScroll: true });
       global.clearTimeout(owner.fitTimer);
       owner.fitTimer = global.setTimeout(() => { if (mounted === owner) owner.session?.fit(); }, 270);
     };
@@ -992,7 +1016,8 @@ export function createWorkbench(global, options = {}) {
       const activePane = ctx.paneId || owner.session?.activePaneId;
       if (!activePane || detail.paneId !== activePane) return;
       if (detail.serverId && activeServer && detail.serverId !== activeServer) return;
-      syncSceneIndicators(detail.cmd || null, detail.sceneId || null);
+      const nextCmd = typeof detail.cmd === 'string' ? detail.cmd : null;
+      syncSceneIndicators(nextCmd, detail.sceneId || null, { forceDrawerSync: true });
     };
     const onMobileViewportChanged = (event) => {
       if (mounted !== owner) return;

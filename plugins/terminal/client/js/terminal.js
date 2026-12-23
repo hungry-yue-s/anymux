@@ -597,7 +597,23 @@ function _createFabPanel(container) {
     var repeated = false;
     var holdTimer = null;
     var repeatTimer = null;
+    var suppressTimer = null;
     var suppressNextClick = false;
+    var handledPointerEvents = typeof WeakSet === 'function' ? new WeakSet() : null;
+
+    function unbindDocPointer() {
+      document.removeEventListener('pointermove', onPointerMove);
+      document.removeEventListener('pointerup', finishPointer);
+      document.removeEventListener('pointercancel', onPointerCancel);
+    }
+
+    function clearSuppressTimer() {
+      if (suppressTimer) {
+        clearTimeout(suppressTimer);
+        activeTimeouts.delete(suppressTimer);
+        suppressTimer = null;
+      }
+    }
 
     function clearHold() {
       if (holdTimer) {
@@ -611,10 +627,15 @@ function _createFabPanel(container) {
         repeatTimer = null;
       }
     }
-    repeatStops.push(clearHold);
+    repeatStops.push(function () {
+      clearHold();
+      clearSuppressTimer();
+      unbindDocPointer();
+    });
 
     function resetGesture() {
       clearHold();
+      unbindDocPointer();
       hasActivePointer = false;
       pointerId = null;
       flickActive = false;
@@ -632,8 +653,16 @@ function _createFabPanel(container) {
     btn.addEventListener('pointerdown', function (e) {
       if (e.button && e.button !== 0) return;
       clearHold();
+      clearSuppressTimer();
+      suppressNextClick = false;
       hasActivePointer = true;
       pointerId = e.pointerId;
+      if (pointerId != null && typeof btn.setPointerCapture === 'function') {
+        try { btn.setPointerCapture(pointerId); } catch (_e) { /* optional */ }
+      }
+      document.addEventListener('pointermove', onPointerMove);
+      document.addEventListener('pointerup', finishPointer);
+      document.addEventListener('pointercancel', onPointerCancel);
       startX = e.clientX || 0;
       startY = e.clientY || 0;
       flickActive = false;
@@ -651,8 +680,12 @@ function _createFabPanel(container) {
       }
     });
 
-    btn.addEventListener('pointermove', function (e) {
+    function onPointerMove(e) {
       if (!hasActivePointer || e.pointerId !== pointerId) return;
+      if (handledPointerEvents) {
+        if (handledPointerEvents.has(e)) return;
+        handledPointerEvents.add(e);
+      }
       var dx = (e.clientX || 0) - startX;
       var dy = (e.clientY || 0) - startY;
       var pop = spec.getPopup ? spec.getPopup() : spec.popup;
@@ -674,16 +707,24 @@ function _createFabPanel(container) {
         swipeCancelled = true;
         clearHold();
       }
-    });
+    }
 
     function finishPointer(e) {
       if (!hasActivePointer || (e.pointerId !== undefined && e.pointerId !== pointerId)) return;
+      if (handledPointerEvents) {
+        if (handledPointerEvents.has(e)) return;
+        handledPointerEvents.add(e);
+      }
       var wasFlick = flickActive;
       var wasCancelled = swipeCancelled;
       var wasRepeated = repeated;
       resetGesture();
       suppressNextClick = true;
-      addTimeout(function () { suppressNextClick = false; }, 0);
+      clearSuppressTimer();
+      suppressTimer = addTimeout(function () {
+        suppressTimer = null;
+        suppressNextClick = false;
+      }, 350);
       if (wasFlick) {
         runPopup();
       } else if (!wasCancelled && !wasRepeated) {
@@ -691,11 +732,18 @@ function _createFabPanel(container) {
       }
     }
 
+    function onPointerCancel(e) {
+      if (!hasActivePointer || (e.pointerId !== undefined && e.pointerId !== pointerId)) return;
+      resetGesture();
+    }
+
+    btn.addEventListener('pointermove', onPointerMove);
     btn.addEventListener('pointerup', finishPointer);
-    btn.addEventListener('pointercancel', resetGesture);
+    btn.addEventListener('pointercancel', onPointerCancel);
     btn.addEventListener('lostpointercapture', resetGesture);
     btn.addEventListener('click', function () {
       if (suppressNextClick) {
+        clearSuppressTimer();
         suppressNextClick = false;
         return;
       }
@@ -927,6 +975,8 @@ function _createFabPanel(container) {
         getPaneModes: getPaneModes,
         getStickyModifiers: getStickyModifiers,
         onToggleModifier: toggleModifier,
+        onScenePinned: function () { syncSceneForActivePane(null, true); },
+        onSceneChange: function (sceneId) { updateContextKeyForScene(sceneId); },
         sendKey: function (seq) {
           if (seq === '__upload__') {
             openFilePicker();

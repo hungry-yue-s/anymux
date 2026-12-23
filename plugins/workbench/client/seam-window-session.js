@@ -9226,20 +9226,6 @@ export class SeamWindowSession {
       entry._expandedAvailH = availH;
       entry._expandedAvailW = availW;
     }
-    const rawLift = this._mobileKeyboardLift || 0;
-    if (keyboardOpen && rawLift > 0) {
-      const buf = entry.term.buffer?.active;
-      const shrunkBy = (entry._expandedAvailH && entry._expandedAvailH > availH) ? (entry._expandedAvailH - availH) : 0;
-      const effectiveFrameHeight = availH + Math.min(rawLift, shrunkBy);
-      keyboardOffsetY = computeActiveTerminalKeyboardLift({
-        keyboardLift: rawLift,
-        rows: entry.term.rows || 24,
-        cursorY: buf?.cursorY || 0,
-        rowPitch: cell.height,
-        terminalFrameHeight: effectiveFrameHeight,
-        altScreen: buf?.type === 'alternate',
-      });
-    }
     const minPanX = Math.min(0, availW - contentW * totalScale);
     const minPanY = Math.min(0, availH - contentH * totalScale);
     let panY = entry.panY || 0;
@@ -9252,13 +9238,35 @@ export class SeamWindowSession {
         panY = -(cursorBottom - cell.height * totalScale);
       }
     }
-    if (Math.abs(totalScale - 1) < 0.005 && !entry.panX && !panY && !keyboardOffsetY) {
+    entry.panX = Math.max(minPanX, Math.min(0, entry.panX || 0));
+    entry.panY = Math.max(minPanY, Math.min(0, panY));
+    const rawLift = this._mobileKeyboardLift || 0;
+    if (keyboardOpen && rawLift > 0) {
+      const shrunkBy = (entry._expandedAvailH && entry._expandedAvailH > availH) ? (entry._expandedAvailH - availH) : 0;
+      const remainingLift = Math.max(0, rawLift - shrunkBy);
+      if (remainingLift > 0) {
+        const computedLift = computeActiveTerminalKeyboardLift({
+          keyboardLift: remainingLift,
+          rows: entry.term.rows || 24,
+          cursorY: buf?.cursorY || 0,
+          rowPitch: cell.height * totalScale,
+          terminalFrameHeight: availH,
+          altScreen: buf?.type === 'alternate',
+        });
+        const maxExtraShift = Math.max(0, (contentH * totalScale + entry.panY) - Math.max(1, availH - remainingLift));
+        keyboardOffsetY = Math.min(computedLift, maxExtraShift);
+      } else if (buf?.type !== 'alternate' && !entry._mobileUserPanY && minPanY < -1) {
+        const cursorBottom = ((buf?.cursorY || 0) + 1) * cell.height * totalScale;
+        if (cursorBottom + entry.panY > availH) {
+          keyboardOffsetY = Math.min(-minPanY, cursorBottom + entry.panY - availH);
+        }
+      }
+    }
+    if (Math.abs(totalScale - 1) < 0.005 && !entry.panX && !entry.panY && !keyboardOffsetY) {
       el.style.transform = '';
       el.style.transformOrigin = '';
       return;
     }
-    entry.panX = Math.max(minPanX, Math.min(0, entry.panX || 0));
-    entry.panY = Math.max(minPanY, Math.min(0, panY));
     const translateY = entry.panY - keyboardOffsetY;
     el.style.transformOrigin = '0 0';
     el.style.transform = `translate3d(${entry.panX.toFixed(1)}px, ${translateY.toFixed(1)}px, 0) scale(${totalScale.toFixed(4)})`;

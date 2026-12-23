@@ -881,6 +881,18 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
     expect(host.querySelector('.fab-tool .wb-tool-glyph').textContent).toBe('⌨');
     expect(host.querySelector('[data-wb-key="ctx"] .wb-key-main').textContent).toBe(':');
 
+    // Empty cmd in pane-cmd-changed must reset back to shell even if cached command is stale
+    win.dispatchEvent(new win.CustomEvent('pane-cmd-changed', {
+      detail: { serverId: 'dev', paneId: '%1', cmd: '' },
+    }));
+    expect(drawerApi.setScene).toHaveBeenLastCalledWith('terminal', { auto: true });
+    expect(host.querySelector('[data-wb-key="ctx"] .wb-key-main').textContent).toBe('|');
+
+    // Manual onSceneChange from FabDrawer updates .fab-tool glyph and contextual 5th key immediately
+    drawerCalls[0].onSceneChange('vim');
+    expect(host.querySelector('.fab-tool .wb-tool-glyph').textContent).toBe('⌨');
+    expect(host.querySelector('[data-wb-key="ctx"] .wb-key-main').textContent).toBe(':');
+
     // anymux:mobile-viewport-changed drives applyMobileKeyboardLift and resets when closed
     win.dispatchEvent(new win.CustomEvent('anymux:mobile-viewport-changed', {
       detail: { mobile: true, keyboardOpen: true, viewportHeight: 500, expandedHeight: 800 },
@@ -943,6 +955,76 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
     expect(css).toContain('html[data-wallpaper-active] .wb-mobile .wb-mobile-tools');
     expect(css).toContain('html[data-native-transparency] .wb-mobile .wb-mobile-tools');
     expect(css).toContain('@media (prefers-reduced-transparency: reduce)');
+
+    // SeamWindowSession._syncMobileViewportTransform avoids double-lifting already-shrunk alt-screen panes
+    const altEl = win.document.createElement('div');
+    let bodyClientH = 611;
+    const altBody = { clientWidth: 390, get clientHeight() { return bodyClientH; } };
+    const altEntry = {
+      isRich: false,
+      body: altBody,
+      fitScale: 1,
+      userScale: 1,
+      panX: 0,
+      panY: 0,
+      term: {
+        cols: 40,
+        rows: 38,
+        element: altEl,
+        buffer: { active: { type: 'alternate', cursorY: 37 } },
+      },
+    };
+    const fakeLiftSess = {
+      global: win,
+      _mobileKeyboardLift: 0,
+      _isMobile: () => true,
+      _cellMetrics: () => ({ width: 8, height: 18 }),
+      _syncMobileViewportTransform: SeamWindowSession.prototype._syncMobileViewportTransform,
+    };
+    // Initial expanded baseline (availH = 611 - PANE_PAD_Y(10) = 601)
+    fakeLiftSess._syncMobileViewportTransform(altEntry);
+    expect(altEntry._expandedAvailH).toBe(601);
+    // Simulate CSS --mobile-viewport-height shrinking container by 300px when keyboard opens
+    win.document.documentElement.classList.add('mobile-keyboard-open');
+    bodyClientH = 311;
+    fakeLiftSess._mobileKeyboardLift = 300;
+    fakeLiftSess._syncMobileViewportTransform(altEntry);
+    // Alt-screen panY already shifts by 301 - 684 = -383; must NOT double-subtract another 300px!
+    expect(altEl.style.transform).toContain('translate3d(0.0px, -383.0px, 0)');
+    // Unshrunk container (iOS visual-only resize): remainingLift lifts by 300px so bottom row reaches 301
+    altEntry.panY = 0;
+    bodyClientH = 611;
+    fakeLiftSess._syncMobileViewportTransform(altEntry);
+    expect(altEl.style.transform).toContain('translate3d(0.0px, -383.0px, 0)');
+    win.document.documentElement.classList.remove('mobile-keyboard-open');
+
+    // bindFlickGesture suppresses browser click arriving ~20ms after pointerup on repeatable & flick keys
+    vi.useFakeTimers();
+    try {
+      const stripHost = win.document.createElement('div');
+      win.document.body.append(stripHost);
+      let bkspCalls = 0;
+      const bkspBtn = win.document.createElement('button');
+      stripHost.append(bkspBtn);
+      const stopBksp = bindFlickGesture(bkspBtn, {
+        repeatable: true,
+        onTap: () => { bkspCalls += 1; },
+        globalObj: win,
+        previewHost: stripHost,
+      });
+      const ptrEv = (type, x, y) => Object.assign(
+        new win.Event(type, { bubbles: true, cancelable: true }),
+        { clientX: x, clientY: y, pointerId: 9 },
+      );
+      bkspBtn.dispatchEvent(ptrEv('pointerdown', 30, 30));
+      bkspBtn.dispatchEvent(ptrEv('pointerup', 30, 30));
+      await vi.advanceTimersByTimeAsync(20);
+      bkspBtn.click();
+      expect(bkspCalls).toBe(1);
+      stopBksp();
+    } finally {
+      vi.useRealTimers();
+    }
 
     api.unmount();
     dom.window.close();

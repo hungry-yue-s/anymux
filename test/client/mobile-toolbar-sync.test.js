@@ -465,5 +465,41 @@ describe('mobile.css & mobile-terminal.css layout, touch targets, shadow, and gl
     expect(mobileTerminalCss).toMatch(/html\.mobile-keyboard-open \.mobile-terminal-controls\s*\{\s*padding-bottom:\s*3px;/);
     expect(mobileTerminalCss).toMatch(/html\.mobile-keyboard-open \.mobile-terminal-controls \.mobile-terminal-keyboard\s*\{\s*display:\s*none;/);
     expect(mobileTerminalCss).toMatch(/html\.mobile-keyboard-open \.mobile-terminal-controls \.wb-mobile-kbd-dismiss\s*\{\s*display:\s*inline-flex;/);
+    // Must not clobber keypad.css Phase-2 drawer rules loaded earlier (order 50.3 < 54)
+    expect(mobileTerminalCss).not.toContain('.fab-drawer button:active');
+    expect(mobileTerminalCss).not.toContain('.fab-drawer-header .scene-inline');
+    expect(mobileTerminalCss).not.toContain('.fab-drawer-body .fab-section:first-child .fab-fixture-wrap');
+  });
+
+  it('syncs contextual key on drawer manual scene change / pin and suppresses delayed browser click after pointerup', async () => {
+    vi.useFakeTimers();
+    const { win, host, sent } = bootLegacyDeck();
+    const cleanup = win._createFabPanel(host);
+    cleanups.push(cleanup);
+
+    // Real touch tap fires pointerdown -> pointerup -> click (~20ms later): must fire Esc only once
+    const escBtn = host.querySelector('[data-terminal-key="esc"]');
+    escBtn.dispatchEvent(createPointerLikeEvent(win, 'pointerdown', { pointerId: 11, clientX: 20, clientY: 100 }));
+    escBtn.dispatchEvent(createPointerLikeEvent(win, 'pointerup', { pointerId: 11, clientX: 20, clientY: 100 }));
+    await vi.advanceTimersByTimeAsync(20);
+    escBtn.click();
+    expect(sent).toEqual(['\x1b']);
+
+    // Manual scene switch and pin in FabDrawer updates contextual key in Legacy Terminal immediately
+    host.querySelector('.fab-tool').click();
+    host.querySelector('.scene-inline').click();
+    const vimOption = [...host.querySelectorAll('.fab-override-grid .mitem')].find((b) => b.textContent.includes('Vim'));
+    vimOption.click();
+    expect(host.querySelector('[data-terminal-key="ctx"] .mobile-key-label').textContent).toBe(':');
+
+    // Pinning keeps scene across auto updates; unpinning reverts to active pane command
+    host.querySelector('.scene-inline').click();
+    host.querySelector('.mitem.pin-toggle').click();
+    expect(win.FabScene.getPinnedScene('local:%1')).toBe('vim');
+    win.dispatchEvent(new win.CustomEvent('pane-cmd-changed', { detail: { serverId: 'local', paneId: '%1', cmd: 'zsh' } }));
+    expect(host.querySelector('[data-terminal-key="ctx"] .mobile-key-label').textContent).toBe(':');
+    host.querySelector('.scene-inline').click();
+    host.querySelector('.mitem.pin-toggle').click();
+    expect(host.querySelector('[data-terminal-key="ctx"] .mobile-key-label').textContent).toBe('|');
   });
 });

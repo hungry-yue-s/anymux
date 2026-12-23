@@ -482,13 +482,17 @@
             state.currentScene = s.id;
             state.currentTab = 0;
             state.overrideMenuOpen = false;
-            if (isScenePinned()) {
+            var pinnedNow = isScenePinned();
+            if (pinnedNow) {
               if (state.paneKey && global.FabScene && typeof global.FabScene.setPinnedScene === 'function') {
                 global.FabScene.setPinnedScene(state.paneKey, s.id);
               }
               if (typeof options.onScenePinned === 'function') {
                 options.onScenePinned(state.paneKey, s.id);
               }
+            }
+            if (typeof options.onSceneChange === 'function') {
+              options.onSceneChange(s.id, { manual: true, pinned: pinnedNow });
             }
             rerender();
           },
