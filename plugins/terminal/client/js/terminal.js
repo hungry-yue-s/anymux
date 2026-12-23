@@ -978,6 +978,14 @@ function connectTerminalWs(paneId, term, nozoom, onReady) {
     if (_sgrMouseRe.test(data)) { _queueMouse(data); return; }
     _flushMouse();
 
+    if (data === '\n' && term._mobileLineBreakUntil && Date.now() < term._mobileLineBreakUntil) {
+      term._mobileLineBreakUntil = 0;
+      clearTimeout(term._mobileLineBreakTimer);
+      term._mobileLineBreakTimer = null;
+      if (term.textarea) term.textarea.value = '';
+      data = '\r';
+    }
+
     // --- IME composition guard ---
     // During active composition, suppress onData — intermediate text is
     // managed by the IME, not meant for the terminal.
@@ -1502,8 +1510,9 @@ function _mountTerminal(termContainer, nozoom) {
     term.textarea.setAttribute('autocomplete', 'off');
     term.textarea.setAttribute('autocorrect', 'off');
     term.textarea.setAttribute('spellcheck', 'false');
-    // Hint mobile keyboard that Enter means "send", not "newline"
-    term.textarea.setAttribute('enterkeyhint', 'send');
+    // Use enterkeyhint="enter" (never "send"): Android IMEs gray out IME_ACTION_SEND
+    // when xterm's hidden textarea is empty (e.g. after closing & reopening the keyboard).
+    term.textarea.setAttribute('enterkeyhint', 'enter');
 
     // --- Mobile CJK IME composition fix ---
     // xterm.js CompositionHelper (xtermjs/xterm.js#3600, #2403, #5108) has
@@ -1523,11 +1532,25 @@ function _mountTerminal(termContainer, nozoom) {
     term._imeGuardUntil = 0;
     term._imeSentOnce = false;    // first onData after compositionend allowed
     term._imeLastComposed = null; // text from compositionend for dedup
+    term._mobileLineBreakUntil = 0;
+    term._mobileLineBreakTimer = null;
+
+    function _clearMobileLineBreak() {
+      term._mobileLineBreakUntil = 0;
+      clearTimeout(term._mobileLineBreakTimer);
+      term._mobileLineBreakTimer = null;
+    }
+
+    term.textarea.addEventListener('blur', function () {
+      term._imeComposing = false;
+      _clearMobileLineBreak();
+    });
 
     term.textarea.addEventListener('compositionstart', function () {
       term._imeComposing = true;
       term._imeSentOnce = false;
       term._imeLastComposed = null;
+      _clearMobileLineBreak();
     });
 
     term.textarea.addEventListener('compositionend', function (e) {
@@ -1542,6 +1565,29 @@ function _mountTerminal(termContainer, nozoom) {
       if (ta) {
         setTimeout(function () { ta.value = ''; }, 120);
       }
+    });
+
+    term.textarea.addEventListener('beforeinput', function (e) {
+      var isMobile = window.MobileUI ? window.MobileUI.isMobile() : window.innerWidth < 768;
+      if (!isMobile || term._imeComposing || e.isComposing) return;
+      var isLineBreak = e.inputType === 'insertLineBreak' || (e.inputType === 'insertText' && e.data === '\n');
+      if (!isLineBreak) return;
+      if (e.cancelable) {
+        e.preventDefault();
+        if (term._core && term._core.coreService) term._core.coreService.triggerDataEvent('\r', true);
+        return;
+      }
+      term._mobileLineBreakUntil = Date.now() + 120;
+      clearTimeout(term._mobileLineBreakTimer);
+      term._mobileLineBreakTimer = setTimeout(function () {
+        term._mobileLineBreakTimer = null;
+        if (!(term._mobileLineBreakUntil > 0)) return;
+        term._mobileLineBreakUntil = 0;
+        if (term.textarea) term.textarea.value = '';
+        if (!term._imeComposing && term._core && term._core.coreService) {
+          term._core.coreService.triggerDataEvent('\r', true);
+        }
+      }, 20);
     });
 
     // During composition, block Enter from reaching xterm as \r.

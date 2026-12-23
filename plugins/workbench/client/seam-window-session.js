@@ -3571,8 +3571,16 @@ export class SeamWindowSession {
           if (this._sendInput(paneId, data, false)) entry._programmaticPasteSent = true;
           return;
         }
-        if (!entry.composing && !this._duplicateComposition(entry, data)) {
-          this.send(data, !entry.pointerDispatch, paneId);
+        let payload = data;
+        if (payload === '\n' && entry.mobileLineBreakUntil > Date.now()) {
+          entry.mobileLineBreakUntil = 0;
+          this.global.clearTimeout(entry.mobileLineBreakTimer);
+          entry.mobileLineBreakTimer = null;
+          if (entry.term?.textarea) entry.term.textarea.value = '';
+          payload = '\r';
+        }
+        if (!entry.composing && !this._duplicateComposition(entry, payload)) {
+          this.send(payload, !entry.pointerDispatch, paneId);
         }
       } else if (
         isTerminalFocusReport(data)
@@ -9946,7 +9954,10 @@ export class SeamWindowSession {
   _installCompositionGuard(entry) {
     const area = entry.term.textarea;
     if (!area) return;
-    for (const [key, value] of Object.entries({ autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'send' })) {
+    // Use enterkeyhint="enter" (never "send"): xterm keeps its hidden textarea empty
+    // between commits and on blur/reopen, and Android IMEs gray out IME_ACTION_SEND
+    // whenever the input box is empty.
+    for (const [key, value] of Object.entries({ autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'enter' })) {
       area.setAttribute(key, value);
     }
     if (this._isMobile() && this.global.document?.activeElement !== area) {
@@ -9958,11 +9969,22 @@ export class SeamWindowSession {
       getModifyOtherKeys: () => entry.kittyTracker?.modifyOtherKeys || 0,
       sendInput: (seq) => this.send(seq, true, entry.paneId),
     });
+    const clearMobileLineBreak = () => {
+      entry.mobileLineBreakUntil = 0;
+      this.global.clearTimeout(entry.mobileLineBreakTimer);
+      entry.mobileLineBreakTimer = null;
+    };
     const onBlur = () => {
       entry.composing = false;
+      clearMobileLineBreak();
       if (this._isMobile()) area.setAttribute('inputmode', 'none');
     };
-    const onStart = () => { entry.composing = true; entry.imeSent = false; entry.imeText = ''; };
+    const onStart = () => {
+      entry.composing = true;
+      entry.imeSent = false;
+      entry.imeText = '';
+      clearMobileLineBreak();
+    };
     const onEnd = (event) => {
       entry.composing = false;
       entry.imeText = event.data || '';
@@ -9971,6 +9993,31 @@ export class SeamWindowSession {
       deferredNewline.onCompositionEnd();
       this.global.clearTimeout(entry.imeTimer);
       entry.imeTimer = this.global.setTimeout(() => { if (!this.disposed) area.value = ''; }, 120);
+    };
+    const onBeforeInput = (event) => {
+      if (!this._isMobile()) return;
+      if (entry.composing || event.isComposing) return;
+      const isLineBreak = event.inputType === 'insertLineBreak'
+        || (event.inputType === 'insertText' && event.data === '\n');
+      if (!isLineBreak) return;
+      if (event.cancelable) {
+        event.preventDefault();
+        if (!this._duplicateComposition(entry, '\r')) {
+          this.send('\r', true, entry.paneId);
+        }
+        return;
+      }
+      entry.mobileLineBreakUntil = Date.now() + 120;
+      this.global.clearTimeout(entry.mobileLineBreakTimer);
+      entry.mobileLineBreakTimer = this.global.setTimeout(() => {
+        entry.mobileLineBreakTimer = null;
+        if (this.disposed || !(entry.mobileLineBreakUntil > 0)) return;
+        entry.mobileLineBreakUntil = 0;
+        area.value = '';
+        if (!entry.composing && !this._duplicateComposition(entry, '\r')) {
+          this.send('\r', true, entry.paneId);
+        }
+      }, 20);
     };
     const onKeyDown = (event) => {
       if (!(entry.composing || event.isComposing)) return;
@@ -9983,13 +10030,16 @@ export class SeamWindowSession {
     area.addEventListener('blur', onBlur);
     area.addEventListener('compositionstart', onStart);
     area.addEventListener('compositionend', onEnd);
+    area.addEventListener('beforeinput', onBeforeInput);
     area.addEventListener('keydown', onKeyDown, true);
     entry.cleanups.push(() => {
       deferredNewline.dispose();
+      clearMobileLineBreak();
       this.global.clearTimeout(entry.imeTimer);
       area.removeEventListener('blur', onBlur);
       area.removeEventListener('compositionstart', onStart);
       area.removeEventListener('compositionend', onEnd);
+      area.removeEventListener('beforeinput', onBeforeInput);
       area.removeEventListener('keydown', onKeyDown, true);
     });
   }

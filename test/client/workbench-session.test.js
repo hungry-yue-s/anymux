@@ -5041,4 +5041,92 @@ describe('SeamWindowSession multi-pane workbench session', () => {
       f.close();
     }
   });
+
+  it('uses enterkeyhint="enter" and normalizes mobile IME line breaks to CR without breaking desktop LF', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    let mobileMode = true;
+    f.win.MobileUI = { isMobile: () => mobileMode };
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    try {
+      await session.ready;
+      const socket = f.sockets[0];
+      socket.readyState = 1;
+      socket.onopen?.();
+      socket.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 48, windowRows: 35, zoomed: true, sizeLease: 'owner', inputAllowed: true,
+        foreignClient: false, soloClient: true,
+      }) });
+      sendLayout(socket, {
+        windowCols: 48, windowRows: 35, zoomed: true, activePaneId: '%1',
+        panes: [{ id: '%1', index: 0, active: true, width: 48, height: 35, command: 'agy' }],
+        tree: { type: 'pane', paneId: '%1', width: 48, height: 35 },
+      });
+      socket.onmessage({ data: encodeSnapshotBinary({ paneId: '%1', seq: 0, cols: 48, rows: 35, text: '> hello' }) });
+
+      const term = f.terminals[0];
+      const ta = term.textarea;
+
+      // 1. enterkeyhint must be "enter" so mobile IMEs never gray out Send when textarea is empty after blur/reopen
+      expect(ta.getAttribute('enterkeyhint')).toBe('enter');
+
+      // 2. Simulate typing, closing IME (blur clears textarea), reopening IME, then tapping Enter via cancelable insertLineBreak
+      ta.value = '';
+      ta.dispatchEvent(new f.win.Event('blur'));
+      session.focus('%1');
+      socket.sent.length = 0;
+      const cancelableEvent = new f.win.InputEvent('beforeinput', {
+        inputType: 'insertLineBreak',
+        cancelable: true,
+      });
+      ta.dispatchEvent(cancelableEvent);
+      expect(cancelableEvent.defaultPrevented).toBe(true);
+      expect(socket.sent.filter((m) => m.type === 'input').map((m) => m.data)).toEqual(['\r']);
+
+      // 3. Non-cancelable IME commitText("\n") where xterm emits "\n" -> normalized once to "\r" (no fallback double-send)
+      socket.sent.length = 0;
+      ta.value = '\n';
+      const nonCancelableWithXterm = new f.win.InputEvent('beforeinput', {
+        inputType: 'insertLineBreak',
+        cancelable: false,
+      });
+      ta.dispatchEvent(nonCancelableWithXterm);
+      term._core.coreService.triggerDataEvent('\n', true);
+      vi.advanceTimersByTime(30);
+      expect(ta.value).toBe('');
+      expect(socket.sent.filter((m) => m.type === 'input').map((m) => m.data)).toEqual(['\r']);
+
+      // 4. Non-cancelable IME insertLineBreak where xterm drops it -> fallback timer sends "\r" once
+      socket.sent.length = 0;
+      ta.value = '\n';
+      ta.dispatchEvent(new f.win.InputEvent('beforeinput', {
+        inputType: 'insertLineBreak',
+        cancelable: false,
+      }));
+      vi.advanceTimersByTime(25);
+      expect(ta.value).toBe('');
+      expect(socket.sent.filter((m) => m.type === 'input').map((m) => m.data)).toEqual(['\r']);
+
+      // 5. Ignored while composing and suppressed inside post-composition duplicate Enter window
+      socket.sent.length = 0;
+      ta.dispatchEvent(new f.win.Event('compositionstart'));
+      ta.dispatchEvent(new f.win.InputEvent('beforeinput', { inputType: 'insertLineBreak', cancelable: true }));
+      expect(socket.sent.filter((m) => m.type === 'input')).toEqual([]);
+      ta.dispatchEvent(new f.win.CompositionEvent('compositionend', { data: '你好' }));
+      ta.dispatchEvent(new f.win.InputEvent('beforeinput', { inputType: 'insertLineBreak', cancelable: true }));
+      expect(socket.sent.filter((m) => m.type === 'input')).toEqual([]);
+      vi.advanceTimersByTime(350);
+
+      // 6. Desktop mode keeps raw LF (e.g. Ctrl+J) untouched
+      mobileMode = false;
+      socket.sent.length = 0;
+      term._core.coreService.triggerDataEvent('\n', true);
+      expect(socket.sent.filter((m) => m.type === 'input').map((m) => m.data)).toEqual(['\n']);
+    } finally {
+      vi.useRealTimers();
+      session.dispose();
+      f.close();
+    }
+  });
 });
