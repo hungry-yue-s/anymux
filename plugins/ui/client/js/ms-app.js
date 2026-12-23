@@ -2107,9 +2107,12 @@
           const url = typeof global.Api.workspaceUrl === 'function'
             ? global.Api.workspaceUrl(serverId, '/windows/' + encodeURIComponent(win.id) + '/panes')
             : global.Api.nodeUrl(serverId, '/api/workspace/windows/' + encodeURIComponent(win.id) + '/panes');
+          const isMobile = Boolean(global.MobileUI?.isMobile?.());
           const created = await global.Api.post(url, {
             ...(activePane ? { paneId: activePane.id } : {}),
             direction: 'horizontal',
+            ...(workspace?.provider !== 'ssh' ? { mode: 'standalone' } : {}),
+            ...(workspace?.provider !== 'ssh' && isMobile ? { keepStage: true } : {}),
           });
           await this.refreshWorkspace(serverId);
           const nextPaneId = (created && (created.paneId || created.id)) || undefined;

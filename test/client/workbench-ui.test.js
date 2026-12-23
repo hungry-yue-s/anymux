@@ -891,7 +891,7 @@ describe('native workbench UI', () => {
     expect(createdPanes).toEqual([{
       serverId: 'dev',
       windowId: '@1',
-      options: { mode: 'standalone', kind: 'terminal' },
+      options: { mode: 'standalone', kind: 'terminal', paneId: '%2' },
     }]);
 
     disposeShell();

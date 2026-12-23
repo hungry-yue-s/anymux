@@ -1221,7 +1221,7 @@ function renderTerminal(container, known) {
   });
 
   // Split button
-  async function doSplit(direction) {
+  async function doSplit(direction, extraOpts) {
     var label;
     if (typeof showPrompt === 'function') {
       var raw = await showPrompt({
@@ -1234,8 +1234,11 @@ function renderTerminal(container, known) {
       if (raw === null) return;
       label = String(raw).trim().slice(0, 32);
     }
-    TerminalTarget.splitPane(state.currentSession, state.currentWindow, state.currentPane, direction, label)
-      .then(function () {
+    TerminalTarget.splitPane(state.currentSession, state.currentWindow, state.currentPane, direction, label, extraOpts)
+      .then(function (created) {
+        if (created && (created.id || created.paneId)) {
+          state.currentPane = created.id || created.paneId;
+        }
         // Gone elsewhere meanwhile: rendering here would throw away that terminal.
         if (renderVersion === terminalState.renderVersion) renderTerminal(container);
       })
@@ -1254,9 +1257,9 @@ function renderTerminal(container, known) {
 
 
   view.querySelector('.terminal-split-btn').addEventListener('click', function (e) {
-    // Mobile: split directly (direction doesn't matter, each pane gets its own screen)
+    // Mobile: create standalone parked pane without yanking desktop's active stage pane
     if (_isMobileTerminal()) {
-      doSplit('vertical');
+      doSplit('vertical', { mode: 'standalone', keepStage: true });
       return;
     }
 

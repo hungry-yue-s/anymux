@@ -661,4 +661,59 @@ describe('WorkerOrchestrator & HTTP Worker API', () => {
     expect(explicit.key).toBe('2');
     expect(tmux.sendKeys).toHaveBeenCalledWith('%301', '2');
   });
+
+  it('never splits or joins into a parked backing window when spawning or joining workers from a parked parent pane', async () => {
+    const svc = new OrchestrationService({ dbPath: ':memory:' });
+    svcs.push(svc);
+    const tmux = makeMockTmux();
+    tmux.createParkedPane = vi.fn(async () => ({ windowId: '@55', paneId: '%210' }));
+    const workspace = {
+      getWorkspace: async () => ({
+        sessions: [{
+          id: '$0',
+          name: '工作环境管理',
+          windows: [{
+            id: '@3',
+            name: 'Anymux',
+            panes: [
+              { id: '%19', index: 0, logicalOrder: 8, cwd: '/repo', parked: false, physicalWindowId: '@3' },
+              { id: '%18', index: 1, logicalOrder: 7, cwd: '/repo/mobile', parked: true, physicalWindowId: '@34' },
+            ],
+          }],
+        }],
+      }),
+      invalidate: vi.fn(),
+    };
+    const launcher = new WorkerOrchestrator({ service: svc, tmux, workspace });
+
+    // Spawning with placeMode:'split-right' from parked pane %18 must use createParkedPane, NEVER split-window on %18!
+    const spawned = await launcher.startWorker({
+      parentPaneId: '%18',
+      name: 'mobile-helper',
+      agentType: 'shell',
+      placeMode: 'split-right',
+    });
+    expect(spawned.dispatch.pane_id).toBe('%210');
+    expect(tmux.createParkedPane).toHaveBeenCalledWith({
+      sessionId: '$0',
+      hostWindowId: '@3',
+      cwd: '/repo/mobile',
+      label: 'mobile-helper',
+      order: 9,
+    });
+    expect(tmux.calls.some((args) => args[0] === 'split-window' && args.includes('%18'))).toBe(false);
+
+    // Joining a background worker targeting parked anchor %18 must join against on-stage %19, NEVER parked %18!
+    const bgWorker = svc.createDispatch({
+      name: 'bg-w',
+      parentPaneId: '%18',
+      paneId: '%211',
+      agentType: 'shell',
+      placeMode: 'background',
+      state: 'running',
+    });
+    tmux.joinPane.mockClear();
+    await launcher.joinWorker(bgWorker.id, { targetPaneId: '%18', direction: 'right' });
+    expect(tmux.joinPane).toHaveBeenCalledWith('%211', '%19', expect.objectContaining({ direction: 'horizontal', detached: true }));
+  });
 });

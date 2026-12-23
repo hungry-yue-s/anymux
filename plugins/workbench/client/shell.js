@@ -188,11 +188,15 @@ export function registerWorkbenchShell(global, api) {
   }
   async function addPaneFromWindow(options) {
     const opened = await openWindow(options);
-    if (!opened.windowId) throw new Error('请先选择工作台窗口');
+    if (!opened?.windowId) throw new Error('请先选择工作台窗口');
     await dispatchToWorkbench('anymux-new-pane', {
       serverId: opened.serverId,
       windowId: opened.windowId,
-      options: { mode: 'standalone', kind: 'terminal' },
+      options: {
+        mode: 'standalone',
+        kind: 'terminal',
+        ...(opened.paneId ? { paneId: opened.paneId } : {}),
+      },
     });
   }
   const entry = {

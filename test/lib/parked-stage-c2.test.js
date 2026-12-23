@@ -179,6 +179,136 @@ describe('Option C2 parked-stage unit tests', () => {
       ]);
       expect(sess.windows.find((w) => w.id === '@20')?.panes).toHaveLength(2);
     });
+
+    it('never splits a parked backing window in-place across default mode:split, parked windowId, rich split, and keeps desktop stage untouched for parked/keepStage standalone', async () => {
+      const makeMockTmux = () => {
+        const tree = [{
+          id: '$0',
+          name: '工作环境管理',
+          windowList: [
+            {
+              id: '@3',
+              index: 0,
+              name: 'Anymux',
+              active: true,
+              width: 160,
+              height: 60,
+              parked: false,
+              panes: [{ id: '%19', index: 0, active: true, width: 160, height: 60, command: 'agy', label: 'Agent交互优化', cwd: '/repo/stage', hostWindowId: '@3', logicalOrder: 8 }],
+            },
+            {
+              id: '@34',
+              index: 7,
+              name: '·移动端优化',
+              active: false,
+              width: 57,
+              height: 37,
+              parked: true,
+              panes: [{ id: '%18', index: 0, active: true, width: 57, height: 36, command: 'agy', label: '移动端优化', cwd: '/repo/mobile', hostWindowId: '@3', logicalOrder: 7 }],
+            },
+          ],
+        }];
+        let nextWin = 50;
+        let nextPane = 70;
+        const tmux = {
+          readTree: vi.fn(async () => tree),
+          run: vi.fn(async () => ''),
+          listPanesByWindowId: vi.fn(async (wid) => {
+            const w = tree[0].windowList.find((x) => x.id === wid);
+            return w ? w.panes : [];
+          }),
+          createParkedPane: vi.fn(async (opts) => ({ windowId: `@${nextWin++}`, paneId: `%${nextPane++}`, ...opts })),
+          swapStagePane: vi.fn(async () => {}),
+          armHostWindowProtection: vi.fn(async () => true),
+          splitPaneReturningId: vi.fn(async () => `%${nextPane++}`),
+          splitRichPane: vi.fn(async () => `%${nextPane++}`),
+          setPaneLabel: vi.fn(async () => {}),
+        };
+        return tmux;
+      };
+
+      // (a) Default mode:'split' targeting parked pane %18 under @3 -> creates parked sibling under @3, NEVER calls splitPaneReturningId or swapStagePane
+      const t1 = makeMockTmux();
+      const s1 = new WorkspaceService({ tmux: t1 });
+      const r1 = await s1.splitPane('@3', { paneId: '%18', direction: 'horizontal', label: '移动端快捷键' });
+      expect(r1).toEqual({ id: '%70', parked: true, physicalWindowId: '@50' });
+      expect(t1.splitPaneReturningId).not.toHaveBeenCalled();
+      expect(t1.swapStagePane).not.toHaveBeenCalled();
+      expect(t1.createParkedPane).toHaveBeenCalledWith(expect.objectContaining({
+        sessionId: '$0',
+        hostWindowId: '@3',
+        cwd: '/repo/mobile',
+        cols: 57,
+        rows: 37,
+        label: '移动端快捷键',
+        order: 9,
+        kind: 'terminal',
+      }));
+      expect(t1.armHostWindowProtection).toHaveBeenCalledWith('@3', expect.objectContaining({
+        stagePaneId: '%19',
+        parkedCount: 2,
+      }));
+
+      // (b) Addressing parked backing window @34 directly (both default split and standalone) resolves to host @3
+      const t2 = makeMockTmux();
+      const s2 = new WorkspaceService({ tmux: t2 });
+      const r2a = await s2.splitPane('@34', { direction: 'horizontal', label: 'from-parked-win' });
+      expect(r2a).toEqual({ id: '%70', parked: true, physicalWindowId: '@50' });
+      expect(t2.splitPaneReturningId).not.toHaveBeenCalled();
+      expect(t2.swapStagePane).not.toHaveBeenCalled();
+      expect(t2.createParkedPane).toHaveBeenLastCalledWith(expect.objectContaining({
+        hostWindowId: '@3',
+        cwd: '/repo/mobile',
+        order: 9,
+      }));
+      const r2b = await s2.splitPane('@34', { mode: 'standalone', label: 'standalone-parked-win' });
+      expect(r2b).toEqual({ id: '%71', parked: true, physicalWindowId: '@51' });
+      expect(t2.swapStagePane).not.toHaveBeenCalled();
+
+      // (c) mode:'standalone' targeting parked pane %18 OR with keepStage:true does NOT yank desktop's @3 stage;
+      //     desktop mode:'standalone' on on-stage pane %19 STILL swaps onto stage
+      const t3 = makeMockTmux();
+      const s3 = new WorkspaceService({ tmux: t3 });
+      const r3a = await s3.splitPane('@3', { paneId: '%18', mode: 'standalone', label: 'mobile-add' });
+      expect(r3a.parked).toBe(true);
+      expect(t3.swapStagePane).not.toHaveBeenCalled();
+
+      const r3b = await s3.splitPane('@3', { paneId: '%19', mode: 'standalone', keepStage: true, label: 'mobile-on-stage-ref' });
+      expect(r3b.parked).toBe(true);
+      expect(t3.swapStagePane).not.toHaveBeenCalled();
+
+      const r3c = await s3.splitPane('@3', { paneId: '%19', mode: 'standalone', label: 'desktop-add' });
+      expect(r3c.parked).toBe(false);
+      expect(r3c.physicalWindowId).toBe('@3');
+      expect(t3.swapStagePane).toHaveBeenCalledTimes(1);
+
+      // (d) Rich split targeting parked pane %18 never calls splitRichPane on @34
+      const t4 = makeMockTmux();
+      const s4 = new WorkspaceService({ tmux: t4 });
+      const r4 = await s4.splitPane('@3', { paneId: '%18', direction: 'horizontal', kind: 'doc', payload: '{"path":"/tmp/a.md"}', label: 'docs' });
+      expect(r4).toEqual({ id: '%70', parked: true, physicalWindowId: '@50', kind: 'doc', payload: '{"path":"/tmp/a.md"}' });
+      expect(t4.splitRichPane).not.toHaveBeenCalled();
+      expect(t4.createParkedPane).toHaveBeenCalledWith(expect.objectContaining({
+        hostWindowId: '@3',
+        kind: 'doc',
+        payload: '{"path":"/tmp/a.md"}',
+      }));
+
+      // (e) On-stage split on %19 in @3 still splits on-stage AND tags @anymux_host_window + @anymux_logical_order + refreshes host protection
+      const t5 = makeMockTmux();
+      const s5 = new WorkspaceService({ tmux: t5 });
+      const r5 = await s5.splitPane('@3', { paneId: '%19', direction: 'horizontal', label: 'stage-right' });
+      expect(r5).toEqual({ id: '%70' });
+      expect(t5.splitPaneReturningId).toHaveBeenCalledWith('%19', 'horizontal');
+      expect(t5.setPaneLabel).toHaveBeenCalledWith('%70', 'stage-right');
+      expect(t5.run).toHaveBeenCalledWith(expect.arrayContaining([
+        'set-option', '-p', '-q', '-t', '%70', '@anymux_host_window', '@3',
+        '@anymux_logical_order', '9',
+      ]));
+      expect(t5.armHostWindowProtection).toHaveBeenCalledWith('@3', expect.objectContaining({
+        parkedCount: 1,
+      }));
+    });
   });
 
   describe('ControlPool & WindowStreamGateway C2 protocol', () => {

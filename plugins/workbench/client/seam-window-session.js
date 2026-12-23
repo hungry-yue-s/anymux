@@ -2055,7 +2055,7 @@ export class SeamWindowSession {
 
     const stageNewPanes = this._takeStageNewPaneIntents(addedIds);
     const newPaneId = stageNewPanes.size ? addedIds.filter((id) => stageNewPanes.has(id)).at(-1) : null;
-    const standaloneNewPaneId = hadSpatial && stageNewPanes.get(newPaneId)?.mode === 'standalone' ? newPaneId : null;
+    const standaloneNewPaneId = (hadSpatial || this._isMobile()) && stageNewPanes.get(newPaneId)?.mode === 'standalone' ? newPaneId : null;
     const targetNewFocusId = stageNewPanes.get(newPaneId)?.mode === 'standalone' ? standaloneNewPaneId : newPaneId;
 
     const activePendingSplit = this._pendingStageSplit && Date.now() <= this._pendingStageSplit.until
@@ -2103,8 +2103,9 @@ export class SeamWindowSession {
       this.activeStageGroupId = synced.activeGroupId;
     }
     let restoringTile = false;
+    const isMobile = this._isMobile();
     for (const [paneId, intent] of stageNewPanes) {
-      if (this._placeNewStagePane(paneId, intent, paneId === standaloneNewPaneId)) restoringTile = true;
+      if (this._placeNewStagePane(paneId, intent, !isMobile && hadSpatial && paneId === standaloneNewPaneId)) restoringTile = true;
     }
 
     const prevStageGroupsSig = JSON.stringify(this.stageGroups || []);
@@ -2271,11 +2272,11 @@ export class SeamWindowSession {
     if (!this.soloClient && !this._localActivePaneId && this.activePaneId && !this._isMobile()) {
       this._localActivePaneId = this.activePaneId;
     }
-    if (this.activePaneId && this.stageGroup && !containsStagePane(this.stageGroup, this.activePaneId) && countStagePanes(this.stageGroup) <= 1) {
+    if (!this._isMobile() && this.activePaneId && this.stageGroup && !containsStagePane(this.stageGroup, this.activePaneId) && countStagePanes(this.stageGroup) <= 1) {
       this.stageGroup = createStageGroup(this.activePaneId);
     }
     const nextGroupKey = this.stageGroup ? stageGroupTopologyKey(this.stageGroup) : '';
-    const stageGroupMutated = Boolean(standaloneNewPaneId || stageGroupsChanged || (hadSpatial && prevGroupKey && nextGroupKey && prevGroupKey !== nextGroupKey && (insertedStagePaneId || paneRemoved)));
+    const stageGroupMutated = !this._isMobile() && Boolean(standaloneNewPaneId || stageGroupsChanged || (hadSpatial && prevGroupKey && nextGroupKey && prevGroupKey !== nextGroupKey && (insertedStagePaneId || paneRemoved)));
 
     let panesTopologyChanged = Boolean(this._pendingPanesChanged);
     this._pendingPanesChanged = false;
@@ -4592,12 +4593,12 @@ export class SeamWindowSession {
     return true;
   }
 
-  _requestAddPane({ mode = 'standalone', pos = null, kind = 'terminal' } = {}) {
+  _requestAddPane({ mode = 'standalone', pos = null, kind = 'terminal', paneId = null } = {}) {
     this._pendingStageSplit = null;
     this.recordStageNewPaneIntent({ mode, pos });
     const intent = this._pendingStageNewPane;
     const request = this.onAction('add-pane', {
-      paneId: this.activePaneId,
+      paneId: paneId || this.activePaneId,
       kind,
       ...(this._parkedStageSupported ? { mode } : {}),
       ...(pos ? { pos } : {}),
@@ -4685,8 +4686,10 @@ export class SeamWindowSession {
       return;
     }
     const standalone = intent.mode === 'standalone';
-    if (standalone && !this._isSpatialFocusMode()) return;
-    const restoringTile = this._placeNewStagePane(paneId, intent, standalone);
+    const isMobile = this._isMobile();
+    const isSpatial = this._isSpatialFocusMode();
+    if (standalone && !isSpatial && !isMobile) return;
+    const restoringTile = this._placeNewStagePane(paneId, intent, standalone && isSpatial && !isMobile);
     this._focusNewStagePane(paneId);
     if (standalone && this._parkedStageSupported && this._canDriveParkedStage()) {
       const entry = this.panes.get(paneId);
@@ -4699,13 +4702,17 @@ export class SeamWindowSession {
     } else if (!standalone) {
       this._selectNewOverviewPane(paneId);
     }
-    this._renderTree({ animate: true });
+    this._renderTree({ animate: !isMobile });
     this._syncActivePaneState();
     this._renderMobilePaneBar();
     this._publishContext();
     this._syncInputGates();
     this._reportPaneFocus();
-    this._notifyStageView({ persist: standalone });
+    if (isMobile) {
+      this._resetResizeGuard();
+      this._scheduleViewportDemand({ immediate: true });
+    }
+    this._notifyStageView({ persist: standalone && isSpatial && !isMobile });
     this.fit();
   }
 
@@ -6509,11 +6516,15 @@ export class SeamWindowSession {
     const addBtn = doc.createElement('button');
     addBtn.type = 'button';
     addBtn.className = 'seam-mobile-pane-add';
-    addBtn.setAttribute('aria-label', '横向分割新窗格');
+    addBtn.setAttribute('aria-label', this._parkedStageSupported ? '新建窗格' : '横向分割新窗格');
     addBtn.innerHTML = '<svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
     addBtn.addEventListener('click', () => {
       this._closeMobilePaneDrawer();
-      this.onAction('split', { direction: 'horizontal', paneId: activeEntry.paneId });
+      if (this._parkedStageSupported) {
+        this._requestAddPane({ mode: 'standalone', paneId: activeEntry.paneId });
+      } else {
+        this.onAction('split', { direction: 'horizontal', paneId: activeEntry.paneId });
+      }
     });
 
     bar.append(pill, countBtn, addBtn);

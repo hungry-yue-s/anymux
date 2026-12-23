@@ -2845,7 +2845,18 @@ describe('MsApp & app.js Wave 2B performance, context menu, and accessible modal
     expect(wbAction).not.toHaveBeenCalled();
     expect(win.Api.post).toHaveBeenCalledWith(
       '/n/api-linux/api/workspace/windows/%407/panes',
-      { paneId: '%1', direction: 'horizontal' },
+      { paneId: '%1', direction: 'horizontal', mode: 'standalone' },
+    );
+
+    // On mobile, fallback new-pane also passes keepStage:true so desktop's active stage pane is never yanked
+    win.Api.post.mockClear();
+    win.MobileUI = { isMobile: () => true };
+    trigger.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(win.Api.post).toHaveBeenCalledWith(
+      '/n/api-linux/api/workspace/windows/%407/panes',
+      { paneId: '%1', direction: 'horizontal', mode: 'standalone', keepStage: true },
     );
     win.close();
   });

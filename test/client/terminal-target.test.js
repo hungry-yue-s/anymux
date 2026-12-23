@@ -194,4 +194,18 @@ describe('terminal renderer wiring', () => {
     expect(terminalSrc).toContain('TerminalTarget.supportsTmuxActions()');
     expect(terminalSrc).toContain("fetch(Api.activeUrl('/api/upload')");
   });
+
+  it('forwards optional standalone/keepStage options in TerminalTarget.splitPane and mobile legacy split button', async () => {
+    const { TerminalTarget, scoped } = loadTarget();
+    TerminalTarget.set({ serverId: 'local', sessionId: '$1', windowId: '@3' });
+    await TerminalTarget.splitPane('工作环境管理', '0', '%18', 'vertical', '移动端快捷键', { mode: 'standalone', keepStage: true });
+    expect(scoped.post).toHaveBeenCalledWith('/api/workspace/windows/%403/panes', {
+      direction: 'vertical',
+      paneId: '%18',
+      label: '移动端快捷键',
+      mode: 'standalone',
+      keepStage: true,
+    });
+    expect(terminalSrc).toContain("doSplit('vertical', { mode: 'standalone', keepStage: true })");
+  });
 });

@@ -391,4 +391,101 @@ describe('Option C2 parked-stage real isolated tmux integration', () => {
     ]);
     expect(remainOpt.trim()).toBe('on');
   }, 30000);
+
+  it('never promotes a parked window on splitPane (default split, parked windowId, standalone on parked) while tagging genuine on-stage splits', async () => {
+    if (!hasTmux) return;
+
+    const { stdout: initOut } = await rawTmux([
+      'new-session', '-d', '-s', 'ParkedSplitGuard', '-n', 'Anymux', '-x', '120', '-y', '40',
+      '-P', '-F', '#{session_id}|#{window_id}|#{pane_id}',
+    ]);
+    const [sessionId, hostWinId, stagePaneId] = initOut.trim().split('|');
+    await rawTmux([
+      'set-option', '-p', '-t', stagePaneId, HOST_WINDOW_OPTION, hostWinId,
+      ';', 'set-option', '-p', '-t', stagePaneId, LOGICAL_ORDER_OPTION, '1',
+      ';', 'set-option', '-p', '-t', stagePaneId, '@pane_label', '桌面主窗格',
+    ]);
+
+    const parkedRef = await api.createParkedPane({
+      sessionId,
+      hostWindowId: hostWinId,
+      cols: 57,
+      rows: 37,
+      order: 2,
+      label: '移动端优化',
+    });
+
+    const wsSvc = new WorkspaceService({ tmux: api });
+
+    // (a) Default mode:'split' targeting parked pane MUST NOT split parkedRef.windowId in-place
+    const splitOnParked = await wsSvc.splitPane(hostWinId, {
+      paneId: parkedRef.paneId,
+      direction: 'horizontal',
+      label: '移动端快捷键',
+    });
+    expect(splitOnParked.parked).toBe(true);
+    expect(splitOnParked.physicalWindowId).not.toBe(parkedRef.windowId);
+    expect(splitOnParked.physicalWindowId).not.toBe(hostWinId);
+
+    // (b) Addressing parked backing windowId directly resolves to hostWinId and never splits parkedRef.windowId
+    const splitOnParkedWin = await wsSvc.splitPane(parkedRef.windowId, {
+      direction: 'horizontal',
+      label: '直连停泊窗口',
+    });
+    expect(splitOnParkedWin.parked).toBe(true);
+    expect(splitOnParkedWin.physicalWindowId).not.toBe(parkedRef.windowId);
+
+    // (c) mode:'standalone' targeting parked pane MUST NOT yank stagePaneId off hostWinId
+    const standaloneOnParked = await wsSvc.splitPane(hostWinId, {
+      paneId: parkedRef.paneId,
+      mode: 'standalone',
+      label: '移动端独立新建',
+    });
+    expect(standaloneOnParked.parked).toBe(true);
+
+    // Verify parkedRef.windowId STILL has panes=1 at full 57 width (never squeezed!), stagePaneId is still solo on hostWinId
+    const { stdout: winAudit } = await rawTmux([
+      'list-windows', '-t', sessionId, '-F', `#{window_id}|#{window_panes}|#{${PARKED_WINDOW_OPTION}}|#{window_width}x#{window_height}`,
+    ]);
+    const winMap = new Map(winAudit.trim().split('\n').map((l) => {
+      const [wid, count, parked, dims] = l.split('|');
+      return [wid, { count: Number(count), parked, dims }];
+    }));
+    expect(winMap.get(parkedRef.windowId)).toEqual({ count: 1, parked: '1', dims: '57x37' });
+    expect(winMap.get(hostWinId)?.count).toBe(1);
+    expect(winMap.get(splitOnParked.physicalWindowId)).toEqual({ count: 1, parked: '1', dims: '57x37' });
+
+    const { stdout: stageOwner } = await rawTmux(['list-panes', '-t', hostWinId, '-F', '#{pane_id}']);
+    expect(stageOwner.trim()).toBe(stagePaneId);
+
+    // Verify WorkspaceService folds ALL 5 panes cleanly under 1 logical window (0 leaked parked windows!)
+    const ws1 = await wsSvc.getWorkspace();
+    const sess1 = ws1.sessions.find((s) => s.id === sessionId);
+    expect(sess1.windows).toHaveLength(1);
+    expect(sess1.windows[0].id).toBe(hostWinId);
+    expect(sess1.windows[0].panes).toHaveLength(5);
+    expect(sess1.windows[0].panes.map((p) => p.logicalOrder)).toEqual([1, 2, 3, 4, 5]);
+    expect(sess1.windows[0].panes.find((p) => p.id === splitOnParked.id)?.label).toBe('移动端快捷键');
+
+    // (d) Genuine on-stage split targeting stagePaneId splits hostWinId and tags hostWindowId + logicalOrder
+    const stageSplit = await wsSvc.splitPane(hostWinId, {
+      paneId: stagePaneId,
+      direction: 'horizontal',
+      label: '舞台分屏',
+    });
+    expect(stageSplit.parked).toBeUndefined();
+    const { stdout: stageSplitMeta } = await rawTmux([
+      'display-message', '-p', '-t', stageSplit.id,
+      `#{window_id}|#{${HOST_WINDOW_OPTION}}|#{${LOGICAL_ORDER_OPTION}}|#{@pane_label}`,
+    ]);
+    expect(stageSplitMeta.trim()).toBe(`${hostWinId}|${hostWinId}|6|舞台分屏`);
+
+    const ws2 = await wsSvc.getWorkspace();
+    const sess2 = ws2.sessions.find((s) => s.id === sessionId);
+    expect(sess2.windows).toHaveLength(1);
+    expect(sess2.windows[0].panes).toHaveLength(6);
+    expect(sess2.windows[0].stagePaneIds).toEqual(expect.arrayContaining([stagePaneId, stageSplit.id]));
+
+    await rawTmux(['kill-session', '-t', sessionId]);
+  }, 30000);
 });

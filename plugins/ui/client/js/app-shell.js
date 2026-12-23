@@ -2781,7 +2781,9 @@
         ? '<div class="crumb-popover-footer"><button type="button" class="crumb-popover-action" data-action="new-pane"'
           + ' data-server-id="' + esc(sid) + '"'
           + ' data-session="' + esc(session.id) + '"'
-          + ' data-window="' + esc(win.id) + '">+ 新建窗格</button></div>'
+          + ' data-window="' + esc(win.id) + '"'
+          + (activePaneId ? ' data-pane="' + esc(activePaneId) + '"' : '')
+          + '>+ 新建窗格</button></div>'
         : '';
       popover.innerHTML = listHtml + footerHtml;
       this._positionPopover(popover, anchor, 268);

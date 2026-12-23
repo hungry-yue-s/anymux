@@ -980,13 +980,15 @@ export function createWorkbench(global, options = {}) {
             const useStandaloneParked = mode === 'standalone' && Boolean(owner.session?.parkedStageSupported);
             if (useStandaloneParked) {
               const stageGrid = owner.session?.measureStageTargetGrid?.() || null;
+              const keepStage = Boolean(owner.session?._isMobile?.() || global.MobileUI?.isMobile?.());
               const parkedOpts = {
                 mode: 'standalone',
+                ...(keepStage ? { keepStage: true } : {}),
                 ...(Number.isInteger(stageGrid?.cols) && stageGrid.cols >= 2 ? { cols: stageGrid.cols } : {}),
                 ...(Number.isInteger(stageGrid?.rows) && stageGrid.rows >= 2 ? { rows: stageGrid.rows } : {}),
               };
               if (kind === 'browser' || kind === 'doc') return api.splitRich({ direction: 'horizontal', paneId, kind, label, ...parkedOpts });
-              if (kind === 'diff') return api.openGitPreview({ paneId, mode: 'split-right', label, paneMode: 'standalone', cols: parkedOpts.cols, rows: parkedOpts.rows });
+              if (kind === 'diff') return api.openGitPreview({ paneId, mode: 'split-right', label, paneMode: 'standalone', keepStage: parkedOpts.keepStage, cols: parkedOpts.cols, rows: parkedOpts.rows });
               return api.split('horizontal', paneId, { label, ...parkedOpts });
             }
             const targetId = paneId || context().paneId;
@@ -1719,12 +1721,13 @@ export function createWorkbench(global, options = {}) {
         paneId: targetPaneId || selected.paneId,
         direction,
         ...(options?.mode ? { mode: options.mode } : {}),
+        ...(options?.keepStage ? { keepStage: true } : {}),
         ...(Number.isInteger(options?.cols) && options.cols >= 2 ? { cols: options.cols } : {}),
         ...(Number.isInteger(options?.rows) && options.rows >= 2 ? { rows: options.rows } : {}),
         ...(label ? { label } : {}),
       });
     },
-    async splitRich({ direction = 'horizontal', paneId = null, kind = 'browser', payload = '', label, mode, cols, rows, onBeforeRequest } = {}) {
+    async splitRich({ direction = 'horizontal', paneId = null, kind = 'browser', payload = '', label, mode, keepStage, cols, rows, onBeforeRequest } = {}) {
       if (!['horizontal', 'vertical'].includes(direction)) throw new Error('无效分割方向');
       const resolvedLabel = await promptPaneLabel(label, { title: richPanePromptTitle(kind) });
       if (resolvedLabel === null) return null;
@@ -1737,6 +1740,7 @@ export function createWorkbench(global, options = {}) {
         direction,
         kind,
         ...(mode ? { mode } : {}),
+        ...(keepStage ? { keepStage: true } : {}),
         ...(Number.isInteger(cols) && cols >= 2 ? { cols } : {}),
         ...(Number.isInteger(rows) && rows >= 2 ? { rows } : {}),
         ...(payload ? { payload } : {}),
@@ -1815,7 +1819,7 @@ export function createWorkbench(global, options = {}) {
       mounted?.session?.requestResync?.(targetPane, true);
       return result;
     },
-    async openGitPreview({ paneId = null, mode = 'sidebar', label, paneMode, cols, rows, onBeforeRequest } = {}) {
+    async openGitPreview({ paneId = null, mode = 'sidebar', label, paneMode, keepStage, cols, rows, onBeforeRequest } = {}) {
       const owner = mounted;
       const current = context();
       const targetPane = paneId || current.paneId;
@@ -1842,10 +1846,10 @@ export function createWorkbench(global, options = {}) {
         return api.setPaneKind({ paneId: targetPane, kind: 'diff', payload: tilePayload });
       }
       if (mode === 'split-down') {
-        return api.splitRich({ direction: 'vertical', paneId: targetPane, kind: 'diff', payload: tilePayload, label: resolvedLabel, mode: paneMode, cols, rows, onBeforeRequest });
+        return api.splitRich({ direction: 'vertical', paneId: targetPane, kind: 'diff', payload: tilePayload, label: resolvedLabel, mode: paneMode, keepStage, cols, rows, onBeforeRequest });
       }
       if (mode === 'split-right') {
-        return api.splitRich({ direction: 'horizontal', paneId: targetPane, kind: 'diff', payload: tilePayload, label: resolvedLabel, mode: paneMode, cols, rows, onBeforeRequest });
+        return api.splitRich({ direction: 'horizontal', paneId: targetPane, kind: 'diff', payload: tilePayload, label: resolvedLabel, mode: paneMode, keepStage, cols, rows, onBeforeRequest });
       }
       throw new Error('无效的 Git 预览位置: ' + mode);
     },

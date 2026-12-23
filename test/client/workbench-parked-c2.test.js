@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
 import { SeamWindowSession } from '../../plugins/workbench/client/seam-window-session.js';
 import { createWorkbench } from '../../plugins/workbench/client/index.js';
+import { registerWorkbenchShell } from '../../plugins/workbench/client/shell.js';
 
 function encodeSnapshotBinary({ paneId = '%1', seq = 0, cols = 120, rows = 40, text = '' } = {}) {
   const payload = new TextEncoder().encode(text);
@@ -431,6 +432,188 @@ describe('Option C2 frontend integration', () => {
     // Currently mounted view 6 stays alive
     expect(sessions[5].disposed).toBe(false);
     expect(wb.isWarm(views[5].id)).toBe(true);
+
+    wb.dispose();
+    dom.window.close();
+  });
+
+  it('mobile + button creates standalone parked pane without stage-switch or stageView persistence, keeping desktop stageGroup intact in both cockpit and tile modes across both REST/WS orders', async () => {
+    for (const initialMode of ['cockpit', 'tile']) {
+      for (const order of ['rest-first', 'ws-first']) {
+        const f = makeSessionFixture({ isMobile: true, hostWidth: 400, hostHeight: 680 });
+        let resolveAction;
+        const actionCalls = [];
+        const stageViewCalls = [];
+        const session = new SeamWindowSession(f.win, {
+          container: f.host,
+          target: baseTarget,
+          stageMode: initialMode,
+          hasSavedStageView: true,
+          onStageViewChange: (state, meta) => {
+            stageViewCalls.push({ state, meta });
+          },
+          onAction: (action, detail) => {
+            actionCalls.push({ action, detail });
+            return new Promise((resolve) => { resolveAction = resolve; });
+          },
+        });
+        await session.ready;
+        const socket = f.sockets[0];
+
+        emitReady(socket, { parkedStage: true, soloClient: false, sizeLease: 'follow-peer' });
+        emitC2Layout(socket, { stagePaneIds: ['%1'], activePaneId: '%1', windowCols: 148, windowRows: 40 });
+        for (const id of ['%1', '%2', '%3']) {
+          socket.onmessage({ data: encodeSnapshotBinary({ paneId: id, seq: 1, cols: 148, rows: 40, text: id }) });
+        }
+        const initialStageGroup = JSON.parse(JSON.stringify(session.stageGroup));
+        session.selectPane('%2'); // mobile viewing parked pane %2 while desktop has %1 on stage
+        socket.sent.length = 0;
+        stageViewCalls.length = 0;
+
+        const addBtn = session.mobilePaneBar.querySelector('.seam-mobile-pane-add');
+        expect(addBtn.getAttribute('aria-label')).toBe('新建窗格');
+        addBtn.click();
+
+        // Must dispatch add-pane with mode:'standalone' (NEVER raw split!)
+        expect(actionCalls).toEqual([
+          { action: 'add-pane', detail: { paneId: '%2', kind: 'terminal', mode: 'standalone' } },
+        ]);
+
+        const nextPanes = [
+          { id: '%1', index: 0, logicalOrder: 0, x: 0, y: 0, width: 148, height: 40, active: true, command: 'agy', parked: false, physicalWindowId: '@0' },
+          { id: '%2', index: 1, logicalOrder: 1, x: 0, y: 0, width: 57, height: 36, active: false, command: 'claude', parked: true, physicalWindowId: '@42' },
+          { id: '%3', index: 2, logicalOrder: 2, x: 0, y: 0, width: 148, height: 40, active: false, command: 'codex', parked: true, physicalWindowId: '@43' },
+          { id: '%4', index: 3, logicalOrder: 3, x: 0, y: 0, width: 57, height: 36, active: false, command: 'fish', label: '移动端快捷键', parked: true, physicalWindowId: '@44' },
+        ];
+
+        if (order === 'rest-first') {
+          resolveAction({ id: '%4', parked: true, physicalWindowId: '@44' });
+          await Promise.resolve();
+          emitC2Layout(socket, { stagePaneIds: ['%1'], activePaneId: '%1', panes: nextPanes });
+        } else {
+          emitC2Layout(socket, { stagePaneIds: ['%1'], activePaneId: '%1', panes: nextPanes });
+          resolveAction({ id: '%4', parked: true, physicalWindowId: '@44' });
+          await Promise.resolve();
+        }
+
+        expect(session.activePaneId).toBe('%4');
+        expect(session.stageGroup).toEqual(initialStageGroup);
+        expect(stageViewCalls.filter((c) => c.meta?.persist === true)).toEqual([]);
+        expect(socket.sent.some((m) => m.type === 'stage-switch')).toBe(false);
+        expect(socket.sent.some((m) => m.type === 'zoom-pane')).toBe(false);
+        expect(socket.sent.some((m) => m.type === 'pane-focus' && m.paneId === '%4')).toBe(true);
+
+        session.dispose();
+        f.close();
+      }
+    }
+  });
+
+  it('workbench shell new-pane forwards clicked data-pane into anymux-new-pane options.paneId', async () => {
+    const dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://panel.test/' });
+    const win = dom.window;
+    let registered = null;
+    const dispatched = [];
+    win.addEventListener('anymux-new-pane', (ev) => dispatched.push(ev.detail));
+    win.PanelSlots = {
+      hasPlugin: () => true,
+      terminalViews: {
+        register: (entry) => { registered = entry; return () => {}; },
+      },
+    };
+    win.AppShell = {
+      escape: (v) => String(v),
+      health: () => ({ capabilities: { windowStream: { available: true } } }),
+      workspace: () => ({
+        instanceId: '1:1',
+        sessions: [{
+          id: '$0',
+          name: '工作环境管理',
+          windows: [{ id: '@3', name: 'Anymux', panes: [{ id: '%19' }, { id: '%18', parked: true }] }],
+        }],
+      }),
+      _findSession: (ws, sid) => ws.sessions.find((s) => s.id === sid),
+      noteRecent: () => {},
+    };
+    const fakeApi = {
+      list: () => [{ id: 'v1', serverId: 'local', instanceId: '1:1', sessionId: '$0', windowId: '@3', title: 'Anymux' }],
+      open: vi.fn(),
+      selectPane: vi.fn(),
+      unmount: vi.fn(),
+      focusedSession: () => ({ target: { serverId: 'local', windowId: '@3' } }),
+    };
+
+    const unregister = registerWorkbenchShell(win, fakeApi);
+    const btn = win.document.createElement('button');
+    btn.dataset.session = '$0';
+    btn.dataset.window = '@3';
+    btn.dataset.pane = '%18';
+    await registered.actions['new-pane']({ serverId: 'local', node: btn, row: null, isCurrent: () => true });
+
+    expect(dispatched).toEqual([{
+      serverId: 'local',
+      windowId: '@3',
+      options: { mode: 'standalone', kind: 'terminal', paneId: '%18' },
+    }]);
+
+    unregister();
+    dom.window.close();
+  });
+
+  it('workbench add-pane sends mode:standalone + keepStage:true on mobile', async () => {
+    const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>', {
+      url: 'https://panel.test/',
+    });
+    const win = dom.window;
+    const posts = [];
+    const sessions = [];
+    win.Api = {
+      nodeUrl: (_s, p) => p,
+      get: vi.fn(async () => ({ available: true, protocol: 1 })),
+      post: vi.fn(async (url, body) => {
+        posts.push({ url, body });
+        return { id: '%66', parked: true, physicalWindowId: '@41' };
+      }),
+    };
+    win.Router = { go: vi.fn() };
+    win.MobileUI = { isMobile: () => true };
+
+    class FakeSession {
+      constructor(_g, opts) {
+        this.options = opts;
+        this.target = opts.target;
+        this.status = 'live';
+        this.context = { ...opts.target, paneId: '%18' };
+        this.parkedStageSupported = true;
+        this.ready = Promise.resolve();
+        sessions.push(this);
+      }
+      _isMobile() { return true; }
+      measureStageTargetGrid() { return { cols: 57, rows: 36 }; }
+      requestContext() { return Promise.resolve(this.context); }
+      setParked() {}
+      setVisible() {}
+      setActivity() {}
+      fit() {}
+      focus() {}
+      dispose() {}
+    }
+
+    const wb = createWorkbench(win, { storageScope: 'c2-mobile-add-pane-test', Session: FakeSession });
+    const host = win.document.getElementById('host');
+    const view = await wb.create({
+      serverId: 'local',
+      instanceId: '1:1',
+      sessionId: '$0',
+      windowId: '@3',
+      title: 'Anymux',
+    });
+    await wb.render('local', view.id, { container: host });
+    await sessions[0].options.onAction('add-pane', { paneId: '%18', kind: 'terminal', mode: 'standalone', label: '移动端快捷键' });
+    expect(posts.at(-1)).toEqual({
+      url: '/api/workspace/windows/%403/panes',
+      body: { paneId: '%18', direction: 'horizontal', mode: 'standalone', keepStage: true, cols: 57, rows: 36, label: '移动端快捷键' },
+    });
 
     wb.dispose();
     dom.window.close();

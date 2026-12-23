@@ -62,12 +62,16 @@
         .then(function (result) { return (result && result.panes) || []; });
     },
 
-    splitPane: function (_sessionName, _windowIndex, paneId, direction, label) {
+    splitPane: function (_sessionName, _windowIndex, paneId, direction, label, options) {
       var self = this;
       // paneId matters for tmux: it splits the pane in view, not just the active one.
       return this._inWindow().then(function () {
         var payload = { direction: direction, paneId: paneId || undefined };
         if (typeof label === 'string' && label.trim()) payload.label = label.trim().slice(0, 32);
+        if (options && typeof options === 'object') {
+          if (options.mode) payload.mode = options.mode;
+          if (options.keepStage === true) payload.keepStage = true;
+        }
         return global.Api.post(self.panesPath(), payload);
       });
     },
