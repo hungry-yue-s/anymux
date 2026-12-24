@@ -257,19 +257,27 @@ node bin/anymux.mjs skills install
 ```
 
 <details>
-<summary><strong>桌面端 zsh 命令行编辑（可选）</strong></summary>
+<summary><strong>桌面端 zsh / fish 命令行编辑（可选）</strong></summary>
 
-在运行 tmux 的机器上，把下面这行加到 `~/.zshrc` 末尾，路径改为本机仓库的绝对路径。使用 Oh My Zsh 时，也可以把 `scripts/anymux-line-editor.zsh` 复制到 `$ZSH_CUSTOM/`（默认 `~/.oh-my-zsh/custom/`），两种方式任选一种。
+在运行 tmux 的机器上按使用的 shell 启用对应脚本，路径改为本机仓库的绝对路径：
+
+- **zsh**：加到 `~/.zshrc` 末尾（使用 Oh My Zsh 时，也可以把 `scripts/anymux-line-editor.zsh` 复制到 `$ZSH_CUSTOM/`，默认 `~/.oh-my-zsh/custom/`）：
 
 ```zsh
 [[ -n ${TMUX_PANE-} ]] && source /path/to/anymux/scripts/anymux-line-editor.zsh
 ```
 
-刷新桌面浏览器或 Mac 客户端的工作台，新建 zsh 窗格即可使用。已有窗格可以在空闲的 zsh 提示符下直接 `source` 这个脚本。移除加载配置后，新开的 zsh 恢复原有行为。
+- **fish（4.x）**：加到 `~/.config/fish/config.fish` 末尾（也可以把 `scripts/anymux-line-editor.fish` 复制或软链到 `~/.config/fish/conf.d/`）：
 
-在当前命令上单击定位、拖动选择或双击选词。Ctrl 或 ⌘ 配合 A、X、C、V、Z 分别全选、剪切、复制、粘贴和撤销，Shift 加方向键扩展选区。没有编辑选区时 Ctrl+C 仍可中断命令。Tab 补全和上下键历史由 zsh 处理。
+```fish
+status is-interactive; and set -q TMUX_PANE; and source /path/to/anymux/scripts/anymux-line-editor.fish
+```
 
-适用于桌面工作台默认的 xterm 渲染器和 zsh 默认的括号粘贴模式。支持屏幕内自动折行的单条命令（最多 9999 个字符）。含换行或制表符的缓冲区、续行提示符、全屏程序、移动端和可选的 Metal 渲染器沿用终端原有操作。
+刷新桌面浏览器或 Mac 客户端的工作台，新建对应 shell 窗格即可使用。已有窗格可以在空闲提示符下直接 `source` 对应脚本。移除加载配置后，新开的 shell 恢复原有行为。
+
+在当前命令上单击定位、拖动选择或双击选词。Ctrl 或 ⌘ 配合 A、X、C、V、Z 分别全选、剪切、复制、粘贴和撤销，Shift 加方向键扩展选区。没有编辑选区时 Ctrl+C 仍可中断命令。Tab 补全、自动建议和上下键历史仍由 shell 自身处理。
+
+适用于桌面工作台默认的 xterm 渲染器和 shell 默认的括号粘贴模式。支持屏幕内自动折行的单条命令（最多 9999 个字符）。含换行或控制字符的缓冲区、续行提示符、vi 非插入模式、交互式 `read`、全屏程序、移动端和可选的 Metal 渲染器沿用终端原有操作。
 
 </details>
 

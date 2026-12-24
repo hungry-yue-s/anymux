@@ -175,9 +175,30 @@ describe('desktop ZLE editing', () => {
     await f.write('\x1b[?1049l\x1b[?2004l');
     check();
     await f.write('\x1b[?2004h');
-    for (const value of ['off', 'zle;8;7;7', 'zle;0;1;999', 'zle;1;2;2;extra']) {
+    for (const value of ['off', 'zle;8;7;7', 'zle;0;1;999', 'zle;1;2;2;extra', 'fish;8;7;7', 'bash;1;2;2']) {
       await f.state(value);
       check();
     }
+  });
+
+  it('supports fish OSC 7512 protocol with CSI 57512 u edit commands', async () => {
+    const f = fixture();
+    await f.write('\x1b[?2004h$ echo 中文');
+    await f.state('fish;7;7;9');
+    expect(f.mouse('mousedown', 9)).toBe(true);
+    f.mouse('mouseup', 9);
+    expect(f.send).toHaveBeenCalledWith('\x1b[57512uM000600000000');
+    f.mouse('mousedown', 9, 0, { detail: 2 });
+    f.mouse('mouseup', 9);
+    await f.state('fish;6;7;9');
+    expect(f.term.select).toHaveBeenCalledWith(7, 0, 4);
+    expect(f.editor.input('输入')).toBe('\x1b[57512uP000500070007\x1b[200~输入\x1b[201~');
+    expect(f.key('z', { metaKey: true })).toBe(true);
+    expect(f.send).toHaveBeenLastCalledWith('\x1b[57512uU000000000000');
+    expect(f.key('z', { ctrlKey: true, shiftKey: true })).toBe(true);
+    expect(f.send).toHaveBeenLastCalledWith('\x1b[57512uR000000000000');
+    expect(f.key('a', { ctrlKey: true })).toBe(true);
+    expect(f.key('Backspace')).toBe(true);
+    expect(f.send).toHaveBeenLastCalledWith('\x1b[57512uD000000070007');
   });
 });

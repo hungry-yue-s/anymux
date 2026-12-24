@@ -1,10 +1,13 @@
 import { BRACKETED_PASTE_START, BRACKETED_PASTE_END, wrapTerminalBracketedPasteText } from './paste.js';
 
-// ZLE owns the buffer, undo history, completion and actual cursor. OSC 7512
-// describes the editable range, in code points (ZLE) and screen cells (xterm).
+// The shell owns the buffer, undo history, completion and actual cursor. OSC 7512
+// describes the editable range, in code points (shell) and screen cells (xterm).
 // Only explicit user gestures send edits. Never replay text from pane output.
-function edit(op, start = 0, end = 0, size = 0) {
-  return '\x1b[7512~' + op + [start, end, size].map(n => String(n).padStart(4, '0')).join('');
+// ZLE binds CSI 7512 ~ directly; fish 4.x drops unknown CSI ~ numbers, so fish
+// uses CSI 57512 u (PUA U+E0A8) decoded natively by its input parser.
+const EDIT_PREFIX = { zle: '\x1b[7512~', fish: '\x1b[57512u' };
+function edit(kind, op, start = 0, end = 0, size = 0) {
+  return EDIT_PREFIX[kind] + op + [start, end, size].map(n => String(n).padStart(4, '0')).join('');
 }
 
 // Walk from the live cursor to avoid guessing the prompt width. ZLE can wrap
@@ -92,17 +95,20 @@ export function installLineEditor({ term, body, enabled, send, paste }) {
     clear();
   }
   const osc = term.parser.registerOscHandler(7512, data => {
-    const match = /^zle;(\d{1,4});(\d{1,4});(\d{1,5})$/.exec(data);
+    const match = /^(zle|fish);(\d{1,4});(\d{1,4});(\d{1,5})$/.exec(data);
     if (!match) {
       reset();
       return true;
     }
-    const [, cursor, length, width] = match.map(Number);
-    // A double click can select a word before ZLE echoes the first click.
-    const moved = pendingCursor === cursor && state?.length === length && state.width === width;
+    const kind = match[1];
+    const cursor = Number(match[2]);
+    const length = Number(match[3]);
+    const width = Number(match[4]);
+    // A double click can select a word before the shell echoes the first click.
+    const moved = pendingCursor === cursor && state?.kind === kind && state.length === length && state.width === width;
     if (!moved) reset();
     pendingCursor = null;
-    if (cursor <= length && width <= length * 2) state = { cursor, length, width };
+    if (cursor <= length && width <= length * 2) state = { kind, cursor, length, width };
     return true;
   });
 
@@ -120,12 +126,12 @@ export function installLineEditor({ term, body, enabled, send, paste }) {
   function move(cell) {
     clear();
     pendingCursor = cell.offset;
-    send(edit('M', cell.offset));
+    send(edit(state.kind, 'M', cell.offset));
   }
   function replaceSelection(pasteFrame = '') {
     const { cells, start, end } = selection;
     clear();
-    return edit(pasteFrame ? 'P' : 'D', cells[start].offset, cells[end].offset, state.length) + pasteFrame;
+    return edit(state.kind, pasteFrame ? 'P' : 'D', cells[start].offset, cells[end].offset, state.length) + pasteFrame;
   }
   function nearest(cells, pos) {
     return cells.findIndex((cell, i) => i === cells.length - 1 || pos < cell.pos + cell.span / 2);
@@ -224,7 +230,7 @@ export function installLineEditor({ term, body, enabled, send, paste }) {
     } else if (mod && letter === 'Z') {
       consume(event);
       clear();
-      send(edit(event.shiftKey ? 'R' : 'U'));
+      send(edit(state.kind, event.shiftKey ? 'R' : 'U'));
     } else if (mod && !event.shiftKey && letter === 'V' && event.ctrlKey &&
                /Mac/.test(win.navigator.platform) && win.navigator.clipboard?.readText) {
       consume(event);

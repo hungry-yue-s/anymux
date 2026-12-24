@@ -35,7 +35,7 @@ it.skipIf(!zsh || process.platform === 'win32')('edits a live ZLE buffer and lea
     expect(output).toContain('A中文\r\n');
     await step('\x1b[A', 'zle;8;8;10');
     await step('\x1b[7512~D000000080008', 'zle;0;0;0');
-    await step('cat scripts/anymux-line-edit\t', 'zle;35;35;35');
+    await step('cat scripts/anymux-line-editor.z\t', 'zle;35;35;35');
     await step('\x03', 'zle;0;0;0');
     await step('\x1b[200~first\rsecond\x1b[201~', 'off');
   } finally {
