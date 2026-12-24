@@ -1671,28 +1671,29 @@
     var root = doc && doc.documentElement;
     if (!root || !root.classList || global.__anymuxWindowBlurHookInstalled) return;
     global.__anymuxWindowBlurHookInstalled = true;
-    var setBlurred = function (blurred) {
-      root.classList.toggle('is-window-blurred', Boolean(blurred));
+    var isDocHidden = function () {
+      return Boolean(doc.hidden || doc.visibilityState === 'hidden');
     };
-    if (doc.visibilityState === 'hidden') setBlurred(true);
-    if (typeof global.addEventListener === 'function') {
-      global.addEventListener('blur', function () { setBlurred(true); });
-      global.addEventListener('focus', function () {
-        if (!doc.hidden) setBlurred(false);
-      });
-    }
+    var docHidden = isDocHidden();
+    var nativeHidden = false;
+    var syncPaused = function () {
+      root.classList.toggle('is-window-blurred', docHidden || nativeHidden);
+    };
+    syncPaused();
     if (typeof doc.addEventListener === 'function') {
       doc.addEventListener('visibilitychange', function () {
-        if (doc.hidden) {
-          setBlurred(true);
-        } else if (typeof doc.hasFocus !== 'function' || doc.hasFocus()) {
-          setBlurred(false);
-        }
+        docHidden = isDocHidden();
+        syncPaused();
       });
       doc.addEventListener('anymux-native-activity', function (event) {
         var state = event && event.detail && event.detail.state;
-        if (state === 'active') setBlurred(false);
-        else if (state === 'passive' || state === 'hidden') setBlurred(true);
+        if (state === 'hidden') {
+          nativeHidden = true;
+          syncPaused();
+        } else if (state === 'active' || state === 'passive') {
+          nativeHidden = false;
+          syncPaused();
+        }
       });
     }
   }

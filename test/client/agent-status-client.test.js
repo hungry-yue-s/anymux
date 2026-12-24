@@ -9,13 +9,22 @@ afterEach(() => {
   while (doms.length) doms.pop().window.close();
 });
 
-function bootAgentStatusWindow() {
+function bootAgentStatusWindow({ initialHidden = false } = {}) {
   const dom = new JSDOM('<!doctype html><html><body></body></html>', {
     url: 'https://panel.test/',
     runScripts: 'outside-only',
   });
   doms.push(dom);
   const w = dom.window;
+  let hidden = Boolean(initialHidden);
+  Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => hidden });
+  Object.defineProperty(w.document, 'visibilityState', {
+    configurable: true,
+    get: () => (hidden ? 'hidden' : 'visible'),
+  });
+  w.__setDocHidden = (nextHidden) => {
+    hidden = Boolean(nextHidden);
+  };
   w.AppShell = {
     render: vi.fn(),
     workspace: () => ({ instanceId: '1:1', sessions: [] }),
@@ -93,35 +102,76 @@ describe('AgentStatus client P0 #1 signature & idle animation pausing', () => {
     expect(w.AppShell.render).toHaveBeenCalledTimes(2);
   });
 
-  it('toggles html.is-window-blurred on blur/focus, visibilitychange, and anymux-native-activity', () => {
+  it('pauses html.is-window-blurred only when genuinely hidden, never on blur or visible passive state', () => {
     const w = bootAgentStatusWindow();
     const root = w.document.documentElement;
-    let hidden = false;
-    Object.defineProperty(w.document, 'hidden', { configurable: true, get: () => hidden });
-    w.document.hasFocus = () => !hidden;
+    // Simulate NativeTerminalView holding firstResponder so WKWebView does not have DOM focus
+    w.document.hasFocus = () => false;
 
+    expect(root.classList.contains('is-window-blurred')).toBe(false);
+
+    // window.blur (e.g. clicking NativeTerminalView or another monitor) must NOT freeze spinners
     w.dispatchEvent(new w.Event('blur'));
-    expect(root.classList.contains('is-window-blurred')).toBe(true);
-
-    w.dispatchEvent(new w.Event('focus'));
     expect(root.classList.contains('is-window-blurred')).toBe(false);
 
-    hidden = true;
+    // Native visible-but-unfocused ('passive') must NOT freeze spinners
+    w.document.dispatchEvent(new w.CustomEvent('anymux-native-activity', { detail: { state: 'passive', immediate: false } }));
+    expect(root.classList.contains('is-window-blurred')).toBe(false);
+
+    // document.hidden pauses on visibilitychange and resumes even when document.hasFocus() is false
+    w.__setDocHidden(true);
     w.document.dispatchEvent(new w.Event('visibilitychange'));
     expect(root.classList.contains('is-window-blurred')).toBe(true);
 
-    hidden = false;
+    w.__setDocHidden(false);
     w.document.dispatchEvent(new w.Event('visibilitychange'));
     expect(root.classList.contains('is-window-blurred')).toBe(false);
+
+    // Native 'hidden' pauses; transitioning hidden -> passive (un-occluded without focus) resumes
+    w.document.dispatchEvent(new w.CustomEvent('anymux-native-activity', { detail: { state: 'hidden', immediate: true } }));
+    expect(root.classList.contains('is-window-blurred')).toBe(true);
 
     w.document.dispatchEvent(new w.CustomEvent('anymux-native-activity', { detail: { state: 'passive', immediate: false } }));
+    expect(root.classList.contains('is-window-blurred')).toBe(false);
+
+    // Native 'hidden' pauses and 'active' resumes
+    w.document.dispatchEvent(new w.CustomEvent('anymux-native-activity', { detail: { state: 'hidden', immediate: false } }));
     expect(root.classList.contains('is-window-blurred')).toBe(true);
 
     w.document.dispatchEvent(new w.CustomEvent('anymux-native-activity', { detail: { state: 'active', immediate: true } }));
     expect(root.classList.contains('is-window-blurred')).toBe(false);
 
+    // Combined state: when both docHidden and nativeHidden are true, stays paused until both clear
+    w.__setDocHidden(true);
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
     w.document.dispatchEvent(new w.CustomEvent('anymux-native-activity', { detail: { state: 'hidden', immediate: true } }));
     expect(root.classList.contains('is-window-blurred')).toBe(true);
+
+    // Clearing only docHidden while nativeHidden is still true keeps paused
+    w.__setDocHidden(false);
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    expect(root.classList.contains('is-window-blurred')).toBe(true);
+
+    // Clearing nativeHidden via active resumes
+    w.document.dispatchEvent(new w.CustomEvent('anymux-native-activity', { detail: { state: 'active', immediate: true } }));
+    expect(root.classList.contains('is-window-blurred')).toBe(false);
+
+    // Reverse order: clearing nativeHidden while docHidden is still true keeps paused until docHidden clears
+    w.__setDocHidden(true);
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    w.document.dispatchEvent(new w.CustomEvent('anymux-native-activity', { detail: { state: 'hidden', immediate: true } }));
+    expect(root.classList.contains('is-window-blurred')).toBe(true);
+
+    w.document.dispatchEvent(new w.CustomEvent('anymux-native-activity', { detail: { state: 'passive', immediate: false } }));
+    expect(root.classList.contains('is-window-blurred')).toBe(true);
+
+    w.__setDocHidden(false);
+    w.document.dispatchEvent(new w.Event('visibilitychange'));
+    expect(root.classList.contains('is-window-blurred')).toBe(false);
+
+    // Booting while document is already hidden pauses immediately
+    const hiddenWin = bootAgentStatusWindow({ initialHidden: true });
+    expect(hiddenWin.document.documentElement.classList.contains('is-window-blurred')).toBe(true);
   });
 
   it('pauses infinite CSS animations when blurred/parked and steps down spinner frame rate', () => {
