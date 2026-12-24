@@ -145,11 +145,36 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
   background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 13%, var(--kb-well));
 }
 
-.scene-inline .scene-icon {
-  flex: 0 0 auto;
-  font-size: 13px;
-  line-height: 1;
+.fab-drawer-header .scene-inline .scene-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
   color: var(--workspace-accent, var(--accent-blue));
+}
+
+.fab-drawer-header .scene-inline .scene-icon > .agent-app-icon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  opacity: 1;
+}
+
+.fab-drawer-header .scene-inline .scene-icon > .agent-app-icon:not(.is-agent):not(.is-img) {
+  color: var(--workspace-text, var(--text-primary));
+}
+
+.fab-drawer-header .scene-inline .scene-icon > .agent-app-icon.is-kind-agent {
+  color: var(--workspace-accent, var(--accent-blue));
+}
+
+.fab-drawer-header .scene-inline .scene-icon > .agent-app-icon > svg,
+.fab-drawer-header .scene-inline .scene-icon > .agent-app-icon > img.agent-app-img {
+  width: 16px;
+  height: 16px;
+  border-radius: 3.5px;
 }
 
 .scene-inline .scene-name {
@@ -860,7 +885,7 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 .fab-override-menu .mitem {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   width: 100%;
   min-height: 44px;
   padding: 6px 10px;
@@ -874,6 +899,61 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
   color: var(--workspace-text, var(--text-primary));
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
+}
+
+.fab-override-menu .mitem .mitem-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+}
+
+.fab-override-menu .mitem .mitem-icon > .agent-app-icon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 16px;
+  opacity: 1;
+}
+
+.fab-override-menu .mitem .mitem-icon > .agent-app-icon:not(.is-agent):not(.is-img) {
+  color: var(--workspace-muted, var(--text-secondary));
+}
+
+.fab-override-menu .mitem.current .mitem-icon > .agent-app-icon:not(.is-agent):not(.is-img) {
+  color: var(--workspace-accent, var(--accent-blue));
+}
+
+.fab-override-menu .mitem .mitem-icon > .agent-app-icon.is-kind-agent {
+  color: var(--workspace-accent, var(--accent-blue));
+}
+
+.fab-override-menu .mitem .mitem-icon > .agent-app-icon > svg,
+.fab-override-menu .mitem .mitem-icon > .agent-app-icon > img.agent-app-img {
+  width: 15px;
+  height: 15px;
+  border-radius: 3.5px;
+}
+
+.fab-override-menu .mitem .mitem-icon > svg {
+  width: 15px;
+  height: 15px;
+  display: block;
+}
+
+.fab-override-menu .mitem .mitem-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.fab-drawer .agent-app-icon.is-scene-glyph {
+  font-size: 13px;
+  line-height: 1;
+  font-weight: 600;
+  color: var(--workspace-accent, var(--accent-blue));
 }
 
 .fab-override-menu .mitem:active { background: var(--workspace-hover, var(--bg-hover)); }
@@ -893,11 +973,11 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 }
 
 .fab-override-menu .mitem.pin-toggle.is-pinned {
-  color: var(--accent-orange);
+  color: var(--workspace-accent, var(--accent-blue));
 }
 
 .fab-override-menu .mitem.add {
-  color: var(--accent-green);
+  color: var(--workspace-text, var(--text-primary));
   border-top: 1px solid var(--workspace-line, var(--border-subtle));
   margin-top: 4px;
   padding-top: 8px;

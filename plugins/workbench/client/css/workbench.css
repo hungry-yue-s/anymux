@@ -1166,9 +1166,41 @@ html.mobile-keyboard-open .wb-mobile .wb-mobile-tools { padding-bottom: 3px; }
 .wb-mobile .wb-mobile-tools .fab-tool.has-scene {
   color: var(--workspace-text, var(--text-primary));
 }
+.wb-mobile .wb-mobile-tools .fab-tool.has-app-icon::before {
+  background: var(--kb-key-muted);
+}
+.wb-mobile .wb-mobile-tools .fab-tool[aria-expanded="true"]::before {
+  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 14%, var(--kb-key-muted));
+}
+.wb-tool-icon-slot {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  pointer-events: none;
+}
 .wb-tool-icon {
   width: 18px;
   height: 18px;
+}
+.wb-tool-icon-slot > .agent-app-icon {
+  width: 19px;
+  height: 19px;
+  flex: 0 0 19px;
+  opacity: 1;
+}
+.wb-tool-icon-slot > .agent-app-icon:not(.is-agent):not(.is-img) {
+  color: var(--workspace-text, var(--text-primary));
+}
+.wb-tool-icon-slot > .agent-app-icon.is-kind-agent {
+  color: var(--workspace-accent, var(--accent-blue));
+}
+.wb-tool-icon-slot > .agent-app-icon > svg,
+.wb-tool-icon-slot > .agent-app-icon > img.agent-app-img {
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
 }
 .wb-tool-dot {
   display: none;
@@ -1184,6 +1216,9 @@ html.mobile-keyboard-open .wb-mobile .wb-mobile-tools { padding-bottom: 3px; }
 }
 .wb-mobile .wb-mobile-tools .fab-tool.has-scene .wb-tool-dot {
   display: block;
+}
+.wb-mobile .wb-mobile-tools .fab-tool.has-app-icon .wb-tool-dot {
+  display: none;
 }
 .wb-tool-glyph {
   position: absolute;

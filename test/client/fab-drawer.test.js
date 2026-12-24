@@ -560,3 +560,59 @@ describe('upgraded FabDrawer features (pinning, sub-rail, flick-up, DECCKM, 120m
     api.destroy();
   });
 });
+
+describe('bundled real app icons', () => {
+  it('renders bundled SVG/PNG icons in FabScene.renderIconHtml, FabDrawer badge, override grid, and dynamic agent kind updates', () => {
+    const agentIconsDataSource = readFileSync('plugins/ui/client/js/agent-icons-data.js', 'utf8');
+    const agentStatusSource = readFileSync('plugins/ui/client/js/agent-status.js', 'utf8');
+    const win = boot();
+    win.eval(agentIconsDataSource);
+    win.eval(agentStatusSource);
+
+    expect(typeof win.AgentIcons?.appIcon).toBe('function');
+    expect(win.FabScene.renderIconHtml('claude')).toContain('is-kind-claude');
+    expect(win.FabScene.renderIconHtml('claude')).toContain('<svg');
+    expect(win.FabScene.renderIconHtml('codex')).toContain('is-kind-codex');
+    expect(win.FabScene.renderIconHtml('antigravity')).toContain('data:image/png;base64,');
+    expect(win.FabScene.renderIconHtml('gemini')).toContain('data:image/png;base64,');
+    expect(win.FabScene.renderIconHtml('opencode')).toContain('is-kind-opencode');
+    expect(win.FabScene.renderIconHtml('vim')).toContain('is-kind-editor');
+    expect(win.FabScene.renderIconHtml('lazygit')).toContain('is-kind-git');
+    expect(win.FabScene.renderIconHtml('terminal')).toContain('is-kind-shell');
+    expect(win.FabScene.renderIconHtml('repl')).toContain('is-kind-db');
+    expect(win.FabScene.renderIconHtml('repl', { agentKind: 'python' })).toContain('is-kind-python');
+    expect(win.FabScene.renderIconHtml('agent', { agentKind: 'cursor' })).toContain('is-kind-cursor');
+    expect(win.FabScene.renderIconHtml('agent')).toContain('is-kind-agent');
+    expect(win.FabScene.renderIconHtml('tmux')).toContain('#1BB91F');
+
+    const api = win.FabDrawer.mount(win.document.getElementById('host'), {
+      paneKey: 'box:%1',
+      agentKind: 'cursor',
+      sendKey: vi.fn(),
+    });
+    api.setScene('agent');
+
+    // Badge displays dynamic cursor icon inside .scene-icon
+    expect(win.document.querySelector('.scene-inline .scene-icon .agent-app-icon.is-kind-cursor img.agent-app-img')).not.toBeNull();
+
+    // Runtime switch to kimi updates badge icon cleanly
+    api.setActiveAgentKind('kimi');
+    expect(win.document.querySelector('.scene-inline .scene-icon .agent-app-icon.is-kind-kimi img.agent-app-img')).not.toBeNull();
+
+    // Override menu renders bundled icons across grid & SVG icons on pin/add rows (no raw 📌 emoji)
+    win.document.querySelector('.scene-inline').click();
+    expect(win.document.querySelectorAll('.fab-override-grid .mitem .mitem-icon .agent-app-icon').length).toBeGreaterThanOrEqual(12);
+    const pinBtn = win.document.querySelector('.mitem.pin-toggle');
+    expect(pinBtn.textContent).not.toContain('📌');
+    expect(pinBtn.querySelector('.mitem-icon svg')).not.toBeNull();
+    expect(win.document.querySelector('.mitem.add .mitem-icon svg')).not.toBeNull();
+
+    // Manual scene click clears activeAgentKind back to canonical generic icon
+    const agentOption = [...win.document.querySelectorAll('.fab-override-grid .mitem')]
+      .find((b) => b.querySelector('.mitem-label')?.textContent === 'AI Agent');
+    expect(agentOption).toBeDefined();
+    agentOption.click();
+    expect(win.document.querySelector('.scene-inline .scene-icon .agent-app-icon.is-kind-agent svg')).not.toBeNull();
+    api.destroy();
+  });
+});

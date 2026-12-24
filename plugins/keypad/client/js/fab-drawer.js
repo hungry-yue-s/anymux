@@ -11,6 +11,23 @@
   var REPEAT_INTERVAL_MS = 70;
   var LONG_PRESS_MS = 600;
 
+  var PIN_ICON_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.8 2.4 13.6 6.2l-1.3 1.3-1-.3-2.6 2.6.5 2-.9.9-2.8-2.8L3 12.4 2.3 13l.6-.7 2.5-2.5-2.8-2.8.9-.9 2 .5 2.6-2.6-.3-1z"/></svg>';
+  var PLUS_ICON_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>';
+
+  function escapeSceneGlyph(str) {
+    return String(str == null ? '' : str).replace(/[&<>"']/g, function (ch) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+    });
+  }
+
+  function renderSceneIconHtml(scene, opts) {
+    if (global.FabScene && typeof global.FabScene.renderIconHtml === 'function') {
+      return global.FabScene.renderIconHtml(scene, opts);
+    }
+    var glyph = scene && typeof scene === 'object' ? scene.icon : '';
+    return glyph ? '<span class="agent-app-icon is-scene-glyph" aria-hidden="true">' + escapeSceneGlyph(glyph) + '</span>' : '';
+  }
+
   /**
    * Minimal virtual-DOM helper: creates a DOM element with attrs and children.
    * Supports: class, style (object), onXxx (event listeners), html (innerHTML),
@@ -94,6 +111,7 @@
       overrideMenuOpen: false,
       editMode: false,
       paneKey: options.paneKey || null,
+      activeAgentKind: options.agentKind ? String(options.agentKind).trim().toLowerCase() : null,
       manualPin: false,
       hasSyncedModifiers: hasModControls,
       stickyModifiers: typeof options.getStickyModifiers === 'function'
@@ -259,8 +277,9 @@
       if (!s) return h('span');
       var pinned = isScenePinned();
       var children = [];
-      if (s.icon) {
-        children.push(h('span', { class: 'scene-icon', 'aria-hidden': 'true' }, [s.icon]));
+      var iconHtml = renderSceneIconHtml(s, { agentKind: state.activeAgentKind, uid: 'fab-badge-' + s.id });
+      if (iconHtml) {
+        children.push(h('span', { class: 'scene-icon', 'aria-hidden': 'true', html: iconHtml }));
       }
       children.push(h('span', { class: 'scene-name' }, [s.name]));
       if (pinned) {
@@ -268,7 +287,7 @@
           class: 'scene-pin-icon',
           title: '已固定到当前窗格',
           'aria-hidden': 'true',
-          html: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.8 2.4 13.6 6.2l-1.3 1.3-1-.3-2.6 2.6.5 2-.9.9-2.8-2.8L3 12.4 2.3 13l.6-.7 2.5-2.5-2.8-2.8.9-.9 2 .5 2.6-2.6-.3-1z"/></svg>',
+          html: PIN_ICON_SVG,
         }));
       }
       children.push(h('span', {
@@ -470,6 +489,7 @@
             state.currentScene = s.id;
             state.currentTab = 0;
             state.overrideMenuOpen = false;
+            state.activeAgentKind = null;
             var pinnedNow = isScenePinned();
             if (pinnedNow) {
               if (state.paneKey && global.FabScene && typeof global.FabScene.setPinnedScene === 'function') {
@@ -484,7 +504,10 @@
             }
             rerender();
           },
-        }, [s.icon ? (s.icon + ' ' + s.name) : s.name]));
+        }, [
+          h('span', { class: 'mitem-icon', 'aria-hidden': 'true', html: renderSceneIconHtml(s, { uid: 'fab-menu-' + s.id }) }),
+          h('span', { class: 'mitem-label' }, [s.name]),
+        ]));
       });
       overrideEl.appendChild(grid);
 
@@ -505,7 +528,10 @@
           state.overrideMenuOpen = false;
           rerender();
         },
-      }, [pinnedNow ? '📌 已固定当前窗格（点击恢复自动）' : '📌 固定当前窗格']));
+      }, [
+        h('span', { class: 'mitem-icon', 'aria-hidden': 'true', html: PIN_ICON_SVG }),
+        h('span', { class: 'mitem-label' }, [pinnedNow ? '已固定当前窗格（点击恢复自动）' : '固定当前窗格']),
+      ]));
 
       overrideEl.appendChild(h('button', {
         class: 'mitem add',
@@ -520,7 +546,10 @@
             rerender();
           });
         },
-      }, ['＋ 添加新场景']));
+      }, [
+        h('span', { class: 'mitem-icon', 'aria-hidden': 'true', html: PLUS_ICON_SVG }),
+        h('span', { class: 'mitem-label' }, ['添加新场景']),
+      ]));
     }
 
     function onOutsideClick(e) {
@@ -1466,6 +1495,7 @@
       }
       if (normalized !== state.paneKey) {
         state.manualPin = false;
+        state.activeAgentKind = null;
       }
       state.paneKey = normalized;
       if (pinned && pinned !== state.currentScene && state.scenes.some(function (s) { return s.id === pinned; })) {
@@ -1473,6 +1503,13 @@
         state.currentTab = 0;
       }
       rerender();
+    }
+
+    function setActiveAgentKind(kind) {
+      var next = kind ? String(kind).trim().toLowerCase() : null;
+      if (next === state.activeAgentKind) return;
+      state.activeAgentKind = next;
+      renderTabbar();
     }
 
     function syncStickyModifiers(stickyState) {
@@ -1498,6 +1535,7 @@
     var api = {
       setScene: setScene,
       setPaneKey: setPaneKey,
+      setActiveAgentKind: setActiveAgentKind,
       syncStickyModifiers: syncStickyModifiers,
       setSmartKeys: setSmartKeys,
       getState: function () { return state; },

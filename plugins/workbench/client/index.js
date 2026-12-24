@@ -592,6 +592,7 @@ export function createWorkbench(global, options = {}) {
       monitor: '◉',
       repl: '❯',
     };
+    const TOOL_GRID_SVG = '<svg class="wb-tool-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>';
     const tools = element('div', 'mobile-terminal-controls wb-mobile-tools');
     tools.setAttribute('role', 'toolbar');
     tools.setAttribute('aria-label', '移动端终端快捷键');
@@ -692,6 +693,20 @@ export function createWorkbench(global, options = {}) {
       return { ctx, serverId, paneId, paneKey, agentInfo, command, title, paneInMode, isAlternateScreen };
     };
 
+    const resolveActiveIconKind = (signal, cmd, sceneId) => {
+      if (!sceneId || sceneId === 'terminal') return null;
+      if (signal?.agentInfo?.agentType) return signal.agentInfo.agentType;
+      if (signal?.agentInfo?.appKind) return signal.agentInfo.appKind;
+      if (cmd && global.AgentIcons?.detectFromPane) {
+        const detected = global.AgentIcons.detectFromPane({ command: cmd, title: signal?.title || '' });
+        if (detected?.appKind) return detected.appKind;
+      }
+      if (cmd && global.AgentIcons?.resolveKind) {
+        return global.AgentIcons.resolveKind(cmd, null) || null;
+      }
+      return null;
+    };
+
     const resolveActiveScene = (overrideCmd = null, fallbackSceneId = null) => {
       const signal = resolveActivePaneSignal();
       const cmd = overrideCmd != null ? overrideCmd : signal.command;
@@ -718,7 +733,7 @@ export function createWorkbench(global, options = {}) {
       } else if (fallbackSceneId) {
         sceneId = fallbackSceneId;
       }
-      return { signal, sceneId, sceneObj };
+      return { signal, sceneId, sceneObj, activeKind: resolveActiveIconKind(signal, cmd, sceneId) };
     };
 
     const modStates = { ctrl: 'off', alt: 'off', shift: 'off' };
@@ -846,43 +861,59 @@ export function createWorkbench(global, options = {}) {
     trigger.setAttribute('aria-expanded', 'false');
     trigger.setAttribute('aria-controls', drawer.id);
     trigger.setAttribute('aria-label', '打开终端工具');
-    trigger.innerHTML = '<svg class="wb-tool-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>';
+    const triggerIconSlot = element('span', 'wb-tool-icon-slot');
+    triggerIconSlot.setAttribute('aria-hidden', 'true');
+    triggerIconSlot.innerHTML = TOOL_GRID_SVG;
     const triggerDot = element('span', 'wb-tool-dot');
     triggerDot.setAttribute('aria-hidden', 'true');
     const triggerGlyph = element('span', 'wb-tool-glyph', '>_');
     triggerGlyph.setAttribute('aria-hidden', 'true');
-    trigger.append(triggerDot, triggerGlyph);
+    trigger.append(triggerIconSlot, triggerDot, triggerGlyph);
     trigger.addEventListener('mousedown', (event) => event.preventDefault());
 
     let lastAutoSceneId = null;
     let lastResolvedPaneKey = null;
+    let lastActiveKind = null;
 
-    const applySceneVisuals = (sceneId, sceneObj = null) => {
+    const applySceneVisuals = (sceneId, sceneObj = null, activeKind = null) => {
       const resolvedId = sceneId || 'terminal';
       trigger.dataset.scene = resolvedId;
       trigger.classList.toggle('has-scene', resolvedId !== 'terminal');
       triggerGlyph.textContent = sceneObj?.icon || SCENE_GLYPHS[resolvedId] || '>_';
+      const realIconHtml = (resolvedId !== 'terminal' && typeof global.FabScene?.renderIconHtml === 'function')
+        ? global.FabScene.renderIconHtml(sceneObj || resolvedId, {
+          agentKind: activeKind,
+          uid: 'wb-tool-' + resolvedId,
+          preferRealOnly: true,
+        })
+        : '';
+      trigger.classList.toggle('has-app-icon', Boolean(realIconHtml));
+      triggerIconSlot.innerHTML = realIconHtml || TOOL_GRID_SVG;
       primaryStrip.setScene(resolvedId);
     };
 
     const syncSceneIndicators = (overrideCmd = null, fallbackSceneId = null, { forceDrawerSync = false } = {}) => {
-      if (mounted !== owner) return { signal: resolveActivePaneSignal(), sceneId: 'terminal', sceneObj: null };
-      const { signal, sceneId, sceneObj } = resolveActiveScene(overrideCmd, fallbackSceneId);
+      if (mounted !== owner) return { signal: resolveActivePaneSignal(), sceneId: 'terminal', sceneObj: null, activeKind: null };
+      const { signal, sceneId, sceneObj, activeKind } = resolveActiveScene(overrideCmd, fallbackSceneId);
       const paneChanged = signal.paneKey !== lastResolvedPaneKey;
       if (paneChanged) {
         lastResolvedPaneKey = signal.paneKey;
         lastAutoSceneId = null;
+        lastActiveKind = null;
       }
       const autoChanged = sceneId !== lastAutoSceneId;
+      const kindChanged = activeKind !== lastActiveKind;
       lastAutoSceneId = sceneId;
-      if (forceDrawerSync || autoChanged || paneChanged || !drawerOpen) {
-        applySceneVisuals(sceneId, sceneObj);
+      lastActiveKind = activeKind;
+      if (forceDrawerSync || autoChanged || kindChanged || paneChanged || !drawerOpen) {
+        applySceneVisuals(sceneId, sceneObj, activeKind);
         if (drawerApi) {
           drawerApi.setPaneKey?.(signal.paneKey);
           drawerApi.setScene?.(sceneId, { auto: true });
+          drawerApi.setActiveAgentKind?.(activeKind);
         }
       }
-      return { signal, sceneId, sceneObj };
+      return { signal, sceneId, sceneObj, activeKind };
     };
 
     const smartKeysBar = element('div', 'wb-smart-keys');
@@ -937,13 +968,14 @@ export function createWorkbench(global, options = {}) {
       if (open) doc.activeElement?.blur?.();
       if (open && !drawerApi && global.FabDrawer) {
         global.FabMigrate?.runOnce();
-        const { signal } = resolveActiveScene();
+        const { signal, activeKind } = resolveActiveScene();
         drawerApi = global.FabDrawer.mount(drawer, {
           sendKey: send,
           onUpload: hasPlugin('upload', owner.serverId) ? () => triggerUpload() : null,
           onKeyboard: focusKeyboard,
           onClose: () => toggleDrawer(false),
           paneKey: signal.paneKey,
+          agentKind: activeKind,
           getPaneModes: () => owner.session?.getActivePaneModes?.(),
           getStickyModifiers: () => ({ ...modStates }),
           onToggleModifier: (name, mode) => toggleStickyMod(name, mode),
@@ -951,14 +983,15 @@ export function createWorkbench(global, options = {}) {
           onSceneChange: (manualSceneId) => {
             const scenes = global.FabScene?.loadScenes?.() || [];
             const sceneObj = scenes.find((item) => item.id === manualSceneId) || null;
-            applySceneVisuals(manualSceneId, sceneObj);
+            applySceneVisuals(manualSceneId, sceneObj, null);
           },
         });
       }
       if (open && drawerApi) {
-        const { signal, sceneId } = syncSceneIndicators(null, null, { forceDrawerSync: true });
+        const { signal, sceneId, activeKind } = syncSceneIndicators(null, null, { forceDrawerSync: true });
         drawerApi.setPaneKey?.(signal.paneKey);
         drawerApi.setScene?.(sceneId, { auto: true });
+        drawerApi.setActiveAgentKind?.(activeKind);
         drawerApi.syncStickyModifiers?.({ ...modStates });
         const smartInput = signal.paneInMode
           ? { ...(signal.agentInfo || {}), paneInMode: true }

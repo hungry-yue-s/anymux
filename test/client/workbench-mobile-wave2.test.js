@@ -1042,4 +1042,115 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
     api.unmount();
     dom.window.close();
   });
+
+  it('renders bundled real app icons in .fab-tool when AgentIcons and FabScene.renderIconHtml are present', async () => {
+    const dom = new JSDOM('<main id="host"></main><nav class="mobile-dock"></nav>', {
+      url: 'https://panel.test',
+      runScripts: 'outside-only',
+    });
+    const win = dom.window;
+    win.eval(readFileSync('plugins/ui/client/js/agent-icons-data.js', 'utf8'));
+    win.eval(readFileSync('plugins/ui/client/js/agent-status.js', 'utf8'));
+    win.eval(readFileSync('plugins/keypad/client/js/fab-scene.js', 'utf8'));
+
+    const remote = { instanceId: '42:123', sessionId: '$1', windowId: '@1', paneId: '%1' };
+    win.Api = {
+      nodeUrl: (server, path) => '/n/' + server + path,
+      workspaceUrl: (server, path) => '/n/' + server + '/api/workspace' + path,
+      get: vi.fn(async () => ({ available: true, protocol: 1 })),
+      post: vi.fn(async () => ({})),
+      del: vi.fn(),
+    };
+    win.Router = { go: vi.fn() };
+    win.MobileUI = { isMobile: () => true };
+
+    let currentAgent = { agentType: 'claude', status: 'working' };
+    win.AgentStatus.getPane = vi.fn((_sid, pid) => (pid === '%1' ? currentAgent : null));
+
+    const drawerApi = {
+      setScene: vi.fn(),
+      setPaneKey: vi.fn(),
+      setActiveAgentKind: vi.fn(),
+      syncStickyModifiers: vi.fn(),
+      setSmartKeys: vi.fn(),
+      destroy: vi.fn(),
+    };
+    win.FabDrawer = { mount: () => drawerApi };
+
+    const sessions = [];
+    class MockSession {
+      constructor(globalObj, options) {
+        this.options = options;
+        this.target = options.target;
+        this.status = 'live';
+        this.activePaneId = '%1';
+        this.context = { ...options.target, paneId: '%1', command: 'claude' };
+        this.term = { options: { fontSize: 14 }, textarea: globalObj.document.createElement('textarea'), getSelection: () => '' };
+        options.container.append(this.term.textarea);
+        this.ready = Promise.resolve();
+        this.stickyModifiers = createStickyModifiersState();
+        this.modes = { applicationCursorKeysMode: true, kittyKeyboardFlags: 0, modifyOtherKeys: 0 };
+        sessions.push(this);
+      }
+      requestContext() { return Promise.resolve(this.context); }
+      getPaneMeta() { return { command: this.context.command, cwd: '/srv/repo' }; }
+      getActivePaneModes() { return this.modes; }
+      setStickyModifier() {}
+      applyMobileKeyboardLift() {}
+      fit() {}
+      setVisible() {}
+      focus() {}
+      paste() { return true; }
+      send() { return true; }
+      dispose() { this.disposed = true; }
+    }
+
+    const host = win.document.getElementById('host');
+    const api = createWorkbench(win, { storageScope: 'test-real-icons', Session: MockSession });
+    const view = await api.create({ serverId: 'dev', ...remote });
+    await api.render('dev', view.id, { container: host });
+    sessions[0].options.onContext(sessions[0].context);
+
+    const fab = host.querySelector('.fab-tool');
+    expect(fab.classList.contains('has-app-icon')).toBe(true);
+    expect(fab.querySelector('.wb-tool-icon-slot .agent-app-icon.is-kind-claude > svg')).not.toBeNull();
+    expect(fab.querySelector('.wb-tool-glyph').textContent).toBe('✦');
+
+    // Switching to agy (Antigravity) swaps to PNG brand icon
+    currentAgent = { agentType: 'antigravity', status: 'idle' };
+    sessions[0].context.command = 'agy';
+    win.dispatchEvent(new win.CustomEvent('pane-cmd-changed', {
+      detail: { serverId: 'dev', paneId: '%1', cmd: 'agy' },
+    }));
+    expect(fab.classList.contains('has-app-icon')).toBe(true);
+    expect(fab.querySelector('.wb-tool-icon-slot .agent-app-icon.is-kind-antigravity img.agent-app-img')?.getAttribute('src')).toMatch(/^data:image\/png;base64,/);
+
+    // Switching between different agents under generic 'agent' scene updates icon cleanly
+    currentAgent = { agentType: 'cursor', status: 'working' };
+    sessions[0].context.command = 'cursor';
+    win.dispatchEvent(new win.CustomEvent('pane-cmd-changed', {
+      detail: { serverId: 'dev', paneId: '%1', cmd: 'cursor' },
+    }));
+    expect(fab.querySelector('.wb-tool-icon-slot .agent-app-icon.is-kind-cursor img.agent-app-img')).not.toBeNull();
+
+    currentAgent = { agentType: 'kimi', status: 'working' };
+    sessions[0].context.command = 'kimi';
+    win.dispatchEvent(new win.CustomEvent('pane-cmd-changed', {
+      detail: { serverId: 'dev', paneId: '%1', cmd: 'kimi' },
+    }));
+    expect(fab.querySelector('.wb-tool-icon-slot .agent-app-icon.is-kind-kimi img.agent-app-img')).not.toBeNull();
+
+    // Resetting to zsh falls back to 2x2 grid icon while preserving hidden glyph
+    currentAgent = null;
+    sessions[0].context.command = 'zsh';
+    win.dispatchEvent(new win.CustomEvent('pane-cmd-changed', {
+      detail: { serverId: 'dev', paneId: '%1', cmd: 'zsh' },
+    }));
+    expect(fab.classList.contains('has-app-icon')).toBe(false);
+    expect(fab.querySelector('.wb-tool-icon-slot svg.wb-tool-icon')).not.toBeNull();
+    expect(fab.querySelector('.wb-tool-glyph').textContent).toBe('>_');
+
+    api.unmount();
+    dom.window.close();
+  });
 });

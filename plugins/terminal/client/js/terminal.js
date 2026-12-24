@@ -525,6 +525,8 @@ function _createFabPanel(container) {
   controlsEl.setAttribute('role', 'toolbar');
   controlsEl.setAttribute('aria-label', '终端输入');
 
+  var TOOL_GRID_SVG = '<svg class="wb-tool-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>';
+
   var fabEl = null;
   if (keypadEnabled) {
     fabEl = document.createElement('button');
@@ -535,7 +537,7 @@ function _createFabPanel(container) {
     fabEl.setAttribute('aria-expanded', 'false');
     fabEl.setAttribute('aria-controls', 'terminal-key-drawer');
     fabEl.innerHTML =
-      '<svg class="wb-tool-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>' +
+      '<span class="wb-tool-icon-slot" aria-hidden="true">' + TOOL_GRID_SVG + '</span>' +
       '<span class="wb-tool-dot" aria-hidden="true"></span>';
     fabEl.addEventListener('mousedown', function (e) { e.preventDefault(); });
     fabEl.addEventListener('click', function () { toggleDrawer(true); });
@@ -870,6 +872,21 @@ function _createFabPanel(container) {
   var fitTimer = null;
   var lastAutoSceneId = null;
   var lastSyncedPaneKey = '';
+  var lastActiveKind = null;
+
+  function resolveActiveIconKind(agentInfo, cmd, title, sceneId) {
+    if (!sceneId || sceneId === 'terminal') return null;
+    if (agentInfo && agentInfo.agentType) return agentInfo.agentType;
+    if (agentInfo && agentInfo.appKind) return agentInfo.appKind;
+    if (cmd && window.AgentIcons && typeof window.AgentIcons.detectFromPane === 'function') {
+      var detected = window.AgentIcons.detectFromPane({ command: cmd, title: title || '' });
+      if (detected && detected.appKind) return detected.appKind;
+    }
+    if (cmd && window.AgentIcons && typeof window.AgentIcons.resolveKind === 'function') {
+      return window.AgentIcons.resolveKind(cmd, null) || null;
+    }
+    return null;
+  }
 
   function resolveActiveSceneId(cmdOverride) {
     if (!window.FabScene) return 'terminal';
@@ -909,8 +926,34 @@ function _createFabPanel(container) {
     return 'terminal';
   }
 
-  function updateContextKeyForScene(sceneId) {
-    currentCtxKey = SCENE_CTX_KEYS[sceneId] || SCENE_CTX_KEYS.terminal;
+  function resolveActiveSceneInfo(cmdOverride) {
+    var sceneId = resolveActiveSceneId(cmdOverride);
+    var scenes = window.FabScene ? window.FabScene.loadScenes() : [];
+    var sceneObj = null;
+    for (var i = 0; i < scenes.length; i++) {
+      if (scenes[i] && scenes[i].id === sceneId) {
+        sceneObj = scenes[i];
+        break;
+      }
+    }
+    var pane = getCurrentPaneRecord();
+    var cmd = typeof cmdOverride === 'string' ? cmdOverride : ((pane && pane.command) || '');
+    var title = (pane && pane.title) || '';
+    var serverId = getActiveServerId();
+    var paneId = typeof state !== 'undefined' && state ? state.currentPane : '';
+    var agentInfo = (paneId && window.AgentStatus && typeof window.AgentStatus.getPane === 'function')
+      ? window.AgentStatus.getPane(serverId, paneId)
+      : null;
+    return {
+      sceneId: sceneId,
+      sceneObj: sceneObj,
+      activeKind: resolveActiveIconKind(agentInfo, cmd, title, sceneId),
+    };
+  }
+
+  function updateContextKeyForScene(sceneId, sceneObj, activeKind) {
+    var resolvedId = sceneId || 'terminal';
+    currentCtxKey = SCENE_CTX_KEYS[resolvedId] || SCENE_CTX_KEYS.terminal;
     var ctxBtn = quickKeysEl.querySelector('[data-terminal-key="ctx"]');
     if (ctxBtn) {
       var lbl = ctxBtn.querySelector('.mobile-key-label');
@@ -918,7 +961,20 @@ function _createFabPanel(container) {
       if (lbl) lbl.textContent = currentCtxKey.label;
       if (sub && currentCtxKey.popup) sub.textContent = currentCtxKey.popup.label;
     }
-    if (fabEl) fabEl.classList.toggle('has-scene', Boolean(sceneId && sceneId !== 'terminal'));
+    if (fabEl) {
+      fabEl.dataset.scene = resolvedId;
+      fabEl.classList.toggle('has-scene', Boolean(resolvedId && resolvedId !== 'terminal'));
+      var realIconHtml = (resolvedId !== 'terminal' && window.FabScene && typeof window.FabScene.renderIconHtml === 'function')
+        ? window.FabScene.renderIconHtml(sceneObj || resolvedId, {
+          agentKind: activeKind,
+          uid: 'term-tool-' + resolvedId,
+          preferRealOnly: true,
+        })
+        : '';
+      fabEl.classList.toggle('has-app-icon', Boolean(realIconHtml));
+      var slot = fabEl.querySelector('.wb-tool-icon-slot');
+      if (slot) slot.innerHTML = realIconHtml || TOOL_GRID_SVG;
+    }
   }
 
   function syncSceneForActivePane(cmdOverride, auto, forceSync) {
@@ -927,18 +983,25 @@ function _createFabPanel(container) {
     if (paneChanged) {
       lastSyncedPaneKey = paneKey;
       lastAutoSceneId = null;
+      lastActiveKind = null;
     }
-    var sceneId = resolveActiveSceneId(cmdOverride);
+    var info = resolveActiveSceneInfo(cmdOverride);
+    var sceneId = info.sceneId;
     var autoChanged = sceneId !== lastAutoSceneId;
+    var kindChanged = info.activeKind !== lastActiveKind;
     lastAutoSceneId = sceneId;
-    if (forceSync || autoChanged || paneChanged || !drawerVisible) {
-      updateContextKeyForScene(sceneId);
+    lastActiveKind = info.activeKind;
+    if (forceSync || autoChanged || kindChanged || paneChanged || !drawerVisible) {
+      updateContextKeyForScene(sceneId, info.sceneObj, info.activeKind);
       if (fabDrawerApi) {
         if (typeof fabDrawerApi.setPaneKey === 'function') {
           fabDrawerApi.setPaneKey(paneKey);
         }
         if (typeof fabDrawerApi.setScene === 'function') {
           fabDrawerApi.setScene(sceneId, auto ? { auto: true } : undefined);
+        }
+        if (typeof fabDrawerApi.setActiveAgentKind === 'function') {
+          fabDrawerApi.setActiveAgentKind(info.activeKind);
         }
       }
     }
@@ -990,11 +1053,22 @@ function _createFabPanel(container) {
 
       fabDrawerApi = window.FabDrawer.mount(drawerMountEl, {
         paneKey: getCurrentPaneKey(),
+        agentKind: resolveActiveSceneInfo().activeKind,
         getPaneModes: getPaneModes,
         getStickyModifiers: getStickyModifiers,
         onToggleModifier: toggleModifier,
         onScenePinned: function () { syncSceneForActivePane(null, true, true); },
-        onSceneChange: function (sceneId) { updateContextKeyForScene(sceneId); },
+        onSceneChange: function (sceneId) {
+          var scenes = window.FabScene ? window.FabScene.loadScenes() : [];
+          var sceneObj = null;
+          for (var i = 0; i < scenes.length; i++) {
+            if (scenes[i] && scenes[i].id === sceneId) {
+              sceneObj = scenes[i];
+              break;
+            }
+          }
+          updateContextKeyForScene(sceneId, sceneObj, null);
+        },
         sendKey: function (seq) {
           if (seq === '__upload__') {
             openFilePicker();

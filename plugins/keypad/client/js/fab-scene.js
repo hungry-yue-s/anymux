@@ -1532,6 +1532,99 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   });
 }
 
+const SCENE_ICON_KIND = {
+  terminal: 'shell',
+  claude: 'claude',
+  codex: 'codex',
+  antigravity: 'antigravity',
+  gemini: 'gemini',
+  opencode: 'opencode',
+  vim: 'editor',
+  lazygit: 'git',
+  monitor: 'monitor',
+  repl: 'db',
+};
+const REPL_SUBKINDS = new Set(['python', 'node', 'db', 'rust', 'go']);
+const TMUX_LOGOMARK_SVG =
+  '<span class="agent-app-icon is-kind-tmux" aria-hidden="true">' +
+  '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">' +
+  '<path d="M3 16.5h18v1.8A2.7 2.7 0 0 1 18.3 21H5.7A2.7 2.7 0 0 1 3 18.3v-1.8Z" fill="#1BB91F"/>' +
+  '<rect x="3" y="3" width="18" height="18" rx="2.7" stroke="currentColor" stroke-width="1.75"/>' +
+  '<path d="M12 3v13.5M12 10.5h9M3 16.5h18" stroke="currentColor" stroke-width="1.6"/>' +
+  '</svg></span>';
+const GENERIC_AGENT_SVG =
+  '<span class="agent-app-icon is-kind-agent is-agent" aria-hidden="true">' +
+  '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true" focusable="false">' +
+  '<path d="M11 3.5 12.6 8l4.4 1.6-4.4 1.6L11 15.7l-1.6-4.5L5 9.6 9.4 8Z" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round"/>' +
+  '<path d="m18.5 14 .8 2.2 2.2.8-2.2.8-.8 2.2-.8-2.2-2.2-.8 2.2-.8Z" fill="currentColor"/>' +
+  '</svg></span>';
+
+function _escapeIconText(str) {
+  return String(str == null ? '' : str).replace(/[&<>"']/g, (ch) => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+  })[ch]);
+}
+
+/**
+ * Render bundled real app/agent SVG or PNG HTML for a scene or active pane kind.
+ * Falls back to the scene's fallback glyph when window.AgentIcons is unavailable.
+ */
+function renderIconHtml(sceneOrId, opts = {}) {
+  const sceneObj = (sceneOrId && typeof sceneOrId === 'object') ? sceneOrId : null;
+  const sceneId = sceneObj ? String(sceneObj.id || '') : String(sceneOrId || 'terminal');
+  const agentIcons = (typeof window !== 'undefined' && window.AgentIcons) ? window.AgentIcons : null;
+  const agentKind = opts && typeof opts.agentKind === 'string' ? opts.agentKind.trim().toLowerCase() : '';
+  const uid = opts && opts.uid ? String(opts.uid) : '';
+  const preferRealOnly = Boolean(opts && opts.preferRealOnly);
+
+  if (sceneObj && !sceneObj.builtin) {
+    if (sceneObj.icon && !preferRealOnly) {
+      return '<span class="agent-app-icon is-scene-glyph" aria-hidden="true">' + _escapeIconText(sceneObj.icon) + '</span>';
+    }
+    if (agentIcons && typeof agentIcons.appIcon === 'function' && Array.isArray(sceneObj.detect) && sceneObj.detect.length) {
+      const resolvedKind = agentIcons.resolveKind ? agentIcons.resolveKind(sceneObj.detect[0], null) : '';
+      if (resolvedKind && resolvedKind !== 'shell') {
+        return agentIcons.appIcon(resolvedKind, uid);
+      }
+    }
+    if (preferRealOnly) return '';
+    return (agentIcons && typeof agentIcons.appIcon === 'function') ? agentIcons.appIcon('shell', uid) : '';
+  }
+
+  if (sceneId === 'tmux') {
+    return TMUX_LOGOMARK_SVG;
+  }
+
+  if (sceneId === 'agent') {
+    if (agentKind && agentIcons && typeof agentIcons.appIcon === 'function'
+        && typeof agentIcons.isAgentKind === 'function' && agentIcons.isAgentKind(agentKind)) {
+      return agentIcons.appIcon(agentKind, uid);
+    }
+    return GENERIC_AGENT_SVG;
+  }
+
+  if (sceneId === 'repl' && agentIcons && typeof agentIcons.appIcon === 'function') {
+    const subKind = REPL_SUBKINDS.has(agentKind) ? agentKind : 'db';
+    return agentIcons.appIcon(subKind, uid);
+  }
+
+  const mappedKind = SCENE_ICON_KIND[sceneId];
+  if (mappedKind && agentIcons && typeof agentIcons.appIcon === 'function') {
+    return agentIcons.appIcon(mappedKind, uid);
+  }
+
+  if (preferRealOnly) return '';
+  const builtinMatch = BUILTIN_SCENES.find((s) => s.id === sceneId);
+  const fallbackGlyph = (sceneObj && sceneObj.icon) || (builtinMatch && builtinMatch.icon) || '';
+  return fallbackGlyph
+    ? '<span class="agent-app-icon is-scene-glyph" aria-hidden="true">' + _escapeIconText(fallbackGlyph) + '</span>'
+    : '';
+}
+
 // ─── Browser global exposure (IIFE guards against re-execution) ──────────────
 (function exposeBrowserGlobal() {
   const target = typeof window !== 'undefined' ? window : null;
@@ -1544,6 +1637,7 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
       matchScene,
       resolveScene,
       resolveSceneId,
+      renderIconHtml,
       getPinnedScene,
       setPinnedScene,
       getScenePatch,
