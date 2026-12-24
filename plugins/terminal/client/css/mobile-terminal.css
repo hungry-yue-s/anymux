@@ -4,23 +4,37 @@
     --mobile-tools-height: min(42dvh, 356px);
   }
   .mobile-terminal-controls {
+    --kb-tray: color-mix(in srgb, var(--workspace-sidebar, var(--bg-deep)) 94%, var(--workspace-bg, var(--bg-primary)));
+    --kb-key-bg: color-mix(in srgb, var(--workspace-hover, var(--bg-hover)) 88%, #ffffff 6%);
+    --kb-key-muted: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 84%, var(--workspace-hover, var(--bg-hover)));
+    --kb-key-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.09), 0 1px 0 rgba(0, 0, 0, 0.44);
+    --kb-well: color-mix(in srgb, var(--workspace-bg, var(--bg-primary)) 44%, transparent);
     position: relative;
     display: flex;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
     flex: 0 0 auto;
     min-height: 50px;
     min-width: 0;
     padding: 3px max(6px, env(safe-area-inset-right, 0px)) calc(3px + env(safe-area-inset-bottom, 0px)) max(6px, env(safe-area-inset-left, 0px));
-    border-top: 1px solid var(--workspace-line, var(--border-subtle));
+    border-top: 1px solid color-mix(in srgb, var(--workspace-line, var(--border-subtle)) 60%, transparent);
     color: var(--workspace-text, var(--text-primary));
-    background: var(--workspace-bg, var(--bg-primary));
+    background: var(--kb-tray);
+  }
+  html[data-color-scheme="light"] .mobile-terminal-controls {
+    --kb-tray: color-mix(in srgb, var(--workspace-sidebar, #e6eaf0) 92%, var(--workspace-bg, #f4f6f9));
+    --kb-key-bg: var(--ui-surface-raised, #ffffff);
+    --kb-key-muted: color-mix(in srgb, var(--workspace-sidebar, #dde2eb) 58%, #ffffff);
+    --kb-key-shadow: 0 1px 0 rgba(15, 23, 42, 0.14), 0 0.5px 1.5px rgba(15, 23, 42, 0.06);
+    --kb-well: color-mix(in srgb, var(--workspace-line, #cfd6e3) 34%, transparent);
   }
   html.mobile-keyboard-open .mobile-terminal-controls {
     padding-bottom: 3px;
   }
   .mobile-terminal-controls button {
     appearance: none;
+    position: relative;
+    isolation: isolate;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -28,18 +42,17 @@
     min-width: 44px;
     min-height: 44px;
     height: 44px;
-    padding: 0 8px;
-    border: 1px solid var(--workspace-line, var(--border));
+    padding: 0 6px;
+    border: 0;
     border-radius: 9px;
     color: inherit;
-    background: var(--workspace-panel, var(--bg-card));
+    background: transparent;
     font-family: inherit;
-    font-size: 12px;
-    font-weight: 600;
+    font-size: 12.5px;
+    font-weight: 500;
     line-height: 1;
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
-    transition: background .15s, border-color .15s;
   }
   .mobile-terminal-controls .wb-mobile-kbd-dismiss {
     display: none;
@@ -50,6 +63,22 @@
     height: 44px;
     padding: 0;
   }
+  .mobile-terminal-controls .wb-mobile-kbd-dismiss::before,
+  .mobile-terminal-controls .mobile-terminal-keyboard::before,
+  .mobile-terminal-controls .fab-tool::before {
+    content: '';
+    position: absolute;
+    inset: 4px;
+    border-radius: 10px;
+    background: transparent;
+    z-index: -1;
+    pointer-events: none;
+    transition: background 120ms ease, transform 120ms ease;
+  }
+  .mobile-terminal-controls .wb-mobile-kbd-dismiss::before {
+    background: var(--kb-key-muted);
+    box-shadow: var(--kb-key-shadow);
+  }
   .mobile-terminal-controls .wb-mobile-kbd-dismiss svg { width: 17px; height: 17px; }
   html.mobile-keyboard-open .mobile-terminal-controls .wb-mobile-kbd-dismiss {
     display: inline-flex;
@@ -57,29 +86,40 @@
   html.mobile-keyboard-open .mobile-terminal-controls .mobile-terminal-keyboard {
     display: none;
   }
-  .mobile-terminal-controls svg { width: 17px; height: 17px; flex-shrink: 0; }
+  .mobile-terminal-controls svg { width: 18px; height: 18px; flex-shrink: 0; }
   .mobile-terminal-controls .fab-tool {
-    position: static;
+    position: relative;
     inset: auto;
-    width: auto;
+    width: 44px;
     min-width: 44px;
     min-height: 44px;
     height: 44px;
-    flex: 0 0 auto;
-    padding: 0 8px;
+    flex: 0 0 44px;
+    padding: 0;
+    color: var(--workspace-muted, var(--text-secondary));
     box-shadow: none;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     transform: none;
     z-index: auto;
   }
-  .mobile-terminal-controls .fab-tool.has-scene::after {
-    content: "";
+  .mobile-terminal-controls .fab-tool.has-scene {
+    color: var(--workspace-text, var(--text-primary));
+  }
+  .mobile-terminal-controls .fab-tool .wb-tool-dot {
+    display: none;
+    position: absolute;
+    top: 8px;
+    right: 7px;
     width: 5px;
     height: 5px;
     border-radius: 50%;
     background: var(--workspace-accent, var(--accent-blue));
-    flex: 0 0 auto;
+    pointer-events: none;
+    z-index: 1;
+  }
+  .mobile-terminal-controls .fab-tool.has-scene .wb-tool-dot {
+    display: block;
   }
   .mobile-quick-wrap {
     display: flex;
@@ -105,82 +145,119 @@
     flex: 0 0 100%;
     width: 100%;
     min-width: 100%;
-    gap: 3px;
+    gap: 5px;
     scroll-snap-align: start;
     scroll-snap-stop: always;
   }
   .mobile-key-page button {
     position: relative;
+    isolation: isolate;
     flex: 1 1 0;
     min-width: 44px;
     min-height: 44px;
     height: 44px;
     padding: 0 4px;
-    font-family: var(--ms-mono, ui-monospace, monospace);
+    font-family: inherit;
+    font-weight: 500;
     color: var(--workspace-text, var(--text-primary));
     background: transparent;
     white-space: nowrap;
   }
+  .mobile-key-page button::before {
+    content: '';
+    position: absolute;
+    inset: 3px 0;
+    border-radius: 8.5px;
+    background: var(--kb-key-bg);
+    box-shadow: var(--kb-key-shadow);
+    z-index: -1;
+    pointer-events: none;
+    transition: background 120ms ease, transform 120ms ease;
+  }
+  .mobile-key-page button[data-terminal-key="ctrl-mod"]::before,
+  .mobile-key-page button[data-terminal-key="alt-mod"]::before,
+  .mobile-key-page button[data-terminal-key="shift-mod"]::before {
+    background: var(--kb-key-muted);
+  }
   .mobile-terminal-quick-keys button.is-active {
-    background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 18%, var(--workspace-panel, var(--bg-card)));
-    border-color: var(--workspace-accent, var(--accent-blue));
     color: var(--workspace-accent, var(--accent-blue));
-    font-weight: 700;
+    font-weight: 600;
+  }
+  .mobile-terminal-quick-keys button.is-active:not(.is-locked)::before {
+    background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 16%, var(--kb-key-bg));
   }
   .mobile-terminal-quick-keys button.is-active:not(.is-locked)::after {
     content: "";
     position: absolute;
-    top: 4px;
+    top: 7px;
     left: 5px;
-    width: 5px;
-    height: 5px;
+    width: 4px;
+    height: 4px;
     border-radius: 50%;
     background: currentColor;
+    z-index: 1;
   }
   .mobile-terminal-quick-keys button.is-locked {
-    background: var(--workspace-accent, var(--accent-blue));
-    border-color: var(--workspace-accent, var(--accent-blue));
-    color: var(--ui-on-accent, var(--workspace-bg, var(--bg-primary)));
-    box-shadow: inset 0 -2px 0 currentColor;
+    color: var(--ui-on-accent, #ffffff);
     font-weight: 700;
+  }
+  .mobile-terminal-quick-keys button.is-locked::before {
+    background: var(--workspace-accent, var(--accent-blue));
+    box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.22), 0 1px 2px rgba(0, 0, 0, 0.2);
+  }
+  .mobile-terminal-quick-keys button.is-locked::after {
+    content: '';
+    position: absolute;
+    left: 50%;
+    bottom: 6px;
+    width: 12px;
+    height: 2px;
+    transform: translateX(-50%);
+    border-radius: 999px;
+    background: currentColor;
+    opacity: 0.86;
+    z-index: 1;
   }
   .mobile-key-sub {
     position: absolute;
-    top: 2px;
-    right: 4px;
-    font-size: 9px;
+    top: 6px;
+    right: 5px;
+    font-size: 8px;
     line-height: 1;
     font-weight: 500;
-    opacity: .64;
+    opacity: 0.36;
     pointer-events: none;
+    z-index: 1;
   }
   .mobile-quick-dots {
     display: flex;
     justify-content: center;
     align-items: center;
     gap: 4px;
-    padding-top: 2px;
+    height: 4px;
     pointer-events: none;
   }
   .mobile-quick-dot {
     width: 4px;
-    height: 4px;
+    height: 2.5px;
     border-radius: 999px;
-    background: var(--workspace-line-strong, var(--border));
-    transition: width .15s, background .15s;
+    background: var(--workspace-text, var(--text-primary));
+    opacity: 0.2;
+    transition: width .15s, opacity .15s, background .15s;
   }
   .mobile-quick-dot.is-active {
     width: 10px;
+    opacity: 0.72;
     background: var(--workspace-accent, var(--accent-blue));
   }
   .mobile-flick-preview {
     position: fixed;
     display: none;
     transform: translate(-50%, -100%);
-    padding: 5px 10px;
-    border-radius: 10px;
+    padding: 5px 11px;
+    border-radius: 999px;
     background: var(--workspace-accent, var(--accent-blue));
-    color: var(--ui-on-accent, var(--workspace-bg, var(--bg-primary)));
+    color: var(--ui-on-accent, #ffffff);
     font: 600 12px/1.2 var(--ms-mono, ui-monospace, monospace);
     box-shadow: var(--ui-shadow-md, 0 6px 20px rgba(0, 0, 0, 0.28));
     pointer-events: none;
@@ -195,15 +272,22 @@
     min-height: 44px;
     height: 44px;
     padding: 0;
-    border-color: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 42%, transparent);
-    color: var(--workspace-text, var(--text-primary));
-    background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 14%, var(--workspace-panel, var(--bg-card)));
+    color: var(--workspace-accent, var(--accent-blue));
+  }
+  .mobile-terminal-controls .mobile-terminal-keyboard::before {
+    background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 12%, var(--kb-key-muted));
   }
   html.status-standalone:not(.mobile-keyboard-open) .mobile-terminal-controls {
     flex-basis: auto;
     padding-bottom: calc(4px + env(safe-area-inset-bottom, 0px));
   }
-  .mobile-terminal-controls button:active { background: var(--workspace-hover, var(--bg-hover)); transform: none; }
+  .mobile-terminal-controls button:active::before {
+    background: var(--workspace-hover, var(--bg-hover));
+    transform: translateY(0.5px);
+  }
+  .mobile-key-page button:active::before {
+    background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 20%, var(--kb-key-bg));
+  }
   .mobile-terminal-controls button:focus-visible {
     outline: 2px solid var(--workspace-accent, var(--accent-blue));
     outline-offset: -3px;
@@ -224,10 +308,10 @@
   }
   .fab-drawer-mount.open { visibility: visible; }
   .fab-drawer-mount > .fab-drawer {
-    border-top: 1px solid var(--workspace-line-strong, var(--border));
-    border-radius: 22px 22px 0 0;
-    background: var(--workspace-panel, var(--bg-card));
-    box-shadow: var(--ui-shadow-sheet, 0 -10px 32px rgba(0, 0, 0, 0.28));
+    border-top: 1px solid color-mix(in srgb, var(--workspace-line, var(--border)) 65%, transparent);
+    border-radius: 20px 20px 0 0;
+    background: var(--kb-tray);
+    box-shadow: var(--ui-shadow-sheet, 0 -12px 36px rgba(0, 0, 0, 0.34));
     padding-bottom: env(safe-area-inset-bottom, 0px);
   }
   html[data-wallpaper-active] .mobile-terminal-controls {

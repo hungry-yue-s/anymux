@@ -535,7 +535,8 @@ function _createFabPanel(container) {
     fabEl.setAttribute('aria-expanded', 'false');
     fabEl.setAttribute('aria-controls', 'terminal-key-drawer');
     fabEl.innerHTML =
-      '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m5 7 5 5-5 5"/><path d="M13 17h6"/></svg><span>工具</span>';
+      '<svg class="wb-tool-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>' +
+      '<span class="wb-tool-dot" aria-hidden="true"></span>';
     fabEl.addEventListener('mousedown', function (e) { e.preventDefault(); });
     fabEl.addEventListener('click', function () { toggleDrawer(true); });
     controlsEl.appendChild(fabEl);
@@ -582,11 +583,12 @@ function _createFabPanel(container) {
     btn.appendChild(labelSpan);
 
     var subSpan = null;
-    if (spec.popup) {
+    var subText = spec.subLabel || (spec.popup && spec.popup.label);
+    if (subText) {
       subSpan = document.createElement('span');
       subSpan.className = 'mobile-key-sub';
       subSpan.setAttribute('aria-hidden', 'true');
-      subSpan.textContent = spec.popup.label;
+      subSpan.textContent = subText;
       btn.appendChild(subSpan);
     }
 
@@ -759,11 +761,11 @@ function _createFabPanel(container) {
 
   var pages = [
     [
-      { id: 'esc', label: 'Esc', ariaLabel: '发送 Escape', run: function () { sendKeyData('\x1b'); }, popup: { label: 'Esc×2', run: function () { sendKeyWrites(['\x1b', '\x1b']); } } },
-      { id: 'tab', label: 'Tab', ariaLabel: '发送 Tab', run: function () { sendKeyData('\t'); }, popup: { label: '⇧Tab', run: function () { sendKeyData('\x1b[Z', { raw: true }); } } },
-      { id: 'ctrl-mod', label: 'Ctrl', ariaLabel: 'Ctrl 修饰键（双击锁定）', isMod: true, run: function () { toggleModifier('ctrl'); }, popup: { label: '^C', run: function () { sendKeyData('\x03', { raw: true }); } } },
-      { id: 'alt-mod', label: 'Alt', ariaLabel: 'Alt 修饰键（双击锁定）', isMod: true, run: function () { toggleModifier('alt'); }, popup: { label: '^J', run: function () { sendKeyData('\n', { raw: true }); } } },
-      { id: 'enter', label: '↵', ariaLabel: 'Enter', run: function () { sendKeyData('\r'); }, popup: { label: '^J', run: function () { sendKeyData('\n', { raw: true }); } } },
+      { id: 'esc', label: 'Esc', subLabel: '×2', ariaLabel: '发送 Escape', run: function () { sendKeyData('\x1b'); }, popup: { label: 'Esc×2', run: function () { sendKeyWrites(['\x1b', '\x1b']); } } },
+      { id: 'tab', label: 'Tab', subLabel: '⇧', ariaLabel: '发送 Tab', run: function () { sendKeyData('\t'); }, popup: { label: '⇧Tab', run: function () { sendKeyData('\x1b[Z', { raw: true }); } } },
+      { id: 'ctrl-mod', label: 'Ctrl', subLabel: '^C', ariaLabel: 'Ctrl 修饰键（双击锁定）', isMod: true, run: function () { toggleModifier('ctrl'); }, popup: { label: '^C', run: function () { sendKeyData('\x03', { raw: true }); } } },
+      { id: 'alt-mod', label: 'Alt', subLabel: '^J', ariaLabel: 'Alt 修饰键（双击锁定）', isMod: true, run: function () { toggleModifier('alt'); }, popup: { label: '^J', run: function () { sendKeyData('\n', { raw: true }); } } },
+      { id: 'enter', label: '↵', subLabel: '^J', ariaLabel: 'Enter', run: function () { sendKeyData('\r'); }, popup: { label: '^J', run: function () { sendKeyData('\n', { raw: true }); } } },
     ],
     [
       { id: 'shift-mod', label: 'Shift', ariaLabel: 'Shift 修饰键（双击锁定）', isMod: true, run: function () { toggleModifier('shift'); }, popup: { label: '⇧Tab', run: function () { sendKeyData('\x1b[Z', { raw: true }); } } },

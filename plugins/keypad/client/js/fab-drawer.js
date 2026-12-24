@@ -132,6 +132,7 @@
 
     /* ── DOM skeleton ─────────────────────────────────────────────── */
     var drawerEl = h('div', { class: 'fab-drawer', role: 'region', 'aria-label': '终端工具台' });
+    var grabberEl = h('div', { class: 'fab-drawer-grabber', 'aria-hidden': 'true' });
     var headerEl = h('div', { class: 'fab-drawer-header' });
     var overrideEl = h('div', { class: 'fab-override-menu' });
     var tabbarEl = h('div', { class: 'fab-drawer-tabbar', role: 'group', 'aria-label': '快捷操作分类' });
@@ -139,6 +140,7 @@
     var bodyEl = h('div', { class: 'fab-drawer-body' });
     var flickPreviewEl = h('div', { class: 'fab-flick-preview', 'aria-hidden': 'true', hidden: 'hidden' });
 
+    drawerEl.appendChild(grabberEl);
     drawerEl.appendChild(overrideEl);
     drawerEl.appendChild(headerEl);
     drawerEl.appendChild(tabbarEl);
@@ -256,18 +258,23 @@
       var s = getScene();
       if (!s) return h('span');
       var pinned = isScenePinned();
-      var children = [
-        h('span', { class: 'dot', 'aria-hidden': 'true' }),
-      ];
+      var children = [];
       if (s.icon) {
         children.push(h('span', { class: 'scene-icon', 'aria-hidden': 'true' }, [s.icon]));
       }
       children.push(h('span', { class: 'scene-name' }, [s.name]));
-      children.push(h('span', { class: 'scene-source-tag' }, [pinned ? '📌' : '自动']));
+      if (pinned) {
+        children.push(h('span', {
+          class: 'scene-pin-icon',
+          title: '已固定到当前窗格',
+          'aria-hidden': 'true',
+          html: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.8 2.4 13.6 6.2l-1.3 1.3-1-.3-2.6 2.6.5 2-.9.9-2.8-2.8L3 12.4 2.3 13l.6-.7 2.5-2.5-2.8-2.8.9-.9 2 .5 2.6-2.6-.3-1z"/></svg>',
+        }));
+      }
       children.push(h('span', {
         class: 'scene-chevron',
         'aria-hidden': 'true',
-        html: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="m5 6 3 3 3-3"/></svg>',
+        html: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 6.25 3.5 3.5 3.5-3.5"/></svg>',
       }));
       return h('button', {
         class: 'scene-inline' + (pinned ? ' is-pinned' : ''),
@@ -293,7 +300,7 @@
         title: state.editMode ? '完成编辑' : '编辑快捷按键',
         'aria-label': state.editMode ? '完成编辑' : '编辑快捷按键',
         'aria-pressed': state.editMode ? 'true' : 'false',
-        html: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+        html: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>',
         onclick: function () {
           state.editMode = !state.editMode;
           state.overrideMenuOpen = false;
@@ -306,7 +313,7 @@
           class: 'fab-drawer-upload-btn',
           title: '上传图片或文件',
           'aria-label': '上传图片或文件',
-          html: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15.5-4.5-4.5L6 20"/></svg>',
+          html: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15.5-4.5-4.5L6 20"/></svg>',
           onclick: function () {
             options.onUpload();
           },
@@ -316,7 +323,7 @@
       headerEl.appendChild(h('button', {
         class: 'fab-drawer-kbd-btn',
         'aria-label': '切换到键盘输入',
-        html: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 15h10"/></svg>',
+        html: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M6.5 9.5h.01M10 9.5h.01M14 9.5h.01M17.5 9.5h.01M6.5 12.5h.01M10 12.5h.01M14 12.5h.01M17.5 12.5h.01M8 15.5h8"/></svg>',
         onclick: function () {
           if (options.onKeyboard) options.onKeyboard();
         },
@@ -325,7 +332,7 @@
       headerEl.appendChild(h('button', {
         class: 'fab-drawer-close',
         'aria-label': '收起终端工具',
-        html: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="m6 6 12 12M6 18 18 6"/></svg>',
+        html: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="m6 6 12 12M6 18 18 6"/></svg>',
         onclick: function () {
           if (options.onClose) options.onClose();
         },

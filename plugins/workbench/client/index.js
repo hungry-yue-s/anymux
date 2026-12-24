@@ -846,6 +846,7 @@ export function createWorkbench(global, options = {}) {
     trigger.setAttribute('aria-expanded', 'false');
     trigger.setAttribute('aria-controls', drawer.id);
     trigger.setAttribute('aria-label', '打开终端工具');
+    trigger.innerHTML = '<svg class="wb-tool-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>';
     const triggerDot = element('span', 'wb-tool-dot');
     triggerDot.setAttribute('aria-hidden', 'true');
     const triggerGlyph = element('span', 'wb-tool-glyph', '>_');
@@ -859,6 +860,7 @@ export function createWorkbench(global, options = {}) {
     const applySceneVisuals = (sceneId, sceneObj = null) => {
       const resolvedId = sceneId || 'terminal';
       trigger.dataset.scene = resolvedId;
+      trigger.classList.toggle('has-scene', resolvedId !== 'terminal');
       triggerGlyph.textContent = sceneObj?.icon || SCENE_GLYPHS[resolvedId] || '>_';
       primaryStrip.setScene(resolvedId);
     };

@@ -1,6 +1,11 @@
 /* keypad's styles, loaded right after plugins/ui/client/css/style.css. */
 
 .fab-drawer {
+  --kb-tray: color-mix(in srgb, var(--workspace-sidebar, var(--bg-deep)) 94%, var(--workspace-bg, var(--bg-primary)));
+  --kb-key-bg: color-mix(in srgb, var(--workspace-hover, var(--bg-hover)) 88%, #ffffff 6%);
+  --kb-key-muted: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 84%, var(--workspace-hover, var(--bg-hover)));
+  --kb-key-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.09), 0 1px 0 rgba(0, 0, 0, 0.44);
+  --kb-well: color-mix(in srgb, var(--workspace-bg, var(--bg-primary)) 44%, transparent);
   position: fixed;
   left: 0;
   right: 0;
@@ -9,10 +14,10 @@
   height: 40dvh;
   max-height: 40vh;
   max-height: 40dvh;
-  background: var(--workspace-panel, var(--bg-card));
-  border-top: 1px solid var(--workspace-line-strong, var(--border));
+  background: var(--kb-tray);
+  border-top: 1px solid color-mix(in srgb, var(--workspace-line, var(--border)) 65%, transparent);
   border-radius: 0;
-  box-shadow: var(--ui-shadow-sheet, 0 -10px 32px rgba(0, 0, 0, 0.28));
+  box-shadow: var(--ui-shadow-sheet, 0 -12px 36px rgba(0, 0, 0, 0.34));
   z-index: 201;
   transform: translateY(100%);
   transition: transform 0.25s ease;
@@ -21,16 +26,24 @@
   overflow: hidden;
 }
 
+html[data-color-scheme="light"] .fab-drawer {
+  --kb-tray: color-mix(in srgb, var(--workspace-sidebar, #e6eaf0) 92%, var(--workspace-bg, #f4f6f9));
+  --kb-key-bg: var(--ui-surface-raised, #ffffff);
+  --kb-key-muted: color-mix(in srgb, var(--workspace-sidebar, #dde2eb) 58%, #ffffff);
+  --kb-key-shadow: 0 1px 0 rgba(15, 23, 42, 0.14), 0 0.5px 1.5px rgba(15, 23, 42, 0.06);
+  --kb-well: color-mix(in srgb, var(--workspace-line, #cfd6e3) 34%, transparent);
+}
+
 .fab-drawer.open {
   transform: translateY(0);
 }
 
 .fab-drawer-mount > .fab-drawer {
   pointer-events: auto;
-  background: var(--workspace-panel, var(--bg-card));
-  border-top: 1px solid var(--workspace-line-strong, var(--border));
-  border-radius: 18px 18px 0 0;
-  box-shadow: var(--ui-shadow-sheet, 0 -10px 32px rgba(0, 0, 0, 0.28));
+  background: var(--kb-tray);
+  border-top: 1px solid color-mix(in srgb, var(--workspace-line, var(--border)) 65%, transparent);
+  border-radius: 20px 20px 0 0;
+  box-shadow: var(--ui-shadow-sheet, 0 -12px 36px rgba(0, 0, 0, 0.34));
   display: flex;
   flex-direction: column;
   height: 100%;
@@ -45,30 +58,40 @@
   transition: none;
 }
 
+.fab-drawer-grabber {
+  flex: 0 0 auto;
+  width: 32px;
+  height: 3.5px;
+  margin: 6px auto 0;
+  border-radius: 999px;
+  background: var(--workspace-text, var(--text-primary));
+  opacity: 0.22;
+}
+
 html[data-native-transparency] .fab-drawer-mount > .fab-drawer {
-  background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 84%, transparent);
+  background: color-mix(in srgb, var(--kb-tray) 84%, transparent);
   -webkit-backdrop-filter: blur(14px) saturate(1.25);
   backdrop-filter: blur(14px) saturate(1.25);
 }
 
 html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
-  background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 84%, transparent);
+  background: color-mix(in srgb, var(--kb-tray) 84%, transparent);
   -webkit-backdrop-filter: blur(var(--glass-float-blur, 14px)) saturate(var(--anymux-wp-saturate, 125%));
   backdrop-filter: blur(var(--glass-float-blur, 14px)) saturate(var(--anymux-wp-saturate, 125%));
 }
 
-/* ── Header (48px) ──────────────────────────────────────────────────────────── */
+/* ── Header (44px) ──────────────────────────────────────────────────────────── */
 
 .fab-drawer-mount > .fab-drawer .fab-drawer-header,
 .fab-drawer-header {
   display: flex;
   align-items: center;
   gap: 2px;
-  flex: 0 0 48px;
-  height: 48px;
-  min-height: 48px;
+  flex: 0 0 44px;
+  height: 44px;
+  min-height: 44px;
   min-width: 0;
-  padding: 2px 8px 0 10px;
+  padding: 0 6px 0 8px;
 }
 
 .fab-drawer-heading {
@@ -79,19 +102,22 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 }
 
 .fab-drawer-header .scene-inline {
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   min-height: 44px;
   max-width: 100%;
   min-width: 0;
   padding: 0 10px;
+  border: 0;
   border-radius: 10px;
-  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 10%, var(--workspace-hover, var(--bg-hover)));
-  border: 1px solid color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 26%, transparent);
+  background: transparent;
   font-family: inherit;
-  font-size: 12px;
+  font-size: 13.5px;
   font-weight: 600;
+  letter-spacing: -0.01em;
   color: var(--workspace-text, var(--text-primary));
   cursor: pointer;
   user-select: none;
@@ -100,27 +126,30 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
   touch-action: manipulation;
 }
 
-.scene-inline.is-pinned {
-  background: color-mix(in srgb, var(--accent-orange) 14%, var(--workspace-hover, var(--bg-hover)));
-  border-color: color-mix(in srgb, var(--accent-orange) 42%, transparent);
+.fab-drawer-header .scene-inline::before {
+  content: '';
+  position: absolute;
+  inset: 5px 0;
+  border-radius: 9px;
+  background: transparent;
+  z-index: -1;
+  transition: background 120ms ease;
 }
 
-.scene-inline .dot {
-  flex: 0 0 6px;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--workspace-accent, var(--accent-blue));
+.fab-drawer-header .scene-inline:active::before,
+.fab-drawer-header .scene-inline[aria-expanded="true"]::before {
+  background: var(--kb-well);
 }
 
-.scene-inline.is-pinned .dot {
-  background: var(--accent-orange);
+.scene-inline.is-pinned::before {
+  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 13%, var(--kb-well));
 }
 
 .scene-inline .scene-icon {
   flex: 0 0 auto;
-  font-size: 12px;
+  font-size: 13px;
   line-height: 1;
+  color: var(--workspace-accent, var(--accent-blue));
 }
 
 .scene-inline .scene-name {
@@ -130,30 +159,42 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
   white-space: nowrap;
 }
 
-.scene-inline .scene-source-tag {
+.scene-inline .scene-pin-icon {
+  display: inline-flex;
   flex: 0 0 auto;
-  font-size: 10.5px;
-  font-weight: 500;
-  color: var(--workspace-muted, var(--text-muted));
+  color: var(--workspace-accent, var(--accent-blue));
+}
+
+.scene-inline .scene-pin-icon svg {
+  width: 12px;
+  height: 12px;
 }
 
 .scene-inline .scene-chevron {
   display: inline-flex;
   flex: 0 0 auto;
   color: var(--workspace-muted, var(--text-muted));
+  opacity: 0.72;
 }
 
 .scene-inline .scene-chevron svg {
-  width: 14px;
-  height: 14px;
+  width: 13px;
+  height: 13px;
 }
 
-.scene-inline.flash { animation: fab-scene-flash 0.6s ease; }
+.scene-inline.flash { animation: fab-scene-pulse 0.24s ease; }
+
+@keyframes fab-scene-pulse {
+  0% { opacity: 0.72; }
+  100% { opacity: 1; }
+}
 
 .fab-drawer-header .fab-drawer-edit-btn,
 .fab-drawer-header .fab-drawer-upload-btn,
 .fab-drawer-header .fab-drawer-kbd-btn,
 .fab-drawer-header .fab-drawer-close {
+  position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -164,7 +205,7 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
   min-height: 44px;
   padding: 0;
   border: 0;
-  border-radius: 11px;
+  border-radius: 12px;
   background: transparent;
   color: var(--workspace-muted, var(--text-muted));
   cursor: pointer;
@@ -172,68 +213,115 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
   -webkit-tap-highlight-color: transparent;
 }
 
+.fab-drawer-header .fab-drawer-edit-btn::before,
+.fab-drawer-header .fab-drawer-upload-btn::before,
+.fab-drawer-header .fab-drawer-kbd-btn::before,
+.fab-drawer-header .fab-drawer-close::before {
+  content: '';
+  position: absolute;
+  inset: 5px;
+  border-radius: 10px;
+  background: transparent;
+  z-index: -1;
+  transition: background 120ms ease;
+}
+
 .fab-drawer-header .fab-drawer-edit-btn svg,
 .fab-drawer-header .fab-drawer-upload-btn svg,
 .fab-drawer-header .fab-drawer-kbd-btn svg,
 .fab-drawer-header .fab-drawer-close svg {
-  width: 20px;
-  height: 20px;
+  width: 18px;
+  height: 18px;
 }
 
 .fab-drawer-header .fab-drawer-edit-btn.is-active {
   color: var(--workspace-accent, var(--accent-blue));
+}
+
+.fab-drawer-header .fab-drawer-edit-btn.is-active::before {
   background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 16%, transparent);
+}
+
+.fab-drawer-header .fab-drawer-kbd-btn:active::before,
+.fab-drawer-header .fab-drawer-edit-btn:active::before,
+.fab-drawer-header .fab-drawer-upload-btn:active::before,
+.fab-drawer-header .fab-drawer-close:active::before {
+  background: var(--kb-well);
 }
 
 .fab-drawer-header .fab-drawer-kbd-btn:active,
 .fab-drawer-header .fab-drawer-edit-btn:active,
 .fab-drawer-header .fab-drawer-upload-btn:active,
 .fab-drawer-header .fab-drawer-close:active {
-  background: var(--workspace-hover, var(--bg-hover));
   color: var(--workspace-text, var(--text-primary));
 }
 
-/* ── Tabbar ─────────────────────────────────────────────────────────────────── */
+/* ── Segmented Tabbar ───────────────────────────────────────────────────────── */
 
 .fab-drawer-mount > .fab-drawer .fab-drawer-tabbar,
 .fab-drawer-tabbar {
+  position: relative;
+  isolation: isolate;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   flex: 0 0 44px;
   min-height: 44px;
   margin: 0 10px;
-  padding: 0;
-  border-bottom: 1px solid var(--workspace-line, var(--border-subtle));
+  padding: 0 3px;
+  border-bottom: 0;
   overflow-x: auto;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior-x: contain;
 }
 
+.fab-drawer-tabbar::before {
+  content: '';
+  position: absolute;
+  inset: 5px 0;
+  border-radius: 10px;
+  background: var(--kb-well);
+  z-index: -1;
+  pointer-events: none;
+}
+
 .fab-drawer-tabbar::-webkit-scrollbar { display: none; }
 
 .fab-drawer-tab {
   appearance: none;
+  position: relative;
+  isolation: isolate;
   flex: 1 0 auto;
   min-height: 44px;
   background: none;
   border: none;
-  border-radius: 9px;
+  border-radius: 8px;
   color: var(--workspace-muted, var(--text-muted));
-  padding: 0 12px;
+  padding: 0 10px;
   font-size: 12.5px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
   touch-action: manipulation;
   -webkit-tap-highlight-color: transparent;
+  transition: color 120ms ease;
 }
 
 .fab-drawer-tab.active {
   color: var(--workspace-text, var(--text-primary));
-  background: var(--workspace-hover, var(--bg-hover));
-  box-shadow: inset 0 0 0 1px var(--workspace-line, var(--border));
+  font-weight: 600;
+}
+
+.fab-drawer-tab.active::before {
+  content: '';
+  position: absolute;
+  inset: 7px 0;
+  border-radius: 7.5px;
+  background: var(--kb-key-bg);
+  box-shadow: var(--kb-key-shadow);
+  z-index: -1;
+  pointer-events: none;
 }
 
 /* ── Synced Modifier & Smart Sub-rail ───────────────────────────────────────── */
@@ -241,12 +329,12 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 .fab-mod-rail {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
   flex: 0 0 auto;
-  min-height: 46px;
-  padding: 1px 10px;
-  border-bottom: 1px solid var(--workspace-line, var(--border-subtle));
-  background: color-mix(in srgb, var(--workspace-bg, var(--bg-primary)) 45%, var(--workspace-panel, var(--bg-card)));
+  min-height: 44px;
+  padding: 0 10px;
+  border-bottom: 0;
+  background: transparent;
   overflow-x: auto;
   scrollbar-width: none;
   overscroll-behavior-x: contain;
@@ -261,7 +349,7 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 .fab-smart-banner {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
+  gap: 5px;
   flex: 0 0 auto;
 }
 
@@ -270,30 +358,30 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 }
 
 .fab-smart-banner.is-permission {
-  padding: 2px 4px;
-  border-radius: 11px;
-  background: color-mix(in srgb, var(--accent-orange) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--accent-orange) 42%, transparent);
+  padding: 0;
+  border: 0;
+  background: transparent;
 }
 
 .fab-mod-btn,
 .fab-smart-btn {
   position: relative;
+  isolation: isolate;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 3px;
+  gap: 4px;
   min-width: 44px;
   min-height: 44px;
   height: 44px;
-  padding: 0 9px;
-  border: 1px solid var(--workspace-line, var(--border));
+  padding: 0 10px;
+  border: 0;
   border-radius: 9px;
-  background: var(--workspace-hover, var(--bg-hover));
+  background: transparent;
   color: var(--workspace-text, var(--text-primary));
-  font-family: var(--ms-mono, ui-monospace, monospace);
+  font-family: inherit;
   font-size: 12px;
-  font-weight: 600;
+  font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
   touch-action: manipulation;
@@ -302,57 +390,93 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
   -webkit-tap-highlight-color: transparent;
 }
 
-/* Crisp 3-state modifier visuals (off / once / locked) without underline or inset shadow */
+.fab-mod-btn::before {
+  content: '';
+  position: absolute;
+  inset: 5px 0;
+  border-radius: 8px;
+  background: var(--kb-key-muted);
+  box-shadow: var(--kb-key-shadow);
+  z-index: -1;
+  pointer-events: none;
+  transition: background 120ms ease, transform 120ms ease;
+}
+
+.fab-smart-btn::before {
+  content: '';
+  position: absolute;
+  inset: 6px 0;
+  border-radius: 999px;
+  background: var(--kb-key-bg);
+  box-shadow: var(--kb-key-shadow);
+  z-index: -1;
+  pointer-events: none;
+  transition: background 120ms ease, transform 120ms ease;
+}
+
+/* Restrained 3-state modifier visuals (off / once / locked) */
 .fab-mod-btn.is-active:not(.is-locked) {
-  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 18%, var(--workspace-hover, var(--bg-hover)));
-  border-color: var(--workspace-accent, var(--accent-blue));
   color: var(--workspace-accent, var(--accent-blue));
+  font-weight: 600;
+}
+
+.fab-mod-btn.is-active:not(.is-locked)::before {
+  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 16%, var(--kb-key-bg));
 }
 
 .fab-mod-btn.is-active:not(.is-locked)::after {
   content: '';
   position: absolute;
-  top: 5px;
+  top: 8px;
   right: 5px;
-  width: 5px;
-  height: 5px;
+  width: 4px;
+  height: 4px;
   border-radius: 50%;
   background: var(--workspace-accent, var(--accent-blue));
+  z-index: 1;
 }
 
 .fab-mod-btn.is-locked {
-  background: var(--workspace-accent, var(--accent-blue));
-  border-color: var(--workspace-accent, var(--accent-blue));
   color: var(--ui-on-accent, #ffffff);
   font-weight: 700;
+}
+
+.fab-mod-btn.is-locked::before {
+  background: var(--workspace-accent, var(--accent-blue));
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.22), 0 1px 2px rgba(0, 0, 0, 0.22);
 }
 
 .fab-mod-btn.is-locked::after {
   content: '';
   position: absolute;
-  left: 8px;
-  right: 8px;
-  bottom: 4px;
+  left: 50%;
+  bottom: 8px;
+  width: 12px;
   height: 2px;
-  border-radius: 2px;
+  transform: translateX(-50%);
+  border-radius: 999px;
   background: currentColor;
+  opacity: 0.86;
+  z-index: 1;
 }
 
 .fab-smart-btn {
-  font-family: inherit;
-  border-radius: 9px;
+  padding: 0 11px;
 }
 
 .fab-smart-btn.is-primary {
-  background: var(--workspace-accent, var(--accent-blue));
-  border-color: var(--workspace-accent, var(--accent-blue));
   color: var(--ui-on-accent, #ffffff);
-  font-weight: 700;
+  font-weight: 600;
+}
+
+.fab-smart-btn.is-primary::before {
+  background: var(--workspace-accent, var(--accent-blue));
+  box-shadow: inset 0 0.5px 0 rgba(255, 255, 255, 0.22), 0 1px 2px rgba(0, 0, 0, 0.2);
 }
 
 .fab-smart-combo {
   font-size: 10.5px;
-  opacity: 0.78;
+  opacity: 0.65;
   font-family: var(--ms-mono, ui-monospace, monospace);
 }
 
@@ -361,7 +485,7 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 .fab-drawer-mount > .fab-drawer .fab-drawer-body,
 .fab-drawer-body {
   position: relative;
-  padding: 6px 10px 8px;
+  padding: 4px 10px 8px;
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
@@ -376,7 +500,7 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 .fab-section-label {
   font-size: 11px;
   color: var(--workspace-muted, var(--text-muted));
-  margin-bottom: 6px;
+  margin-bottom: 4px;
   display: flex;
   justify-content: space-between;
   align-items: center;
@@ -384,9 +508,9 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 
 .fab-drawer .fab-fixtures-row {
   display: grid;
-  grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
+  grid-template-columns: minmax(0, 0.86fr) minmax(0, 1.14fr);
   gap: 8px;
-  align-items: stretch;
+  align-items: center;
   padding: 0;
   border: 0;
   background: transparent;
@@ -399,14 +523,17 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 .fab-drawer .fab-arrow-pad {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
+  gap: 3px;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--kb-well);
   margin-bottom: 0;
 }
 
 .fab-drawer .fab-fixture-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 6px;
+  gap: 5px;
 }
 
 /* 5-item compact 2+3 grid (e.g. Codex) so there is zero orphan 3rd row */
@@ -444,12 +571,18 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
   padding: 10px 2px 2px;
 }
 
+.fab-drawer .fab-arrow-pad .fab-drawer-btn::before {
+  inset: 2px 0;
+  border-radius: 8px;
+}
+
 .fab-drawer .fab-arrow-pad .fab-drawer-btn {
-  font-size: 15px;
+  font-size: 14.5px;
 }
 
 .fab-drawer .fab-arrow-pad .fab-drawer-btn:first-child {
-  font-size: 12px;
+  font-size: 11.5px;
+  font-weight: 500;
 }
 
 .fab-drawer .fab-fixture-wide {
@@ -463,20 +596,22 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 .fab-drawer-grid {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 6px;
+  gap: 5px;
 }
 
 .fab-drawer-btn {
   position: relative;
+  isolation: isolate;
   min-width: 0;
   min-height: 44px;
   height: 44px;
   padding: 0 6px;
-  border: 1px solid var(--workspace-line, var(--border-subtle));
-  border-radius: var(--ui-radius-sm, 9px);
-  background: var(--workspace-hover, var(--bg-hover));
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
   color: var(--workspace-text, var(--text-primary));
-  font-size: 12.5px;
+  font-size: 12px;
+  font-weight: 500;
   font-family: var(--ms-mono, ui-monospace, monospace);
   cursor: pointer;
   display: flex;
@@ -490,31 +625,47 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
   -webkit-tap-highlight-color: transparent;
   user-select: none;
   -webkit-user-select: none;
-  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.fab-drawer-btn::before {
+  content: '';
+  position: absolute;
+  inset: 3px 0;
+  border-radius: 8.5px;
+  background: var(--kb-key-bg);
+  box-shadow: var(--kb-key-shadow);
+  z-index: -1;
+  pointer-events: none;
+  transition: background 120ms ease, transform 120ms ease;
 }
 
 .fab-drawer-btn.has-popup {
-  padding: 10px 6px 2px;
+  padding: 8px 6px 2px;
 }
 
 .fab-key-sub {
   position: absolute;
-  top: 2px;
+  top: 6px;
   right: 5px;
   max-width: calc(100% - 10px);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 9px;
+  font-size: 8px;
   line-height: 1;
   font-weight: 500;
-  opacity: 0.65;
+  opacity: 0.36;
   pointer-events: none;
+  z-index: 1;
 }
 
-.fab-drawer-btn.is-flicking {
-  border-color: var(--workspace-accent, var(--accent-blue));
-  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 18%, var(--workspace-hover, var(--bg-hover)));
+.fab-drawer-btn.is-flicking .fab-key-sub {
+  opacity: 0.95;
+  color: var(--workspace-accent, var(--accent-blue));
+}
+
+.fab-drawer-btn.is-flicking::before {
+  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 18%, var(--kb-key-bg));
 }
 
 .fab-flick-preview {
@@ -539,8 +690,14 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 .fab-drawer-btn:active,
 .fab-mod-btn:active,
 .fab-smart-btn:active {
-  background: var(--workspace-accent, var(--accent-blue));
   color: var(--ui-on-accent, var(--workspace-bg, var(--bg-primary)));
+}
+
+.fab-drawer-btn:active::before,
+.fab-mod-btn:active::before,
+.fab-smart-btn:active::before {
+  background: var(--workspace-accent, var(--accent-blue));
+  transform: translateY(0.5px);
 }
 
 .fab-drawer-btn:focus-visible,
@@ -549,39 +706,48 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 .fab-form-btn:focus-visible,
 .fab-override-menu .mitem:focus-visible {
   outline: 2px solid var(--workspace-accent, var(--accent-blue));
-  outline-offset: 1px;
+  outline-offset: -2px;
 }
 
-/* Semantic key tints (light & dark theme safe) */
+/* Semantic key tints (monochrome tactile restraint — no wireframe borders) */
 
 .fab-drawer-btn.red {
   color: var(--accent-red);
-  background: color-mix(in srgb, var(--accent-red) 14%, var(--workspace-hover, var(--bg-hover)));
-  border-color: color-mix(in srgb, var(--accent-red) 38%, transparent);
+}
+.fab-drawer-btn.red::before {
+  background: color-mix(in srgb, var(--accent-red) 9%, var(--kb-key-bg));
 }
 
 .fab-drawer-btn.orange {
-  color: var(--accent-orange);
-  background: color-mix(in srgb, var(--accent-orange) 14%, var(--workspace-hover, var(--bg-hover)));
-  border-color: color-mix(in srgb, var(--accent-orange) 38%, transparent);
+  color: var(--workspace-text, var(--text-primary));
+}
+.fab-drawer-btn.orange::before {
+  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 10%, var(--kb-key-bg));
 }
 
 .fab-drawer-btn.green {
   color: var(--accent-green);
-  background: color-mix(in srgb, var(--accent-green) 14%, var(--workspace-hover, var(--bg-hover)));
-  border-color: color-mix(in srgb, var(--accent-green) 38%, transparent);
+}
+.fab-drawer-btn.green::before {
+  background: color-mix(in srgb, var(--accent-green) 9%, var(--kb-key-bg));
 }
 
 .fab-drawer-btn.accent {
   color: var(--workspace-accent, var(--accent-blue));
-  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 14%, var(--workspace-hover, var(--bg-hover)));
-  border-color: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 40%, transparent);
+  font-weight: 600;
+}
+.fab-drawer-btn.accent::before {
+  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 12%, var(--kb-key-bg));
 }
 
-.fab-drawer-btn.red:active { background: var(--accent-red); color: var(--ui-on-red, var(--ui-on-accent, #ffffff)); }
-.fab-drawer-btn.orange:active { background: var(--accent-orange); color: var(--ui-on-yellow, var(--ui-on-accent, var(--workspace-bg, var(--bg-primary)))); }
-.fab-drawer-btn.green:active { background: var(--accent-green); color: var(--ui-on-accent, var(--workspace-bg, var(--bg-primary))); }
-.fab-drawer-btn.accent:active { background: var(--workspace-accent, var(--accent-blue)); color: var(--ui-on-accent, var(--workspace-bg, var(--bg-primary))); }
+.fab-drawer-btn.red:active { color: var(--ui-on-red, var(--ui-on-accent, #ffffff)); }
+.fab-drawer-btn.red:active::before { background: var(--accent-red); }
+.fab-drawer-btn.orange:active { color: var(--ui-on-accent, #ffffff); }
+.fab-drawer-btn.orange:active::before { background: var(--workspace-accent, var(--accent-blue)); }
+.fab-drawer-btn.green:active { color: var(--ui-on-accent, var(--workspace-bg, var(--bg-primary))); }
+.fab-drawer-btn.green:active::before { background: var(--accent-green); }
+.fab-drawer-btn.accent:active { color: var(--ui-on-accent, var(--workspace-bg, var(--bg-primary))); }
+.fab-drawer-btn.accent:active::before { background: var(--workspace-accent, var(--accent-blue)); }
 
 .fab-heat-badge {
   position: absolute;
@@ -839,6 +1005,9 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 }
 
 @media (pointer: coarse) and (max-height: 560px) {
+  .fab-drawer-grabber {
+    display: none;
+  }
   .fab-drawer-mount > .fab-drawer .fab-drawer-header,
   .fab-drawer-header {
     flex: 0 0 44px;
@@ -852,12 +1021,12 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
     min-height: 44px;
   }
   .fab-mod-rail {
-    min-height: 45px;
+    min-height: 44px;
     padding: 0 10px;
   }
   .fab-drawer-mount > .fab-drawer .fab-drawer-body,
   .fab-drawer-body {
-    padding: 6px 10px;
+    padding: 2px 10px 4px;
   }
   .fab-drawer-body.is-common-tab {
     display: grid;

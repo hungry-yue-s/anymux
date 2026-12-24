@@ -665,11 +665,12 @@ export function createPrimaryStrip({
     btn.append(mainSpan);
 
     let subSpan = null;
-    if (def.popup?.label) {
+    const subText = def.subLabel ?? def.popup?.label;
+    if (subText) {
       subSpan = doc.createElement('span');
       subSpan.className = 'wb-key-sub';
       subSpan.setAttribute('aria-hidden', 'true');
-      subSpan.textContent = def.popup.label;
+      subSpan.textContent = subText;
       btn.append(subSpan);
     }
     return { btn, mainSpan, subSpan };
@@ -702,6 +703,7 @@ export function createPrimaryStrip({
       {
         id: 'esc',
         label: 'Esc',
+        subLabel: '×2',
         ariaLabel: 'Escape（上滑 Esc×2）',
         seq: '\x1b',
         popup: { label: 'Esc×2', writes: ['\x1b', '\x1b'], raw: true },
@@ -709,6 +711,7 @@ export function createPrimaryStrip({
       {
         id: 'tab',
         label: 'Tab',
+        subLabel: '⇧',
         ariaLabel: 'Tab（上滑 ⇧Tab）',
         seq: '\t',
         popup: { label: '⇧Tab', seq: '\x1b[Z', raw: true },
@@ -716,6 +719,7 @@ export function createPrimaryStrip({
       {
         id: 'ctrl-mod',
         label: 'Ctrl',
+        subLabel: '^C',
         ariaLabel: 'Ctrl 修饰键（双击锁定，上滑 ^C）',
         mod: 'ctrl',
         popup: { label: '^C', seq: '\x03', raw: true },
@@ -723,13 +727,15 @@ export function createPrimaryStrip({
       {
         id: 'alt-mod',
         label: 'Alt',
+        subLabel: '^J',
         ariaLabel: 'Alt 修饰键（双击锁定，上滑 ^J）',
         mod: 'alt',
         popup: { label: '^J', seq: '\n', raw: true },
       },
       {
         id: 'enter',
-        label: '⌖',
+        label: '↵',
+        subLabel: '↔',
         ariaLabel: '回车 / 滑动移动光标（上滑 ^J）',
         extraClass: 'wb-trackpad-key',
         trackpad: true,
