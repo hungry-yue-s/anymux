@@ -322,15 +322,22 @@ const AGENT_SMART_KEYS = {
     ],
   },
   antigravity: {
-    working: [wordKey('stop', '中断', 'Esc', [ESC])],
+    working: [
+      wordKey('stop', '中断', 'Esc', [ESC]),
+      wordKey('verbose', '详情', '⌃O', ['\x0f']),
+      wordKey('board', '看板', '⌥S', ['\x1bs']),
+      wordKey('mode', '模式', '⇧Tab', [SHIFT_TAB]),
+    ],
     permission: [
       wordKey('yes', '允许', 'y', ['y'], true),
-      wordKey('no', '拒绝', 'Esc', [ESC]),
+      wordKey('no', '拒绝', 'n', ['n']),
+      wordKey('cancel', '取消', 'Esc', [ESC]),
     ],
     idle: [
       wordKey('mode', '模式', '⇧Tab', [SHIFT_TAB]),
       wordKey('history', '历史', '↑', [ARROW_UP]),
       wordKey('rewind', '回退', 'Esc Esc', [ESC, ESC]),
+      wordKey('board', '看板', '⌥S', ['\x1bs']),
     ],
     failed: [
       wordKey('history', '历史', '↑', [ARROW_UP]),

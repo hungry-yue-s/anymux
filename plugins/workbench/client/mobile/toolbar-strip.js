@@ -22,7 +22,7 @@ const CONTEXTUAL_FIFTH_KEYS = {
 };
 
 const AI_AGENT_SCENES = new Set([
-  'claude', 'codex', 'gemini', 'opencode', 'aider', 'antigravity',
+  'claude', 'codex', 'gemini', 'opencode', 'aider', 'antigravity', 'agent',
 ]);
 
 export function resolveContextualFifthKey(sceneId) {

@@ -12,11 +12,11 @@ const scene = window.FabScene;
 describe('fab-scene builtin scenes', () => {
   beforeEach(() => localStorage.clear());
 
-  it('exports 10 builtin scenes', () => {
+  it('exports 12 builtin scenes', () => {
     const scenes = scene.getBuiltinScenes();
     expect(scenes.map(s => s.id)).toEqual([
-      'terminal', 'claude', 'codex', 'gemini', 'opencode',
-      'tmux', 'vim', 'lazygit', 'monitor', 'repl',
+      'terminal', 'claude', 'codex', 'antigravity', 'gemini', 'opencode',
+      'agent', 'tmux', 'vim', 'lazygit', 'monitor', 'repl',
     ]);
   });
 
@@ -76,6 +76,14 @@ describe('fab-scene builtin scenes', () => {
 
     expect(map.get('opencode').defaultItems.keys.some(k => k.send === '\x18n')).toBe(true);
     expect(map.get('opencode').defaultItems.keys.some(k => k.send === '\x1b[13;3u' && k.modeAware)).toBe(true);
+
+    const agy = map.get('antigravity');
+    expect(agy.detect).toEqual(['agy', 'antigravity', 'antigravity-cli']);
+    expect(agy.defaultItems.keys.some(k => k.send === '\x1bs')).toBe(true);
+    expect(agy.defaultItems.keys.some(k => k.send === '\x0b')).toBe(true);
+    expect(agy.defaultItems.slash.some(s => s.label === '/swarm' && s.send === '/swarm ')).toBe(true);
+    expect(agy.defaultItems.slash.some(s => s.label === '/usage' && s.send === '/usage\r')).toBe(true);
+    expect(map.get('agent').defaultItems.keys.some(k => k.send === '\x1b[Z')).toBe(true);
 
     expect(map.get('tmux').defaultItems.keys.some(k => k.send === '\x02[')).toBe(true);
     expect(map.get('tmux').defaultItems.keys.some(k => k.send === '\x1b[5~')).toBe(true);
@@ -165,14 +173,20 @@ describe('fab-scene multi-signal resolveScene & pinning', () => {
     scene.setPinnedScene('box:%1', null);
     expect(scene.getPinnedScene('box:%1')).toBeNull();
 
-    // 2. AgentInfo covers 40+ Anymux agents and tool appKinds
+    // 2. AgentInfo covers 40+ Anymux agents and tool appKinds (antigravity -> dedicated scene, generic CLIs -> agent)
     expect(scene.resolveScene({ agentInfo: { agentType: 'claude-agent-teams' }, command: 'node' }))
       .toEqual({ sceneId: 'claude', source: 'agent', pinned: false });
-    expect(scene.resolveScene({ agentInfo: { agentType: 'dsh' }, command: 'node' }))
-      .toEqual({ sceneId: 'opencode', source: 'agent', pinned: false });
-    expect(scene.resolveScene({ agentInfo: { agentType: 'qoder' }, command: 'qodercli' }))
-      .toEqual({ sceneId: 'opencode', source: 'agent', pinned: false });
     expect(scene.resolveScene({ agentInfo: { agentType: 'antigravity' }, command: 'agy' }))
+      .toEqual({ sceneId: 'antigravity', source: 'agent', pinned: false });
+    expect(scene.resolveScene({ command: 'agy' }))
+      .toEqual({ sceneId: 'antigravity', source: 'command', pinned: false });
+    expect(scene.resolveScene({ command: 'node', title: 'Antigravity · dev' }))
+      .toEqual({ sceneId: 'antigravity', source: 'title', pinned: false });
+    expect(scene.resolveScene({ agentInfo: { agentType: 'dsh' }, command: 'node' }))
+      .toEqual({ sceneId: 'agent', source: 'agent', pinned: false });
+    expect(scene.resolveScene({ agentInfo: { agentType: 'qoder' }, command: 'qodercli' }))
+      .toEqual({ sceneId: 'agent', source: 'agent', pinned: false });
+    expect(scene.resolveScene({ agentInfo: { agentType: 'opencode' }, command: 'opencode' }))
       .toEqual({ sceneId: 'opencode', source: 'agent', pinned: false });
     expect(scene.resolveScene({ agentInfo: { agentType: '', appKind: 'editor' }, command: 'hx' }))
       .toEqual({ sceneId: 'vim', source: 'agent', pinned: false });
@@ -189,6 +203,8 @@ describe('fab-scene multi-signal resolveScene & pinning', () => {
     expect(scene.resolveScene({ command: 'node', title: '✳ Claude Code' }))
       .toEqual({ sceneId: 'claude', source: 'title', pinned: false });
     expect(scene.resolveScene({ command: 'python3', title: 'aider' }))
+      .toEqual({ sceneId: 'agent', source: 'title', pinned: false });
+    expect(scene.resolveScene({ command: 'node', title: 'opencode' }))
       .toEqual({ sceneId: 'opencode', source: 'title', pinned: false });
     expect(scene.resolveScene({ command: 'zsh', title: 'dev@box:~/projects/vim-config' }))
       .toEqual({ sceneId: 'terminal', source: 'fallback', pinned: false });

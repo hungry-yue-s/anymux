@@ -558,6 +558,7 @@ function _createFabPanel(container) {
     opencode: { label: '/', send: '/', popup: { label: '@', send: '@' } },
     aider: { label: '/', send: '/', popup: { label: '@', send: '@' } },
     antigravity: { label: '/', send: '/', popup: { label: '@', send: '@' } },
+    agent: { label: '/', send: '/', popup: { label: '@', send: '@' } },
     vim: { label: ':', send: ':', popup: { label: '/', send: '/' } },
     tmux: { label: 'C-b', send: '\x02', raw: true, popup: { label: '[', send: '\x02[', raw: true } },
     monitor: { label: 'q', send: 'q', popup: { label: '/', send: '/' } },
