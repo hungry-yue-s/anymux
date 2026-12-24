@@ -616,3 +616,54 @@ describe('bundled real app icons', () => {
     api.destroy();
   });
 });
+
+describe('templates and wide chip layouts', () => {
+  it('renders readable 1-col template cards with trailing submit/insert cues and 3-col wide chips for slash/commands', () => {
+    const win = boot();
+    const send = vi.fn();
+    const api = win.FabDrawer.mount(win.document.getElementById('host'), {
+      paneKey: 'box:%1',
+      sendKey: send,
+    });
+    api.setScene('claude');
+
+    // Keys tab keeps compact grid
+    button(win, '按键', '.fab-drawer-tab').click();
+    const keysGrid = win.document.querySelector('.fab-drawer-grid');
+    expect(keysGrid.classList.contains('is-wide-chips')).toBe(false);
+    expect(keysGrid.classList.contains('is-templates')).toBe(false);
+
+    // Slash tab applies wide 3-column grid
+    button(win, 'Slash', '.fab-drawer-tab').click();
+    expect(win.document.querySelector('.fab-drawer-grid').classList.contains('is-wide-chips')).toBe(true);
+
+    // Templates tab renders full-width list items preserving firstChild label matching + cue SVG
+    button(win, '模板', '.fab-drawer-tab').click();
+    const tplGrid = win.document.querySelector('.fab-drawer-grid');
+    expect(tplGrid.classList.contains('is-templates')).toBe(true);
+    expect(win.document.querySelector('.fab-drawer-body .fab-section-label')).toBeNull();
+
+    const tplBtn = button(win, '用 TDD 实现这个功能');
+    expect(tplBtn.classList.contains('is-template')).toBe(true);
+    expect(tplBtn.firstChild.classList.contains('fab-tpl-text')).toBe(true);
+    expect(tplBtn.querySelector('.fab-tpl-cue svg')).not.toBeNull();
+    tplBtn.click();
+    expect(send).toHaveBeenLastCalledWith('用 TDD 实现这个功能\r');
+
+    const addTpl = win.document.querySelector('.fab-add-btn.is-template-add');
+    expect(addTpl).not.toBeNull();
+    expect(addTpl.textContent).toBe('+ 添加模板');
+
+    // Terminal commands tab uses wide chips & fill-in template without trailing \r shows insert cue
+    api.setScene('terminal');
+    button(win, '命令', '.fab-drawer-tab').click();
+    expect(win.document.querySelector('.fab-drawer-grid').classList.contains('is-wide-chips')).toBe(true);
+    button(win, '模板', '.fab-drawer-tab').click();
+    const tailTpl = button(win, 'tail -f ');
+    expect(tailTpl.querySelector('.fab-tpl-cue svg')).not.toBeNull();
+    tailTpl.click();
+    expect(send).toHaveBeenLastCalledWith('tail -f ');
+
+    api.destroy();
+  });
+});

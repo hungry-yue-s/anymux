@@ -645,11 +645,84 @@ export function createPrimaryStrip({
 
   const cleanups = [];
   const modButtons = { ctrl: null, alt: null, shift: null };
+  const pageEls = [];
+  const dotEls = [];
+  let smartPageEl = null;
+  let smartDotEl = null;
+  let smartKeysSignature = '';
+  let currentSmartHandler = null;
+  let lastSmartState = null;
+  let lastSmartPaneKey = null;
+  let activePageIndex = 0;
+  let pendingScrollPage = null;
+  let rafScrollId = 0;
+  let resizeObserver = null;
   let activePasteSheet = null;
   let activeScene = scene || 'terminal';
   let ctxBtn = null;
   let ctxMainEl = null;
   let ctxSubEl = null;
+
+  const allPages = () => (smartPageEl ? [smartPageEl, ...pageEls] : pageEls);
+  const allDots = () => (smartDotEl ? [smartDotEl, ...dotEls] : dotEls);
+  const isUrgentSmartState = (st) => st === 'permission' || st === 'working' || st === 'copy-mode';
+
+  const updateDots = (index) => {
+    activePageIndex = index;
+    allDots().forEach((dot, idx) => dot.classList.toggle('is-active', idx === index));
+  };
+
+  const performScrollToLeft = (idx, instant) => {
+    const w = keysEl.clientWidth || 0;
+    if (w <= 0) return false;
+    pendingScrollPage = null;
+    const left = idx * w;
+    if (instant || typeof keysEl.scrollTo !== 'function') {
+      const prevBehavior = keysEl.style.scrollBehavior;
+      keysEl.style.scrollBehavior = 'auto';
+      keysEl.scrollLeft = left;
+      keysEl.style.scrollBehavior = prevBehavior;
+    } else {
+      try {
+        keysEl.scrollTo({ left, behavior: 'smooth' });
+      } catch {
+        const prevBehavior = keysEl.style.scrollBehavior;
+        keysEl.style.scrollBehavior = 'auto';
+        keysEl.scrollLeft = left;
+        keysEl.style.scrollBehavior = prevBehavior;
+      }
+    }
+    return true;
+  };
+
+  const applyScrollLeft = (idx, instant) => {
+    if (performScrollToLeft(idx, instant)) return;
+    pendingScrollPage = idx;
+    if (!rafScrollId && typeof globalObj.requestAnimationFrame === 'function') {
+      rafScrollId = globalObj.requestAnimationFrame(() => {
+        rafScrollId = 0;
+        if (pendingScrollPage != null) {
+          performScrollToLeft(pendingScrollPage, true);
+        }
+      });
+    }
+  };
+
+  const scrollToPage = (index, { instant = false } = {}) => {
+    const pages = allPages();
+    const clamped = Math.max(0, Math.min(pages.length - 1, index));
+    updateDots(clamped);
+    applyScrollLeft(clamped, instant);
+  };
+
+  if (typeof globalObj.ResizeObserver === 'function') {
+    resizeObserver = new globalObj.ResizeObserver(() => {
+      if (pendingScrollPage != null && (keysEl.clientWidth || 0) > 0) {
+        performScrollToLeft(pendingScrollPage, true);
+      }
+    });
+    resizeObserver.observe(keysEl);
+  }
 
   const makeKeyButton = (def) => {
     const btn = doc.createElement('button');
@@ -831,7 +904,6 @@ export function createPrimaryStrip({
     ],
   ];
 
-  const pageEls = [];
   pagesDef.forEach((items, pageIndex) => {
     const pageEl = doc.createElement('div');
     pageEl.className = 'wb-key-page';
@@ -898,33 +970,101 @@ export function createPrimaryStrip({
     dot.className = 'wb-page-dot' + (pageIndex === 0 ? ' is-active' : '');
     dot.dataset.page = String(pageIndex);
     dot.addEventListener('click', () => {
-      const w = keysEl.clientWidth || 0;
-      if (w > 0 && typeof keysEl.scrollTo === 'function') {
-        try {
-          keysEl.scrollTo({ left: pageIndex * w, behavior: 'smooth' });
-        } catch {
-          keysEl.scrollLeft = pageIndex * w;
-        }
-      } else if (w > 0) {
-        keysEl.scrollLeft = pageIndex * w;
-      }
-      updateDots(pageIndex);
+      scrollToPage(smartPageEl ? pageIndex + 1 : pageIndex);
     });
     dotsEl.append(dot);
+    dotEls.push(dot);
   });
-
-  const dotEls = Array.from(dotsEl.children);
-  const updateDots = (index) => {
-    dotEls.forEach((dot, idx) => dot.classList.toggle('is-active', idx === index));
-  };
 
   const onScroll = () => {
     const w = keysEl.clientWidth || 0;
     if (w <= 0) return;
-    const idx = Math.max(0, Math.min(pageEls.length - 1, Math.round((keysEl.scrollLeft || 0) / w)));
+    pendingScrollPage = null;
+    const pages = allPages();
+    const idx = Math.max(0, Math.min(pages.length - 1, Math.round((keysEl.scrollLeft || 0) / w)));
     updateDots(idx);
   };
   keysEl.addEventListener('scroll', onScroll, { passive: true });
+
+  const setSmartKeys = (resolved, onSendSmartKey, opts = {}) => {
+    const paneKey = (opts && 'paneKey' in opts) ? opts.paneKey : lastSmartPaneKey;
+    const paneChanged = paneKey !== lastSmartPaneKey;
+    const hadSmartPage = Boolean(smartPageEl);
+    const hasKeys = Boolean(resolved && Array.isArray(resolved.keys) && resolved.keys.length);
+    currentSmartHandler = typeof onSendSmartKey === 'function' ? onSendSmartKey : null;
+
+    if (!hasKeys) {
+      if (smartPageEl) {
+        smartPageEl.remove();
+        smartDotEl?.remove();
+        smartPageEl = null;
+        smartDotEl = null;
+        smartKeysSignature = '';
+        lastSmartState = null;
+        lastSmartPaneKey = paneKey;
+        scrollToPage(Math.max(0, activePageIndex - 1), { instant: true });
+      } else {
+        lastSmartState = null;
+        lastSmartPaneKey = paneKey;
+      }
+      return;
+    }
+
+    const state = resolved.state || null;
+    const isUrgent = isUrgentSmartState(state);
+    const sig = `${resolved.agent || ''}|${state || ''}|${resolved.keys.map((k) => `${k.id}:${k.label}:${k.combo}:${k.primary ? 1 : 0}`).join(',')}`;
+
+    if (!smartPageEl) {
+      smartPageEl = doc.createElement('div');
+      smartPageEl.className = 'wb-smart-page';
+      keysEl.prepend(smartPageEl);
+      smartDotEl = doc.createElement('span');
+      smartDotEl.className = 'wb-page-dot is-smart';
+      smartDotEl.addEventListener('click', () => scrollToPage(0));
+      dotsEl.prepend(smartDotEl);
+    }
+
+    if (sig !== smartKeysSignature) {
+      smartKeysSignature = sig;
+      smartPageEl.dataset.smartState = state || '';
+      smartPageEl.classList.toggle('is-compact', resolved.keys.length >= 4);
+      smartPageEl.classList.toggle('is-urgent', isUrgent);
+      smartDotEl.classList.toggle('is-urgent', isUrgent);
+      const nodes = resolved.keys.map((item) => {
+        const btn = doc.createElement('button');
+        btn.type = 'button';
+        btn.tabIndex = -1;
+        btn.className = 'wb-smart-key' + (item.primary ? ' is-primary' : '');
+        btn.dataset.smartKey = item.id;
+        btn.setAttribute('aria-label', `${item.label} (${item.combo})`);
+        const title = doc.createElement('span');
+        title.className = 'wb-smart-key-label';
+        title.textContent = item.label;
+        const combo = doc.createElement('kbd');
+        combo.className = 'wb-smart-key-combo';
+        combo.textContent = item.combo;
+        btn.append(title, combo);
+        btn.addEventListener('mousedown', (event) => event.preventDefault());
+        btn.addEventListener('click', () => currentSmartHandler?.(item));
+        return btn;
+      });
+      smartPageEl.replaceChildren(...nodes);
+    }
+
+    const stateChanged = state !== lastSmartState;
+    const wasUrgent = isUrgentSmartState(lastSmartState);
+    lastSmartState = state;
+    lastSmartPaneKey = paneKey;
+
+    if (!hadSmartPage) {
+      scrollToPage(isUrgent ? 0 : (paneChanged ? 1 : activePageIndex + 1), { instant: true });
+    } else if (paneChanged) {
+      scrollToPage(isUrgent ? 0 : 1, { instant: true });
+    } else if (stateChanged) {
+      if (isUrgent) scrollToPage(0, { instant: false });
+      else if (wasUrgent) scrollToPage(1, { instant: false });
+    }
+  };
 
   const setScene = (sceneId) => {
     activeScene = sceneId || 'terminal';
@@ -968,10 +1108,20 @@ export function createPrimaryStrip({
     dotsEl,
     modButtons,
     setScene,
+    setSmartKeys,
+    scrollToPage,
+    getActivePageIndex: () => activePageIndex,
     syncStickyModifiers,
     openPasteSheet,
     destroy() {
       keysEl.removeEventListener('scroll', onScroll);
+      if (rafScrollId && typeof globalObj.cancelAnimationFrame === 'function') {
+        globalObj.cancelAnimationFrame(rafScrollId);
+      }
+      rafScrollId = 0;
+      pendingScrollPage = null;
+      resizeObserver?.disconnect();
+      resizeObserver = null;
       for (const stop of cleanups) stop();
       activePasteSheet?.close?.();
       activePasteSheet = null;

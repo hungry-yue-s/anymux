@@ -624,6 +624,15 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
   gap: 5px;
 }
 
+.fab-drawer-grid.is-wide-chips {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.fab-drawer-grid.is-templates {
+  grid-template-columns: 1fr;
+  gap: 4px;
+}
+
 .fab-drawer-btn {
   position: relative;
   isolation: isolate;
@@ -666,6 +675,60 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 
 .fab-drawer-btn.has-popup {
   padding: 8px 6px 2px;
+}
+
+.fab-drawer-btn.is-template {
+  height: auto;
+  min-height: 44px;
+  padding: 10px 12px;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+  text-align: left;
+  white-space: normal;
+  overflow: visible;
+  font-family: inherit;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+.fab-drawer-btn.is-template::before {
+  inset: 2px 0;
+  border-radius: 10px;
+}
+
+.fab-tpl-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+
+.fab-tpl-cue {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  color: var(--workspace-muted, var(--text-muted));
+  opacity: 0.6;
+  transition: color 120ms ease, opacity 120ms ease;
+}
+
+.fab-tpl-cue svg {
+  width: 14px;
+  height: 14px;
+  display: block;
+}
+
+.fab-drawer-btn.is-template:active .fab-tpl-cue {
+  color: currentColor;
+  opacity: 0.95;
 }
 
 .fab-key-sub {
@@ -803,6 +866,16 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 
 .fab-drawer.is-edit-mode .fab-drawer-btn {
   overflow: visible;
+}
+
+.fab-drawer.is-edit-mode .fab-drawer-btn.is-template {
+  padding-right: 36px;
+}
+
+.fab-drawer.is-edit-mode .fab-drawer-btn.is-template .fab-edit-del {
+  top: 50%;
+  right: 8px;
+  transform: translateY(-50%);
 }
 
 .fab-edit-del {
@@ -1069,11 +1142,22 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 }
 
 .fab-add-btn {
-  border: 1px dashed color-mix(in srgb, var(--accent-green) 42%, transparent);
+  border: 0;
   background: transparent;
-  color: var(--accent-green);
-  font-size: 15px;
-  font-weight: 600;
+  color: var(--workspace-muted, var(--text-muted));
+  font-size: 14px;
+  font-weight: 500;
+}
+
+.fab-add-btn::before {
+  background: transparent;
+  box-shadow: none;
+  border: 1px dashed color-mix(in srgb, var(--workspace-line-strong, var(--border)) 82%, transparent);
+}
+
+.fab-add-btn.is-template-add {
+  font-family: inherit;
+  font-size: 12.5px;
 }
 
 /* ── Responsive Portrait / Landscape Drawer Grid ───────────────────────────── */
@@ -1081,6 +1165,12 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 @media (min-width: 768px) {
   .fab-drawer-grid {
     grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .fab-drawer-grid.is-wide-chips {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .fab-drawer-grid.is-templates {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
 
@@ -1122,6 +1212,12 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
   }
   .fab-drawer-grid {
     grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .fab-drawer-grid.is-wide-chips {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+  .fab-drawer-grid.is-templates {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
   .fab-drawer-body.is-common-tab .fab-drawer-grid {
     grid-template-columns: repeat(4, minmax(0, 1fr));

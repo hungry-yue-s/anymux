@@ -529,7 +529,7 @@ export function createWorkbench(global, options = {}) {
     if (owner.actions.parentElement !== dest) dest.append(owner.actions);
     owner.toolbar.hidden = !!target;
     owner.root.classList.toggle('wb-mobile', mobile()); owner.tools.hidden = !mobile();
-    if (!mobile()) { owner.closeDrawer(); if (owner.smartKeysBar) owner.smartKeysBar.hidden = true; }
+    if (!mobile()) { owner.closeDrawer(); owner.primaryStrip?.setSmartKeys?.(null); }
     else owner.refreshSmartKeys?.();
   }
   const isImageUploadFile = (file) => /^image\//i.test(file?.type || '')
@@ -916,13 +916,9 @@ export function createWorkbench(global, options = {}) {
       return { signal, sceneId, sceneObj, activeKind };
     };
 
-    const smartKeysBar = element('div', 'wb-smart-keys');
-    smartKeysBar.hidden = true;
-
     const refreshSmartKeys = () => {
       if (mounted !== owner || !mobile()) {
-        smartKeysBar.hidden = true;
-        smartKeysBar.replaceChildren();
+        primaryStrip.setSmartKeys(null);
         drawerApi?.setSmartKeys?.(null, sendRawSmartKey);
         return;
       }
@@ -931,27 +927,7 @@ export function createWorkbench(global, options = {}) {
         ? { ...(signal.agentInfo || {}), paneInMode: true }
         : signal.agentInfo;
       const resolved = resolveAgentSmartKeys(smartInput);
-      if (!resolved) {
-        smartKeysBar.hidden = true;
-        smartKeysBar.replaceChildren();
-        drawerApi?.setSmartKeys?.(null, sendRawSmartKey);
-        return;
-      }
-      const nodes = resolved.keys.map((item) => {
-        const btn = element('button', 'wb-smart-key' + (item.primary ? ' is-primary' : ''));
-        btn.type = 'button';
-        btn.tabIndex = -1;
-        btn.dataset.smartKey = item.id;
-        btn.setAttribute('aria-label', `${item.label} (${item.combo})`);
-        const title = element('span', 'wb-smart-key-label', item.label);
-        const combo = element('kbd', 'wb-smart-key-combo', item.combo);
-        btn.append(title, combo);
-        btn.addEventListener('mousedown', (event) => event.preventDefault());
-        btn.addEventListener('click', () => sendRawSmartKey(item));
-        return btn;
-      });
-      smartKeysBar.replaceChildren(...nodes);
-      smartKeysBar.hidden = false;
+      primaryStrip.setSmartKeys(resolved, sendRawSmartKey, { paneKey: signal.paneKey });
       drawerApi?.setSmartKeys?.(resolved, sendRawSmartKey);
     };
     owner.refreshSmartKeys = refreshSmartKeys;
@@ -1040,7 +1016,7 @@ export function createWorkbench(global, options = {}) {
       keyboard,
       dismissKbd,
     );
-    owner.root.append(smartKeysBar, tools, upload, drawer);
+    owner.root.append(tools, upload, drawer);
     const sentinel = (event) => { if (drawerOpen && event.target.classList?.contains('xterm-helper-textarea')) toggleDrawer(false); };
     doc.addEventListener('focusin', sentinel);
     const onAgentStatusChanged = () => refreshSmartKeys();
@@ -1073,7 +1049,7 @@ export function createWorkbench(global, options = {}) {
       void handleFiles(picked);
     });
     owner.triggerUpload = triggerUpload;
-    owner.tools = tools; owner.smartKeysBar = smartKeysBar; owner.closeDrawer = () => toggleDrawer(false);
+    owner.tools = tools; owner.primaryStrip = primaryStrip; owner.closeDrawer = () => toggleDrawer(false);
     owner.toolsCleanup = () => {
       primaryStrip.destroy();
       global.removeEventListener?.('agent-status-changed', onAgentStatusChanged);

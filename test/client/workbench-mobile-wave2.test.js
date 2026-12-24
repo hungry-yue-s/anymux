@@ -759,6 +759,52 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
       expect(strip.keysEl.querySelector('[data-wb-key="ctx"] .wb-key-main')?.textContent).toBe('q');
       strip.keysEl.querySelector('[data-wb-key="ctx"]').click();
       expect(sent.at(-1).seq).toBe('q');
+
+      // setSmartKeys merges smart keys as Page 0 without replacing standard keys,
+      // auto-snaps to Page 0 on urgent states, and returns to Esc/Tab on idle.
+      let clientW = 280;
+      let scrollLeftVal = 0;
+      Object.defineProperty(strip.keysEl, 'clientWidth', { get: () => clientW, configurable: true });
+      Object.defineProperty(strip.keysEl, 'scrollLeft', {
+        get: () => scrollLeftVal,
+        set: (v) => { scrollLeftVal = Number(v) || 0; },
+        configurable: true,
+      });
+      strip.keysEl.scrollTo = ({ left }) => { scrollLeftVal = Number(left) || 0; };
+
+      const workingSmart = resolveAgentSmartKeys({ agentType: 'claude', status: 'working' });
+      const idleSmart = resolveAgentSmartKeys({ agentType: 'claude', status: 'idle' });
+      strip.setSmartKeys(workingSmart, (item) => sent.push({ seq: item.writes?.[0] }), { paneKey: 'dev:%1' });
+      expect(strip.keysEl.querySelectorAll('.wb-key-page')).toHaveLength(3);
+      expect(strip.keysEl.querySelector('.wb-smart-page')).not.toBeNull();
+      expect(strip.keysEl.firstElementChild).toBe(strip.keysEl.querySelector('.wb-smart-page'));
+      expect(strip.dotsEl.querySelectorAll('.wb-page-dot')).toHaveLength(4);
+      expect(strip.dotsEl.querySelector('.wb-page-dot.is-smart.is-urgent')).not.toBeNull();
+      expect(strip.getActivePageIndex()).toBe(0);
+      expect(scrollLeftVal).toBe(0);
+
+      // Compact class applied when 4+ smart keys fit on one strip page
+      expect(strip.keysEl.querySelector('.wb-smart-page').classList.contains('is-compact')).toBe(true);
+      strip.keysEl.querySelector('.wb-smart-key[data-smart-key="stop"]').click();
+      expect(sent.at(-1).seq).toBe('\x1b');
+
+      // Idle transitions smoothly back to Page 1 (Esc/Tab/Ctrl/Alt/↵)
+      strip.setSmartKeys(idleSmart, (item) => sent.push({ seq: item.writes?.[0] }), { paneKey: 'dev:%1' });
+      expect(strip.getActivePageIndex()).toBe(1);
+      expect(scrollLeftVal).toBe(280);
+
+      // Same idle state update must not hijack user who swiped to Page 2
+      strip.scrollToPage(2, { instant: true });
+      expect(strip.getActivePageIndex()).toBe(2);
+      strip.setSmartKeys(idleSmart, (item) => sent.push({ seq: item.writes?.[0] }), { paneKey: 'dev:%1' });
+      expect(strip.getActivePageIndex()).toBe(2);
+
+      // Removing smart keys removes Page 0 cleanly and keeps index in bounds
+      strip.setSmartKeys(null);
+      expect(strip.keysEl.querySelector('.wb-smart-page')).toBeNull();
+      expect(strip.dotsEl.querySelectorAll('.wb-page-dot')).toHaveLength(3);
+      expect(strip.getActivePageIndex()).toBe(1);
+
       strip.destroy();
 
       // 4. openFallbackPasteSheet: submits text & closes
@@ -859,8 +905,9 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
     const session = sessions[0];
     session.options.onContext(session.context);
 
-    // Smart keys send with { raw: true }
-    const smartStop = host.querySelector('.wb-smart-key[data-smart-key="stop"]');
+    // Smart keys live inside the single-row strip (.wb-mobile-tools), with no stacked sibling bar
+    expect(host.querySelector('.wb-smart-keys')).toBeNull();
+    const smartStop = host.querySelector('.wb-mobile-tools .wb-smart-page .wb-smart-key[data-smart-key="stop"]');
     expect(smartStop).not.toBeNull();
     smartStop.click();
     expect(session.send).toHaveBeenCalledWith('\x1b', { raw: true });
@@ -964,7 +1011,8 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
     expect(css).toMatch(/\.wb-smart-key\s*\{[^}]*min-height:\s*44px;/);
     expect(css).toContain('html.mobile-keyboard-open .wb-mobile .wb-mobile-tools .mobile-terminal-keyboard { display: none; }');
     expect(css).toContain('html.mobile-keyboard-open .wb-mobile .wb-mobile-tools .wb-mobile-kbd-dismiss { display: inline-flex; }');
-    expect(css).toMatch(/@media\s*\(pointer:\s*coarse\)\s*and\s*\(max-height:\s*560px\)\s*\{\s*html\.mobile-keyboard-open\s*\.wb-smart-keys\s*\{\s*display:\s*none;\s*\}/);
+    expect(css).toContain('.wb-mobile .wb-smart-page');
+    expect(css).not.toContain('.wb-smart-keys');
     expect(css).toContain('html[data-wallpaper-active] .wb-mobile .wb-mobile-tools');
     expect(css).toContain('html[data-native-transparency] .wb-mobile .wb-mobile-tools');
     expect(css).toContain('@media (prefers-reduced-transparency: reduce)');

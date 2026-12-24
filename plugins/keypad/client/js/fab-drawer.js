@@ -13,6 +13,8 @@
 
   var PIN_ICON_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.8 2.4 13.6 6.2l-1.3 1.3-1-.3-2.6 2.6.5 2-.9.9-2.8-2.8L3 12.4 2.3 13l.6-.7 2.5-2.5-2.8-2.8.9-.9 2 .5 2.6-2.6-.3-1z"/></svg>';
   var PLUS_ICON_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>';
+  var TPL_SEND_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 8 3 11 6 14"/><path d="M13 3v5a3 3 0 0 1-3 3H3"/></svg>';
+  var TPL_INSERT_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 11.5 11.5 4.5"/><polyline points="6 4.5 11.5 4.5 11.5 10"/></svg>';
 
   function escapeSceneGlyph(str) {
     return String(str == null ? '' : str).replace(/[&<>"']/g, function (ch) {
@@ -974,13 +976,25 @@
 
     function createDrawerKeyButton(item, opts) {
       opts = opts || {};
+      var isTemplate = opts.layout === 'template';
       var cls = 'fab-drawer-btn';
       if (item.color) cls += ' ' + item.color;
       if (item.size === 'wide') cls += ' fab-fixture-wide';
       if (item.popup && item.popup.label) cls += ' has-popup';
       if (item.discovered) cls += ' is-discovered';
+      if (isTemplate) cls += ' is-template';
 
-      var children = [item.label];
+      var children = isTemplate
+        ? [h('span', { class: 'fab-tpl-text' }, [item.label])]
+        : [item.label];
+      if (isTemplate && !state.editMode) {
+        var isSubmit = typeof item.send === 'string' && /[\r\n]$/.test(item.send);
+        children.push(h('span', {
+          class: 'fab-tpl-cue',
+          'aria-hidden': 'true',
+          html: isSubmit ? TPL_SEND_SVG : TPL_INSERT_SVG,
+        }));
+      }
       if (item.popup && item.popup.label) {
         children.push(h('span', { class: 'fab-key-sub', 'aria-hidden': 'true' }, [item.popup.label]));
       }
@@ -1066,6 +1080,7 @@
         allowLongPressDelete: opts.allowLongPressDelete,
         allowEditDelete: opts.allowEditDelete,
         tabKey: opts.tabKey,
+        layout: opts.layout,
       });
     }
 
@@ -1394,32 +1409,31 @@
       if (global.FabHeat) {
         items = global.FabHeat.topN(state.currentScene, items, items.length);
       }
-      var grid = h('div', { class: 'fab-drawer-grid' });
+      var isTemplates = normTabKey === 'templates';
+      var isWideChips = normTabKey === 'commands' || normTabKey === 'slash';
+      var grid = h('div', {
+        class: 'fab-drawer-grid' + (isTemplates ? ' is-templates' : (isWideChips ? ' is-wide-chips' : '')),
+      });
       items.forEach(function (item) {
         var btn = renderHeatBtn(item, {
           allowLongPressDelete: true,
           allowEditDelete: true,
           tabKey: normTabKey,
+          layout: isTemplates ? 'template' : 'key',
         });
         grid.appendChild(btn);
       });
 
       var addBtn = h('button', {
-        class: 'fab-drawer-btn fab-add-btn',
-        'aria-label': '添加按键或宏',
+        class: 'fab-drawer-btn fab-add-btn' + (isTemplates ? ' is-template-add' : ''),
+        'aria-label': isTemplates ? '添加模板' : '添加按键或宏',
         onclick: function () {
           showAddItemForm(state.currentScene, normTabKey, function () { rerender(); });
         },
-      }, [state.editMode ? '+ 添加按键/宏' : '+']);
+      }, [isTemplates ? '+ 添加模板' : (state.editMode ? '+ 添加按键/宏' : '+')]);
       grid.appendChild(addBtn);
 
-      var tabLabel = normTabKey;
-      if (scene && scene.tabs) {
-        for (var i = 0; i < scene.tabs.length; i++) {
-          if (scene.tabs[i].key === normTabKey) { tabLabel = scene.tabs[i].name; break; }
-        }
-      }
-      var sec = renderSection(tabLabel, null, grid);
+      var sec = renderSection('', null, grid);
       if (state.editMode) {
         sec.appendChild(renderEditFooter(scene, normTabKey));
       }
