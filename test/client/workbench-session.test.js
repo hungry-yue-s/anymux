@@ -5129,4 +5129,133 @@ describe('SeamWindowSession multi-pane workbench session', () => {
       f.close();
     }
   });
+
+  it('pre-selects a warm-parked multi-pane group without colliding enterTransition and cancels in-flight window slide before _renderTree', async () => {
+    const f = fixture();
+    const nativeMessages = [];
+    f.win.__anymuxNativeTerminal = true;
+    f.win.__anymuxNativeTerminalTransitions = true;
+    f.win.webkit = {
+      messageHandlers: {
+        anymuxNativeTerminal: {
+          postMessage: (msg) => nativeMessages.push(msg),
+        },
+      },
+    };
+    const session = new SeamWindowSession(f.win, {
+      container: f.host,
+      target,
+      stageMode: 'cockpit',
+      stageGroup: { type: 'pane', paneId: '%1' },
+      stageGroups: [{
+        id: 'sg-col',
+        root: {
+          type: 'split',
+          dir: 'col',
+          ratios: [0.5, 0.5],
+          children: [{ type: 'pane', paneId: '%2' }, { type: 'pane', paneId: '%3' }],
+        },
+        activePaneId: '%2',
+      }],
+    });
+    await session.ready;
+
+    // Emit native open + ready + initial 3-pane layout (%1 on stage, %2 & %3 parked)
+    const openMsg = nativeMessages.find((m) => m.action === 'open');
+    expect(openMsg?.id).toBeTruthy();
+    const emitNative = (ev) => f.win.__anymuxNativeTerminalEvent({ id: openMsg.id, ...ev });
+    emitNative({ type: 'open' });
+    emitNative({
+      type: 'message',
+      data: JSON.stringify({
+        type: 'ready',
+        protocol: 1,
+        instanceId: '42:123',
+        sessionId: '$1',
+        windowId: '@1',
+        windowCols: 140,
+        windowRows: 60,
+        zoomed: false,
+        sizeLease: 'owner',
+        inputAllowed: true,
+        foreignClient: false,
+        soloClient: true,
+        parkedStage: true,
+      }),
+    });
+    emitNative({
+      type: 'message',
+      data: JSON.stringify({
+        type: 'layout',
+        windowCols: 140,
+        windowRows: 60,
+        zoomed: false,
+        activePaneId: '%1',
+        stagePaneIds: ['%1'],
+        panes: [
+          { id: '%1', index: 0, active: true, width: 140, height: 60, cwd: '/app', command: 'agy', parked: false },
+          { id: '%2', index: 1, active: false, width: 140, height: 60, cwd: '/app', command: 'agy', parked: true },
+          { id: '%3', index: 2, active: false, width: 140, height: 60, cwd: '/app', command: 'fish', parked: true },
+        ],
+        tree: { type: 'pane', paneId: '%1', width: 140, height: 60 },
+      }),
+    });
+    emitNative({ type: 'frame', kind: 'snapshot', paneId: '%1', historyLines: 0, historyTotal: 0 });
+    expect(session.status).toBe('live');
+
+    // Give viewport and placeholders non-zero rects for native transition measurement
+    session.viewport.getBoundingClientRect = () => ({ left: 0, top: 0, x: 0, y: 0, width: 1000, height: 800, right: 1000, bottom: 800 });
+    session.panes.get('%1').nativePlaceholder.getBoundingClientRect = () => ({ left: 200, top: 40, x: 200, y: 40, width: 780, height: 740, right: 980, bottom: 780 });
+    session.panes.get('%2').nativePlaceholder.getBoundingClientRect = () => ({ left: 200, top: 40, x: 200, y: 40, width: 780, height: 360, right: 980, bottom: 400 });
+    session.panes.get('%3').nativePlaceholder.getBoundingClientRect = () => ({ left: 200, top: 410, x: 200, y: 410, width: 780, height: 370, right: 980, bottom: 780 });
+
+    const slideAnims = [];
+    session.treeHost.animate = vi.fn(() => {
+      const anim = { cancelled: false, onfinish: null, oncancel: null, cancel() { this.cancelled = true; this.oncancel?.(); } };
+      slideAnims.push(anim);
+      return anim;
+    });
+
+    // Park the window (simulating switching away to another window)
+    session.setParked(true, { exitTransition: { dir: 1 } });
+    nativeMessages.length = 0;
+
+    // Pre-select %2 (member of vertical 2-pane group [%2, %3]) while still parked
+    expect(session.selectPane('%2', { animate: false, focusNative: false })).toBe(true);
+    expect(session.activePaneId).toBe('%2');
+    expect(session._stagePaneIds()).toEqual(['%2', '%3']);
+    // Must not start animations, emit native geometry, or steal native focus while parked
+    expect(slideAnims).toHaveLength(0);
+    expect(nativeMessages.filter((m) => m.action === 'geometry' || m.action === 'focus')).toHaveLength(0);
+
+    // Now reveal with enterTransition: single clean transition carrying BOTH %2 (top) and %3 (bottom)
+    session.setParked(false, { enterTransition: { dir: 1 } });
+    const geomMsgs = nativeMessages.filter((m) => m.action === 'geometry');
+    expect(geomMsgs).toHaveLength(1);
+    const incomingIds = (geomMsgs[0].transition?.incoming || []).map((i) => i.paneId);
+    expect(incomingIds).toEqual(['%2', '%3']);
+    expect(slideAnims).toHaveLength(1);
+    expect(slideAnims[0].cancelled).toBe(false);
+
+    // Backend visibility + membership sync dispatched after unparking
+    const sentFrames = nativeMessages
+      .filter((m) => m.action === 'send')
+      .map((m) => JSON.parse(m.data));
+    const visIdx = sentFrames.findIndex((m) => m.type === 'visibility' && m.background === false);
+    const switchIdx = sentFrames.findIndex((m) => m.type === 'stage-switch' && m.paneId === '%2');
+    const joinIdx = sentFrames.findIndex((m) => m.type === 'stage-join' && m.paneId === '%3');
+    expect(visIdx).toBeGreaterThanOrEqual(0);
+    expect(switchIdx).toBeGreaterThan(visIdx);
+    expect(joinIdx).toBeGreaterThan(switchIdx);
+
+    // If _renderTree fires while a window slide animation is still active, it cancels the slide and clears stale _flipRestBox BEFORE rebuilding
+    expect(session.panes.get('%2').nativePlaceholder._flipRestBox).toBeTruthy();
+    session.selectPane('%1');
+    expect(slideAnims[0].cancelled).toBe(true);
+    expect(session._windowSlideAnim).toBeNull();
+    expect(session.panes.get('%2').nativePlaceholder._flipRestBox).toBeUndefined();
+
+    session.dispose();
+    f.close();
+  });
 });

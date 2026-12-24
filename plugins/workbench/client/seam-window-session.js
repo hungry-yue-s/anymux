@@ -995,6 +995,7 @@ export class SeamWindowSession {
     this._deferredCardRefreshTimer = null;
     this._windowSlideAnim = null;
     this._windowSlideGen = 0;
+    this._pendingParkedRevealSync = null;
     this._lastObservedHostSize = { width: 0, height: 0 };
 
     const doc = global.document;
@@ -1661,12 +1662,20 @@ export class SeamWindowSession {
     }
   }
 
-  _playNativeWindowEnterAnimation(dir = 1, { durationMs = 220, restBoxes = [] } = {}) {
-    const gen = (this._windowSlideGen = (this._windowSlideGen || 0) + 1);
+  _cancelWindowSlideAnimation({ clearRestBoxes = true } = {}) {
+    this._windowSlideGen = (this._windowSlideGen || 0) + 1;
     if (this._windowSlideAnim && typeof this._windowSlideAnim.cancel === 'function') {
-      this._windowSlideAnim.cancel();
+      try { this._windowSlideAnim.cancel(); } catch { /* noop */ }
     }
     this._windowSlideAnim = null;
+    if (clearRestBoxes) {
+      this._clearNativeFlipRestBoxes({ cancelAnimations: false });
+    }
+  }
+
+  _playNativeWindowEnterAnimation(dir = 1, { durationMs = 220, restBoxes = [] } = {}) {
+    this._cancelWindowSlideAnimation({ clearRestBoxes: false });
+    const gen = this._windowSlideGen;
     this._seedNativeRestBoxes(restBoxes, durationMs);
     const cleanup = () => {
       if (this.disposed || this._windowSlideGen !== gen) return;
@@ -6911,6 +6920,11 @@ export class SeamWindowSession {
         shouldAnimate && isSpatialCapable && (this._isSpatialFocusMode() || (this.soloClient && this.zoomed)),
       );
       const flipGen = (this._spatialFlipGen = (this._spatialFlipGen || 0) + 1);
+      // Cancel any in-flight window enter slide before measuring rects or rebuilding DOM,
+      // otherwise translate/scale transforms and stale _flipRestBox caches corrupt stage geometry.
+      if (this._windowSlideAnim) {
+        this._cancelWindowSlideAnimation({ clearRestBoxes: true });
+      }
       flushActiveFlipAnimations(host, { keepTransitioning: willAnimateSpatialStage });
       flushStageGhosts(host);
       if (!willAnimateSpatialStage) {
@@ -7022,11 +7036,7 @@ export class SeamWindowSession {
                     this._scheduleWebglAddons({ forceReschedule: true });
                   }
                 }
-                if (this._windowSlideAnim && typeof this._windowSlideAnim.cancel === 'function') {
-      this._windowSlideAnim.cancel();
-      this._windowSlideAnim = null;
-    }
-    this._clearNativeFlipRestBoxes({ cancelAnimations: false });
+                this._clearNativeFlipRestBoxes({ cancelAnimations: false });
                 if (this.nativeTerminal && !this.parked && this.visible) {
                   this._scheduleNativeGeometry();
                 } else if (!flipSync && !this.parked && this.visible) {
@@ -8399,9 +8409,10 @@ export class SeamWindowSession {
     }
   }
 
-  selectPane(paneId, { focusNative = true } = {}) {
+  selectPane(paneId, { focusNative = true, animate = true } = {}) {
     if (this.disposed || !this.panes.has(paneId)) return false;
     this._pendingStageNewSelect = null;
+    const allowAnimate = animate !== false && !this.parked;
     const prev = this.activePaneId;
     const isSpatial = this._isSpatialFocusMode();
     const prevStageIds = isSpatial ? this._stagePaneIds() : [];
@@ -8496,7 +8507,7 @@ export class SeamWindowSession {
           zoomSentBySync = true;
         }
       }
-      this._renderTree({ animate: true, immediateOrder: shouldSwapStage, focusStage: !this._isMobile() });
+      this._renderTree({ animate: allowAnimate, immediateOrder: shouldSwapStage, focusStage: !this._isMobile() && !this.parked });
       if (isCockpitOrDeckSwap) {
         if (!keepSpatialZoom && !willStageSwitchNow && prev !== paneId && this.status === 'live') {
           this._pendingStageNewSelect = { paneId, until: Date.now() + 1500 };
@@ -8515,44 +8526,50 @@ export class SeamWindowSession {
     }
     // Dispatch tmux switch/zoom immediately before rebuilding sidebar/mobile rails and focusing xterm.
     if (prev !== paneId) {
-      const canSendSelectPane = Boolean(!this._passive && (this.soloClient || this._isMobile() || this.sizeLease === 'owner' || this._paneLevelLeaseSupported || this._multiClientLayoutSupported));
-      if (this.status === 'live') {
-        this._pendingSelectPane = null;
-        if (stageSwitchSent) {
-          this._reportPaneFocus();
-        } else if (keepSpatialZoom || keepMobileZoom) {
-          this.zoomed = true;
-          this._pendingZoomTarget = { value: true, paneId, preserveFocus: true, until: Date.now() + 2000 };
-          this._reportPaneFocus({ deferSnapshot: !zoomSentBySync });
-          if (!zoomSentBySync) this.zoomPane(paneId, true);
-        } else {
-          if (canSendSelectPane && !(this._isMobile() && targetIsParked)) {
-            this._send({ type: 'select-pane', paneId });
-          }
-          const pendingMobileDemand = (this._isMobile() && !this.parked && this.visible && !this._passive)
-            ? this._computeViewportDemand()
-            : null;
-          const willDeferMobileDemand = Boolean(
-            pendingMobileDemand && this._viewportDemandSignature(pendingMobileDemand) !== this._lastViewportDemandSig,
-          );
-          this._reportPaneFocus({ deferSnapshot: willDeferMobileDemand });
-        }
+      if (this.parked) {
+        // Warm-cached window pre-selection before setParked(false): defer backend switch/focus
+        // until reveal sends visibility(background: false) and regains active foreground state.
+        this._pendingParkedRevealSync = { paneId, shouldSwapStage };
       } else {
-        this._pendingSelectPane = paneId;
-        if (keepSpatialZoom || keepMobileZoom) {
-          this.zoomed = true;
-          this._pendingZoomTarget = { value: true, paneId, preserveFocus: true, until: Date.now() + 2000 };
+        const canSendSelectPane = Boolean(!this._passive && (this.soloClient || this._isMobile() || this.sizeLease === 'owner' || this._paneLevelLeaseSupported || this._multiClientLayoutSupported));
+        if (this.status === 'live') {
+          this._pendingSelectPane = null;
+          if (stageSwitchSent) {
+            this._reportPaneFocus();
+          } else if (keepSpatialZoom || keepMobileZoom) {
+            this.zoomed = true;
+            this._pendingZoomTarget = { value: true, paneId, preserveFocus: true, until: Date.now() + 2000 };
+            this._reportPaneFocus({ deferSnapshot: !zoomSentBySync });
+            if (!zoomSentBySync) this.zoomPane(paneId, true);
+          } else {
+            if (canSendSelectPane && !(this._isMobile() && targetIsParked)) {
+              this._send({ type: 'select-pane', paneId });
+            }
+            const pendingMobileDemand = (this._isMobile() && !this.parked && this.visible && !this._passive)
+              ? this._computeViewportDemand()
+              : null;
+            const willDeferMobileDemand = Boolean(
+              pendingMobileDemand && this._viewportDemandSignature(pendingMobileDemand) !== this._lastViewportDemandSig,
+            );
+            this._reportPaneFocus({ deferSnapshot: willDeferMobileDemand });
+          }
+        } else {
+          this._pendingSelectPane = paneId;
+          if (keepSpatialZoom || keepMobileZoom) {
+            this.zoomed = true;
+            this._pendingZoomTarget = { value: true, paneId, preserveFocus: true, until: Date.now() + 2000 };
+          }
+          this._reportPaneFocus();
         }
-        this._reportPaneFocus();
-      }
-      this._scheduleViewportDemand({ immediate: this._isMobile() });
-      if (!this.parked && this.visible) {
-        const nextEntry = this.panes.get(paneId);
-        if (nextEntry && !nextEntry.webglAddon && nextEntry.body?.isConnected) {
-          this._scheduleWebglAddons();
+        this._scheduleViewportDemand({ immediate: this._isMobile() });
+        if (this.visible) {
+          const nextEntry = this.panes.get(paneId);
+          if (nextEntry && !nextEntry.webglAddon && nextEntry.body?.isConnected) {
+            this._scheduleWebglAddons();
+          }
         }
       }
-    } else {
+    } else if (!this.parked) {
       this._reportPaneFocus();
     }
     this._renderLeaseBar();
@@ -8560,7 +8577,7 @@ export class SeamWindowSession {
     this._renderMobilePaneBar();
     this._syncInputGates();
     this._publishContext();
-    if (!this._isMobile()) {
+    if (!this._isMobile() && !this.parked) {
       const targetEntry = this.panes.get(paneId);
       if (targetEntry?.term && this.global.document?.activeElement !== targetEntry.term.textarea) {
         targetEntry.term.focus();
@@ -9784,10 +9801,8 @@ export class SeamWindowSession {
         else this.global.clearTimeout(this.nativeGeometryTimer);
         this.nativeGeometryTimer = null;
       }
-      if (this._windowSlideAnim && typeof this._windowSlideAnim.cancel === 'function') {
-        this._windowSlideAnim.cancel();
-        this._windowSlideAnim = null;
-      }
+      this._pendingParkedRevealSync = null;
+      this._cancelWindowSlideAnimation({ clearRestBoxes: true });
       const exitSpec = (exitTransition && this.nativeTerminal && this.nativeTransitions && !reducedMotion)
         ? this._buildWindowSlideTransition({ dir: exitTransition.dir || 1, kind: 'exit' })
         : null;
@@ -9822,6 +9837,8 @@ export class SeamWindowSession {
       return;
     }
     this.parked = false;
+    const pendingRevealSync = this._pendingParkedRevealSync;
+    this._pendingParkedRevealSync = null;
     this._switchNativeRenderer(!this._isMobile() && nativeTerminalAvailable(this.global));
     this._observeNativeGeometry();
     const enterSpec = (enterTransition && this.nativeTerminal && this.nativeTransitions && !reducedMotion && this.visible)
@@ -9845,9 +9862,30 @@ export class SeamWindowSession {
         background: false,
         ...(this._passive ? { passive: true } : {}),
       });
-      if (this._hasUnsyncedVisiblePane()) {
+      if (pendingRevealSync || this._hasUnsyncedVisiblePane()) {
         this._lastFocusSig = null;
         this._reportPaneFocus();
+      }
+      if (pendingRevealSync && this.status === 'live' && pendingRevealSync.paneId && this.panes.has(pendingRevealSync.paneId)) {
+        const revealPaneId = pendingRevealSync.paneId;
+        const canDriveParked = this._parkedStageSupported && this._isSpatialFocusMode() && this._canDriveParkedStage();
+        if (canDriveParked) {
+          this._lastEvacuateSig = null;
+          this._lastStageSplitSizeSig = null;
+          if (this._stagePaneIds().length === 1) {
+            if (!(this.serverStagePaneIds.length === 1 && this.serverStagePaneIds[0] === revealPaneId)) {
+              this.stageSwitch(revealPaneId);
+            }
+          } else {
+            this._syncParkedStageMembership();
+          }
+        } else {
+          const canSendSelectPane = Boolean(!this._passive && (this.soloClient || this._isMobile() || this.sizeLease === 'owner' || this._paneLevelLeaseSupported || this._multiClientLayoutSupported));
+          const targetIsParked = this._parkedStageSupported && this.panes.get(revealPaneId)?.meta?.parked === true;
+          if (canSendSelectPane && !(this._isMobile() && targetIsParked)) {
+            this._send({ type: 'select-pane', paneId: revealPaneId });
+          }
+        }
       }
     }
     this._restoreRetainedWebglAndRepaint();
@@ -10804,11 +10842,8 @@ export class SeamWindowSession {
       this.panes.get(paneId)?.el?.classList?.remove('is-locate-flash');
     }
     this._locateFlashTimers.clear();
-    if (this._windowSlideAnim && typeof this._windowSlideAnim.cancel === 'function') {
-      this._windowSlideAnim.cancel();
-      this._windowSlideAnim = null;
-    }
-    this._clearNativeFlipRestBoxes({ cancelAnimations: false });
+    this._pendingParkedRevealSync = null;
+    this._cancelWindowSlideAnimation({ clearRestBoxes: true });
     flushStageGhosts(this.treeHost);
     this.resizeObserver?.disconnect();
     this.nativeGeometryObserver?.disconnect();

@@ -1868,13 +1868,24 @@ describe('native workbench UI', () => {
     expect(f.api.selectPane('%1')).toBe(false);
     const session1 = f.sessions[0];
     let warmSelectCalls = 0;
-    session1.selectPane = vi.fn((paneId) => {
+    const callOrder = [];
+    session1.nativeTerminal = true;
+    session1.nativeTransitions = true;
+    session1.selectPane = vi.fn((paneId, opts) => {
       warmSelectCalls += 1;
+      callOrder.push(['selectPane', paneId, opts]);
       session1.options.onPaneCount(1);
       return paneId === '%1';
     });
+    session1.setParked = vi.fn((parked, opts) => {
+      callOrder.push(['setParked', parked, opts]);
+    });
     await expect(f.api.render('dev', view1.id, { container: f.host })).resolves.toBeUndefined();
     expect(warmSelectCalls).toBe(1);
+    expect(callOrder[0]).toEqual(['selectPane', '%1', { animate: false, focusNative: false }]);
+    expect(callOrder[1][0]).toBe('setParked');
+    expect(callOrder[1][1]).toBe(false);
+    expect(callOrder[1][2]).toEqual({ enterTransition: { dir: 1 } });
 
     f.api.unmount();
     f.close();

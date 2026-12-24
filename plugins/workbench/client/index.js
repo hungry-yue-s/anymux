@@ -109,7 +109,7 @@ export function createWorkbench(global, options = {}) {
   const serverStageViews = new Map(), stageViewFetchPromises = new Map(), stageViewsUnsupported = new Set(), pendingStageViewSaves = new Map();
   const movingSourceWindows = new Set(), pendingTargetStageViews = new Map();
   let mounted = null, generation = 0, pendingFocusPane = null, pendingOpenViewId = null, parkIdleTimer = null, warmEvictTimer = null, lastAnnouncedSig = null, lastHeaderTitleSig = null, lastRenderedStageModeSig = null;
-  function consumePendingFocusPane(session, confirmedPaneId = null) {
+  function consumePendingFocusPane(session, confirmedPaneId = null, selectOptions = undefined) {
     const target = pendingFocusPane;
     if (!target) return false;
     if (confirmedPaneId && confirmedPaneId === target) {
@@ -121,7 +121,7 @@ export function createWorkbench(global, options = {}) {
     // invokes _syncActivePaneState -> _syncChromelessState -> onPaneCount, which would
     // otherwise re-enter selectPane(pendingFocusPane) infinitely.
     pendingFocusPane = null;
-    const selected = Boolean(session.selectPane(target));
+    const selected = Boolean(selectOptions ? session.selectPane(target, selectOptions) : session.selectPane(target));
     if (!selected && pendingFocusPane === null) {
       pendingFocusPane = target;
     }
@@ -1578,6 +1578,10 @@ export function createWorkbench(global, options = {}) {
           doc.body.classList.add('terminal-active');
           placeToolbar(cached);
           bindOwnerEvents(cached);
+          // Pre-select any pending target pane while still parked so setParked(false, { enterTransition })
+          // measures and animates the final stage panes once, instead of colliding the window-slide
+          // enter animation with an immediate secondary stage FLIP transition.
+          consumePendingFocusPane(cached.session, null, { animate: false, focusNative: false });
           const enterTrans = consumePendingWindowTransition(view.windowId)
             || (switchedDir != null ? { dir: switchedDir } : null);
           if (enterTrans && cached.session?.nativeTerminal && cached.session?.nativeTransitions) {
@@ -1589,7 +1593,6 @@ export function createWorkbench(global, options = {}) {
             cached.session.setVisible?.(true);
             cached.session.setActivity?.('active');
           }
-          consumePendingFocusPane(cached.session);
           const cachedStageState = cached.session.getStageViewState?.() || (view.stageView ? { mode: view.stageView.mode } : { mode: cached.session.stageMode || 'tile' });
           syncLayoutBtn(cached, cachedStageState);
           syncSidebarStageMode(cached, cachedStageState);
