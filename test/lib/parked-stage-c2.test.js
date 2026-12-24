@@ -15,6 +15,7 @@ import {
 } from '../../lib/tmux.js';
 const FIELD_SEP = '=:=';
 import { WorkspaceService } from '../../lib/workspace/service.js';
+import { tmuxLayoutChecksum } from '../../lib/terminal/tmux-layout.js';
 import { ControlPool } from '../../lib/terminal/control-pool.js';
 import { WindowStreamGateway } from '../../lib/terminal/window-gateway.js';
 import { resolveHookPaneAttribution } from '../../lib/agent-hooks/pane-resolver.js';
@@ -375,6 +376,329 @@ describe('Option C2 parked-stage unit tests', () => {
       expect(lease.evacuateOffstage).toHaveBeenCalledWith({ keepPaneIds: ['%0'] });
       expect(lease.resizeBackingPane).toHaveBeenCalledWith({ paneId: '%7', cols: 50, rows: 30 });
       expect(ws.frames.some((f) => f.type === 'error' && /Invalid pane identity/i.test(f.message))).toBe(true);
+    });
+
+    it('serializes concurrent stageSwitch + stageJoin via _enqueueStageOp so %69 joins %54 on @0 (never parked @25) and isolates errors', async () => {
+      const withChecksum = (body) => `${tmuxLayoutChecksum(body)},${body}`;
+      // Stateful mock tmux: @0 holds %10, @25 holds parked %54, @26 holds parked %69
+      const state = {
+        panes: [
+          { id: '%10', winId: '@0', parked: false, width: 148, height: 40, command: 'agy', active: true, order: 0 },
+          { id: '%54', winId: '@25', parked: true, width: 148, height: 40, command: 'agy', active: true, order: 1 },
+          { id: '%69', winId: '@26', parked: true, width: 148, height: 40, command: 'claude', active: true, order: 2 },
+        ],
+      };
+      const buildQueryOutput = () => {
+        const onStage = state.panes.filter((p) => !p.parked && p.winId === '@0');
+        const stageBody = onStage.length === 1
+          ? `148x40,0,0,${onStage[0].id.slice(1)}`
+          : `148x40,0,0[${onStage.map((p, idx) => `148x${idx === 0 ? 20 : 19},0,${idx === 0 ? 0 : 21},${p.id.slice(1)}`).join(',')}]`;
+        const stageLayout = withChecksum(stageBody);
+        const lines = [];
+        for (const p of state.panes) {
+          const layout = p.winId === '@0'
+            ? stageLayout
+            : withChecksum(`${p.width}x${p.height},0,0,${p.id.slice(1)}`);
+          lines.push([
+            'P', '100:1700000000', '$0', p.winId, '0', '148', '40', '0', layout,
+            p.id, '0', '0', '0', String(p.width), String(p.height), p.active ? '1' : '0', p.command, '',
+          ].join(FIELD_SEP));
+        }
+        for (const p of state.panes) {
+          lines.push(['O', p.id, p.parked ? '1' : '0', '@0', String(p.order), '1700000000', '100', '0'].join(FIELD_SEP));
+        }
+        return lines.join('\n') + '\n';
+      };
+
+      let releaseSwapGate;
+      const swapStarted = new Promise((r) => { releaseSwapGate = r; });
+      let unblockSwap;
+      const swapGate = new Promise((r) => { unblockSwap = r; });
+      const joinTargetsObserved = [];
+      let failNextCmd = false;
+
+      class MockControl extends EventEmitter {
+        constructor() {
+          super();
+          this.commands = [];
+          this.child = { pid: 999 };
+        }
+        async command(text, { onResult, blocks = 1, collect = false } = {}) {
+          this.commands.push(text);
+          if (failNextCmd && /(^| ; )(swap-pane|join-pane)\b/.test(text)) {
+            failNextCmd = false;
+            throw new Error('simulated transient error');
+          }
+          if (text.includes('#{client_pid}')) {
+            const bytes = Buffer.from('100:1700000000|$0|441');
+            onResult?.(bytes);
+            return bytes;
+          }
+          if (/(^| ; )swap-pane -d -s %54 -t %10\b/.test(text)) {
+            releaseSwapGate();
+            await swapGate;
+            const p54 = state.panes.find((p) => p.id === '%54');
+            const p10 = state.panes.find((p) => p.id === '%10');
+            const old54Win = p54.winId;
+            p54.winId = '@0';
+            p54.parked = false;
+            p10.winId = old54Win;
+            p10.parked = true;
+          }
+          const joinMatch = /join-pane -d (-v|-h)( -b)? -s (%\d+) -t (%\d+)/.exec(text);
+          if (joinMatch) {
+            const src = state.panes.find((p) => p.id === joinMatch[3]);
+            const anchor = state.panes.find((p) => p.id === joinMatch[4]);
+            joinTargetsObserved.push({ srcId: src.id, anchorId: anchor.id, anchorWinId: anchor.winId, dir: joinMatch[1] });
+            src.winId = anchor.winId;
+            src.parked = anchor.parked;
+          }
+          if (text.includes('capture-pane -Q -p -t ')) {
+            const m = /capture-pane -Q -p -t (%\d+)/.exec(text);
+            const snap = Buffer.from(JSON.stringify({
+              version: 1,
+              instanceId: '100:1700000000',
+              windowId: '@0',
+              paneId: m[1],
+              cols: 148,
+              rows: 40,
+              historyLines: 1,
+              historyTotal: 1,
+              dataBase64: Buffer.from(`SNAP-${m[1]}`).toString('base64'),
+            }));
+            const value = collect ? [Buffer.alloc(0), snap].slice(0, blocks) : snap;
+            onResult?.(value);
+            return value;
+          }
+          return Buffer.alloc(0);
+        }
+        dispose() {}
+      }
+
+      const controls = [];
+      const pool = new ControlPool({
+        tmux: {
+          run: async (argv) => {
+            if (argv[0] === 'list-panes') return buildQueryOutput();
+            if (argv[0] === 'list-clients') return '';
+            if (argv[0] === 'display-message') return '1';
+            return '';
+          },
+        },
+        workspace: { invalidate: () => {} },
+        outputBatchMs: 0,
+        zoomSettleMaxMs: 25,
+        zoomSettleTuiWaitMs: 10,
+        zoomSettleShellWaitMs: 5,
+        createControl: () => {
+          const ctrl = new MockControl();
+          controls.push(ctrl);
+          return ctrl;
+        },
+      });
+
+      const target = { instanceId: '100:1700000000', sessionId: '$0', windowId: '@0' };
+      const lease = await pool.subscribeWindow(target, () => {});
+
+      // Rejects explicit parked/missing anchorPaneId before swap
+      expect(await lease.stageJoin({ paneId: '%69', anchorPaneId: '%54', direction: 'vertical' })).toBe(false);
+      expect(await lease.stageJoin({ paneId: '%69', anchorPaneId: '%999', direction: 'vertical' })).toBe(false);
+      expect(joinTargetsObserved).toEqual([]);
+
+      // Fire stageSwitch(%54) and stageJoin(%69, anchor=%54) CONCURRENTLY in the same tick!
+      const pSwitch = lease.stageSwitch({ paneId: '%54' });
+      const pJoin = lease.stageJoin({ paneId: '%69', anchorPaneId: '%54', direction: 'vertical' });
+      await swapStarted;
+      // While swap is still running, stageJoin MUST NOT have issued join-pane yet!
+      expect(joinTargetsObserved).toEqual([]);
+      unblockSwap();
+      const [switchOk, joinOk] = await Promise.all([pSwitch, pJoin]);
+      expect(switchOk).toBe(true);
+      expect(joinOk).toBe(true);
+      // %69 joined onto %54 while %54 was on @0 (NEVER parked backing window @25!)
+      expect(joinTargetsObserved).toEqual([
+        { srcId: '%69', anchorId: '%54', anchorWinId: '@0', dir: '-v' },
+      ]);
+
+      // Rejects stageJoin if incoming pane is already on @0
+      expect(await lease.stageJoin({ paneId: '%69', anchorPaneId: '%54', direction: 'vertical' })).toBe(false);
+
+      // Queue error isolation: a rejected op does NOT poison subsequent queued ops
+      failNextCmd = true;
+      await expect(lease.stageSwitch({ paneId: '%10' })).rejects.toThrow('simulated transient error');
+      // Subsequent queued stageJoin on parked %10 still runs cleanly!
+      expect(await lease.stageJoin({ paneId: '%10', anchorPaneId: '%54', direction: 'horizontal' })).toBe(true);
+
+      lease.close();
+      pool.dispose();
+    });
+
+    it('awaits _waitForZoomRedrawSettle on [paneId, anchor.id] in stageJoin before _reconcileWindow forceSnapshotPaneIds, and settles cleanly on mid-wait close', async () => {
+      const withChecksum = (body) => `${tmuxLayoutChecksum(body)},${body}`;
+      const state = {
+        panes: [
+          { id: '%54', winId: '@0', parked: false, width: 148, height: 40, command: 'agy', active: true, order: 0 },
+          { id: '%69', winId: '@26', parked: true, width: 148, height: 40, command: 'claude', active: true, order: 1 },
+        ],
+      };
+      const buildQueryOutput = () => {
+        const onStage = state.panes.filter((p) => !p.parked && p.winId === '@0');
+        const stageBody = onStage.length === 1
+          ? `148x40,0,0,${onStage[0].id.slice(1)}`
+          : `148x40,0,0[148x20,0,0,54,148x19,0,21,69]`;
+        const stageLayout = withChecksum(stageBody);
+        const lines = [];
+        for (const p of state.panes) {
+          const layout = p.winId === '@0'
+            ? stageLayout
+            : withChecksum(`${p.width}x${p.height},0,0,${p.id.slice(1)}`);
+          lines.push([
+            'P', '100:1700000000', '$0', p.winId, '0', '148', '40', '0', layout,
+            p.id, '0', '0', '0', String(p.width), String(p.height), p.active ? '1' : '0', p.command, '',
+          ].join(FIELD_SEP));
+        }
+        for (const p of state.panes) {
+          lines.push(['O', p.id, p.parked ? '1' : '0', '@0', String(p.order), '1700000000', '100', '0'].join(FIELD_SEP));
+        }
+        return lines.join('\n') + '\n';
+      };
+
+      class MockControl extends EventEmitter {
+        constructor() {
+          super();
+          this.child = { pid: 999 };
+        }
+        async command(text, { onResult, blocks = 1, collect = false } = {}) {
+          if (text.includes('#{client_pid}')) {
+            const bytes = Buffer.from('100:1700000000|$0|441');
+            onResult?.(bytes);
+            return bytes;
+          }
+          if (text.includes('join-pane ')) {
+            const p69 = state.panes.find((p) => p.id === '%69');
+            p69.winId = '@0';
+            p69.parked = false;
+          }
+          if (text.includes('capture-pane -Q -p -t ')) {
+            const m = /capture-pane -Q -p -t (%\d+)/.exec(text);
+            const snap = Buffer.from(JSON.stringify({
+              version: 1,
+              instanceId: '100:1700000000',
+              windowId: '@0',
+              paneId: m[1],
+              cols: 148,
+              rows: 20,
+              historyLines: 1,
+              historyTotal: 1,
+              dataBase64: Buffer.from(`SNAP-${m[1]}`).toString('base64'),
+            }));
+            const value = collect ? [Buffer.alloc(0), snap].slice(0, blocks) : snap;
+            onResult?.(value);
+            return value;
+          }
+          return Buffer.alloc(0);
+        }
+        dispose() {}
+      }
+
+      const pool = new ControlPool({
+        tmux: {
+          run: async (argv) => {
+            if (argv[0] === 'list-panes') return buildQueryOutput();
+            if (argv[0] === 'list-clients') return '';
+            if (argv[0] === 'display-message') return '1';
+            return '';
+          },
+        },
+        workspace: { invalidate: () => {} },
+        outputBatchMs: 0,
+        zoomSettleMaxMs: 30,
+        zoomSettleTuiWaitMs: 10,
+        zoomSettleShellWaitMs: 5,
+        createControl: () => new MockControl(),
+      });
+
+      const events = [];
+      const origSettle = pool._waitForZoomRedrawSettle.bind(pool);
+      const settleSpy = vi.spyOn(pool, '_waitForZoomRedrawSettle').mockImplementation(async (entry, ws, paneId, opts) => {
+        events.push(`settle:${paneId}`);
+        return origSettle(entry, ws, paneId, opts);
+      });
+      const origReconcile = pool._reconcileWindow.bind(pool);
+      const reconcileSpy = vi.spyOn(pool, '_reconcileWindow').mockImplementation(async (entry, ws, opts) => {
+        events.push(`reconcile:${(opts?.forceSnapshotPaneIds || []).join(',')}`);
+        return origReconcile(entry, ws, opts);
+      });
+
+      const target = { instanceId: '100:1700000000', sessionId: '$0', windowId: '@0' };
+      const lease = await pool.subscribeWindow(target, () => {});
+      events.length = 0;
+
+      const ok = await lease.stageJoin({ paneId: '%69', anchorPaneId: '%54', direction: 'vertical' });
+      expect(ok).toBe(true);
+      expect(settleSpy).toHaveBeenCalledTimes(2);
+      expect(reconcileSpy).toHaveBeenCalled();
+      expect(events).toEqual([
+        'settle:%69',
+        'settle:%54',
+        'reconcile:%69,%54',
+      ]);
+
+      // Verify stageSwitch skips redraw settle when dimensions already match, and awaits settle when resize-window runs
+      state.panes = [
+        { id: '%54', winId: '@0', parked: false, width: 148, height: 40, command: 'agy', active: true, order: 0 },
+        { id: '%69', winId: '@26', parked: true, width: 148, height: 40, command: 'claude', active: true, order: 1 },
+        { id: '%70', winId: '@27', parked: true, width: 57, height: 36, command: 'codex', active: true, order: 2 },
+      ];
+      const [entry] = pool.entries.values();
+      await pool._reconcileWindow(
+        entry,
+        entry.windowSources.get('@0'),
+      );
+      settleSpy.mockClear();
+      events.length = 0;
+      await lease.stageSwitch({ paneId: '%69' });
+      expect(settleSpy).not.toHaveBeenCalled();
+
+      settleSpy.mockClear();
+      events.length = 0;
+      await lease.stageSwitch({ paneId: '%70' });
+      expect(settleSpy).toHaveBeenCalledTimes(1);
+      expect(settleSpy.mock.calls[0][2]).toBe('%70');
+      expect(events[0]).toBe('settle:%70');
+
+      lease.close();
+      pool.dispose();
+
+      // Verify mid-wait cancellation resolves immediately when subscriber closes during settle
+      state.panes = [
+        { id: '%54', winId: '@0', parked: false, width: 148, height: 40, command: 'agy', active: true, order: 0 },
+        { id: '%69', winId: '@26', parked: true, width: 148, height: 40, command: 'claude', active: true, order: 1 },
+      ];
+      const pool2 = new ControlPool({
+        tmux: {
+          run: async (argv) => {
+            if (argv[0] === 'list-panes') return buildQueryOutput();
+            if (argv[0] === 'list-clients') return '';
+            if (argv[0] === 'display-message') return '1';
+            return '';
+          },
+        },
+        workspace: { invalidate: () => {} },
+        outputBatchMs: 0,
+        zoomSettleMaxMs: 5000,
+        zoomSettleTuiWaitMs: 5000,
+        createControl: () => new MockControl(),
+      });
+      const lease2 = await pool2.subscribeWindow(target, () => {});
+      const start = Date.now();
+      const joinPromise = lease2.stageJoin({ paneId: '%69', anchorPaneId: '%54', direction: 'vertical' });
+      await new Promise((r) => setTimeout(r, 15));
+      lease2.close();
+      const resultAfterClose = await joinPromise;
+      expect(resultAfterClose).toBe(false);
+      expect(Date.now() - start).toBeLessThan(500);
+      pool2.dispose();
     });
   });
 

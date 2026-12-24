@@ -125,6 +125,7 @@ function emitC2Layout(socket, {
   stagePaneIds = ['%1'],
   activePaneId = '%1',
   panes = null,
+  tree = null,
   windowCols = 148,
   windowRows = 40,
   zoomed = false,
@@ -135,7 +136,7 @@ function emitC2Layout(socket, {
     { id: '%2', index: 1, logicalOrder: 1, x: 0, y: 0, width: 148, height: 40, active: activePaneId === '%2', command: 'claude', parked: !stageSet.has('%2'), physicalWindowId: stageSet.has('%2') ? '@0' : '@42' },
     { id: '%3', index: 2, logicalOrder: 2, x: 0, y: 0, width: 148, height: 40, active: activePaneId === '%3', command: 'codex', parked: !stageSet.has('%3'), physicalWindowId: stageSet.has('%3') ? '@0' : '@43' },
   ];
-  const stageTree = stagePaneIds.length === 1
+  const stageTree = tree || (stagePaneIds.length === 1
     ? { type: 'pane', paneId: stagePaneIds[0], x: 0, y: 0, width: windowCols, height: windowRows }
     : {
         type: 'split',
@@ -150,7 +151,7 @@ function emitC2Layout(socket, {
           width: Math.floor(windowCols / stagePaneIds.length),
           height: windowRows,
         })),
-      };
+      });
   socket.onmessage({
     data: JSON.stringify({
       type: 'layout',
@@ -617,5 +618,558 @@ describe('Option C2 frontend integration', () => {
 
     wb.dispose();
     dom.window.close();
+  });
+
+  it('restores vertical col 2-pane stage group via vertical stage-join (never horizontal) from either seed pane', async () => {
+    const colGroup = {
+      type: 'split',
+      dir: 'col',
+      ratios: [0.5, 0.5],
+      children: [{ type: 'pane', paneId: '%2' }, { type: 'pane', paneId: '%3' }],
+    };
+    const f = makeSessionFixture();
+    const session = new SeamWindowSession(f.win, {
+      container: f.host,
+      target: baseTarget,
+      stageMode: 'cockpit',
+      stageGroup: { type: 'pane', paneId: '%1' },
+      stageGroups: [{ id: 'g-col', root: colGroup, activePaneId: '%2' }],
+      hasSavedStageView: true,
+    });
+    await session.ready;
+    const socket = f.sockets[0];
+
+    emitReady(socket, { parkedStage: true });
+    emitC2Layout(socket, { stagePaneIds: ['%1'], activePaneId: '%1' });
+    for (const id of ['%1', '%2', '%3']) {
+      socket.onmessage({ data: encodeSnapshotBinary({ paneId: id, seq: 1, cols: 148, rows: 40, text: id }) });
+    }
+
+    // Switching from %1 to vertical group col([%2, %3]) -> stage-switch %2 + vertical stage-join %3 (NEVER horizontal)
+    socket.sent.length = 0;
+    session.selectPane('%2');
+    const stageOps = socket.sent.filter((m) => m.type === 'stage-switch' || m.type === 'stage-join' || m.type === 'evacuate-offstage');
+    expect(stageOps).toEqual([
+      { type: 'stage-switch', paneId: '%2' },
+      { type: 'stage-join', paneId: '%3', anchorPaneId: '%2', direction: 'vertical' },
+    ]);
+    expect(stageOps.some((m) => m.direction === 'horizontal')).toBe(false);
+
+    // Bottom pane %3 already on stage, top pane %2 parked -> joins %2 vertically BEFORE %3 without stage-switch
+    session.dispose();
+    f.close();
+
+    const f2 = makeSessionFixture();
+    const session2 = new SeamWindowSession(f2.win, {
+      container: f2.host,
+      target: baseTarget,
+      stageMode: 'cockpit',
+      stageGroup: colGroup,
+      stageGroups: [{ id: 'g-col', root: colGroup, activePaneId: '%3' }],
+      activeStageGroupId: 'g-col',
+      hasSavedStageView: true,
+    });
+    await session2.ready;
+    const socket2 = f2.sockets[0];
+    emitReady(socket2, { parkedStage: true });
+    emitC2Layout(socket2, { stagePaneIds: ['%3'], activePaneId: '%3' });
+    const stageOps2 = socket2.sent.filter((m) => m.type === 'stage-switch' || m.type === 'stage-join' || m.type === 'evacuate-offstage');
+    expect(stageOps2).toEqual([
+      { type: 'stage-join', paneId: '%2', anchorPaneId: '%3', direction: 'vertical', before: true },
+    ]);
+
+    session2.dispose();
+    f2.close();
+  });
+
+  it('restores nested 3-pane row([%1, col([%2, %3])]) and col([row([%1, %2]), %3]) with exact join steps and zero mid-flight evacuation oscillation', async () => {
+    const nestedA = {
+      type: 'split',
+      dir: 'row',
+      ratios: [0.5, 0.5],
+      children: [
+        { type: 'pane', paneId: '%1' },
+        {
+          type: 'split',
+          dir: 'col',
+          ratios: [0.5, 0.5],
+          children: [{ type: 'pane', paneId: '%2' }, { type: 'pane', paneId: '%3' }],
+        },
+      ],
+    };
+    const f = makeSessionFixture();
+    const session = new SeamWindowSession(f.win, {
+      container: f.host,
+      target: baseTarget,
+      stageMode: 'cockpit',
+      stageGroup: nestedA,
+      stageGroups: [{ id: 'g-nested', root: nestedA, activePaneId: '%1' }],
+      activeStageGroupId: 'g-nested',
+      hasSavedStageView: true,
+    });
+    await session.ready;
+    const socket = f.sockets[0];
+
+    emitReady(socket, { parkedStage: true });
+    emitC2Layout(socket, { stagePaneIds: ['%1'], activePaneId: '%1' });
+    for (const id of ['%1', '%2', '%3']) {
+      socket.onmessage({ data: encodeSnapshotBinary({ paneId: id, seq: 1, cols: 148, rows: 40, text: id }) });
+    }
+
+    const initialOps = socket.sent.filter((m) => m.type === 'stage-switch' || m.type === 'stage-join' || m.type === 'evacuate-offstage');
+    expect(initialOps).toEqual([
+      { type: 'stage-join', paneId: '%2', anchorPaneId: '%1', direction: 'horizontal' },
+      { type: 'stage-join', paneId: '%3', anchorPaneId: '%2', direction: 'vertical' },
+    ]);
+
+    // Intermediate layout after first join (row([%1, %2])) must NOT evacuate %2 or re-emit joins mid-flight!
+    socket.sent.length = 0;
+    emitC2Layout(socket, {
+      stagePaneIds: ['%1', '%2'],
+      activePaneId: '%1',
+      tree: {
+        type: 'split',
+        dir: 'row',
+        width: 148,
+        height: 40,
+        children: [
+          { type: 'pane', paneId: '%1', x: 0, y: 0, width: 74, height: 40 },
+          { type: 'pane', paneId: '%2', x: 75, y: 0, width: 73, height: 40 },
+        ],
+      },
+    });
+    expect(socket.sent.filter((m) => m.type === 'stage-switch' || m.type === 'stage-join' || m.type === 'evacuate-offstage')).toEqual([]);
+
+    // Final layout arrives -> settles cleanly without extra ops
+    emitC2Layout(socket, {
+      stagePaneIds: ['%1', '%2', '%3'],
+      activePaneId: '%1',
+      tree: {
+        type: 'split',
+        dir: 'row',
+        width: 148,
+        height: 40,
+        children: [
+          { type: 'pane', paneId: '%1', x: 0, y: 0, width: 74, height: 40 },
+          {
+            type: 'split',
+            dir: 'col',
+            x: 75,
+            y: 0,
+            width: 73,
+            height: 40,
+            children: [
+              { type: 'pane', paneId: '%2', x: 75, y: 0, width: 73, height: 20 },
+              { type: 'pane', paneId: '%3', x: 75, y: 21, width: 73, height: 19 },
+            ],
+          },
+        ],
+      },
+    });
+    expect(socket.sent.filter((m) => m.type === 'stage-switch' || m.type === 'stage-join' || m.type === 'evacuate-offstage')).toEqual([]);
+
+    session.dispose();
+    f.close();
+
+    // Now verify col([row([%1, %2]), %3]) starting with %3 on stage
+    const nestedB = {
+      type: 'split',
+      dir: 'col',
+      ratios: [0.5, 0.5],
+      children: [
+        {
+          type: 'split',
+          dir: 'row',
+          ratios: [0.5, 0.5],
+          children: [{ type: 'pane', paneId: '%1' }, { type: 'pane', paneId: '%2' }],
+        },
+        { type: 'pane', paneId: '%3' },
+      ],
+    };
+    const f2 = makeSessionFixture();
+    const session2 = new SeamWindowSession(f2.win, {
+      container: f2.host,
+      target: baseTarget,
+      stageMode: 'cockpit',
+      stageGroup: nestedB,
+      stageGroups: [{ id: 'g-nested-b', root: nestedB, activePaneId: '%3' }],
+      activeStageGroupId: 'g-nested-b',
+      hasSavedStageView: true,
+    });
+    await session2.ready;
+    const socket2 = f2.sockets[0];
+    emitReady(socket2, { parkedStage: true });
+    emitC2Layout(socket2, { stagePaneIds: ['%3'], activePaneId: '%3' });
+    const opsB = socket2.sent.filter((m) => m.type === 'stage-switch' || m.type === 'stage-join' || m.type === 'evacuate-offstage');
+    expect(opsB).toEqual([
+      { type: 'stage-join', paneId: '%1', anchorPaneId: '%3', direction: 'vertical', before: true },
+      { type: 'stage-join', paneId: '%2', anchorPaneId: '%1', direction: 'horizontal' },
+    ]);
+
+    session2.dispose();
+    f2.close();
+  });
+
+  it('recovers physical topology mismatch (row on @0 vs col stageGroup) by evacuating to seed and rejoining vertically without looping', async () => {
+    const colGroup = {
+      type: 'split',
+      dir: 'col',
+      ratios: [0.5, 0.5],
+      children: [{ type: 'pane', paneId: '%1' }, { type: 'pane', paneId: '%2' }],
+    };
+    const f = makeSessionFixture();
+    const session = new SeamWindowSession(f.win, {
+      container: f.host,
+      target: baseTarget,
+      stageMode: 'cockpit',
+      stageGroup: colGroup,
+      stageGroups: [{ id: 'g-col', root: colGroup, activePaneId: '%1' }],
+      activeStageGroupId: 'g-col',
+      hasSavedStageView: true,
+    });
+    await session.ready;
+    const socket = f.sockets[0];
+
+    emitReady(socket, { parkedStage: true });
+    // Physical @0 has [%1, %2] in a ROW split (mismatching desired COL split!)
+    const rowTree = {
+      type: 'split',
+      dir: 'row',
+      width: 148,
+      height: 40,
+      children: [
+        { type: 'pane', paneId: '%1', x: 0, y: 0, width: 74, height: 40 },
+        { type: 'pane', paneId: '%2', x: 75, y: 0, width: 73, height: 40 },
+      ],
+    };
+    emitC2Layout(socket, { stagePaneIds: ['%1', '%2'], activePaneId: '%1', tree: rowTree });
+    for (const id of ['%1', '%2', '%3']) {
+      socket.onmessage({ data: encodeSnapshotBinary({ paneId: id, seq: 1, cols: 74, rows: 40, text: id }) });
+    }
+
+    const repairOps = socket.sent.filter((m) => m.type === 'stage-switch' || m.type === 'stage-join' || m.type === 'evacuate-offstage');
+    expect(repairOps).toEqual([
+      { type: 'evacuate-offstage', keepPaneIds: ['%1'] },
+      { type: 'stage-join', paneId: '%2', anchorPaneId: '%1', direction: 'vertical' },
+    ]);
+
+    // Server confirms vertical layout with slightly uneven ratio -> NO further evacuate/join loop!
+    socket.sent.length = 0;
+    const colTree = {
+      type: 'split',
+      dir: 'col',
+      width: 148,
+      height: 40,
+      children: [
+        { type: 'pane', paneId: '%1', x: 0, y: 0, width: 148, height: 18 },
+        { type: 'pane', paneId: '%2', x: 0, y: 19, width: 148, height: 21 },
+      ],
+    };
+    emitC2Layout(socket, { stagePaneIds: ['%1', '%2'], activePaneId: '%1', tree: colTree });
+    emitC2Layout(socket, { stagePaneIds: ['%1', '%2'], activePaneId: '%1', tree: colTree });
+    expect(socket.sent.filter((m) => m.type === 'stage-switch' || m.type === 'stage-join' || m.type === 'evacuate-offstage')).toEqual([]);
+
+    session.dispose();
+    f.close();
+  });
+
+  it('cold-entry with single initialPaneId belonging to a 2-pane col group restores BOTH panes via _applyLayout and _becameReady (never solo stageSwitch)', async () => {
+    const colGroup = {
+      type: 'split',
+      dir: 'col',
+      ratios: [0.5, 0.5],
+      children: [{ type: 'pane', paneId: '%2' }, { type: 'pane', paneId: '%3' }],
+    };
+
+    // Case 1: first layout arrives while connecting (`serverReady: true`), clicking parked bottom pane %3 while %2 is on @0
+    const f1 = makeSessionFixture();
+    const s1 = new SeamWindowSession(f1.win, {
+      container: f1.host,
+      target: baseTarget,
+      initialPaneId: '%3',
+      stageMode: 'cockpit',
+      stageGroup: colGroup,
+      stageGroups: [{ id: 'g-col', root: colGroup, activePaneId: '%2' }],
+      activeStageGroupId: 'g-col',
+      hasSavedStageView: true,
+    });
+    await s1.ready;
+    const sock1 = f1.sockets[0];
+    emitReady(sock1, { parkedStage: true });
+    emitC2Layout(sock1, { stagePaneIds: ['%2'], activePaneId: '%2' });
+    for (const id of ['%1', '%2', '%3']) {
+      sock1.onmessage({ data: encodeSnapshotBinary({ paneId: id, seq: 1, cols: 148, rows: 40, text: id }) });
+    }
+    const ops1 = sock1.sent.filter((m) => m.type === 'stage-switch' || m.type === 'stage-join' || m.type === 'evacuate-offstage');
+    expect(ops1).toEqual([
+      { type: 'stage-join', paneId: '%3', anchorPaneId: '%2', direction: 'vertical' },
+    ]);
+    expect(ops1.some((m) => m.type === 'stage-switch' && m.paneId === '%3')).toBe(false);
+    s1.dispose();
+    f1.close();
+
+    // Case 2: _pendingSelectPane resolved inside _becameReady() (e.g. layout arrived before ready, %1 on @0, clicking parked %3 of saved group col([%2, %3]))
+    const f2 = makeSessionFixture();
+    const s2 = new SeamWindowSession(f2.win, {
+      container: f2.host,
+      target: baseTarget,
+      initialPaneId: '%3',
+      stageMode: 'cockpit',
+      stageGroup: { type: 'pane', paneId: '%1' },
+      stageGroups: [{ id: 'g-col', root: colGroup, activePaneId: '%2' }],
+      hasSavedStageView: true,
+    });
+    await s2.ready;
+    const sock2 = f2.sockets[0];
+    // Emit layout BEFORE ready so _pendingSelectPane = '%3' defers to _becameReady()
+    emitC2Layout(sock2, { stagePaneIds: ['%1'], activePaneId: '%1' });
+    emitReady(sock2, { parkedStage: true });
+    for (const id of ['%1', '%2', '%3']) {
+      sock2.onmessage({ data: encodeSnapshotBinary({ paneId: id, seq: 1, cols: 148, rows: 40, text: id }) });
+    }
+    const ops2 = sock2.sent.filter((m) => m.type === 'stage-switch' || m.type === 'stage-join' || m.type === 'evacuate-offstage');
+    expect(ops2).toEqual([
+      { type: 'stage-switch', paneId: '%2' },
+      { type: 'stage-join', paneId: '%3', anchorPaneId: '%2', direction: 'vertical' },
+    ]);
+    expect(ops2.some((m) => m.type === 'stage-switch' && m.paneId === '%3')).toBe(false);
+    s2.dispose();
+    f2.close();
+
+    // Case 3: post-join layout arrives BEFORE hydration finishes (`status === 'connecting'`) -> defers select-pane %3 to _becameReady() instead of dropping it
+    const f3 = makeSessionFixture();
+    const s3 = new SeamWindowSession(f3.win, {
+      container: f3.host,
+      target: baseTarget,
+      initialPaneId: '%3',
+      stageMode: 'cockpit',
+      stageGroup: colGroup,
+      stageGroups: [{ id: 'g-col', root: colGroup, activePaneId: '%2' }],
+      activeStageGroupId: 'g-col',
+      hasSavedStageView: true,
+    });
+    await s3.ready;
+    const sock3 = f3.sockets[0];
+    emitReady(sock3, { parkedStage: true });
+    // Layout 1 (`connecting`): %2 on @0, %3 parked -> sends stage-join %3 and arms _pendingStageSync(focusPaneId: '%3')
+    emitC2Layout(sock3, { stagePaneIds: ['%2'], activePaneId: '%2' });
+    expect(s3.status).toBe('connecting');
+    // Layout 2 (`connecting`, BEFORE snapshots): server reconciled col([%2, %3]) with activePaneId still '%2'
+    const col23Tree = {
+      type: 'split',
+      dir: 'col',
+      width: 148,
+      height: 40,
+      children: [
+        { type: 'pane', paneId: '%2', x: 0, y: 0, width: 148, height: 20 },
+        { type: 'pane', paneId: '%3', x: 0, y: 21, width: 148, height: 19 },
+      ],
+    };
+    sock3.sent.length = 0;
+    emitC2Layout(sock3, { stagePaneIds: ['%2', '%3'], activePaneId: '%2', tree: col23Tree });
+    expect(s3.status).toBe('connecting');
+    expect(s3._pendingStageSync).toBeNull();
+    expect(s3._pendingSelectPane).toBe('%3');
+    expect(s3.activePaneId).toBe('%3');
+    // Snapshots hydrate -> _becameReady() transitions to 'live' and sends select-pane '%3'!
+    for (const id of ['%1', '%2', '%3']) {
+      sock3.onmessage({ data: encodeSnapshotBinary({ paneId: id, seq: 1, cols: 148, rows: 20, text: id }) });
+    }
+    expect(s3.status).toBe('live');
+    expect(sock3.sent).toContainEqual({ type: 'select-pane', paneId: '%3' });
+    s3.dispose();
+    f3.close();
+  });
+
+  it('suppresses premature _scheduleStageSplitPaneSizes during _pendingStageSync and clears _lastStageSplitSizeSig on topoMatched', async () => {
+    vi.useFakeTimers();
+    const asymmetricCol = {
+      type: 'split',
+      dir: 'col',
+      ratios: [0.3, 0.7],
+      children: [{ type: 'pane', paneId: '%1' }, { type: 'pane', paneId: '%2' }],
+    };
+    const f = makeSessionFixture();
+    const session = new SeamWindowSession(f.win, {
+      container: f.host,
+      target: baseTarget,
+      stageMode: 'cockpit',
+      stageGroup: asymmetricCol,
+      stageGroups: [{ id: 'g-asym', root: asymmetricCol, activePaneId: '%1' }],
+      activeStageGroupId: 'g-asym',
+      hasSavedStageView: true,
+    });
+    await session.ready;
+    const socket = f.sockets[0];
+
+    emitReady(socket, { parkedStage: true });
+    // Start with matching col so session hydrates to live
+    const colInitial = {
+      type: 'split',
+      dir: 'col',
+      width: 148,
+      height: 40,
+      children: [
+        { type: 'pane', paneId: '%1', x: 0, y: 0, width: 148, height: 12 },
+        { type: 'pane', paneId: '%2', x: 0, y: 13, width: 148, height: 27 },
+      ],
+    };
+    emitC2Layout(socket, {
+      stagePaneIds: ['%1', '%2'],
+      activePaneId: '%1',
+      tree: colInitial,
+      panes: [
+        { id: '%1', index: 0, logicalOrder: 0, x: 0, y: 0, width: 148, height: 12, active: true, command: 'agy', parked: false, physicalWindowId: '@0' },
+        { id: '%2', index: 1, logicalOrder: 1, x: 0, y: 13, width: 148, height: 27, active: false, command: 'claude', parked: false, physicalWindowId: '@0' },
+        { id: '%3', index: 2, logicalOrder: 2, x: 0, y: 0, width: 148, height: 40, active: false, command: 'codex', parked: true, physicalWindowId: '@43' },
+      ],
+    });
+    for (const id of ['%1', '%2', '%3']) {
+      socket.onmessage({ data: encodeSnapshotBinary({ paneId: id, seq: 1, cols: 148, rows: 20, text: id }) });
+    }
+    vi.spyOn(session, '_measureStagePaneTargets').mockReturnValue([
+      { paneId: '%1', cols: 148, rows: 12 },
+      { paneId: '%2', cols: 148, rows: 27 },
+    ]);
+    // Cache stale _lastStageSplitSizeSig first
+    session._lastStageSplitSizeSig = '%1:148x12,%2:148x27';
+
+    // Now physical @0 drifts into a ROW split [%1, %2] (topology mismatch!) -> triggers evacuate + vertical join + _pendingStageSync
+    socket.sent.length = 0;
+    const rowDrift = {
+      type: 'split',
+      dir: 'row',
+      width: 148,
+      height: 40,
+      children: [
+        { type: 'pane', paneId: '%1', x: 0, y: 0, width: 74, height: 40 },
+        { type: 'pane', paneId: '%2', x: 75, y: 0, width: 73, height: 40 },
+      ],
+    };
+    emitC2Layout(socket, {
+      stagePaneIds: ['%1', '%2'],
+      activePaneId: '%1',
+      tree: rowDrift,
+      panes: [
+        { id: '%1', index: 0, logicalOrder: 0, x: 0, y: 0, width: 74, height: 40, active: true, command: 'agy', parked: false, physicalWindowId: '@0' },
+        { id: '%2', index: 1, logicalOrder: 1, x: 75, y: 0, width: 73, height: 40, active: false, command: 'claude', parked: false, physicalWindowId: '@0' },
+        { id: '%3', index: 2, logicalOrder: 2, x: 0, y: 0, width: 148, height: 40, active: false, command: 'codex', parked: true, physicalWindowId: '@43' },
+      ],
+    });
+    expect(session._pendingStageSync).not.toBeNull();
+    // Advance past 40ms debounce while _pendingStageSync is active -> MUST NOT dispatch premature resize-pane-size!
+    await vi.advanceTimersByTimeAsync(100);
+    expect(socket.sent.filter((m) => m.type === 'resize-pane-size')).toEqual([]);
+
+    // Rebuilt 50/50 col layout arrives -> topoMatched clears _pendingStageSync AND _lastStageSplitSizeSig so real ratio resize fires!
+    socket.sent.length = 0;
+    const col5050 = {
+      type: 'split',
+      dir: 'col',
+      width: 148,
+      height: 40,
+      children: [
+        { type: 'pane', paneId: '%1', x: 0, y: 0, width: 148, height: 20 },
+        { type: 'pane', paneId: '%2', x: 0, y: 21, width: 148, height: 19 },
+      ],
+    };
+    emitC2Layout(socket, {
+      stagePaneIds: ['%1', '%2'],
+      activePaneId: '%1',
+      tree: col5050,
+      panes: [
+        { id: '%1', index: 0, logicalOrder: 0, x: 0, y: 0, width: 148, height: 20, active: true, command: 'agy', parked: false, physicalWindowId: '@0' },
+        { id: '%2', index: 1, logicalOrder: 1, x: 0, y: 21, width: 148, height: 19, active: false, command: 'claude', parked: false, physicalWindowId: '@0' },
+        { id: '%3', index: 2, logicalOrder: 2, x: 0, y: 0, width: 148, height: 40, active: false, command: 'codex', parked: true, physicalWindowId: '@43' },
+      ],
+    });
+    expect(session._pendingStageSync).toBeNull();
+    await vi.advanceTimersByTimeAsync(100);
+    expect(socket.sent.filter((m) => m.type === 'resize-pane-size')).toEqual([
+      { type: 'resize-pane-size', paneId: '%1', rows: 12 },
+    ]);
+
+    session.dispose();
+    f.close();
+  });
+
+  it('warm reveal setParked(false) and setVisible(true) verify parked-stage membership/topology, schedule split sizes when matched, and avoid duplicate ops when pendingRevealSync already ran', async () => {
+    const colGroup = {
+      type: 'split',
+      dir: 'col',
+      ratios: [0.5, 0.5],
+      children: [{ type: 'pane', paneId: '%1' }, { type: 'pane', paneId: '%2' }],
+    };
+    const colTree = {
+      type: 'split',
+      dir: 'col',
+      width: 148,
+      height: 40,
+      children: [
+        { type: 'pane', paneId: '%1', x: 0, y: 0, width: 148, height: 20 },
+        { type: 'pane', paneId: '%2', x: 0, y: 21, width: 148, height: 19 },
+      ],
+    };
+    const f = makeSessionFixture();
+    const session = new SeamWindowSession(f.win, {
+      container: f.host,
+      target: baseTarget,
+      stageMode: 'cockpit',
+      stageGroup: colGroup,
+      stageGroups: [{ id: 'g-col', root: colGroup, activePaneId: '%1' }],
+      activeStageGroupId: 'g-col',
+      hasSavedStageView: true,
+    });
+    await session.ready;
+    const socket = f.sockets[0];
+
+    emitReady(socket, { parkedStage: true });
+    emitC2Layout(socket, { stagePaneIds: ['%1', '%2'], activePaneId: '%1', tree: colTree });
+    for (const id of ['%1', '%2', '%3']) {
+      socket.onmessage({ data: encodeSnapshotBinary({ paneId: id, seq: 1, cols: 148, rows: 20, text: id }) });
+    }
+
+    // 1. Park -> unpark WITHOUT pendingRevealSync while membership already matches -> schedules _scheduleStageSplitPaneSizes({ immediate: true })
+    const splitSizeSpy = vi.spyOn(session, '_scheduleStageSplitPaneSizes');
+    session.setParked(true);
+    socket.sent.length = 0;
+    splitSizeSpy.mockClear();
+    session.setParked(false);
+    expect(splitSizeSpy).toHaveBeenCalledWith({ immediate: true });
+    expect(socket.sent.filter((m) => m.type === 'stage-switch' || m.type === 'stage-join')).toEqual([]);
+
+    // 2. Park -> stage drifted to solo %1 while parked -> setParked(false) repairs via vertical stage-join %2
+    session.setParked(true);
+    emitC2Layout(socket, { stagePaneIds: ['%1'], activePaneId: '%1' });
+    socket.sent.length = 0;
+    session.setParked(false);
+    expect(socket.sent.filter((m) => m.type === 'stage-switch' || m.type === 'stage-join')).toEqual([
+      { type: 'stage-join', paneId: '%2', anchorPaneId: '%1', direction: 'vertical' },
+    ]);
+
+    // 3. Park -> pre-select %3 (pendingRevealSync) -> setParked(false) sends stage-switch %3 EXACTLY ONCE (no duplicate storm)
+    emitC2Layout(socket, { stagePaneIds: ['%1', '%2'], activePaneId: '%1', tree: colTree });
+    session.setParked(true);
+    session.selectPane('%3', { animate: false, focusNative: false });
+    socket.sent.length = 0;
+    session.setParked(false);
+    expect(socket.sent.filter((m) => m.type === 'stage-switch' || m.type === 'stage-join')).toEqual([
+      { type: 'stage-switch', paneId: '%3' },
+    ]);
+
+    // 4. Hide tab -> restore visibility on drifted multi-pane stage -> setVisible(true) repairs membership
+    emitC2Layout(socket, { stagePaneIds: ['%3'], activePaneId: '%3' });
+    session.selectPane('%1');
+    emitC2Layout(socket, { stagePaneIds: ['%1', '%2'], activePaneId: '%1', tree: colTree });
+    session.setVisible(false);
+    emitC2Layout(socket, { stagePaneIds: ['%1'], activePaneId: '%1' });
+    socket.sent.length = 0;
+    session.setVisible(true);
+    expect(socket.sent.filter((m) => m.type === 'stage-switch' || m.type === 'stage-join')).toEqual([
+      { type: 'stage-join', paneId: '%2', anchorPaneId: '%1', direction: 'vertical' },
+    ]);
+
+    session.dispose();
+    f.close();
   });
 });

@@ -2,8 +2,9 @@ import { describe, expect, it } from 'vitest';
 import {
   collectStagePaneIds, computeDropZone, containsStagePane, countStagePanes,
   createStageGroup, deserializeStageGroup, equalizeStageGroupBranch,
-  insertPaneIntoStageGroup, normalizeRatios, pruneStageGroup, removePaneFromStageGroup,
-  replacePaneInStageGroup, resizeStageGroupDivider, serializeStageGroup, stageGroupTopologyKey,
+  insertPaneIntoStageGroup, normalizeRatios, planStageGroupJoins, pruneStageGroup,
+  removePaneFromStageGroup, replacePaneInStageGroup, resizeStageGroupDivider,
+  serializeStageGroup, stageGroupStructureSignature, stageGroupTopologyKey,
   swapPanesInStageGroup,
 } from '../../plugins/workbench/client/stage-group.js';
 
@@ -116,5 +117,153 @@ describe('stage drop zones', () => {
     [110, 100, 'center'], [110, 49, null], [9, 100, null], [45, 51, 'top'],
   ])('classifies (%s, %s) as %s', (x, y, expected) => {
     expect(computeDropZone(rect, x, y)).toBe(expected);
+  });
+});
+
+function simulateTmuxJoins(seedPaneId, steps) {
+  let tree = pane(seedPaneId);
+  const present = new Set([seedPaneId]);
+
+  function applyJoin(node, { paneId, anchorPaneId, direction, before }) {
+    const splitDir = direction === 'vertical' ? 'col' : 'row';
+    if (node.type === 'pane') {
+      if (node.paneId !== anchorPaneId) return { node, hit: false };
+      return {
+        node: {
+          type: 'split',
+          dir: splitDir,
+          children: before ? [pane(paneId), node] : [node, pane(paneId)],
+        },
+        hit: true,
+      };
+    }
+    const nextChildren = [];
+    let hit = false;
+    for (const child of node.children) {
+      if (!hit && child.type === 'pane' && child.paneId === anchorPaneId && node.dir === splitDir) {
+        hit = true;
+        if (before) nextChildren.push(pane(paneId), child);
+        else nextChildren.push(child, pane(paneId));
+      } else if (!hit) {
+        const res = applyJoin(child, { paneId, anchorPaneId, direction, before });
+        if (res.hit) hit = true;
+        nextChildren.push(res.node);
+      } else {
+        nextChildren.push(child);
+      }
+    }
+    return { node: { ...node, children: nextChildren }, hit };
+  }
+
+  for (const step of steps) {
+    expect(present.has(step.anchorPaneId)).toBe(true);
+    expect(present.has(step.paneId)).toBe(false);
+    const res = applyJoin(tree, step);
+    expect(res.hit).toBe(true);
+    tree = res.node;
+    present.add(step.paneId);
+  }
+  return tree;
+}
+
+describe('stageGroupStructureSignature & planStageGroupJoins', () => {
+  it('produces canonical ratio/dimension-independent signatures across stageGroup and tmux layoutTree', () => {
+    expect(stageGroupStructureSignature(null)).toBe('');
+    expect(stageGroupStructureSignature(undefined)).toBe('');
+    expect(stageGroupStructureSignature({})).toBe('');
+    expect(stageGroupStructureSignature({ type: 'split', dir: 'row', children: [] })).toBe('');
+    expect(stageGroupStructureSignature({ type: 'split', dir: 'diag', children: [pane('%1')] })).toBe('');
+
+    const stageCol = split('col', [0.3, 0.7], pane('%1'), pane('%2'));
+    const tmuxCol = {
+      type: 'split',
+      dir: 'col',
+      x: 0,
+      y: 0,
+      width: 148,
+      height: 40,
+      children: [
+        { type: 'pane', paneId: '%1', x: 0, y: 0, width: 148, height: 12 },
+        { type: 'pane', paneId: '%2', x: 0, y: 13, width: 148, height: 27 },
+      ],
+    };
+    const tmuxRow = {
+      type: 'split',
+      dir: 'row',
+      x: 0,
+      y: 0,
+      width: 148,
+      height: 40,
+      children: [
+        { type: 'pane', paneId: '%1', x: 0, y: 0, width: 74, height: 40 },
+        { type: 'pane', paneId: '%2', x: 75, y: 0, width: 73, height: 40 },
+      ],
+    };
+    expect(stageGroupStructureSignature(stageCol)).toBe(stageGroupStructureSignature(tmuxCol));
+    expect(stageGroupStructureSignature(stageCol)).not.toBe(stageGroupStructureSignature(tmuxRow));
+    expect(stageGroupStructureSignature(split('col', [0.5, 0.5], pane('%2'), pane('%1'))))
+      .not.toBe(stageGroupStructureSignature(stageCol));
+
+    // Flattens adjacent same-direction splits and unwraps single-child splits
+    const nestedSameDir = split('row', [0.4, 0.6],
+      { type: 'split', dir: 'col', children: [pane('%1')] },
+      split('row', [0.5, 0.5], pane('%2'), pane('%3')));
+    const flatRow = split('row', [1 / 3, 1 / 3, 1 / 3], pane('%1'), pane('%2'), pane('%3'));
+    expect(stageGroupStructureSignature(nestedSameDir)).toBe(stageGroupStructureSignature(flatRow));
+
+    // Guards cyclic references safely
+    const cyclic = { type: 'split', dir: 'row', children: [pane('%1')] };
+    cyclic.children.push(cyclic);
+    expect(stageGroupStructureSignature(cyclic)).toBe(stageGroupStructureSignature(pane('%1')));
+  });
+
+  it('plans exact joins for 2-pane col/row from either leaf and returns empty for invalid inputs', () => {
+    expect(planStageGroupJoins(null, '%1')).toEqual([]);
+    expect(planStageGroupJoins(pane('%1'), '%1')).toEqual([]);
+    expect(planStageGroupJoins(split('col', [0.5, 0.5], pane('%1'), pane('%2')), '%9')).toEqual([]);
+
+    const col2 = split('col', [0.5, 0.5], pane('%1'), pane('%2'));
+    expect(planStageGroupJoins(col2, '%1')).toEqual([
+      { paneId: '%2', anchorPaneId: '%1', direction: 'vertical', before: false },
+    ]);
+    expect(planStageGroupJoins(col2, '%2')).toEqual([
+      { paneId: '%1', anchorPaneId: '%2', direction: 'vertical', before: true },
+    ]);
+
+    const row2 = split('row', [0.5, 0.5], pane('%1'), pane('%2'));
+    expect(planStageGroupJoins(row2, '%1')).toEqual([
+      { paneId: '%2', anchorPaneId: '%1', direction: 'horizontal', before: false },
+    ]);
+    expect(planStageGroupJoins(row2, '%2')).toEqual([
+      { paneId: '%1', anchorPaneId: '%2', direction: 'horizontal', before: true },
+    ]);
+  });
+
+  it('reconstructs 2-pane, 3-pane, and nested asymmetric row/col trees from EVERY leaf under tmux join-pane semantics', () => {
+    const cases = [
+      ['2-pane col', split('col', [0.5, 0.5], pane('%1'), pane('%2'))],
+      ['2-pane row', split('row', [0.5, 0.5], pane('%1'), pane('%2'))],
+      ['3-pane col', split('col', [0.3, 0.4, 0.3], pane('%1'), pane('%2'), pane('%3'))],
+      ['3-pane row', split('row', [0.3, 0.4, 0.3], pane('%1'), pane('%2'), pane('%3'))],
+      ['row([A, col([B, C])])', split('row', [0.5, 0.5], pane('%1'), split('col', [0.5, 0.5], pane('%2'), pane('%3')))],
+      ['col([row([A, B]), C])', split('col', [0.5, 0.5], split('row', [0.5, 0.5], pane('%1'), pane('%2')), pane('%3'))],
+      ['row([col([A, B]), col([C, D])])', split('row', [0.5, 0.5],
+        split('col', [0.5, 0.5], pane('%1'), pane('%2')),
+        split('col', [0.5, 0.5], pane('%3'), pane('%4')))],
+      ['nested same-dir row([A, row([B, col([C, D])])])', split('row', [0.3, 0.7],
+        pane('%1'),
+        split('row', [0.5, 0.5], pane('%2'), split('col', [0.5, 0.5], pane('%3'), pane('%4'))))],
+    ];
+
+    for (const [label, target] of cases) {
+      const targetSig = stageGroupStructureSignature(target);
+      const leaves = [...collectStagePaneIds(target)];
+      for (const seed of leaves) {
+        const steps = planStageGroupJoins(target, seed);
+        expect(steps, `${label} from seed ${seed}`).toHaveLength(leaves.length - 1);
+        const rebuilt = simulateTmuxJoins(seed, steps);
+        expect(stageGroupStructureSignature(rebuilt), `${label} from seed ${seed}`).toBe(targetSig);
+      }
+    }
   });
 });

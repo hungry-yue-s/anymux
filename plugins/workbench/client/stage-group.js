@@ -236,6 +236,86 @@ export function stageGroupTopologyKey(root) {
   return JSON.stringify(encode(root));
 }
 
+function normalizeStructureTree(root) {
+  const seenPanes = new Set();
+  const visited = new Set();
+
+  function walk(node) {
+    if (isPane(node)) {
+      if (seenPanes.has(node.paneId)) return null;
+      seenPanes.add(node.paneId);
+      return createStageGroup(node.paneId);
+    }
+    if (!isSplit(node) || visited.has(node)) return null;
+    visited.add(node);
+    const children = [];
+    for (const child of node.children) {
+      const next = walk(child);
+      if (!next) continue;
+      if (next.type === 'split' && next.dir === node.dir) {
+        for (const grand of next.children) children.push(grand);
+      } else {
+        children.push(next);
+      }
+    }
+    visited.delete(node);
+    if (!children.length) return null;
+    if (children.length === 1) return children[0];
+    return { type: 'split', dir: node.dir, children };
+  }
+
+  return walk(root);
+}
+
+export function stageGroupStructureSignature(node) {
+  const normalized = normalizeStructureTree(node);
+  if (!normalized) return '';
+  function encode(cur) {
+    if (cur.type === 'pane') return cur.paneId;
+    return [cur.dir, ...cur.children.map(encode)];
+  }
+  return JSON.stringify(encode(normalized));
+}
+
+function firstStructureLeaf(node) {
+  let cur = node;
+  while (cur && cur.type === 'split' && cur.children.length) {
+    cur = cur.children[0];
+  }
+  return cur?.type === 'pane' ? cur.paneId : null;
+}
+
+export function planStageGroupJoins(root, seedPaneId) {
+  if (typeof seedPaneId !== 'string' || !seedPaneId) return [];
+  const normalized = normalizeStructureTree(root);
+  if (!normalized || !containsStagePane(normalized, seedPaneId)) return [];
+  const steps = [];
+
+  function build(node, repPaneId) {
+    if (!node || node.type !== 'split' || node.children.length < 2) return;
+    const seedIndex = node.children.findIndex((child) => containsStagePane(child, repPaneId));
+    if (seedIndex < 0) return;
+    const direction = node.dir === 'col' ? 'vertical' : 'horizontal';
+    const reps = node.children.map((child, idx) => (idx === seedIndex ? repPaneId : firstStructureLeaf(child)));
+    for (let j = seedIndex - 1; j >= 0; j -= 1) {
+      if (reps[j] && reps[j + 1]) {
+        steps.push({ paneId: reps[j], anchorPaneId: reps[j + 1], direction, before: true });
+      }
+    }
+    for (let j = seedIndex + 1; j < node.children.length; j += 1) {
+      if (reps[j] && reps[j - 1]) {
+        steps.push({ paneId: reps[j], anchorPaneId: reps[j - 1], direction, before: false });
+      }
+    }
+    for (let m = 0; m < node.children.length; m += 1) {
+      if (reps[m]) build(node.children[m], reps[m]);
+    }
+  }
+
+  build(normalized, seedPaneId);
+  return steps;
+}
+
 export function computeDropZone(rect, clientX, clientY, { railHeight = 30, edgeRatio = 0.2, sideRatio = edgeRatio } = {}) {
   if (!rect || ![rect.left, rect.top, rect.width, rect.height, clientX, clientY].every(Number.isFinite)) return null;
   const { left, top, width, height } = rect;
