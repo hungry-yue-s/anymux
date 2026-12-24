@@ -8,6 +8,7 @@
 - 保留现有 tmux 会话、运行中的任务及其他任务尚未提交的改动。
 - 后台服务由所属平台的服务管理器管理：Linux 使用 systemd，macOS 使用 launchd，Windows 使用计划任务（经 `scripts/install-service.ps1` 操作）。`CLAUDE.md` 中的 systemd 命令适用于 Linux；macOS 按已有 LaunchAgent 配置操作。禁止绕过服务管理器手动启动 Node 服务。
 - 前端静态文件修改不需要重启后台服务；Swift 客户端更新与 Node/tmux 服务的生命周期分别处理。
+- 新增面向用户的可选集成、脚本或宿主机/节点配置（如 shell 集成、hooks、skills、运行时配置）时，必须同步接入「设置 → 管理中心」或对应节点设置页，提供状态检测与一键导入/更新/移除，并补齐打包运行时校验，不得仅留 README 手动配置步骤。
 - 不提交凭据、私钥、证书私密材料、运行时状态、本地备份或构建产物。
 
 ## 文档放置

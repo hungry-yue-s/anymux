@@ -812,4 +812,71 @@ describe('session page', () => {
     expect(root.textContent).toContain('ops');
     dom.window.close();
   });
+
+  it('renders per-node shell line-editor card on remote servers and posts to /n/:serverId/api/session-protection/line-editor/:shell/*', async () => {
+    let fishStatus = 'not_installed';
+    const makeStatus = () => ({
+      ...managed,
+      lineEditor: {
+        supported: true,
+        reason: null,
+        shells: [
+          {
+            shell: 'zsh',
+            label: 'zsh',
+            status: 'external',
+            shellFound: true,
+            version: '5.9',
+            compatible: true,
+            isDefault: false,
+            configPath: '/home/box/.zshrc',
+            snippet: "[[ -n ${TMUX_PANE-} && -r '/opt/anymux/scripts/anymux-line-editor.zsh' ]] && source '/opt/anymux/scripts/anymux-line-editor.zsh'",
+            sourceNowCommand: "source '/opt/anymux/scripts/anymux-line-editor.zsh'",
+            canInstall: false,
+            canUninstall: false,
+            detail: '已在配置文件中手动引用',
+          },
+          {
+            shell: 'fish',
+            label: 'fish 4.x',
+            status: fishStatus,
+            shellFound: true,
+            version: '4.8.1',
+            compatible: true,
+            isDefault: true,
+            configPath: '/home/box/.config/fish/conf.d/anymux-line-editor.fish',
+            snippet: "status is-interactive; and set -q TMUX_PANE; and test -r '/opt/anymux/scripts/anymux-line-editor.fish'; and source '/opt/anymux/scripts/anymux-line-editor.fish'",
+            sourceNowCommand: "source '/opt/anymux/scripts/anymux-line-editor.fish'",
+            canInstall: fishStatus === 'not_installed',
+            canUninstall: fishStatus === 'managed',
+            detail: null,
+          },
+        ],
+      },
+    });
+
+    const { win, root, dom } = page(makeStatus());
+    win.Api.get = vi.fn(async (path) => (path.endsWith('/snapshots') ? { snapshots: [] } : makeStatus()));
+    win.Api.post = vi.fn(async (path) => {
+      if (path === '/n/box/api/session-protection/line-editor/fish/install') fishStatus = 'managed';
+      if (path === '/n/box/api/session-protection/line-editor/fish/uninstall') fishStatus = 'not_installed';
+      return makeStatus();
+    });
+
+    await win.SessionProtectionPage.mount(root, 'box');
+    expect(root.textContent).toContain('命令行原位编辑（桌面端）');
+    expect(root.textContent).toContain('已手动配置');
+    expect(root.querySelector('[data-sp="line-editor-install"][data-shell="zsh"]').disabled).toBe(true);
+
+    const fishInstallBtn = root.querySelector('[data-sp="line-editor-install"][data-shell="fish"]');
+    expect(fishInstallBtn.disabled).toBe(false);
+    fishInstallBtn.click();
+    await vi.waitFor(() => expect(root.querySelector('[data-sp="line-editor-uninstall"][data-shell="fish"]')).not.toBeNull());
+    expect(win.Api.post).toHaveBeenCalledWith('/n/box/api/session-protection/line-editor/fish/install');
+
+    root.querySelector('[data-sp="line-editor-uninstall"][data-shell="fish"]').click();
+    await vi.waitFor(() => expect(root.querySelector('[data-sp="line-editor-install"][data-shell="fish"]')).not.toBeNull());
+    expect(win.Api.post).toHaveBeenCalledWith('/n/box/api/session-protection/line-editor/fish/uninstall');
+    dom.window.close();
+  });
 });

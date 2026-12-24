@@ -58,6 +58,8 @@ for (const relative of [
   'app/vendor/cordis/lib/index.js',
   'app/vendor/tmux/tmux.c',
   'app/vendor/tmux-plugins/tmux-resurrect/scripts/save.sh',
+  'app/scripts/anymux-line-editor.zsh',
+  'app/scripts/anymux-line-editor.fish',
   'app/scripts/remote/install-node.sh',
   'app/plugins/ui/client/index.html',
   'app/plugins/terminal/client/fonts/LICENSE-SymbolsNerdFont.txt',

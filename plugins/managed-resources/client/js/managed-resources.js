@@ -1,13 +1,18 @@
-// What the project manages on this machine, as two panels of the management
+// What the project manages on this machine, as panels of the management
 // centre (PanelSlots.managementPanels, plugins/ui/client/js/management-page.js):
-// the tmux runtime with where its configuration is set, and the Agent Skills
-// with the presentation-page skill. Both read /api/managed-resources.
+// the tmux runtime, desktop shell line-editor integration, and the Agent Skills
+// with the presentation-page skill. All share one read of /api/managed-resources.
 
 (function (global) {
   'use strict';
   if (!global.PanelSlots) return;
 
   const esc = (text) => global.AppShell.escape(text);
+  const escAttr = (text) => String(text ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
   const api = '/api/managed-resources';
   const button = (label, action, extra = '', variant = '') => '<button type="button" class="ms-btn'
     + (variant ? ' ' + variant : '') + '" data-managed="' + action + '"'
@@ -19,6 +24,13 @@
     outdated: '可更新',
     conflict: '路径冲突',
     not_installed: '未安装',
+  };
+  const lineEditorStates = {
+    managed: '已导入',
+    external: '已手动配置',
+    outdated: '可更新',
+    not_installed: '未导入',
+    conflict: '配置冲突',
   };
   const statusTone = (status) => {
     if (status === 'managed' || status === 'installed') return 'green';
@@ -120,12 +132,41 @@
     return null;
   }
 
+  async function copyText(text) {
+    if (!text) return false;
+    if (global.navigator && global.navigator.clipboard && typeof global.navigator.clipboard.writeText === 'function') {
+      try {
+        await global.navigator.clipboard.writeText(text);
+        return true;
+      } catch (_error) { /* fall through to textarea copy */ }
+    }
+    try {
+      const textarea = global.document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      global.document.body.appendChild(textarea);
+      textarea.select();
+      const copied = Boolean(global.document.execCommand && global.document.execCommand('copy'));
+      textarea.remove();
+      return copied;
+    } catch (_error) {
+      return false;
+    }
+  }
+
   /** Runs an action button's request, then shows the panel again; a failure is reported on the page. */
   function actions(host, page, remount, run) {
     host.onclick = async (event) => {
       const target = event.target.closest('[data-managed]');
       if (!target || target.disabled) return;
       const action = target.dataset.managed;
+      if (action === 'copy-snippet') {
+        const copied = await copyText(target.dataset.snippet || '');
+        global.AppShell.toast(copied ? '已复制命令' : '复制失败，请手动复制');
+        return;
+      }
       target.disabled = true;
       try {
         if (action === 'refresh') { await remount(); return; }
@@ -134,7 +175,14 @@
         reading = null;
         await run(action, target);
         reading = null;
-        global.AppShell.toast(action === 'build' ? '构建已启动，可在此查看结果' : '操作完成');
+        const message = action === 'build'
+          ? '构建已启动，可在此查看结果'
+          : action === 'line-editor-install'
+            ? '已导入，新开窗格生效'
+            : action === 'line-editor-uninstall'
+              ? '已移除'
+              : '操作完成';
+        global.AppShell.toast(message);
         await remount();
       } catch (error) {
         // A filesystem error may interrupt a bulk operation after one install.
@@ -366,6 +414,90 @@
     });
   }
 
+  function lineEditorRow(item) {
+    const shellAttr = 'data-shell="' + escAttr(item.shell) + '"';
+    const metaParts = [];
+    if (item.shellFound) {
+      metaParts.push((item.shell || '') + (item.version ? ' ' + item.version : ''));
+    }
+    if (item.detail) metaParts.push(item.detail);
+
+    let controls;
+    if (item.status === 'managed') {
+      controls = button('移除', 'line-editor-uninstall', shellAttr + (item.canUninstall ? '' : ' disabled'), 'danger');
+    } else if (item.status === 'outdated') {
+      controls = '<div class="managed-row-actions">'
+        + button('更新', 'line-editor-install', shellAttr + (item.canInstall ? '' : ' disabled'))
+        + button('移除', 'line-editor-uninstall', shellAttr + (item.canUninstall ? '' : ' disabled'), 'danger')
+        + '</div>';
+    } else {
+      controls = button('导入', 'line-editor-install', shellAttr + (item.canInstall ? '' : ' disabled'));
+    }
+
+    return '<div class="managed-skill"><div>'
+      + '<div class="managed-skill-head"><strong>' + esc(item.label || item.shell) + '</strong>'
+      + badge(lineEditorStates[item.status] || item.status, statusTone(item.status))
+      + (item.isDefault ? badge('默认', 'muted') : '')
+      + (item.shellFound && !item.compatible ? badge('版本过低', 'yellow') : '') + '</div>'
+      + '<small class="mono">' + esc(item.configPath || '') + '</small>'
+      + (metaParts.length ? '<small class="managed-skill-meta">' + esc(metaParts.join(' · ')) + '</small>' : '')
+      + '</div>' + controls + '</div>';
+  }
+
+  function lineEditorSnippets(shells) {
+    const items = shells.filter((item) => item.snippet || item.sourceNowCommand);
+    if (!items.length) return '';
+    const blocks = items.map((item) => {
+      const rows = [];
+      if (item.snippet) {
+        rows.push('<div class="managed-snippet-row">'
+          + '<code class="mono managed-snippet-code">' + escAttr(item.snippet) + '</code>'
+          + button('复制', 'copy-snippet', 'data-snippet="' + escAttr(item.snippet) + '"', 'compact')
+          + '</div>');
+      }
+      if (item.sourceNowCommand) {
+        rows.push('<div class="managed-snippet-row">'
+          + '<code class="mono managed-snippet-code">' + escAttr(item.sourceNowCommand) + '</code>'
+          + button('复制', 'copy-snippet', 'data-snippet="' + escAttr(item.sourceNowCommand) + '"', 'compact')
+          + '</div>');
+      }
+      return '<div class="managed-snippet-group"><div class="managed-snippet-title">'
+        + esc(item.label || item.shell) + '</div>' + rows.join('') + '</div>';
+    }).join('');
+    return '<details class="managed-snippet-details"><summary>手动配置命令</summary>' + blocks + '</details>';
+  }
+
+  async function mountLineEditor(host, page) {
+    const remount = () => mountLineEditor(host, page);
+    const resources = await load(host, remount);
+    if (!resources) return;
+    const info = resources.lineEditor;
+    if (!info) {
+      host.innerHTML = '';
+      return;
+    }
+    if (!info.supported) {
+      host.innerHTML = '<div class="section"><div class="section-head"><h3>命令行原位编辑（桌面端）</h3></div>'
+        + '<div class="ms-card managed-card"><div class="managed-skill-head"><strong>不可用</strong>'
+        + badge('不支持', 'muted') + '</div>'
+        + '<p class="managed-skill-meta">' + esc(info.reason || '当前平台不支持') + '</p></div></div>';
+      return;
+    }
+    const shells = Array.isArray(info.shells) ? info.shells : [];
+    host.innerHTML = '<div class="section"><div class="section-head"><h3>命令行原位编辑（桌面端）</h3></div>'
+      + '<div class="ms-card managed-card">'
+      + shells.map(lineEditorRow).join('')
+      + lineEditorSnippets(shells)
+      + '</div></div>';
+
+    actions(host, page, remount, (action, target) => {
+      const shell = encodeURIComponent(target.dataset.shell || '');
+      const verb = action === 'line-editor-uninstall' ? 'uninstall' : 'install';
+      return global.Api.post(api + '/line-editor/' + shell + '/' + verb);
+    });
+  }
+
   global.PanelSlots.managementPanels.register({ id: 'tmux', order: 10, mount: mountTmux });
+  global.PanelSlots.managementPanels.register({ id: 'line-editor', order: 20, mount: mountLineEditor });
   global.PanelSlots.managementPanels.register({ id: 'skills', order: 30, mount: mountSkills });
 })(typeof window !== 'undefined' ? window : globalThis);

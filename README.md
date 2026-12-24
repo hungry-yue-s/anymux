@@ -259,7 +259,14 @@ node bin/anymux.mjs skills install
 <details>
 <summary><strong>桌面端 zsh / fish 命令行编辑（可选）</strong></summary>
 
-在运行 tmux 的机器上按使用的 shell 启用对应脚本，路径改为本机仓库的绝对路径：
+推荐在面板中一键导入（自动检测本机或远程节点的 `zsh` / `fish 4.x`，写入前自动备份，支持一键更新与移除）：
+
+- **本机**：打开 **设置 → 管理中心 → 命令行原位编辑（桌面端）**，点击对应 shell 的 **导入**。
+- **本机与远程节点**：打开对应服务器的 **会话 → 命令行原位编辑（桌面端）**，点击 **导入**。
+
+导入后新开的对应 shell 窗格自动生效；已有窗格可展开卡片内的「手动配置命令」复制 `source` 命令在空闲提示符下立即生效。
+
+也可以手动配置（将路径改为运行 tmux 机器上的脚本绝对路径）：
 
 - **zsh**：加到 `~/.zshrc` 末尾（使用 Oh My Zsh 时，也可以把 `scripts/anymux-line-editor.zsh` 复制到 `$ZSH_CUSTOM/`，默认 `~/.oh-my-zsh/custom/`）：
 
@@ -273,7 +280,7 @@ node bin/anymux.mjs skills install
 status is-interactive; and set -q TMUX_PANE; and source /path/to/anymux/scripts/anymux-line-editor.fish
 ```
 
-刷新桌面浏览器或 Mac 客户端的工作台，新建对应 shell 窗格即可使用。已有窗格可以在空闲提示符下直接 `source` 对应脚本。移除加载配置后，新开的 shell 恢复原有行为。
+移除加载配置后，新开的 shell 恢复原有行为。
 
 在当前命令上单击定位、拖动选择或双击选词。Ctrl 或 ⌘ 配合 A、X、C、V、Z 分别全选、剪切、复制、粘贴和撤销，Shift 加方向键扩展选区。没有编辑选区时 Ctrl+C 仍可中断命令。Tab 补全、自动建议和上下键历史仍由 shell 自身处理。
 

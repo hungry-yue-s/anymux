@@ -90,6 +90,60 @@
   background: color-mix(in srgb, var(--accent-red) 15%, transparent);
 }
 
+.managed-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.managed-snippet-details {
+  margin-top: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--workspace-line, var(--border-subtle));
+}
+
+.managed-snippet-details > summary {
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 550;
+  color: var(--workspace-muted, var(--text-secondary));
+  user-select: none;
+}
+
+.managed-snippet-details[open] > summary {
+  color: var(--workspace-text, var(--text-primary));
+}
+
+.managed-snippet-group {
+  margin-top: 10px;
+}
+
+.managed-snippet-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--workspace-text, var(--text-primary));
+  margin-bottom: 6px;
+}
+
+.managed-snippet-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--workspace-line, var(--border-subtle)) 35%, transparent);
+}
+
+.managed-snippet-code {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 @media (max-width: 767px) {
   .managed-skill {
     flex-direction: column;
@@ -99,6 +153,21 @@
   .managed-skill .ms-btn {
     width: 100%;
     min-height: 44px;
+  }
+  .managed-row-actions {
+    width: 100%;
+  }
+  .managed-row-actions .ms-btn {
+    flex: 1 1 auto;
+  }
+  .managed-snippet-details > summary {
+    min-height: 44px;
+    display: flex;
+    align-items: center;
+  }
+  .managed-snippet-row {
+    flex-direction: column;
+    align-items: stretch;
   }
   .managed-toggle {
     min-height: 44px;

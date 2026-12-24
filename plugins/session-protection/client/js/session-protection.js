@@ -5,6 +5,13 @@
  */
 (function (global) {
   var esc = function (value) { return global.AppShell.escape(value); };
+  var escAttr = function (value) {
+    return String(value == null ? '' : value)
+      .replace(/&/g, '&amp;')
+      .replace(/"/g, '&quot;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;');
+  };
 
   var state = { root: null, serverId: null, status: null, snapshots: null, snapshotsError: null, busy: false, token: 0 };
 
@@ -144,12 +151,78 @@
       + needs + tail + '</div>';
   }
 
+  var lineEditorStates = {
+    managed: '已导入',
+    external: '已手动配置',
+    outdated: '可更新',
+    not_installed: '未导入',
+    conflict: '配置冲突',
+  };
+
+  function lineEditorTone(status) {
+    if (status === 'managed') return 'green';
+    if (status === 'outdated') return 'yellow';
+    if (status === 'conflict') return 'red';
+    return 'muted';
+  }
+
+  function lineEditorCard(s) {
+    var le = s.lineEditor;
+    if (!le || !le.supported || !Array.isArray(le.shells)) return '';
+    var rows = le.shells.map(function (item) {
+      var shellAttr = ' data-shell="' + escAttr(item.shell) + '"';
+      var metaParts = [];
+      if (item.shellFound) metaParts.push((item.shell || '') + (item.version ? ' ' + item.version : ''));
+      if (item.detail) metaParts.push(item.detail);
+      var controls;
+      if (item.status === 'managed') {
+        controls = button('移除', 'line-editor-uninstall', shellAttr + (item.canUninstall ? '' : ' disabled'), 'danger');
+      } else if (item.status === 'outdated') {
+        controls = '<span class="sp-le-actions">'
+          + button('更新', 'line-editor-install', shellAttr + (item.canInstall ? '' : ' disabled'))
+          + button('移除', 'line-editor-uninstall', shellAttr + (item.canUninstall ? '' : ' disabled'), 'danger')
+          + '</span>';
+      } else {
+        controls = button('导入', 'line-editor-install', shellAttr + (item.canInstall ? '' : ' disabled'));
+      }
+      return '<div class="sp-le-row"><div class="sp-le-info">'
+        + '<div class="sp-le-head"><strong>' + esc(item.label || item.shell) + '</strong>'
+        + badge(lineEditorStates[item.status] || item.status, lineEditorTone(item.status))
+        + (item.isDefault ? badge('默认', 'muted') : '')
+        + (item.shellFound && !item.compatible ? badge('版本过低', 'yellow') : '') + '</div>'
+        + '<small class="mono">' + esc(item.configPath || '') + '</small>'
+        + (metaParts.length ? '<small class="sp-le-meta">' + esc(metaParts.join(' · ')) + '</small>' : '')
+        + '</div>' + controls + '</div>';
+    }).join('');
+
+    var snippetItems = le.shells.filter(function (item) { return item.snippet || item.sourceNowCommand; });
+    var snippets = '';
+    if (snippetItems.length) {
+      snippets = '<details class="sp-base-details"><summary>手动配置命令</summary>'
+        + snippetItems.map(function (item) {
+          var cmds = [];
+          if (item.snippet) {
+            cmds.push('<div class="sp-le-snippet-row"><code class="mono sp-le-snippet-code">' + escAttr(item.snippet) + '</code>'
+              + button('复制', 'copy-snippet', ' data-snippet="' + escAttr(item.snippet) + '"', 'compact') + '</div>');
+          }
+          if (item.sourceNowCommand) {
+            cmds.push('<div class="sp-le-snippet-row"><code class="mono sp-le-snippet-code">' + escAttr(item.sourceNowCommand) + '</code>'
+              + button('复制', 'copy-snippet', ' data-snippet="' + escAttr(item.sourceNowCommand) + '"', 'compact') + '</div>');
+          }
+          return '<div class="sp-le-snippet-group"><div class="sp-le-snippet-title">' + esc(item.label || item.shell) + '</div>' + cmds.join('') + '</div>';
+        }).join('') + '</details>';
+    }
+
+    return '<div class="ms-card sp-card"><div class="capability-head"><strong>命令行原位编辑（桌面端）</strong></div>'
+      + '<div class="sp-le-list">' + rows + '</div>' + snippets + '</div>';
+  }
+
   function render() {
     var root = state.root;
     if (!root || !root.isConnected) return;
     var s = state.status;
     root.innerHTML = '<div class="sp-page">' + protectionCard(s) + programsCard(s)
-      + (s.mode === 'unavailable' ? '' : historyCard()) + baseCard(s) + '</div>';
+      + (s.mode === 'unavailable' ? '' : historyCard()) + baseCard(s) + lineEditorCard(s) + '</div>';
   }
 
   function renderError(error) {
@@ -194,6 +267,31 @@
 
   function toast(text) {
     if (global.AppShell && global.AppShell.toast) global.AppShell.toast(text);
+  }
+
+  function copyText(text) {
+    if (!text) return Promise.resolve(false);
+    if (global.navigator && global.navigator.clipboard && typeof global.navigator.clipboard.writeText === 'function') {
+      return global.navigator.clipboard.writeText(text).then(function () { return true; }).catch(function () { return fallbackCopy(text); });
+    }
+    return Promise.resolve(fallbackCopy(text));
+  }
+
+  function fallbackCopy(text) {
+    try {
+      var textarea = global.document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      global.document.body.appendChild(textarea);
+      textarea.select();
+      var copied = Boolean(global.document.execCommand && global.document.execCommand('copy'));
+      textarea.remove();
+      return copied;
+    } catch (_error) {
+      return false;
+    }
   }
 
   function confirmDialog(options) {
@@ -294,6 +392,20 @@
           render();
           toast('已写入，tmux 设置已生效');
         }).catch(function (error) { failure('写入失败：', error); });
+      });
+    } else if (action === 'copy-snippet') {
+      copyText(target.dataset.snippet || '').then(function (ok) {
+        toast(ok ? '已复制命令' : '复制失败，请手动复制');
+      });
+    } else if (action === 'line-editor-install' || action === 'line-editor-uninstall') {
+      var shell = target.dataset.shell || '';
+      var verb = action === 'line-editor-uninstall' ? 'uninstall' : 'install';
+      run(target, function () {
+        return global.Api.post(api('/line-editor/' + encodeURIComponent(shell) + '/' + verb)).then(function (status) {
+          state.status = status;
+          render();
+          toast(verb === 'install' ? '已导入，新开窗格生效' : '已移除');
+        }).catch(function (error) { failure(verb === 'install' ? '导入失败：' : '移除失败：', error); });
       });
     }
   }

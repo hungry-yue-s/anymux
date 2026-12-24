@@ -48,10 +48,20 @@ export async function apply(ctx) {
   } catch (error) {
     ctx.logger.warn('could not relink moved skills: %s', error.message);
   }
-  resources.reconcileAgentHooks().then((res) => {
-    const updated = (res.results || []).filter((r) => (r.added || 0) > 0).map((r) => r.agent);
-    if (updated.length) ctx.logger.info('synced managed agent hooks: %s', updated.join(', '));
-  }).catch((error) => {
-    ctx.logger.warn('could not reconcile managed agent hooks: %s', error.message);
-  });
+  void (async () => {
+    try {
+      const res = await resources.reconcileAgentHooks();
+      const updated = (res.results || []).filter((r) => (r.added || 0) > 0).map((r) => r.agent);
+      if (updated.length) ctx.logger.info('synced managed agent hooks: %s', updated.join(', '));
+    } catch (error) {
+      ctx.logger.warn('could not reconcile managed agent hooks: %s', error.message);
+    }
+    try {
+      const res = await resources.reconcileLineEditor();
+      const updated = res?.updated || [];
+      if (updated.length) ctx.logger.info('synced managed shell line-editor: %s', updated.join(', '));
+    } catch (error) {
+      ctx.logger.warn('could not reconcile managed shell line-editor: %s', error.message);
+    }
+  })();
 }

@@ -170,3 +170,164 @@ it('renders managed agent hook controls, toggles auto-install setting, and syncs
   expect(root.querySelector('input[data-managed="hooks-auto"]').checked).toBe(false);
   dom.window.close();
 });
+
+it('renders desktop shell line-editor card states, imports/updates/removes in one shared read, and copies manual commands', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { runScripts: 'outside-only', url: 'http://localhost' });
+  const win = dom.window;
+  let zshState = 'not_installed';
+  let fishState = 'outdated';
+  const writeText = vi.fn(async () => {});
+  Object.defineProperty(win.navigator, 'clipboard', { value: { writeText }, configurable: true });
+  win.AppShell = { escape: (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'), toast: vi.fn() };
+  win.Api = {
+    get: vi.fn(async (path) => path === '/api/plugins' ? { plugins: [] } : {
+      runtime: { path: '/managed/tmux', available: true },
+      skills: [],
+      instructions: [],
+      lineEditor: {
+        supported: true,
+        reason: null,
+        shells: [
+          {
+            shell: 'zsh',
+            label: 'zsh',
+            status: zshState,
+            shellFound: true,
+            shellPath: '/bin/zsh',
+            version: '5.9',
+            compatible: true,
+            isDefault: true,
+            configPath: '/home/me/.zshrc',
+            scriptPath: '/opt/anymux/scripts/anymux-line-editor.zsh',
+            scriptAvailable: true,
+            externalPath: null,
+            snippet: "[[ -n ${TMUX_PANE-} && -r '/opt/anymux/scripts/anymux-line-editor.zsh' ]] && source '/opt/anymux/scripts/anymux-line-editor.zsh'",
+            sourceNowCommand: "source '/opt/anymux/scripts/anymux-line-editor.zsh'",
+            canInstall: zshState === 'not_installed' || zshState === 'outdated',
+            canUninstall: zshState === 'managed' || zshState === 'outdated',
+            detail: null,
+          },
+          {
+            shell: 'fish',
+            label: 'fish 4.x',
+            status: fishState,
+            shellFound: true,
+            shellPath: '/opt/homebrew/bin/fish',
+            version: '4.8.1',
+            compatible: true,
+            isDefault: false,
+            configPath: '/home/me/.config/fish/conf.d/anymux-line-editor.fish',
+            scriptPath: '/opt/anymux/scripts/anymux-line-editor.fish',
+            scriptAvailable: true,
+            externalPath: null,
+            snippet: "status is-interactive; and set -q TMUX_PANE; and test -r '/opt/anymux/scripts/anymux-line-editor.fish'; and source '/opt/anymux/scripts/anymux-line-editor.fish'",
+            sourceNowCommand: "source '/opt/anymux/scripts/anymux-line-editor.fish'",
+            canInstall: fishState === 'not_installed' || fishState === 'outdated',
+            canUninstall: fishState === 'managed' || fishState === 'outdated',
+            detail: fishState === 'outdated' ? '配置已过期，可一键更新' : null,
+          },
+        ],
+      },
+    }),
+    post: vi.fn(async (path) => {
+      if (path === '/api/managed-resources/line-editor/zsh/install') zshState = 'managed';
+      if (path === '/api/managed-resources/line-editor/zsh/uninstall') zshState = 'not_installed';
+      if (path === '/api/managed-resources/line-editor/fish/install') fishState = 'managed';
+      return {};
+    }),
+  };
+  loadSlots(win);
+  const root = win.document.getElementById('root');
+  await win.ManagementPage.mount(root);
+
+  // All 3 panels (tmux, line-editor, skills) still share one GET /api/managed-resources read
+  const reads = () => win.Api.get.mock.calls.filter(([path]) => path === '/api/managed-resources').length;
+  expect(reads()).toBe(1);
+  expect(root.textContent).toContain('命令行原位编辑（桌面端）');
+  expect(root.textContent).toContain('默认');
+  expect(root.textContent).toContain('可更新');
+
+  // Click 导入 for zsh
+  const zshInstallBtn = root.querySelector('[data-managed="line-editor-install"][data-shell="zsh"]');
+  expect(zshInstallBtn.textContent).toBe('导入');
+  zshInstallBtn.click();
+  await vi.waitFor(() => expect(root.querySelector('[data-managed="line-editor-uninstall"][data-shell="zsh"]')).not.toBeNull());
+  expect(win.Api.post).toHaveBeenCalledWith('/api/managed-resources/line-editor/zsh/install');
+
+  // Click 更新 for outdated fish
+  const fishUpdateBtn = root.querySelector('[data-managed="line-editor-install"][data-shell="fish"]');
+  expect(fishUpdateBtn.textContent).toBe('更新');
+  fishUpdateBtn.click();
+  await vi.waitFor(() => expect(root.querySelector('[data-managed="line-editor-install"][data-shell="fish"]')).toBeNull());
+  expect(win.Api.post).toHaveBeenCalledWith('/api/managed-resources/line-editor/fish/install');
+
+  // Click 移除 for managed zsh
+  root.querySelector('[data-managed="line-editor-uninstall"][data-shell="zsh"]').click();
+  await vi.waitFor(() => expect(root.querySelector('[data-managed="line-editor-install"][data-shell="zsh"]')).not.toBeNull());
+  expect(win.Api.post).toHaveBeenCalledWith('/api/managed-resources/line-editor/zsh/uninstall');
+
+  // Click 复制 copies snippet without extra API GET
+  const readsBeforeCopy = reads();
+  const copyBtn = root.querySelector('[data-managed="copy-snippet"]');
+  expect(copyBtn).not.toBeNull();
+  copyBtn.click();
+  await vi.waitFor(() => expect(writeText).toHaveBeenCalled());
+  expect(reads()).toBe(readsBeforeCopy);
+  dom.window.close();
+});
+
+it('disables line-editor import for external, conflict, and incompatible fish 3.x states', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { runScripts: 'outside-only', url: 'http://localhost' });
+  const win = dom.window;
+  win.AppShell = { escape: (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;'), toast: vi.fn() };
+  win.Api = {
+    get: vi.fn(async (path) => path === '/api/plugins' ? { plugins: [] } : {
+      runtime: { path: '/managed/tmux', available: true },
+      skills: [],
+      instructions: [],
+      lineEditor: {
+        supported: true,
+        reason: null,
+        shells: [
+          {
+            shell: 'zsh',
+            label: 'zsh',
+            status: 'conflict',
+            shellFound: true,
+            version: '5.9',
+            compatible: true,
+            isDefault: false,
+            configPath: '/home/me/.zshrc',
+            canInstall: false,
+            canUninstall: false,
+            detail: '配置文件中的 Anymux 标记不完整，请先手动修复',
+          },
+          {
+            shell: 'fish',
+            label: 'fish 4.x',
+            status: 'external',
+            shellFound: true,
+            version: '3.7.1',
+            compatible: false,
+            isDefault: false,
+            configPath: '/home/me/.config/fish/conf.d/anymux-line-editor.fish',
+            canInstall: false,
+            canUninstall: false,
+            detail: '需要 fish 4.0 及以上版本（当前 3.7.1）',
+          },
+        ],
+      },
+    }),
+    post: vi.fn(async () => ({})),
+  };
+  loadSlots(win);
+  const root = win.document.getElementById('root');
+  await win.ManagementPage.mount(root);
+
+  expect(root.textContent).toContain('配置冲突');
+  expect(root.textContent).toContain('已手动配置');
+  expect(root.textContent).toContain('版本过低');
+  expect(root.querySelector('[data-managed="line-editor-install"][data-shell="zsh"]').disabled).toBe(true);
+  expect(root.querySelector('[data-managed="line-editor-install"][data-shell="fish"]').disabled).toBe(true);
+  dom.window.close();
+});
