@@ -599,6 +599,79 @@ describe('declarative specs, multi-server auth isolation, and CLI execution', ()
     expect(splitHelp.stdout).toContain('anymux split');
   });
 
+  it('routes split through /api/workbench/split (join-group default, --standalone, --label) and supports pane list', async () => {
+    const calls = [];
+    const runner = createRunner({
+      env: { TMUX_PANE: '%15' },
+      transport: async (req) => {
+        calls.push(req);
+        if (req.path === '/api/workbench/split') {
+          return {
+            status: 201,
+            data: {
+              success: true,
+              data: {
+                paneId: req.body.standalone ? '%89' : '%88',
+                windowId: '@3',
+                mode: 'cockpit',
+                placement: req.body.standalone ? 'standalone' : 'join-group',
+                parked: Boolean(req.body.standalone),
+              },
+            },
+          };
+        }
+        if (req.path.startsWith('/api/context')) {
+          return {
+            status: 200,
+            data: {
+              success: true,
+              data: {
+                self: { paneId: '%15', stageRole: 'in_group', groupId: 'grp-1', visibility: 'focused' },
+                window: {
+                  id: '@3',
+                  name: 'Anymux',
+                  panes: [
+                    { id: '%15', index: 0, label: '工作视图优化', command: 'agy', stageRole: 'in_group', onStage: true, groupId: 'grp-1', active: true, parked: false },
+                    { id: '%88', index: 1, label: 'tests', command: 'npm', stageRole: 'in_group', onStage: true, groupId: 'grp-1', active: false, parked: false },
+                    { id: '%89', index: 2, label: 'logs', command: 'tail', stageRole: 'offstage', onStage: false, groupId: null, active: false, parked: true },
+                  ],
+                },
+                view: { mode: 'cockpit', source: 'size-lease-owner', activeGroupId: 'grp-1' },
+              },
+            },
+          };
+        }
+        return { status: 200, data: { success: true, data: {} } };
+      },
+    });
+
+    const splitDefault = await runner.run(['split', '-v', '--label', 'tests', '--json', 'npm', 'test']);
+    expect(splitDefault.code).toBe(0);
+    expect(JSON.parse(splitDefault.stdout).data).toMatchObject({ paneId: '%88', placement: 'join-group' });
+    expect(calls.at(-1).body).toMatchObject({
+      paneId: '%15',
+      direction: 'vertical',
+      standalone: false,
+      label: 'tests',
+      command: ['npm', 'test'],
+    });
+
+    const splitStandalone = await runner.run(['split', '--standalone', '--label=logs', '--json']);
+    expect(splitStandalone.code).toBe(0);
+    expect(JSON.parse(splitStandalone.stdout).data).toMatchObject({ paneId: '%89', placement: 'standalone', parked: true });
+    expect(calls.at(-1).body).toMatchObject({ paneId: '%15', standalone: true, label: 'logs' });
+
+    const paneListText = await runner.run(['pane', 'list']);
+    expect(paneListText.code).toBe(0);
+    expect(paneListText.stdout).toContain('view=cockpit');
+    expect(paneListText.stdout).toContain('*%15  [in_group:grp-1]');
+    expect(paneListText.stdout).toContain('%89  [offstage]');
+
+    const paneListJson = await runner.run(['pane', 'list', '--json']);
+    expect(paneListJson.code).toBe(0);
+    expect(JSON.parse(paneListJson.stdout).data.panes.map((p) => p.stageRole)).toEqual(['in_group', 'in_group', 'offstage']);
+  });
+
   it('supports --flag=value and rejects unknown flags instead of leaking them into prompts', async () => {
     const calls = [];
     const runner = createRunner({

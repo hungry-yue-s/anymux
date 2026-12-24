@@ -49,11 +49,35 @@ function resolveCallerAddress(svc, body = {}) {
   throw new AppError(ErrorCode.VALIDATION_ERROR, 'Sender address (from or sourceContext.paneId) is required');
 }
 
+function findWindowIdInWorkspace(workspace, paneId = null) {
+  const sessions = Array.isArray(workspace?.sessions) ? workspace.sessions : [];
+  if (paneId) {
+    for (const session of sessions) {
+      for (const win of session.windows || []) {
+        if ((win.panes || []).some((p) => p.id === paneId)) return win.id;
+      }
+    }
+    return null;
+  }
+  let fallback = null;
+  for (const session of sessions) {
+    for (const win of session.windows || []) {
+      for (const pane of win.panes || []) {
+        if (!fallback) fallback = win.id;
+        if (win.active && pane.active) return win.id;
+      }
+    }
+  }
+  return fallback;
+}
+
 export function createContextRouter({
   getWorkspace,
   getService = () => null,
   getPaneStatuses = () => ({}),
   getDockSnapshot = () => null,
+  getStageView = null,
+  getLiveWindowView = null,
   getPortsForPanes = async () => new Map(),
   getServerId = () => 'local',
 } = {}) {
@@ -74,6 +98,13 @@ export function createContextRouter({
     const dockSnapshot = typeof getDockSnapshot === 'function' ? getDockSnapshot() : null;
     const agentStatuses = getPaneStatuses();
     const serverId = typeof getServerId === 'function' ? getServerId() : 'local';
+    const targetWindowId = findWindowIdInWorkspace(workspace, paneId);
+    const stageView = (targetWindowId && typeof getStageView === 'function')
+      ? await Promise.resolve(getStageView(targetWindowId)).catch(() => null)
+      : null;
+    const liveView = (targetWindowId && typeof getLiveWindowView === 'function')
+      ? getLiveWindowView(targetWindowId)
+      : null;
 
     const ctxObj = buildPaneContext({
       workspace,
@@ -83,6 +114,8 @@ export function createContextRouter({
       gates,
       dockSnapshot,
       serverId,
+      stageView,
+      liveView,
     });
 
     if (includePorts && typeof getPortsForPanes === 'function') {
@@ -577,6 +610,7 @@ export function apply(ctx) {
   let agentEventsSvc = null;
   let statusSvc = null;
   let hubLinksSvc = null;
+  let controlTerminalsSvc = null;
 
   ctx.inject(['tmux'], (innerCtx) => {
     tmuxApi = innerCtx.tmux;
@@ -621,6 +655,12 @@ export function apply(ctx) {
     innerCtx.effect(() => () => {
       if (hubLinksSvc === innerCtx.hubLinks) hubLinksSvc = null;
     }, 'orchestration.hubLinks');
+  });
+  ctx.inject(['controlTerminals'], (innerCtx) => {
+    controlTerminalsSvc = innerCtx.controlTerminals;
+    innerCtx.effect(() => () => {
+      if (controlTerminalsSvc === innerCtx.controlTerminals) controlTerminalsSvc = null;
+    }, 'orchestration.controlTerminals');
   });
 
   ctx.on?.('status/agent-state', (ev) => {
@@ -703,11 +743,25 @@ export function apply(ctx) {
     },
     onEvent: (ev) => ctx.emit?.('status/event', ev),
   }));
+  const getStageView = async (windowId) => {
+    const store = controlTerminalsSvc?.stageViewStore;
+    if (!store) return null;
+    await store.load().catch(() => {});
+    return store.getSnapshot({ windowId })?.windows?.[windowId] || null;
+  };
+  const getLiveWindowView = (windowId) => {
+    const pool = controlTerminalsSvc?.pool;
+    if (!pool || typeof pool.getWindowViewSnapshot !== 'function') return null;
+    return pool.getWindowViewSnapshot(windowId);
+  };
+
   ctx.http.mount('/api/context', createContextRouter({
     getWorkspace: () => workspaceSvc,
     getService: () => service,
     getPaneStatuses: () => statusSvc?.getAgentStatus?.()?.panes || {},
     getDockSnapshot: () => dockSvc?.getSnapshot?.() || null,
+    getStageView,
+    getLiveWindowView,
     getPortsForPanes: async (panes) => {
       if (!tmuxApi?.run) return new Map();
       const out = await tmuxApi.run(['list-panes', '-a', '-F', '#{pane_id}:#{pane_pid}']).catch(() => '');

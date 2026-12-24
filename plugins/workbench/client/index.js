@@ -1040,9 +1040,33 @@ export function createWorkbench(global, options = {}) {
         : 0;
       owner.session?.applyMobileKeyboardLift?.(lift);
     };
+    const onRemoteStageViewUpdated = (event) => {
+      const detail = event?.detail || {};
+      if (!detail.windowId || !detail.stageView) return;
+      const srv = detail.serverId || 'local';
+      const restored = normalizeStageViewSnapshot(detail.stageView);
+      if (!restored) return;
+      const cached = serverStageViews.get(srv);
+      if (cached) {
+        cached.windows[detail.windowId] = restored;
+      } else {
+        serverStageViews.set(srv, { instanceId: detail.instanceId || null, windows: { [detail.windowId]: restored } });
+      }
+      const curView = store.get(owner.viewId);
+      if (mounted !== owner || !curView || curView.serverId !== srv || curView.windowId !== detail.windowId) return;
+      store.update(curView.id, (saved) => { saved.stageView = restored; });
+      const createdId = typeof detail.createdPaneId === 'string' && detail.createdPaneId ? detail.createdPaneId : null;
+      if (createdId && owner.session?.panes && !owner.session.panes.has(createdId)) {
+        owner.pendingRemoteStageView = { stageView: restored, createdPaneId: createdId, expiresAt: Date.now() + 3000 };
+        return;
+      }
+      owner.pendingRemoteStageView = null;
+      owner.session?.applyStageViewPrefs?.(restored);
+    };
     global.addEventListener?.('agent-status-changed', onAgentStatusChanged);
     global.addEventListener?.('pane-cmd-changed', onPaneCmdChanged);
     global.addEventListener?.('anymux:mobile-viewport-changed', onMobileViewportChanged);
+    global.addEventListener?.('anymux:stage-view-updated', onRemoteStageViewUpdated);
     upload.addEventListener('change', () => {
       const picked = Array.from(upload.files || []).filter(Boolean);
       try { upload.value = ''; } catch { /* ignore */ }
@@ -1055,6 +1079,7 @@ export function createWorkbench(global, options = {}) {
       global.removeEventListener?.('agent-status-changed', onAgentStatusChanged);
       global.removeEventListener?.('pane-cmd-changed', onPaneCmdChanged);
       global.removeEventListener?.('anymux:mobile-viewport-changed', onMobileViewportChanged);
+      global.removeEventListener?.('anymux:stage-view-updated', onRemoteStageViewUpdated);
       owner.session?.applyMobileKeyboardLift?.(0);
       toggleDrawer(false); doc.removeEventListener('focusin', sentinel); drawerApi?.destroy();
     };
@@ -1098,6 +1123,15 @@ export function createWorkbench(global, options = {}) {
       onStickyStateChange: (state) => { owner.syncStickyModifiers?.(state); },
       onPaneCount: (count) => {
         if (mounted === owner) {
+          if (owner.pendingRemoteStageView) {
+            const pend = owner.pendingRemoteStageView;
+            if (Date.now() > pend.expiresAt) {
+              owner.pendingRemoteStageView = null;
+            } else if (!pend.createdPaneId || owner.session?.panes?.has?.(pend.createdPaneId)) {
+              owner.pendingRemoteStageView = null;
+              owner.session?.applyStageViewPrefs?.(pend.stageView);
+            }
+          }
           consumePendingFocusPane(owner.session);
           if (owner.layoutBtn) {
             const st = owner.session?.getStageViewState?.();

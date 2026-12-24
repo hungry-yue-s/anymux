@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import express from 'express';
 import request from 'supertest';
-import { StageViewStore, sanitizeStageGroup } from '../../lib/terminal/stage-view-store.js';
+import { StageViewStore, applySplitToStageView, insertPaneIntoStageTree, sanitizeStageGroup } from '../../lib/terminal/stage-view-store.js';
 import { apply } from '../../plugins/control-terminal/index.js';
 
 describe('StageViewStore disk persistence & lifecycle', () => {
@@ -116,20 +116,24 @@ describe('StageViewStore disk persistence & lifecycle', () => {
 });
 
 describe('control-terminal /api/workbench/stage-views HTTP endpoints', () => {
-  function setup(configDir, workspace = { instanceId: '42:123', complete: true, sessions: [] }) {
-    const app = express(), cleanups = [], capabilities = new Map(), listeners = new Map();
+  function setup(configDir, workspace = { instanceId: '42:123', complete: true, sessions: [] }, workspaceExtras = {}) {
+    const app = express(), cleanups = [], capabilities = new Map(), listeners = new Map(), emitted = [];
     const ctx = {
       launch: { configDir },
       tmux: {
         run: async () => '',
         getServerInstance: async () => workspace.instanceId,
       },
-      workspace: { getWorkspace: async () => workspace },
+      workspace: { getWorkspace: async () => workspace, ...workspaceExtras },
       http: { websocket: () => {}, mount: (prefix, router) => app.use(prefix, express.json(), router) },
       node: { setCapability: (name, probe) => { capabilities.set(name, probe); return () => capabilities.delete(name); } },
       on: (event, fn) => {
         if (!listeners.has(event)) listeners.set(event, []);
         listeners.get(event).push(fn);
+      },
+      emit: (event, payload) => {
+        emitted.push({ event, payload });
+        (listeners.get(event) || []).forEach((fn) => fn(payload));
       },
       effect: (fn) => { const c = fn(); if (c) cleanups.push(c); },
       inject: () => {},
@@ -139,6 +143,7 @@ describe('control-terminal /api/workbench/stage-views HTTP endpoints', () => {
     return {
       app,
       capabilities,
+      emitted,
       emit: (event, payload) => (listeners.get(event) || []).forEach((fn) => fn(payload)),
       dispose: () => cleanups.reverse().forEach((fn) => fn()),
     };
@@ -214,6 +219,102 @@ describe('control-terminal /api/workbench/stage-views HTTP endpoints', () => {
       await new Promise((r) => setTimeout(r, 30));
       const afterClose = await request(app).get('/api/workbench/stage-views').expect(200);
       expect(afterClose.body.data.windows).toEqual({});
+    } finally {
+      dispose();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('POST /api/workbench/split joins current Cockpit pane group by default, supports offstage groups, and honors --standalone', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'anymux-stage-split-'));
+    const splitCalls = [];
+    let nextId = 10;
+    const workspace = {
+      instanceId: '42:123',
+      complete: true,
+      sessions: [{
+        id: '$1',
+        name: 'Work',
+        windows: [{
+          id: '@3',
+          index: 0,
+          name: 'Anymux',
+          active: true,
+          panes: [
+            { id: '%1', active: true, parked: false },
+            { id: '%2', active: false, parked: true },
+          ],
+        }],
+      }],
+    };
+    const { app, emitted, dispose } = setup(dir, workspace, {
+      splitPane: async (windowId, body) => {
+        splitCalls.push({ windowId, body });
+        const id = `%${nextId++}`;
+        return { id, parked: body.mode === 'standalone' || body.paneId === '%2' };
+      },
+    });
+    try {
+      // Seed Cockpit mode on @3 with solo %1 on stage.
+      await request(app)
+        .put('/api/workbench/stage-views/%403')
+        .send({ instanceId: '42:123', mode: 'cockpit', stageGroup: { type: 'pane', paneId: '%1' } })
+        .expect(200);
+
+      // 1. Default split from on-stage %1 joins current stageGroup vertically and emits stage-view-updated.
+      const resJoin = await request(app)
+        .post('/api/workbench/split')
+        .send({ paneId: '%1', direction: 'vertical', cwd: '/repo', command: ['npm', 'test'], label: 'tests' })
+        .expect(201);
+      expect(resJoin.body.data).toMatchObject({
+        paneId: '%10',
+        windowId: '@3',
+        mode: 'cockpit',
+        placement: 'join-group',
+        parked: false,
+      });
+      expect(resJoin.body.data.stageGroup).toMatchObject({
+        type: 'split',
+        dir: 'col',
+        children: [{ type: 'pane', paneId: '%1' }, { type: 'pane', paneId: '%10' }],
+      });
+      expect(splitCalls.at(-1)).toMatchObject({
+        windowId: '@3',
+        body: { paneId: '%1', direction: 'vertical', mode: 'split', cwd: '/repo', command: ['npm', 'test'], label: 'tests' },
+      });
+      const pushEvent = emitted.find((e) => e.event === 'status/event' && e.payload?.type === 'stage-view-updated');
+      expect(pushEvent?.payload).toMatchObject({ windowId: '@3', createdPaneId: '%10', focusPaneId: '%10' });
+
+      // 2. Standalone split creates a parked offstage card without mutating active stageGroup.
+      const beforeStandalone = (await request(app).get('/api/workbench/stage-views?windowId=%403').expect(200)).body.data.windows['@3'];
+      const resStandalone = await request(app)
+        .post('/api/workbench/split')
+        .send({ paneId: '%1', standalone: true, label: 'logs' })
+        .expect(201);
+      expect(resStandalone.body.data).toMatchObject({
+        paneId: '%11',
+        placement: 'standalone',
+        parked: true,
+      });
+      expect(splitCalls.at(-1).body).toMatchObject({ mode: 'standalone', keepStage: true, label: 'logs' });
+      const afterStandalone = (await request(app).get('/api/workbench/stage-views?windowId=%403').expect(200)).body.data.windows['@3'];
+      expect(afterStandalone.stageGroup).toEqual(beforeStandalone.stageGroup);
+
+      // 3. Split from offstage parked %2 creates a saved offstage group without hijacking active stageGroup.
+      const resOffstage = await request(app)
+        .post('/api/workbench/split')
+        .send({ paneId: '%2', direction: 'horizontal' })
+        .expect(201);
+      expect(resOffstage.body.data).toMatchObject({ paneId: '%12', placement: 'join-group', parked: true });
+      const afterOffstage = (await request(app).get('/api/workbench/stage-views?windowId=%403').expect(200)).body.data.windows['@3'];
+      expect(afterOffstage.stageGroup).toEqual(beforeStandalone.stageGroup);
+      expect(afterOffstage.stageGroups.some((g) => g.id === resOffstage.body.data.groupId)).toBe(true);
+
+      // Direct pure helpers sanity check.
+      const tree = insertPaneIntoStageTree({ type: 'pane', paneId: '%1' }, '%1', '%2', 'bottom');
+      expect(tree).toMatchObject({ type: 'split', dir: 'col', children: [{ type: 'pane', paneId: '%1' }, { type: 'pane', paneId: '%2' }] });
+      const applied = applySplitToStageView({ mode: 'deck', stageGroup: { type: 'pane', paneId: '%1' } }, { targetPaneId: '%1', newPaneId: '%3', direction: 'horizontal', targetOnStage: true });
+      expect(applied.stageView.activeStageGroupId).toBe(applied.groupId);
     } finally {
       dispose();
       await rm(dir, { recursive: true, force: true });

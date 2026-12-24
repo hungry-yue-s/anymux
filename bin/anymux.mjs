@@ -727,10 +727,13 @@ async function cmdDoc({ args, client, json, writeOut, cwd, platform }) {
   }));
 }
 
-function cmdSplit({ args, serverId, json, writeOut, env, cwd, execTmux }) {
+async function cmdSplit({ args, client, serverId, json, writeOut, env, cwd, execTmux }) {
   assertLocalOnly('split', serverId, ['Use `anymux pane new --server <id>` for remote windows.']);
   let horizontal = false;
   let vertical = false;
+  let standalone = false;
+  let localJson = false;
+  let label = null;
   let targetCwd = null;
   let target = null;
   const remaining = [...args];
@@ -746,6 +749,24 @@ function cmdSplit({ args, serverId, json, writeOut, env, cwd, execTmux }) {
       remaining.shift();
     } else if (token === '-v' || token === '--vertical') {
       vertical = true;
+      remaining.shift();
+    } else if (token === '--standalone') {
+      standalone = true;
+      remaining.shift();
+    } else if (token === '--json') {
+      localJson = true;
+      remaining.shift();
+    } else if (token === '--label') {
+      if (remaining.length < 2 || remaining[1] === '--') {
+        throw new CliError('invalid_argument', `${token} needs a value`, { exitCode: 2 });
+      }
+      label = remaining[1];
+      remaining.splice(0, 2);
+    } else if (token.startsWith('--label=')) {
+      label = token.slice('--label='.length);
+      if (!label) {
+        throw new CliError('invalid_argument', '--label needs a non-empty value', { exitCode: 2 });
+      }
       remaining.shift();
     } else if (token === '-c' || token === '--cwd') {
       if (remaining.length < 2 || remaining[1] === '--') {
@@ -775,8 +796,39 @@ function cmdSplit({ args, serverId, json, writeOut, env, cwd, execTmux }) {
       rejectUnknownOptions([token], ['split']);
     }
   }
+  const effectiveJson = Boolean(json || localJson);
   const effectiveCwd = targetCwd || cwd;
   const effectiveTarget = target || currentPane(env);
+  const direction = vertical && !horizontal ? 'vertical' : 'horizontal';
+  const command = remaining.length > 1 ? remaining : (remaining.length === 1 ? remaining[0] : null);
+
+  if (client) {
+    try {
+      const apiRes = await client.postJson('/api/workbench/split', {
+        ...(effectiveTarget ? { paneId: effectiveTarget } : {}),
+        direction,
+        standalone,
+        ...(effectiveCwd ? { cwd: effectiveCwd } : {}),
+        ...(command ? { command } : {}),
+        ...(label ? { label } : {}),
+      });
+      if (apiRes && typeof apiRes.paneId === 'string' && apiRes.paneId) {
+        writeOut(formatCliSuccess(apiRes, { json: effectiveJson, formatText: (d) => d.paneId }));
+        return;
+      }
+      if (standalone) {
+        throw new CliError('panel_unavailable', 'View-aware `--standalone` split requires a running AnyMux panel with `/api/workbench/split`.', { exitCode: 1 });
+      }
+    } catch (err) {
+      const recoverable = err?.code === 'panel_unavailable'
+        || err?.status === 404
+        || err?.status === 501
+        || err?.code === 'not_found'
+        || err?.code === 'unsupported';
+      if (standalone || !recoverable) throw err;
+    }
+  }
+
   const tmuxArgs = ['split-window', '-P', '-F', '#{pane_id}', '-c', effectiveCwd];
   if (horizontal && !vertical) tmuxArgs.push('-h');
   else if (vertical && !horizontal) tmuxArgs.push('-v');
@@ -785,7 +837,7 @@ function cmdSplit({ args, serverId, json, writeOut, env, cwd, execTmux }) {
   else if (remaining.length === 1) tmuxArgs.push(remaining[0]);
   const out = runTmux('split', execTmux, tmuxArgs);
   const paneId = out.trim();
-  writeOut(formatCliSuccess({ paneId }, { json, formatText: () => out.trimEnd() }));
+  writeOut(formatCliSuccess({ paneId }, { json: effectiveJson, formatText: () => out.trimEnd() }));
 }
 
 function cmdRun({ args, serverId, json, writeOut, env, execTmux }) {
@@ -1249,7 +1301,13 @@ async function cmdWhereAmI({ args, client, json, writeOut, env }) {
   const data = await client.requestJson('GET', `/api/context/whereami${qs}`);
   writeOut(formatCliSuccess(data, {
     json,
-    formatText: (d) => `${d.paneId} (${d.sessionName}:${d.windowIndex}:${d.windowName}) cwd=${d.cwd} cmd=${d.command} team=${d.teamCount}`,
+    formatText: (d) => {
+      const viewPart = d.viewMode ? ` view=${d.viewMode}` : '';
+      const rolePart = d.stageRole ? ` role=${d.stageRole}${d.groupId ? `(${d.groupId})` : ''}` : '';
+      const visPart = d.visibility ? ` vis=${d.visibility}` : '';
+      const offPart = Number.isFinite(d.offstageCount) && d.offstageCount > 0 ? ` offstage=${d.offstageCount}` : '';
+      return `${d.paneId} (${d.sessionName}:${d.windowIndex}:${d.windowName})${viewPart}${rolePart}${visPart}${offPart} cwd=${d.cwd} cmd=${d.command} team=${d.teamCount}`;
+    },
   }));
 }
 
@@ -1266,8 +1324,21 @@ async function cmdContext({ args, client, json, writeOut, env }) {
   writeOut(formatCliSuccess(data, {
     json,
     formatText: (d) => {
-      const head = `${d.self?.paneId} (${d.self?.sessionName}:${d.window?.index}:${d.window?.name}) cwd=${d.self?.cwd}`;
-      return d.window?.asciiLayout ? `${head}\n${d.window.asciiLayout}` : head;
+      const viewMode = d.view?.mode || 'tile';
+      const role = d.self?.stageRole ? ` role=${d.self.stageRole}${d.self.groupId ? `(${d.self.groupId})` : ''}` : '';
+      const vis = d.self?.visibility ? ` vis=${d.self.visibility}` : '';
+      const head = `${d.self?.paneId} (${d.self?.sessionName}:${d.window?.index}:${d.window?.name}) view=${viewMode}${role}${vis} cwd=${d.self?.cwd}`;
+      const lines = [head];
+      if (d.window?.asciiLayout) lines.push(d.window.asciiLayout);
+      if (Array.isArray(d.offstagePanes) && d.offstagePanes.length > 0) {
+        const summary = d.offstagePanes
+          .slice(0, 8)
+          .map((p) => `${p.id}:${p.label || p.command || 'shell'}${p.groupId ? `[${p.groupId}]` : ''}`)
+          .join(', ');
+        const more = d.offstagePanes.length > 8 ? ` (+${d.offstagePanes.length - 8} more)` : '';
+        lines.push(`offstage (${d.offstagePanes.length}): ${summary}${more}`);
+      }
+      return lines.join('\n');
     },
   }));
 }
@@ -1551,6 +1622,64 @@ async function cmdTeam({ args, client, json, writeOut, cwd }) {
 const PANE_TARGET_SUBS = new Set(['set-kind', 'zoom', 'break', 'clear', 'rename']);
 
 async function cmdPane({ args, client, json, writeOut, env }) {
+  if (args[0] === 'list') {
+    args.shift();
+    const explicitWindow = takeOption(args, ['--window', '-w']);
+    const explicitPane = takeOption(args, ['--pane', '-t']);
+    rejectUnknownOptions(args, ['pane', 'list']);
+    let targetPane = explicitPane || null;
+    if (!targetPane && explicitWindow) {
+      const ws = await client.requestJson('GET', '/api/workspace');
+      for (const session of ws?.sessions || []) {
+        const win = (session.windows || []).find((w) => w.id === explicitWindow);
+        if (win) {
+          const picked = (win.panes || []).find((p) => p.active) || win.panes?.[0];
+          if (picked?.id) targetPane = picked.id;
+          break;
+        }
+      }
+      if (!targetPane) throw new CliError('not_found', `Window ${explicitWindow} not found`, { exitCode: 1 });
+    }
+    if (!targetPane) targetPane = currentPane(env);
+    const qs = targetPane ? `?pane=${encodeURIComponent(targetPane)}` : '';
+    const ctx = await client.requestJson('GET', `/api/context${qs}`);
+    const payload = {
+      windowId: ctx.window?.id || '',
+      windowName: ctx.window?.name || '',
+      viewMode: ctx.view?.mode || 'tile',
+      viewSource: ctx.view?.source || 'default-tile',
+      activeGroupId: ctx.view?.activeGroupId || null,
+      panes: (ctx.window?.panes || []).map((p) => ({
+        id: p.id,
+        index: p.index,
+        label: p.label,
+        name: p.name,
+        command: p.command,
+        cwd: p.cwd,
+        kind: p.kind,
+        active: p.active,
+        parked: Boolean(p.parked),
+        stageRole: p.stageRole || 'on_stage',
+        onStage: p.onStage !== undefined ? Boolean(p.onStage) : true,
+        groupId: p.groupId || null,
+        agentStatus: p.agentStatus || null,
+      })),
+    };
+    writeOut(formatCliSuccess(payload, {
+      json,
+      formatText: (d) => {
+        const header = `${d.windowId} (${d.windowName}) view=${d.viewMode} panes=${d.panes.length}`;
+        const rows = d.panes.map((p) => {
+          const mark = p.id === ctx.self?.paneId ? '*' : ' ';
+          const roleTag = p.groupId ? `${p.stageRole}:${p.groupId}` : p.stageRole;
+          const status = p.agentStatus?.status ? ` [${p.agentStatus.status}]` : '';
+          return `${mark}${p.id}  [${roleTag}]  ${p.label || p.command || 'shell'}  (${p.command || 'shell'})${status}`;
+        });
+        return [header, ...rows].join('\n');
+      },
+    }));
+    return;
+  }
   if (args[0] === 'wait') {
     args.shift();
     const explicitPane = takeOption(args, ['--pane', '-t']);
@@ -1777,7 +1906,7 @@ export async function runCli(argv, deps = {}) {
         await cmdBrowser({ args: restArgs, client, json: jsonFlag, writeOut, env });
         return 0;
       case 'split':
-        cmdSplit({ args: restArgs, serverId, json: jsonFlag, writeOut, env, cwd, execTmux });
+        await cmdSplit({ args: restArgs, client, serverId, json: jsonFlag, writeOut, env, cwd, execTmux });
         return 0;
       case 'run':
         cmdRun({ args: restArgs, serverId, json: jsonFlag, writeOut, env, execTmux });

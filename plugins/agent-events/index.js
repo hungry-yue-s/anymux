@@ -12,6 +12,8 @@ import { createAgentEventsRouter } from '../../lib/api/agent-events.js';
 import { drainSpoolFile } from '../../lib/agent-hooks/spool.js';
 import { resolveHookPaneAttribution } from '../../lib/agent-hooks/pane-resolver.js';
 import { createAntigravityConversationResolver } from '../../lib/agent-hooks/antigravity-conversations.js';
+import { buildPaneContext } from '../../lib/context/spatial-layout.js';
+import { WindowContextHintTracker, isContextInjectionEligible } from '../../lib/context/hook-summary.js';
 import { canonicalAgentType, isSafeAgentSessionId } from '../../lib/session-protection/catalog.js';
 
 const execFileAsync = promisify(execFile);
@@ -191,6 +193,8 @@ export function apply(ctx, options = {}) {
   let dockStore = null;
   let workspaceService = null;
   let statusMonitor = null;
+  let controlTerminalsSvc = null;
+  const contextHintTracker = new WindowContextHintTracker();
   const boundPaneAgents = new Map();
   const hydratedPaneSessions = new Map();
   const inFlightHydrations = new Map();
@@ -398,6 +402,12 @@ export function apply(ctx, options = {}) {
       if (workspaceService === innerCtx.workspace) workspaceService = null;
     }, 'agent-events.workspace');
   });
+  ctx.inject(['controlTerminals'], (innerCtx) => {
+    controlTerminalsSvc = innerCtx.controlTerminals;
+    innerCtx.effect(() => () => {
+      if (controlTerminalsSvc === innerCtx.controlTerminals) controlTerminalsSvc = null;
+    }, 'agent-events.controlTerminals');
+  });
   ctx.inject(['tmux'], (innerCtx) => {
     activeTmux = innerCtx.tmux;
     validator.invalidate();
@@ -442,6 +452,7 @@ export function apply(ctx, options = {}) {
   ctx.on?.('status/tmux-restarted', () => {
     boundPaneAgents.clear();
     sessionPaneMap.clear();
+    contextHintTracker.clear();
     validator.invalidate();
     resetHydrationState();
   });
@@ -467,6 +478,55 @@ export function apply(ctx, options = {}) {
       return statusMonitor?.getServerInstance?.() ?? statusMonitor?._serverInstance ?? null;
     },
     getPaneStatus: (paneId) => statusMonitor?.getAgentStatus?.()?.panes?.[paneId] || null,
+    resolveContextHint: async (payload, result) => {
+      const effectivePaneId = firstNonEmptyString(result?.event?.paneId, payload?.paneId, payload?.pane_id);
+      const effectivePayload = effectivePaneId ? { ...payload, paneId: effectivePaneId } : payload;
+      if (!workspaceService || !isContextInjectionEligible(effectivePayload)) return null;
+      const ws = await workspaceService.getWorkspace().catch(() => null);
+      if (!ws || !Array.isArray(ws.sessions)) return null;
+      let targetWindowId = null;
+      for (const session of ws.sessions) {
+        for (const win of session.windows || []) {
+          if ((win.panes || []).some((p) => p.id === effectivePaneId)) {
+            targetWindowId = win.id;
+            break;
+          }
+        }
+        if (targetWindowId) break;
+      }
+      if (!targetWindowId) return null;
+      const store = controlTerminalsSvc?.stageViewStore;
+      let stageView = null;
+      if (store) {
+        await store.load().catch(() => {});
+        stageView = store.getSnapshot({ windowId: targetWindowId })?.windows?.[targetWindowId] || null;
+      }
+      const liveView = typeof controlTerminalsSvc?.pool?.getWindowViewSnapshot === 'function'
+        ? controlTerminalsSvc.pool.getWindowViewSnapshot(targetWindowId)
+        : null;
+      const paneCtx = buildPaneContext({
+        workspace: ws,
+        paneId: effectivePaneId,
+        stageView,
+        liveView,
+      });
+      const conversationId = firstNonEmptyString(
+        result?.event?.sessionId,
+        payload?.conversationId,
+        payload?.conversation_id,
+        payload?.sessionId,
+        payload?.session_id,
+        payload?.threadId,
+        payload?.thread_id,
+      );
+      const evaluated = contextHintTracker.evaluate({
+        paneId: effectivePaneId,
+        event: payload?.event,
+        conversationId,
+        context: paneCtx,
+      });
+      return evaluated.changed ? evaluated.text : null;
+    },
     onInteractiveReply: (ev) => {
       if (ev?.paneId) {
         ctx.emit('status/agent-state', ev);

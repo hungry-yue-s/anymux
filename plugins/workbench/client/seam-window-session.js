@@ -8964,19 +8964,34 @@ export class SeamWindowSession {
     }
   }
 
+  _computeStageViewMeta() {
+    const stageMode = this._isMobile()
+      ? 'mobile'
+      : (['tile', 'cockpit', 'deck', 'ribbon', 'workplane'].includes(this.stageMode) ? this.stageMode : 'tile');
+    const stageGroup = (stageMode === 'cockpit' || stageMode === 'deck') && this.stageGroup
+      ? serializeStageGroup(this.stageGroup)
+      : null;
+    const activeStageGroupId = (stageMode === 'cockpit' || stageMode === 'deck')
+      && typeof this.activeStageGroupId === 'string' && this.activeStageGroupId
+      ? this.activeStageGroupId
+      : null;
+    return { stageMode, stageGroup, activeStageGroupId };
+  }
+
   _computeViewportDemand() {
     if (!this._multiClientLayoutSupported || this.panes.size <= 1 || !this._hasMeasuredCellMetrics()) return null;
+    const meta = this._computeStageViewMeta();
     if (this._isMobile()) {
       const paneId = this.activePaneId && this.panes.has(this.activePaneId) ? this.activePaneId : null;
       if (!paneId) return null;
       const grid = this._measureMobileTargetGrid(this.panes.get(paneId));
       if (!grid || grid.cols < 2 || grid.rows < 2) return null;
-      return { mode: 'mobile', panes: [{ paneId, cols: grid.cols, rows: grid.rows }] };
+      return { mode: 'mobile', panes: [{ paneId, cols: grid.cols, rows: grid.rows }], ...meta };
     }
     if (this._isSpatialFocusMode()) {
       if (this._isStageSplit()) {
         const targets = this._measureStagePaneTargets();
-        if (targets?.length) return { mode: 'spatial', panes: targets };
+        if (targets?.length) return { mode: 'spatial', panes: targets, ...meta };
       }
       const paneId = this.activePaneId && this.panes.has(this.activePaneId) ? this.activePaneId : null;
       if (!paneId) return null;
@@ -9001,14 +9016,15 @@ export class SeamWindowSession {
       const padY = isRich ? 0 : PANE_PAD_Y;
       const cols = Math.max(2, Math.floor(Math.max(cell.width * 2, w - padX) / cell.width));
       const rows = Math.max(2, Math.floor(Math.max(cell.height * 2, h - (railPx + padY)) / cell.height));
-      return { mode: 'spatial', panes: [{ paneId, cols, rows }] };
+      return { mode: 'spatial', panes: [{ paneId, cols, rows }], ...meta };
     }
-    return { mode: 'tile', panes: null };
+    return { mode: 'tile', panes: null, ...meta };
   }
 
   _viewportDemandSignature(demand) {
     if (!demand) return '';
-    return `${demand.mode}|${demand.panes ? demand.panes.map((p) => `${p.paneId}:${p.cols}x${p.rows}`).join(',') : '*'}`;
+    const groupSig = demand.stageGroup ? JSON.stringify(demand.stageGroup) : '';
+    return `${demand.mode}|${demand.stageMode || ''}|${demand.activeStageGroupId || ''}|${groupSig}|${demand.panes ? demand.panes.map((p) => `${p.paneId}:${p.cols}x${p.rows}`).join(',') : '*'}`;
   }
 
   _scheduleViewportDemand({ immediate = false } = {}) {
@@ -9025,7 +9041,14 @@ export class SeamWindowSession {
       if (!demand) return false;
       const sig = this._viewportDemandSignature(demand);
       if (sig === this._lastViewportDemandSig) return false;
-      if (this._send({ type: 'viewport-demand', mode: demand.mode, panes: demand.panes })) {
+      if (this._send({
+        type: 'viewport-demand',
+        mode: demand.mode,
+        panes: demand.panes,
+        ...(demand.stageMode ? { stageMode: demand.stageMode } : {}),
+        stageGroup: demand.stageGroup ?? null,
+        activeStageGroupId: demand.activeStageGroupId ?? null,
+      })) {
         this._lastViewportDemandSig = sig;
         return true;
       }

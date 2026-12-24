@@ -606,6 +606,10 @@ class StatusSocket {
           window.dispatchEvent(new CustomEvent('pane-git-changed', { detail: Object.assign({}, data, { serverId: serverId }) }));
           return;
         }
+        if (data && data.type === 'stage-view-updated') {
+          window.dispatchEvent(new CustomEvent('anymux:stage-view-updated', { detail: Object.assign({}, data, { serverId: serverId }) }));
+          return;
+        }
         if (data && (data.type === 'team-updated' || data.type === 'mail-arrived' || data.type === 'gate-pending' || data.type === 'gate-resolved')) {
           window.dispatchEvent(new CustomEvent('anymux:orchestration-event', { detail: Object.assign({}, data, { serverId: serverId }) }));
           return;

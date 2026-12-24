@@ -2345,4 +2345,68 @@ describe('ControlPool multi-pane window-stream', () => {
     lease.close();
     pool.dispose();
   });
+
+  it('exposes live sizeLease owner and viewers via getWindowViewSnapshot', async () => {
+    const { pool, target, setWindowSpec } = makeFixture();
+    setWindowSpec({
+      cols: 160,
+      rows: 48,
+      zoomed: false,
+      activePaneId: '%3',
+      panes: [
+        { id: '%3', index: 0, x: 0, y: 0, width: 80, height: 48, command: 'agy', label: 'main', cwd: '/a' },
+        { id: '%4', index: 1, x: 81, y: 0, width: 79, height: 48, command: 'vitest', label: 'tests', cwd: '/b' },
+      ],
+    });
+
+    const desktop = await pool.subscribeWindow({ ...target, device: 'desktop' }, () => {});
+    const mobile = await pool.subscribeWindow({ ...target, device: 'mobile' }, () => {});
+    const stageTree = { type: 'split', dir: 'row', ratios: [0.5, 0.5], children: [{ type: 'pane', paneId: '%3' }, { type: 'pane', paneId: '%4' }] };
+
+    await desktop.setPaneFocus({ paneId: '%3', visiblePaneIds: ['%3', '%4'] });
+    await desktop.setViewportDemand({
+      mode: 'spatial',
+      panes: [{ paneId: '%3', cols: 80, rows: 48 }, { paneId: '%4', cols: 79, rows: 48 }],
+      stageMode: 'cockpit',
+      stageGroup: stageTree,
+      activeStageGroupId: 'grp-main',
+    });
+    await mobile.setPaneFocus({ paneId: '%4', visiblePaneIds: ['%4'] });
+    await mobile.setViewportDemand({
+      mode: 'mobile',
+      panes: [{ paneId: '%4', cols: 46, rows: 32 }],
+      stageMode: 'mobile',
+      stageGroup: null,
+      activeStageGroupId: null,
+    });
+
+    const snap = pool.getWindowViewSnapshot('@2');
+    expect(snap.anyWindowActive).toBe(true);
+    expect(snap.owner).toMatchObject({
+      device: 'desktop',
+      stageMode: 'cockpit',
+      focusedPaneId: '%3',
+      visiblePaneIds: ['%3', '%4'],
+      stageGroup: stageTree,
+      activeStageGroupId: 'grp-main',
+      isOwner: true,
+      sizeLease: 'owner',
+    });
+    expect(snap.viewers).toHaveLength(2);
+    expect(snap.viewers.find((v) => v.device === 'mobile')).toMatchObject({
+      stageMode: 'mobile',
+      focusedPaneId: '%4',
+      visiblePaneIds: ['%4'],
+      isOwner: false,
+    });
+
+    // Unwatched window reports anyWindowActive: true (since @2 has active viewers) and owner: null.
+    const other = pool.getWindowViewSnapshot('@99');
+    expect(other).toEqual({ windowId: '@99', owner: null, viewers: [], anyWindowActive: true });
+
+    desktop.close();
+    mobile.close();
+    expect(pool.getWindowViewSnapshot('@2')).toEqual({ windowId: '@2', owner: null, viewers: [], anyWindowActive: false });
+    pool.dispose();
+  });
 });

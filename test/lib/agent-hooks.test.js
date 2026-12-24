@@ -62,7 +62,7 @@ describe('AgentHookManager', () => {
     const paths = await manager.refreshManagedScript();
     expect(paths.scriptPath).toBe(join(dataDir, 'agent-hooks', 'agent-event-router.mjs'));
     const script = await readFile(paths.scriptPath, 'utf8');
-    expect(script).toContain('anymux-managed-hook-router v7');
+    expect(script).toContain('anymux-managed-hook-router v8');
     if (process.platform !== 'win32') {
       const mode = (await stat(paths.scriptPath)).mode & 0o777;
       expect(mode & 0o100).toBe(0o100);
@@ -631,6 +631,108 @@ describe('AgentHookManager', () => {
       } finally {
         await new Promise((resolve) => server.close(resolve));
       }
+    }
+  });
+
+  it('router v8 injects change-triggered window context on SessionStart/UserPromptSubmit/PreInvocation and keeps PreToolUse silent', async () => {
+    const root = await makeTemp();
+    const dataDir = join(root, 'data');
+    const configDir = join(root, 'config');
+    await mkdir(configDir, { recursive: true });
+    await writeFile(join(configDir, 'tokens.json'), JSON.stringify([['tok-v8', { expiresAt: null }]]));
+
+    const received = [];
+    let nextHint = '[Anymux] pane=%15 win=@3(Work/Anymux) view=cockpit(desktop) role=on_stage vis=focused';
+    const server = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => { raw += c; });
+      req.on('end', () => {
+        const body = JSON.parse(raw || '{}');
+        received.push(body);
+        res.writeHead(200, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({
+          success: true,
+          data: {
+            duplicate: false,
+            event: { paneId: body.paneId },
+            ...(body.injectContext && nextHint ? { contextHint: nextHint } : {}),
+          },
+          error: null,
+        }));
+      });
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    const { port } = server.address();
+
+    try {
+      const manager = new AgentHookManager({
+        userHome: root,
+        dataDir,
+        configDir,
+        panelUrl: `http://127.0.0.1:${port}/api/agent-events`,
+        detectCli: async (agent) => (['claude', 'antigravity'].includes(agent) ? { found: true, path: `/usr/bin/${agent}` } : { found: false, path: null }),
+      });
+      await manager.reconcileOnStartup();
+      const { scriptPath } = await manager.refreshManagedScript();
+
+      // Claude installs synchronous SessionStart & UserPromptSubmit with --inject-context, keeping PreToolUse async.
+      const claudeCfg = JSON.parse(await readFile(join(root, '.claude', 'settings.json'), 'utf8'));
+      const claudePromptHook = claudeCfg.hooks.UserPromptSubmit[0].hooks[0];
+      const claudePreToolHook = claudeCfg.hooks.PreToolUse[0].hooks[0];
+      expect(claudePromptHook.async).toBeUndefined();
+      expect(claudePromptHook.command).toContain('--inject-context');
+      expect(claudePreToolHook.async).toBe(true);
+      expect(claudePreToolHook.command).not.toContain('--inject-context');
+
+      // Antigravity installs --inject-context on SessionStart & PreInvocation only; PreToolUse remains zero-stdout.
+      const agyCfg = JSON.parse(await readFile(join(root, '.gemini', 'config', 'hooks.json'), 'utf8'));
+      expect(agyCfg['anymux-status'].SessionStart[0].command).toContain('--inject-context');
+      expect(agyCfg['anymux-status'].PreInvocation[0].command).toContain('--inject-context');
+      expect(agyCfg['anymux-status'].PreToolUse[0].hooks[0].command).not.toContain('--inject-context');
+      expect(agyCfg['anymux-status'].PreToolUse[0].hooks[0].command).not.toContain('--stdout-json');
+
+      const env = { PATH: process.env.PATH, TMUX: '/tmp/tmux-v8,99,0', TMUX_PANE: '%15', ANYMUX_CONFIG_DIR: configDir };
+
+      // 1. Antigravity PreInvocation (invocationNum: 0) emits official injectSteps schema.
+      const agyTurn0 = await runNodeScript(scriptPath, [
+        '--agent', 'antigravity', '--event', 'pre_invocation', '--stdout-json', '{}', '--inject-context', '--hook-event', 'PreInvocation',
+      ], { env, stdinText: JSON.stringify({ invocationNum: 0, conversationId: 'conv-1' }) });
+      expect(JSON.parse(agyTurn0.stdout.trim())).toEqual({
+        injectSteps: [{ systemMessage: { systemMessage: nextHint } }],
+      });
+      expect(received.at(-1).injectContext).toBe(true);
+
+      // 2. Antigravity mid-turn PreInvocation (invocationNum: 2) skips context injection and emits '{}'.
+      const agyTurn2 = await runNodeScript(scriptPath, [
+        '--agent', 'antigravity', '--event', 'pre_invocation', '--stdout-json', '{}', '--inject-context', '--hook-event', 'PreInvocation',
+      ], { env, stdinText: JSON.stringify({ invocationNum: 2, conversationId: 'conv-1' }) });
+      expect(agyTurn2.stdout.trim()).toBe('{}');
+      expect(received.at(-1).injectContext).toBeUndefined();
+
+      // 3. Claude UserPromptSubmit emits hookSpecificOutput.additionalContext.
+      const claudePrompt = await runNodeScript(scriptPath, [
+        '--agent', 'claude', '--event', 'user_prompt_submit', '--inject-context', '--hook-event', 'UserPromptSubmit',
+      ], { env, stdinText: JSON.stringify({ prompt: 'check layout' }) });
+      expect(JSON.parse(claudePrompt.stdout.trim())).toEqual({
+        hookSpecificOutput: {
+          hookEventName: 'UserPromptSubmit',
+          additionalContext: nextHint,
+        },
+      });
+
+      // 4. When server returns no hint (unchanged view), Antigravity falls back to '{}' and Claude emits nothing.
+      nextHint = '';
+      const agyUnchanged = await runNodeScript(scriptPath, [
+        '--agent', 'antigravity', '--event', 'pre_invocation', '--stdout-json', '{}', '--inject-context', '--hook-event', 'PreInvocation',
+      ], { env, stdinText: JSON.stringify({ invocationNum: 0, conversationId: 'conv-1' }) });
+      expect(agyUnchanged.stdout.trim()).toBe('{}');
+
+      const claudeUnchanged = await runNodeScript(scriptPath, [
+        '--agent', 'claude', '--event', 'user_prompt_submit', '--inject-context', '--hook-event', 'UserPromptSubmit',
+      ], { env, stdinText: JSON.stringify({ prompt: 'still same view' }) });
+      expect(claudeUnchanged.stdout.trim()).toBe('');
+    } finally {
+      await new Promise((resolve) => server.close(resolve));
     }
   });
 });

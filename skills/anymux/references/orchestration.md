@@ -3,14 +3,23 @@
 
 Use the `anymux` CLI to orient yourself inside tmux, collaborate asynchronously with other agents via stateful mail, and spawn or pull in worker panes cleanly without blocking or corrupting active TUIs.
 
-## 1. Spatial Orientation (`whereami`, `context`, `capture`)
+## 1. Multi-View Spatial Orientation (`whereami`, `context`, `pane list`, `split`, `capture`)
+
+Under Cockpit, Deck, Ribbon, Workplane, and parked panes, raw tmux geometry does not equal what the user sees on stage. Always use AnyMux's view-aware commands rather than raw `tmux list-panes` / `tmux split-window`:
 
 ```text
-ANYMUX whereami --json              # current session, window, paneId, neighbors, teamCount
-ANYMUX context --ports --json       # ASCII layout + neighbor metadata + team + dock tabs + ports
+ANYMUX whereami --json              # current session, window, paneId, viewMode, stageRole, visibility, neighbors
+ANYMUX context --ports --json       # stage-aware ASCII layout, view/stageGroup, offstagePanes, live viewers, team, dock, ports
+ANYMUX pane list --json             # all logical panes in the window with stageRole (on_stage/in_group/offstage) and groupId
+ANYMUX split -v --label tests       # view-aware split: joins current Cockpit/Deck pane group by default
+ANYMUX split --standalone           # create an independent offstage card without splitting the active stage
 ANYMUX capture --screen             # read only the visible pane viewport without scrollback
 ANYMUX pane wait --pane %12 --for idle --timeout 60000 --json
 ```
+
+- `context.view` follows the live `sizeLease` master client (falling back to persisted `stage-views.json` when no client holds control) and lists all active clients in `context.viewers`.
+- `self.stageRole` distinguishes `on_stage` (solo on stage), `in_group` (split with peers on stage), and `offstage` (in background card list; check `groupNeighbors` if part of a saved pane group).
+- `self.visibility` reports whether the user currently sees this pane (`focused`, `visible`, `offstage`, `background_window`, or `detached`).
 
 ## 2. Bidirectional Messaging (`mail`) & Human Decision Gates (`gate`)
 

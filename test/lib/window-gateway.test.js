@@ -194,6 +194,9 @@ describe('window stream gateway', () => {
       { type: 'viewport-demand', mode: 'mobile', panes: [{ paneId: 'bad', cols: 40, rows: 20 }] },
       { type: 'viewport-demand', mode: 'mobile', panes: [{ paneId: '%5', cols: 0, rows: 20 }] },
       { type: 'viewport-demand', mode: 'mobile', panes: [{ paneId: '%5', cols: 40, rows: 20 }, { paneId: '%5', cols: 50, rows: 20 }] },
+      { type: 'viewport-demand', mode: 'spatial', panes: null, stageMode: 'bogus-stage' },
+      { type: 'viewport-demand', mode: 'spatial', panes: null, stageGroup: { type: 'pane', paneId: 'bad' } },
+      { type: 'viewport-demand', mode: 'spatial', panes: null, activeStageGroupId: 'bad\x07id' },
     ]) {
       const ws = new Socket();
       await gw.handle(ws, '/ws/window-stream/%402', params());
@@ -202,5 +205,35 @@ describe('window stream gateway', () => {
       expect(ws.code).toBe(1008);
       expect(ws.frames.some(f => f.type === 'error' && f.code === 'VALIDATION_ERROR')).toBe(true);
     }
+
+    // Valid stage view metadata on viewport-demand is forwarded cleanly.
+    const received = [];
+    const gwOk = new WindowStreamGateway({
+      pool: {
+        subscribeWindow: async () => ({
+          close: vi.fn(),
+          setViewportDemand: (opts) => received.push(opts),
+        }),
+      },
+    });
+    const wsOk = new Socket();
+    await gwOk.handle(wsOk, '/ws/window-stream/%402', params());
+    wsOk.emit('message', JSON.stringify({
+      type: 'viewport-demand',
+      mode: 'spatial',
+      panes: [{ paneId: '%5', cols: 80, rows: 30 }],
+      stageMode: 'cockpit',
+      stageGroup: { type: 'split', dir: 'row', ratios: [1, 1], children: [{ type: 'pane', paneId: '%5' }, { type: 'pane', paneId: '%6' }] },
+      activeStageGroupId: 'grp-1',
+    }));
+    await new Promise(r => setTimeout(r, 10));
+    expect(received).toEqual([{
+      mode: 'spatial',
+      panes: [{ paneId: '%5', cols: 80, rows: 30 }],
+      stageMode: 'cockpit',
+      stageGroup: { type: 'split', dir: 'row', ratios: [0.5, 0.5], children: [{ type: 'pane', paneId: '%5' }, { type: 'pane', paneId: '%6' }] },
+      activeStageGroupId: 'grp-1',
+    }]);
+    wsOk.close(1000);
   });
 });
