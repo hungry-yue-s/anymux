@@ -1,8 +1,23 @@
 /**
  * Rich tile registry for multi-pane Seam workbench panes.
- * Renders interactive browser, git diff, document preview, worktrees, sessions,
- * and automations inside tmux panes backed by @pane_kind and @pane_payload.
+ * Renders interactive browser, git diff, document preview, ports, worktrees,
+ * sessions, and automations inside tmux panes backed by @pane_kind and @pane_payload.
  */
+
+export const TILE_KIND_META = Object.freeze({
+  terminal: { kind: 'terminal', title: '终端', shortTitle: '终端', icon: 'terminal', dockable: false },
+  browser: { kind: 'browser', title: '网页', shortTitle: '网页', icon: 'browser', dockable: true },
+  doc: { kind: 'doc', title: '文件 / 目录', shortTitle: '文档', icon: 'file', dockable: true },
+  diff: { kind: 'diff', title: 'Git 变更', shortTitle: 'Git', icon: 'git', dockable: true },
+  ports: { kind: 'ports', title: '端口服务', shortTitle: '端口', icon: 'plug', dockable: false },
+  worktrees: { kind: 'worktrees', title: '工作树', shortTitle: '工作树', icon: 'git', dockable: false },
+  sessions: { kind: 'sessions', title: '会话归档', shortTitle: '会话', icon: 'history', dockable: false },
+  automations: { kind: 'automations', title: '自动化任务', shortTitle: '自动化', icon: 'clock', dockable: false },
+});
+
+export function isDockableTileKind(kind) {
+  return Boolean(TILE_KIND_META[kind]?.dockable);
+}
 
 export function parseTilePayload(payload) {
   if (!payload) return {};
@@ -115,9 +130,61 @@ async function apiPost(global, serverId, path, body) {
   return json?.data ?? json;
 }
 
+function browserTileParams(ctx) {
+  const data = ctx.payloadData || {};
+  return {
+    ...(data.url ? { url: data.url } : {}),
+    ...(data.viewport ? { viewport: data.viewport } : {}),
+    ...(ctx.paneId ? { paneId: ctx.paneId } : {}),
+  };
+}
+
 function createBrowserTile(host, ctx) {
   const doc = ctx.global.document;
   let disposed = false;
+  const mountEmbedded = ctx.global.BlockHost?.mountEmbedded;
+  const hasBrowserBlock = ctx.global.BlockHost?.has?.('browser') === true;
+  if (typeof mountEmbedded === 'function' && hasBrowserBlock) {
+    const embeddedHost = el(doc, 'div', 'seam-tile seam-tile-browser blk-frame blk-mode-tile');
+    const initialParams = browserTileParams(ctx);
+    let lastSig = JSON.stringify({ url: initialParams.url || '', viewport: initialParams.viewport || '' });
+    const embedded = mountEmbedded('browser', embeddedHost, {
+      serverId: ctx.serverId,
+      params: initialParams,
+      onTitle: (title) => ctx.onTitle?.(title),
+      onSubtitle: (sub) => ctx.onSubtitle?.(sub),
+      onClose: () => ctx.onClose?.(),
+      onParams: (nextParams = {}) => {
+        const clean = {
+          ...(ctx.payloadData || {}),
+          ...(nextParams.url !== undefined ? { url: nextParams.url } : {}),
+          ...(nextParams.viewport !== undefined ? { viewport: nextParams.viewport } : {}),
+        };
+        const sig = JSON.stringify({ url: clean.url || '', viewport: clean.viewport || '' });
+        if (sig === lastSig) return;
+        lastSig = sig;
+        ctx.onUpdatePayload?.(clean);
+      },
+    });
+    if (embedded) {
+      host.replaceChildren(embeddedHost);
+      return {
+        update(next) {
+          ctx = next;
+          const nextParams = browserTileParams(next);
+          const sig = JSON.stringify({ url: nextParams.url || '', viewport: nextParams.viewport || '' });
+          if (sig === lastSig) return;
+          lastSig = sig;
+          embedded.update(nextParams);
+        },
+        dispose() {
+          disposed = true;
+          embedded.dispose();
+          embeddedHost.remove();
+        },
+      };
+    }
+  }
   const wrap = el(doc, 'div', 'seam-tile seam-tile-browser');
   const bar = el(doc, 'form', 'seam-tile-bar');
   const input = el(doc, 'input', 'seam-tile-input');
@@ -201,13 +268,39 @@ function createBrowserTile(host, ctx) {
   };
 }
 
+const DIFF_PERSIST_KEYS = [
+  'path',
+  'paneId',
+  'commit',
+  'diffLayout',
+  'wrapDiff',
+  'graphMode',
+  'logOrder',
+  'excludeReleases',
+  'logScope',
+  'logRef',
+  'historyWidth',
+];
+
 function diffTileParams(ctx) {
   const data = ctx.payloadData || {};
-  return {
-    path: data.path || '.',
-    ...(data.paneId ? { paneId: data.paneId } : {}),
-    ...(data.commit ? { commit: data.commit } : {}),
-  };
+  const out = { path: data.path || '.' };
+  for (const key of DIFF_PERSIST_KEYS) {
+    if (key === 'path') continue;
+    if (data[key] !== undefined && data[key] !== null) out[key] = data[key];
+  }
+  if (!out.paneId && ctx.paneId) out.paneId = ctx.paneId;
+  return out;
+}
+
+function pickDiffPersistPayload(params = {}, base = {}) {
+  const out = {};
+  const merged = { ...(base || {}), ...(params || {}) };
+  for (const key of DIFF_PERSIST_KEYS) {
+    if (merged[key] !== undefined && merged[key] !== null) out[key] = merged[key];
+  }
+  if (!out.path) out.path = '.';
+  return out;
 }
 
 function createDiffTile(host, ctx) {
@@ -216,19 +309,32 @@ function createDiffTile(host, ctx) {
   const mountEmbedded = ctx.global.BlockHost?.mountEmbedded;
   if (typeof mountEmbedded === 'function') {
     const embeddedHost = el(doc, 'div', 'seam-tile seam-tile-diff blk-frame blk-mode-tile');
+    const initialParams = diffTileParams(ctx);
+    let lastSig = JSON.stringify(initialParams);
     const embedded = mountEmbedded('git', embeddedHost, {
       serverId: ctx.serverId,
-      params: diffTileParams(ctx),
+      params: initialParams,
       onTitle: (title) => { if (typeof ctx.onTitle === 'function') ctx.onTitle(title); },
       onSubtitle: (sub) => { if (typeof ctx.onSubtitle === 'function') ctx.onSubtitle(sub); },
       onClose: () => ctx.onClose?.(),
+      onParams: (nextParams) => {
+        const clean = pickDiffPersistPayload(nextParams, ctx.payloadData);
+        const sig = JSON.stringify(clean);
+        if (sig === lastSig) return;
+        lastSig = sig;
+        ctx.onUpdatePayload?.(clean);
+      },
     });
     if (embedded) {
       host.replaceChildren(embeddedHost);
       return {
         update(next) {
           ctx = next;
-          embedded.update(diffTileParams(next));
+          const nextParams = diffTileParams(next);
+          const sig = JSON.stringify(nextParams);
+          if (sig === lastSig) return;
+          lastSig = sig;
+          embedded.update(nextParams);
         },
         dispose() {
           disposed = true;
@@ -289,6 +395,58 @@ function createDiffTile(host, ctx) {
 function createDocTile(host, ctx) {
   const doc = ctx.global.document;
   let disposed = false;
+  const mountEmbeddedFile = ctx.global.FilePreview?.mountEmbedded;
+  if (typeof mountEmbeddedFile === 'function') {
+    const wrap = el(doc, 'div', 'seam-tile seam-tile-doc');
+    host.replaceChildren(wrap);
+    let lastSig = JSON.stringify({
+      path: ctx.payloadData?.path || '',
+      fragment: ctx.payloadData?.fragment || '',
+    });
+    const handle = mountEmbeddedFile(wrap, {
+      path: ctx.payloadData?.path || '',
+      fragment: ctx.payloadData?.fragment || '',
+      paneId: ctx.paneId || null,
+      serverId: ctx.serverId || null,
+      onTitle: (t) => ctx.onTitle?.(t),
+      onSubtitle: (s) => ctx.onSubtitle?.(s),
+      onNavigate: (nextState = {}) => {
+        const nextPayload = {
+          ...(ctx.payloadData || {}),
+          path: nextState.path || '',
+          ...(nextState.fragment ? { fragment: nextState.fragment } : {}),
+        };
+        if (!nextState.fragment) delete nextPayload.fragment;
+        const sig = JSON.stringify({ path: nextPayload.path || '', fragment: nextPayload.fragment || '' });
+        if (sig === lastSig) return;
+        lastSig = sig;
+        ctx.onUpdatePayload?.(nextPayload);
+      },
+    });
+    if (handle) {
+      return {
+        update(next) {
+          ctx = next;
+          const nextPath = next.payloadData?.path || '';
+          const nextFrag = next.payloadData?.fragment || '';
+          const sig = JSON.stringify({ path: nextPath, fragment: nextFrag });
+          if (sig === lastSig) return;
+          lastSig = sig;
+          handle.update({
+            path: nextPath,
+            fragment: nextFrag,
+            paneId: next.paneId || null,
+            serverId: next.serverId || null,
+          });
+        },
+        dispose() {
+          disposed = true;
+          handle.dispose();
+          wrap.remove();
+        },
+      };
+    }
+  }
   const wrap = el(doc, 'div', 'seam-tile seam-tile-doc');
   const bar = el(doc, 'div', 'seam-tile-bar');
   const title = el(doc, 'span', 'seam-tile-title', '文档预览');
@@ -334,6 +492,108 @@ function createDocTile(host, ctx) {
   };
 }
 
+function collectTilePorts(global, serverId, apiData) {
+  const byPort = new Map();
+  const statusSessions = global?.__anymuxStatus?.sessions || [];
+  for (const session of statusSessions) {
+    for (const win of session.windowDetails || []) {
+      for (const pane of win.panes || []) {
+        for (const port of pane.ports || []) {
+          if (!port) continue;
+          byPort.set(port, {
+            port,
+            command: pane.command || '',
+            window: win.name || '',
+            session: session.name || '',
+            address: '',
+          });
+        }
+      }
+    }
+  }
+  if (apiData?.byPane) {
+    for (const paneInfo of Object.values(apiData.byPane)) {
+      for (const port of paneInfo?.ports || []) {
+        if (!port) continue;
+        const prev = byPort.get(port) || { port };
+        byPort.set(port, {
+          port,
+          command: prev.command || paneInfo.command || '',
+          window: prev.window || paneInfo.windowName || '',
+          session: prev.session || paneInfo.sessionName || '',
+          address: prev.address || '',
+        });
+      }
+    }
+  }
+  for (const listener of apiData?.listeners || []) {
+    const port = listener?.port;
+    if (!port) continue;
+    const prev = byPort.get(port) || { port };
+    byPort.set(port, {
+      port,
+      command: prev.command || listener.command || '',
+      window: prev.window || '',
+      session: prev.session || '',
+      address: listener.address || prev.address || '',
+    });
+  }
+  const ownPort = serverId === 'local' ? Number(global?.location?.port) : 0;
+  return [...byPort.values()]
+    .filter((entry) => !ownPort || entry.port !== ownPort)
+    .sort((a, b) => a.port - b.port);
+}
+
+function createPortsTile(host, ctx) {
+  const doc = ctx.global.document;
+  let disposed = false;
+  const wrap = el(doc, 'div', 'seam-tile seam-tile-ports');
+  const bar = el(doc, 'div', 'seam-tile-bar');
+  bar.append(el(doc, 'span', 'seam-tile-title', '端口服务'), btn(doc, '刷新', () => load()));
+  const body = el(doc, 'div', 'seam-tile-body');
+  wrap.append(bar, body);
+  host.replaceChildren(wrap);
+
+  async function load() {
+    if (disposed) return;
+    body.replaceChildren(el(doc, 'div', 'seam-tile-empty', '正在扫描监听端口…'));
+    try {
+      const data = await apiGet(ctx.global, ctx.serverId, '/api/ports');
+      if (disposed) return;
+      const ports = collectTilePorts(ctx.global, ctx.serverId, data);
+      if (!ports.length) {
+        body.replaceChildren(el(doc, 'div', 'seam-tile-empty', '暂未检测到监听端口'));
+        return;
+      }
+      const list = el(doc, 'div', 'seam-tile-list');
+      for (const item of ports) {
+        const url = `http://localhost:${item.port}`;
+        const row = el(doc, 'div', 'seam-tile-row');
+        const meta = [item.command, item.window, item.address].filter(Boolean).join(' · ') || '监听端口';
+        row.append(
+          el(doc, 'span', 'seam-tile-badge', ':' + item.port),
+          el(doc, 'span', 'seam-tile-name', meta),
+          btn(doc, '网页分窗', () => {
+            if (typeof ctx.onOpenInPane === 'function') {
+              ctx.onOpenInPane({ kind: 'browser', payload: { url }, label: ':' + item.port });
+            } else {
+              ctx.global.BlockHost?.open?.('browser', { url });
+            }
+          }, 'is-primary'),
+          btn(doc, '新窗口', () => ctx.global.open?.(url, '_blank', 'noopener,noreferrer')),
+        );
+        list.append(row);
+      }
+      body.replaceChildren(list);
+    } catch (err) {
+      if (!disposed) body.replaceChildren(el(doc, 'div', 'seam-tile-empty', '读取端口失败：' + err.message));
+    }
+  }
+
+  load();
+  return { update(next) { ctx = next; load(); }, dispose() { disposed = true; wrap.remove(); } };
+}
+
 function createWorktreesTile(host, ctx) {
   const doc = ctx.global.document;
   let disposed = false;
@@ -356,10 +616,17 @@ function createWorktreesTile(host, ctx) {
       const list = el(doc, 'div', 'seam-tile-list');
       for (const wt of items) {
         const row = el(doc, 'div', 'seam-tile-row');
+        const branchLabel = wt.branch || 'detached';
         row.append(
-          el(doc, 'span', 'seam-tile-badge', wt.branch || 'detached'),
+          el(doc, 'span', 'seam-tile-badge', branchLabel),
           el(doc, 'span', 'seam-tile-name', wt.path || ''),
         );
+        if (wt.path && typeof ctx.onSplitTerminal === 'function') {
+          row.append(btn(doc, '终端', () => ctx.onSplitTerminal({ cwd: wt.path, label: branchLabel })));
+        }
+        if (wt.path && typeof ctx.onOpenInPane === 'function') {
+          row.append(btn(doc, 'Git', () => ctx.onOpenInPane({ kind: 'diff', payload: { path: wt.path }, label: branchLabel })));
+        }
         list.append(row);
       }
       body.replaceChildren(list);
@@ -375,30 +642,56 @@ function createWorktreesTile(host, ctx) {
 function createSessionsTile(host, ctx) {
   const doc = ctx.global.document;
   let disposed = false;
+  let cachedSessions = [];
   const wrap = el(doc, 'div', 'seam-tile seam-tile-sessions');
   const bar = el(doc, 'div', 'seam-tile-bar');
-  bar.append(el(doc, 'span', 'seam-tile-title', '会话归档'), btn(doc, '刷新', () => load()));
+  const filter = el(doc, 'input', 'seam-tile-input seam-tile-filter');
+  filter.type = 'search';
+  filter.placeholder = '筛选会话…';
+  filter.setAttribute('aria-label', '筛选会话');
+  bar.append(el(doc, 'span', 'seam-tile-title', '会话归档'), filter, btn(doc, '刷新', () => load()));
   const body = el(doc, 'div', 'seam-tile-body');
   wrap.append(bar, body);
   host.replaceChildren(wrap);
+
+  function renderList() {
+    const q = String(filter.value || '').trim().toLowerCase();
+    const filtered = q
+      ? cachedSessions.filter((item) => [item.title, item.provider, item.id, item.cwd].some((v) => String(v || '').toLowerCase().includes(q)))
+      : cachedSessions;
+    if (!filtered.length) {
+      body.replaceChildren(el(doc, 'div', 'seam-tile-empty', cachedSessions.length ? '无匹配会话' : '暂无历史会话'));
+      return;
+    }
+    const list = el(doc, 'div', 'seam-tile-list');
+    for (const item of filtered) {
+      const row = el(doc, 'div', 'seam-tile-row');
+      const titleText = item.title || item.id || '';
+      row.append(
+        el(doc, 'span', 'seam-tile-badge', item.provider || 'ai'),
+        el(doc, 'span', 'seam-tile-name', titleText),
+      );
+      if (item.resumeCommand && typeof ctx.onSplitTerminal === 'function') {
+        row.append(btn(doc, '恢复', () => ctx.onSplitTerminal({
+          cwd: item.cwd || '.',
+          command: item.resumeCommand,
+          label: item.provider || 'session',
+        })));
+      }
+      list.append(row);
+    }
+    body.replaceChildren(list);
+  }
+
+  filter.addEventListener('input', renderList);
 
   async function load() {
     if (disposed) return;
     try {
       const data = await apiGet(ctx.global, ctx.serverId, '/api/session-vault/sessions?limit=30');
       if (disposed) return;
-      const sessions = Array.isArray(data?.sessions) ? data.sessions : [];
-      if (!sessions.length) { body.replaceChildren(el(doc, 'div', 'seam-tile-empty', '暂无历史会话')); return; }
-      const list = el(doc, 'div', 'seam-tile-list');
-      for (const item of sessions) {
-        const row = el(doc, 'div', 'seam-tile-row');
-        row.append(
-          el(doc, 'span', 'seam-tile-badge', item.provider || 'ai'),
-          el(doc, 'span', 'seam-tile-name', item.title || item.id || ''),
-        );
-        list.append(row);
-      }
-      body.replaceChildren(list);
+      cachedSessions = Array.isArray(data?.sessions) ? data.sessions : [];
+      renderList();
     } catch (err) {
       if (!disposed) body.replaceChildren(el(doc, 'div', 'seam-tile-empty', '读取会话归档失败：' + err.message));
     }
@@ -428,10 +721,21 @@ function createAutomationsTile(host, ctx) {
       const list = el(doc, 'div', 'seam-tile-list');
       for (const job of jobs) {
         const row = el(doc, 'div', 'seam-tile-row');
+        const runBtn = btn(doc, '运行', async () => {
+          runBtn.disabled = true;
+          try {
+            await apiPost(ctx.global, ctx.serverId, '/api/automations/' + encodeURIComponent(job.id) + '/run', {});
+            ctx.global._showToast?.('已触发任务：' + (job.name || job.id));
+            await load();
+          } catch (err) {
+            ctx.global._showToast?.('触发失败：' + (err?.message || err));
+            if (!disposed) runBtn.disabled = false;
+          }
+        });
         row.append(
-          el(doc, 'span', 'seam-tile-badge', job.schedule || job.cron || ''),
+          el(doc, 'span', 'seam-tile-badge', job.schedule || job.cron || (job.enabled === false ? '停用' : '定时')),
           el(doc, 'span', 'seam-tile-name', job.name || job.id),
-          btn(doc, '运行', () => apiPost(ctx.global, ctx.serverId, '/api/automations/' + encodeURIComponent(job.id) + '/run', {}).then(load).catch(() => {})),
+          runBtn,
         );
         list.append(row);
       }
@@ -472,6 +776,7 @@ function createFallbackTile(host, ctx) {
 export function createTileRegistry() {
   const renderers = new Map();
   const registry = {
+    isDockableTileKind,
     register(kind, spec) {
       const render = typeof spec === 'function' ? spec : spec?.render;
       if (!kind || typeof render !== 'function') throw new Error('Tile renderer requires kind and render()');
@@ -498,6 +803,7 @@ export function createTileRegistry() {
   registry.register('browser', { title: '网页浏览器', render: createBrowserTile });
   registry.register('diff', { title: 'Git 变更', render: createDiffTile });
   registry.register('doc', { title: '文档预览', render: createDocTile });
+  registry.register('ports', { title: '端口服务', render: createPortsTile });
   registry.register('worktrees', { title: '工作树', render: createWorktreesTile });
   registry.register('sessions', { title: '会话归档', render: createSessionsTile });
   registry.register('automations', { title: '自动化任务', render: createAutomationsTile });

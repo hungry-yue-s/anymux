@@ -189,6 +189,12 @@
   // ===========================================================================
 
   function browserBlock(api) {
+    function currentContext() {
+      var ctx = ui.currentContext ? ui.currentContext() : {};
+      var serverId = api.serverId || (ctx && ctx.serverId) || (window.Api && Api.activeServerId && Api.activeServerId()) || 'local';
+      return { paneId: (api.params && api.params.paneId) || (ctx && ctx.paneId) || '', serverId: serverId };
+    }
+
     var root = el('div', 'browser-block');
     var bar = el('form', 'blk-toolbar browser-bar');
     var back = iconButton('chevronLeft', '后退', function () { go(index - 1); });
@@ -206,10 +212,12 @@
     input.setAttribute('data-autofocus', '');
     field.appendChild(input);
 
-    var viewportIndex = 0;
-    var viewportBtn = button(VIEWPORTS[0].label, function () { cycleViewport(); }, { className: 'browser-viewport-btn' });
-    viewportBtn.title = VIEWPORTS[0].title;
-    viewportBtn.setAttribute('aria-label', VIEWPORTS[0].title);
+    var initialViewportId = api.params && api.params.viewport;
+    var initialViewportIdx = VIEWPORTS.findIndex(function (v) { return v.id === initialViewportId; });
+    var viewportIndex = initialViewportIdx >= 0 ? initialViewportIdx : 0;
+    var viewportBtn = button(VIEWPORTS[viewportIndex].label, function () { cycleViewport(); }, { className: 'browser-viewport-btn' });
+    viewportBtn.title = VIEWPORTS[viewportIndex].title;
+    viewportBtn.setAttribute('aria-label', VIEWPORTS[viewportIndex].title);
 
     var external = iconButton('external', '在新标签页打开', function () {
       var target = history[index];
@@ -325,6 +333,7 @@
       else viewportBtn.textContent = preset.label;
       viewportBtn.title = preset.title;
       viewportBtn.setAttribute('aria-label', preset.title);
+      api.setParams({ viewport: preset.id });
       applyViewportScale();
     }
 
@@ -411,10 +420,11 @@
       index = next;
       showingStart = false;
       loadFrameUrl(history[index]);
+      api.setParams({ url: history[index] });
       render();
     }
 
-    function navigate(value) {
+    function navigate(value, opts) {
       var target = normalizeUrl(value);
       if (!target) {
         render();
@@ -435,7 +445,7 @@
       index = history.length - 1;
       showingStart = false;
       loadFrameUrl(target);
-      api.setParams({ url: target });
+      if (!opts || !opts.skipSetParams) api.setParams({ url: target });
       render();
     }
 
@@ -565,7 +575,26 @@
     return {
       el: root,
       toolbar: bar,
-      update: function (params) { if (params && params.url) navigate(params.url); },
+      update: function (params) {
+        if (!params) return;
+        if (params.viewport) {
+          var vpIdx = VIEWPORTS.findIndex(function (v) { return v.id === params.viewport; });
+          if (vpIdx >= 0 && vpIdx !== viewportIndex) {
+            viewportIndex = vpIdx;
+            var preset = VIEWPORTS[viewportIndex];
+            var labelNode = viewportBtn.querySelector('.blk-btn-label');
+            if (labelNode) labelNode.textContent = preset.label;
+            else viewportBtn.textContent = preset.label;
+            viewportBtn.title = preset.title;
+            viewportBtn.setAttribute('aria-label', preset.title);
+            applyViewportScale();
+          }
+        }
+        if (params.url) {
+          var normalized = normalizeUrl(params.url);
+          if (normalized && normalized !== history[index]) navigate(params.url, { skipSetParams: true });
+        }
+      },
       onShow: function () { if (showingStart || index < 0) renderStart({ refresh: true }); },
       dispose: function () {
         cancelPendingReload();

@@ -680,10 +680,10 @@ describe('native workbench UI', () => {
     }
   });
 
-  it('prompts for optional pane label across split, add-pane, splitRich, and openGitPreview splits (allowing empty and cancel)', async () => {
+  it('opens unified PanePicker for interactive split/add-pane, supports cancel, and preserves explicit-label prompts on splitRich/openGitPreview', async () => {
     const f = fixture();
     const recordStageSplitIntent = vi.fn();
-    f.win.BlockHost = { open: vi.fn(async () => {}) };
+    f.win.BlockHost = { open: vi.fn(async () => ({})) };
     f.win.Api.get = vi.fn(async (url) => {
       if (String(url).includes('/api/git/status')) return { root: '/srv/my-repo' };
       return { available: true, protocol: 1 };
@@ -693,10 +693,14 @@ describe('native workbench UI', () => {
     const session = f.sessions[0];
     session.recordStageSplitIntent = recordStageSplitIntent;
 
-    // 1. Named terminal via onAction('split')
-    f.win.showPrompt = vi.fn(async () => '  数据库日志  ');
-    await session.options.onAction('split', { paneId: '%1', direction: 'horizontal' });
-    expect(f.win.showPrompt).toHaveBeenCalledWith(expect.objectContaining({ maxLength: 32 }));
+    // 1. Interactive split opens PanePicker -> named terminal
+    const pSplit = session.options.onAction('split', { paneId: '%1', direction: 'horizontal', interactive: true });
+    const doc = f.win.document;
+    const labelInput = doc.querySelector('.wb-pane-picker-label');
+    expect(labelInput).not.toBeNull();
+    labelInput.value = '  数据库日志  ';
+    doc.querySelector('.wb-pane-picker-confirm').click();
+    await pSplit;
     expect(recordStageSplitIntent).toHaveBeenCalledWith('right', '%1');
     expect(f.win.Api.post).toHaveBeenLastCalledWith('/n/dev/api/workspace/windows/%401/panes', {
       paneId: '%1',
@@ -704,23 +708,38 @@ describe('native workbench UI', () => {
       label: '数据库日志',
     });
 
-    // 2. Empty string via onAction('add-pane') omits label and still creates pane
-    f.win.showPrompt = vi.fn(async () => '   ');
-    await session.options.onAction('add-pane', { paneId: '%1', kind: 'terminal' });
+    // 2. Interactive add-pane -> instant terminal with empty label
+    const pAdd = session.options.onAction('add-pane', { paneId: '%1', kind: 'terminal', interactive: true });
+    doc.querySelector('.wb-pane-picker-confirm').click();
+    await pAdd;
     expect(f.win.Api.post).toHaveBeenLastCalledWith('/n/dev/api/workspace/windows/%401/panes', {
       paneId: '%1',
       direction: 'horizontal',
     });
 
-    // 3. Cancelled (null) sends zero Api.post calls and does not record split intent
+    // 3. Cancelled (Escape) sends zero Api.post calls and does not record split intent
     f.win.Api.post.mockClear();
     recordStageSplitIntent.mockClear();
-    f.win.showPrompt = vi.fn(async () => null);
-    await session.options.onAction('split', { paneId: '%1', direction: 'vertical' });
+    const pCancel = session.options.onAction('split', { paneId: '%1', direction: 'vertical', interactive: true });
+    doc.querySelector('.wb-pane-picker-box').dispatchEvent(new f.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    await pCancel;
     expect(f.win.Api.post).not.toHaveBeenCalled();
     expect(recordStageSplitIntent).not.toHaveBeenCalled();
 
-    // 4. Rich pane (browser) & Git split-right prompt once and forward trimmed label
+    // 4. Interactive add-pane -> choosing browser pane creates rich browser split
+    const pBrowser = session.options.onAction('add-pane', { paneId: '%1', interactive: true });
+    doc.querySelector('[data-picker-kind="browser"]').click();
+    doc.querySelector('.wb-pane-picker-param').value = '3000';
+    doc.querySelector('.wb-pane-picker-confirm').click();
+    await pBrowser;
+    expect(f.win.Api.post).toHaveBeenLastCalledWith('/n/dev/api/workspace/windows/%401/panes', {
+      paneId: '%1',
+      direction: 'horizontal',
+      kind: 'browser',
+      payload: { url: 'http://localhost:3000' },
+    });
+
+    // 5. splitRich & openGitPreview keep optional prompt fallback
     f.win.showPrompt = vi.fn(async () => '预览页');
     await session.options.onAction('split-rich', { paneId: '%1', direction: 'horizontal', kind: 'browser' });
     expect(f.win.Api.post).toHaveBeenLastCalledWith('/n/dev/api/workspace/windows/%401/panes', {
@@ -741,7 +760,7 @@ describe('native workbench UI', () => {
       label: 'Git差异',
     });
 
-    // 5. Git sidebar and replace modes do NOT pop naming prompt
+    // 6. Git sidebar and replace modes do NOT pop naming prompt
     f.win.showPrompt = vi.fn(async () => 'should-not-prompt');
     f.win.Api.patch = vi.fn(async () => ({ ok: true }));
     await session.options.onAction('open-git-preview', { paneId: '%1', mode: 'sidebar' });
@@ -1889,5 +1908,79 @@ describe('native workbench UI', () => {
 
     f.api.unmount();
     f.close();
+  });
+
+  it('promotes dock tabs to stage, reclaims single-pane rich tiles via respawn instead of closing the window, and auto-hides mobile tools on rich panes', async () => {
+    const f = fixture();
+    const consumeDockTab = vi.fn();
+    const openDocked = vi.fn(async () => 'activated');
+    f.win.FilePreview = {
+      listDockTabs: () => [{ kind: 'dock-tab', tabType: 'file', tabId: 3, richKind: 'doc', payload: { path: '/srv/README.md' }, label: 'README.md' }],
+      consumeDockTab,
+      openDocked,
+    };
+    f.win.BlockHost = { open: vi.fn(() => ({})) };
+    f.win.Api.patch = vi.fn(async () => ({ id: '%1' }));
+    f.win.Api.del = vi.fn(async () => ({}));
+
+    const view = await f.api.create({ serverId: 'dev', ...remote });
+    await f.api.render('dev', view.id, { container: f.host });
+    const session = f.sessions[0];
+    session.flushRichPayload = vi.fn(async () => {});
+
+    // 1. Promote file tab to split & center replace
+    await f.api.promoteDockTab({ kind: 'dock-tab', tabType: 'file', tabId: 3, richKind: 'doc', payload: { path: '/srv/README.md' }, label: 'README.md' }, { targetPaneId: '%1', zone: 'bottom' });
+    expect(f.win.Api.post).toHaveBeenLastCalledWith('/n/dev/api/workspace/windows/%401/panes', {
+      paneId: '%1',
+      direction: 'vertical',
+      kind: 'doc',
+      payload: { path: '/srv/README.md' },
+      label: 'README.md',
+    });
+    expect(consumeDockTab).toHaveBeenCalledTimes(1);
+
+    await f.api.promoteDockTab({ kind: 'dock-tab', tabType: 'block', persistKey: 'git:repo', richKind: 'diff', payload: { path: '/srv/repo' }, label: 'Git' }, { targetPaneId: '%1', zone: 'center' });
+    expect(f.win.Api.patch).toHaveBeenLastCalledWith('/n/dev/api/workspace/panes/%251', {
+      kind: 'diff',
+      payload: { path: '/srv/repo' },
+      label: 'Git',
+    });
+
+    // 2. Single-pane reclaim re-opens in dock and respawns (NEVER close-window)
+    session.panes = new Map([['%1', { paneId: '%1', isRich: true, renderedKind: 'doc', renderedPayload: '{"path":"/srv/NOTES.md"}', meta: { kind: 'doc', payload: '{"path":"/srv/NOTES.md"}' } }]]);
+    await f.api.reclaimPaneToDock('%1');
+    expect(session.flushRichPayload).toHaveBeenCalledWith('%1');
+    expect(openDocked).toHaveBeenCalledWith('/srv/NOTES.md', '%1', expect.objectContaining({ activate: true }));
+    expect(f.win.Api.post).toHaveBeenLastCalledWith('/n/dev/api/workspace/panes/%251/respawn', {});
+    expect(f.win.Api.del).not.toHaveBeenCalled();
+
+    // 3. Multi-pane reclaim closes only the pane after opening in dock
+    session.panes.set('%2', { paneId: '%2', isRich: false, meta: { kind: 'terminal' } });
+    session.getPaneMeta = (id) => session.panes.get(id)?.meta || null;
+    session.panes.get('%1').renderedKind = 'diff';
+    session.panes.get('%1').renderedPayload = '{"path":"/srv/repo"}';
+    session.panes.get('%1').meta = { kind: 'diff', payload: '{"path":"/srv/repo"}' };
+    await f.api.reclaimPaneToDock('%1');
+    expect(f.win.BlockHost.open).toHaveBeenCalledWith('git', expect.objectContaining({ path: '/srv/repo', paneId: '%1' }), { mode: 'dock' });
+    expect(f.win.Api.del).toHaveBeenCalledWith('/n/dev/api/workspace/panes/%251');
+
+    // 4. Mobile soft-key bar hides on rich panes and returns on terminal panes
+    const fm = fixture();
+    fm.win.MobileUI = { isMobile: () => true };
+    const vMobile = await fm.api.create({ serverId: 'dev', ...remote });
+    await fm.api.render('dev', vMobile.id, { container: fm.host });
+    const mSession = fm.sessions[0];
+    let richActive = true;
+    mSession.isActivePaneRich = () => richActive;
+    mSession.options.onContext({ sessionId: '$1', windowId: '@1', paneId: '%1' });
+    expect(fm.host.querySelector('.wb-mobile-tools')?.hidden).toBe(true);
+    richActive = false;
+    mSession.options.onContext({ sessionId: '$1', windowId: '@1', paneId: '%1' });
+    expect(fm.host.querySelector('.wb-mobile-tools')?.hidden).toBe(false);
+
+    f.api.unmount();
+    fm.api.unmount();
+    f.close();
+    fm.close();
   });
 });

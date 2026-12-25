@@ -104,8 +104,10 @@
           if (!FilePreview.blockDock.available()) return modal();
           var restore = document.querySelector('.fp-dock-restore');
           if (restore) restore.click();
+          var mobileTrigger = document.querySelector('.fp-mobile-dock-trigger');
+          if (mobileTrigger && mobileTrigger.getAttribute('aria-expanded') !== 'true') mobileTrigger.click();
           return FilePreview.openDocked(event.path, current.paneId, {
-            source: { serverId: serverId, paneId: current.paneId }, fragment: event.fragment,
+            source: { serverId: serverId, paneId: current.paneId }, fragment: event.fragment, revealOverlay: true,
           }).then(function (result) {
             if (result === 'busy' || result === 'unavailable') return modal();
             return result;

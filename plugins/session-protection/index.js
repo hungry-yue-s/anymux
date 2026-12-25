@@ -40,6 +40,9 @@ export async function apply(ctx) {
   ctx.on('workspace/pane-label-changed', () => {
     protection.syncPaneLabels().catch(() => {});
   });
+  ctx.on('workspace/rich-pane-changed', () => {
+    protection.syncRichPanes().catch(() => {});
+  });
   ctx.http.mount('/api/session-protection', createSessionProtectionRouter({ protection }));
   ctx.provide('sessionProtection', protection);
   // The front end, where there are pages at all.

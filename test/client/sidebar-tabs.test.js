@@ -1153,4 +1153,68 @@ describe('tabs in the order the user puts them', () => {
     expect(imgWrap.__fpImageDispose).not.toHaveBeenCalled();
     expect(mdWrap.__fpMarkdownLive).toBe(true);
   });
+
+  it('exposes PC-synced file and block tabs on mobile (390px) via overlay drawer without mutating desktop prefs', async () => {
+    const { win, doc, preview } = setup({ context: null, width: 390 });
+    win.MobileUI = { isMobile: () => true };
+    const fileKey = preview._test.dockStateKey('local', '@0', INSTANCE);
+    const prefsKey = 'anymux_dock_prefs_v1';
+    const savedDesktop = JSON.stringify({
+      version: 1,
+      tabs: [{ path: '/tmp/mobile-doc.md', paneId: '%1', unread: true }],
+      activePath: '/tmp/mobile-doc.md',
+      width: 520,
+      hidden: false,
+    });
+    const savedPrefs = JSON.stringify({
+      ['local\u0000' + INSTANCE + '\u0000@0']: { hidden: false, width: 520, updatedAt: Date.now() },
+    });
+    win.localStorage.setItem(fileKey, savedDesktop);
+    win.localStorage.setItem(prefsKey, savedPrefs);
+
+    await preview.switchDockContext('local', '@0', INSTANCE);
+    const trigger = doc.querySelector('.fp-mobile-dock-trigger');
+    expect(trigger).not.toBeNull();
+    expect(trigger.querySelector('.fp-mobile-dock-badge')?.textContent).toBe('1');
+    expect(trigger.classList.contains('has-unread')).toBe(true);
+    expect(doc.querySelector('.fp-dock')).toBeNull();
+
+    // Tapping trigger opens overlay drawer and hydrates the deferred file tab
+    trigger.click();
+    const drawer = doc.querySelector('.fp-dock.fp-dock-mobile-drawer');
+    expect(drawer).not.toBeNull();
+    expect(tabNames(doc)).toEqual(['mobile-doc.md']);
+
+    // Closing drawer returns to terminal without clobbering desktop width/hidden prefs
+    drawer.querySelector('.fp-mobile-drawer-close').click();
+    expect(doc.querySelector('.fp-dock.fp-dock-mobile-drawer')).toBeNull();
+    const storedAfter = JSON.parse(win.localStorage.getItem(fileKey));
+    expect(storedAfter.width).toBe(520);
+    expect(storedAfter.hidden).toBe(false);
+  });
+
+  it('sets __anymuxDockDrag without writing text/plain when dragging a dock tab', async () => {
+    const { win, doc, preview } = setup();
+    await dockFile(preview, '/tmp/drag-me.md');
+    const tabItem = doc.querySelector('.fp-dock-tab-item');
+    const storedData = new Map();
+    const dragEvent = new win.Event('dragstart', { bubbles: true, cancelable: true });
+    dragEvent.dataTransfer = {
+      effectAllowed: '',
+      setData: (type, val) => storedData.set(type, val),
+    };
+    tabItem.dispatchEvent(dragEvent);
+
+    expect(win.__anymuxDockDrag).toMatchObject({
+      kind: 'dock-tab',
+      tabType: 'file',
+      richKind: 'doc',
+      payload: { path: '/tmp/drag-me.md' },
+    });
+    expect(storedData.has('text/plain')).toBe(false);
+    expect(storedData.has('application/x-anymux-tab')).toBe(true);
+
+    tabItem.dispatchEvent(new win.Event('dragend', { bubbles: true }));
+    expect(win.__anymuxDockDrag).toBeNull();
+  });
 });

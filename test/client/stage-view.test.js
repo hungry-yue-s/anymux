@@ -343,6 +343,57 @@ describe('stage-view helpers and renderers', () => {
     expect(doc.querySelector('.seam-ratio-bubble')).toBeNull();
     dom.window.close();
   });
+
+  it('routes 5-zone dock-tab drops on spatial cockpit stage to promote-dock-tab', async () => {
+    const f = createSessionFixture();
+    const onAction = vi.fn();
+    const session = new SeamWindowSession(f.win, { container: f.host, target, onAction });
+    try {
+      await session.ready;
+      const socket = f.sockets[0];
+      hydrateThreePanes(socket);
+      session.setStageMode('cockpit');
+      const stage = f.host.querySelector('.seam-cockpit-stage');
+      expect(stage).not.toBeNull();
+      stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400 });
+      const activePane = stage.querySelector('.seam-pane[data-pane-id="%1"]');
+      activePane.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400 });
+
+      const dockDrag = {
+        kind: 'dock-tab',
+        tabType: 'file',
+        tabId: 11,
+        richKind: 'doc',
+        payload: { path: '/repo/PLAN.md' },
+        label: 'PLAN.md',
+      };
+      f.win.__anymuxDockDrag = dockDrag;
+
+      const dt = { types: ['application/x-anymux-tab'], dropEffect: '', getData: () => '11' };
+      const overEv = new f.win.Event('dragover', { bubbles: true, cancelable: true });
+      overEv.clientX = 580;
+      overEv.clientY = 200;
+      overEv.dataTransfer = dt;
+      activePane.dispatchEvent(overEv);
+      const overlay = stage.querySelector('.seam-stage-drop-overlay');
+      expect(overlay?.dataset.zone).toBe('right');
+      expect(overlay?.dataset.dropKind).toBe('dock-tab');
+
+      const dropEv = new f.win.Event('drop', { bubbles: true, cancelable: true });
+      dropEv.clientX = 300;
+      dropEv.clientY = 200;
+      dropEv.dataTransfer = dt;
+      activePane.dispatchEvent(dropEv);
+      expect(onAction).toHaveBeenCalledWith('promote-dock-tab', {
+        dockDrag,
+        targetPaneId: '%1',
+        zone: 'center',
+      });
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
 });
 
 describe('Stage View new pane', () => {
@@ -601,7 +652,16 @@ describe('Stage View new pane', () => {
       expect(button).not.toBeNull();
       expect(button.dispatchEvent(new f.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true }))).toBe(false);
       const menu = f.win.ContextMenu.open.mock.calls[0][0];
-      expect(menu.items.map(({ label }) => label)).toEqual(['新建终端', '新建网页窗格', '新建文档窗格', '新建 Git 变更窗格']);
+      expect(menu.items.map(({ label }) => label)).toEqual([
+        '新建终端',
+        '新建网页窗格',
+        '新建文档窗格',
+        '新建 Git 变更窗格',
+        '新建端口服务窗格',
+        '新建工作树窗格',
+        '新建会话归档窗格',
+        '新建自动化窗格',
+      ]);
       for (const item of menu.items) await item.action();
       gitRoot = null;
       await menu.items[3].action();
@@ -612,6 +672,10 @@ describe('Stage View new pane', () => {
         [path, { ...split, kind: 'browser' }],
         [path, { ...split, kind: 'doc' }],
         [path, { ...split, kind: 'diff', payload: { path: '/repo' } }],
+        [path, { ...split, kind: 'ports' }],
+        [path, { ...split, kind: 'worktrees' }],
+        [path, { ...split, kind: 'sessions' }],
+        [path, { ...split, kind: 'automations' }],
         [path, { ...split, kind: 'diff', payload: { path: '/app', paneId: '%1' } }],
       ]);
       expect(recordSplitIntent).not.toHaveBeenCalled();
@@ -1644,6 +1708,57 @@ describe('native-bridge spatial obstructions', () => {
     expect(maxGeo.obscured).toBe(true);
     dom.window.close();
   });
+
+  it('routes 5-zone dock-tab drops on spatial cockpit stage to promote-dock-tab', async () => {
+    const f = createSessionFixture();
+    const onAction = vi.fn();
+    const session = new SeamWindowSession(f.win, { container: f.host, target, onAction });
+    try {
+      await session.ready;
+      const socket = f.sockets[0];
+      hydrateThreePanes(socket);
+      session.setStageMode('cockpit');
+      const stage = f.host.querySelector('.seam-cockpit-stage');
+      expect(stage).not.toBeNull();
+      stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400 });
+      const activePane = stage.querySelector('.seam-pane[data-pane-id="%1"]');
+      activePane.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400 });
+
+      const dockDrag = {
+        kind: 'dock-tab',
+        tabType: 'file',
+        tabId: 11,
+        richKind: 'doc',
+        payload: { path: '/repo/PLAN.md' },
+        label: 'PLAN.md',
+      };
+      f.win.__anymuxDockDrag = dockDrag;
+
+      const dt = { types: ['application/x-anymux-tab'], dropEffect: '', getData: () => '11' };
+      const overEv = new f.win.Event('dragover', { bubbles: true, cancelable: true });
+      overEv.clientX = 580;
+      overEv.clientY = 200;
+      overEv.dataTransfer = dt;
+      activePane.dispatchEvent(overEv);
+      const overlay = stage.querySelector('.seam-stage-drop-overlay');
+      expect(overlay?.dataset.zone).toBe('right');
+      expect(overlay?.dataset.dropKind).toBe('dock-tab');
+
+      const dropEv = new f.win.Event('drop', { bubbles: true, cancelable: true });
+      dropEv.clientX = 300;
+      dropEv.clientY = 200;
+      dropEv.dataTransfer = dt;
+      activePane.dispatchEvent(dropEv);
+      expect(onAction).toHaveBeenCalledWith('promote-dock-tab', {
+        dockDrag,
+        targetPaneId: '%1',
+        zone: 'center',
+      });
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
 });
 
 describe('Topbar STAGE_MODE_ICONS 24x24 pixel-grid icon system', () => {
@@ -1727,6 +1842,57 @@ describe('Cockpit Team Wing & Workplane Topology SVG Overlay', () => {
     expect(host.querySelectorAll('.seam-wp-sheet.is-team-worker')).toHaveLength(2);
 
     dom.window.close();
+  });
+
+  it('routes 5-zone dock-tab drops on spatial cockpit stage to promote-dock-tab', async () => {
+    const f = createSessionFixture();
+    const onAction = vi.fn();
+    const session = new SeamWindowSession(f.win, { container: f.host, target, onAction });
+    try {
+      await session.ready;
+      const socket = f.sockets[0];
+      hydrateThreePanes(socket);
+      session.setStageMode('cockpit');
+      const stage = f.host.querySelector('.seam-cockpit-stage');
+      expect(stage).not.toBeNull();
+      stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400 });
+      const activePane = stage.querySelector('.seam-pane[data-pane-id="%1"]');
+      activePane.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400 });
+
+      const dockDrag = {
+        kind: 'dock-tab',
+        tabType: 'file',
+        tabId: 11,
+        richKind: 'doc',
+        payload: { path: '/repo/PLAN.md' },
+        label: 'PLAN.md',
+      };
+      f.win.__anymuxDockDrag = dockDrag;
+
+      const dt = { types: ['application/x-anymux-tab'], dropEffect: '', getData: () => '11' };
+      const overEv = new f.win.Event('dragover', { bubbles: true, cancelable: true });
+      overEv.clientX = 580;
+      overEv.clientY = 200;
+      overEv.dataTransfer = dt;
+      activePane.dispatchEvent(overEv);
+      const overlay = stage.querySelector('.seam-stage-drop-overlay');
+      expect(overlay?.dataset.zone).toBe('right');
+      expect(overlay?.dataset.dropKind).toBe('dock-tab');
+
+      const dropEv = new f.win.Event('drop', { bubbles: true, cancelable: true });
+      dropEv.clientX = 300;
+      dropEv.clientY = 200;
+      dropEv.dataTransfer = dt;
+      activePane.dispatchEvent(dropEv);
+      expect(onAction).toHaveBeenCalledWith('promote-dock-tab', {
+        dockDrag,
+        targetPaneId: '%1',
+        zone: 'center',
+      });
+    } finally {
+      session.dispose();
+      f.close();
+    }
   });
 });
 
@@ -2281,6 +2447,57 @@ describe('StageGroup unlimited spatial splits & multi-scene cards', () => {
     wb1.unmount();
     wb2.unmount();
     dom.window.close();
+  });
+
+  it('routes 5-zone dock-tab drops on spatial cockpit stage to promote-dock-tab', async () => {
+    const f = createSessionFixture();
+    const onAction = vi.fn();
+    const session = new SeamWindowSession(f.win, { container: f.host, target, onAction });
+    try {
+      await session.ready;
+      const socket = f.sockets[0];
+      hydrateThreePanes(socket);
+      session.setStageMode('cockpit');
+      const stage = f.host.querySelector('.seam-cockpit-stage');
+      expect(stage).not.toBeNull();
+      stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400 });
+      const activePane = stage.querySelector('.seam-pane[data-pane-id="%1"]');
+      activePane.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400 });
+
+      const dockDrag = {
+        kind: 'dock-tab',
+        tabType: 'file',
+        tabId: 11,
+        richKind: 'doc',
+        payload: { path: '/repo/PLAN.md' },
+        label: 'PLAN.md',
+      };
+      f.win.__anymuxDockDrag = dockDrag;
+
+      const dt = { types: ['application/x-anymux-tab'], dropEffect: '', getData: () => '11' };
+      const overEv = new f.win.Event('dragover', { bubbles: true, cancelable: true });
+      overEv.clientX = 580;
+      overEv.clientY = 200;
+      overEv.dataTransfer = dt;
+      activePane.dispatchEvent(overEv);
+      const overlay = stage.querySelector('.seam-stage-drop-overlay');
+      expect(overlay?.dataset.zone).toBe('right');
+      expect(overlay?.dataset.dropKind).toBe('dock-tab');
+
+      const dropEv = new f.win.Event('drop', { bubbles: true, cancelable: true });
+      dropEv.clientX = 300;
+      dropEv.clientY = 200;
+      dropEv.dataTransfer = dt;
+      activePane.dispatchEvent(dropEv);
+      expect(onAction).toHaveBeenCalledWith('promote-dock-tab', {
+        dockDrag,
+        targetPaneId: '%1',
+        zone: 'center',
+      });
+    } finally {
+      session.dispose();
+      f.close();
+    }
   });
 });
 
@@ -4806,6 +5023,57 @@ describe('stage-view runtime performance & focus/listener hygiene', () => {
 
     dom.window.close();
   });
+
+  it('routes 5-zone dock-tab drops on spatial cockpit stage to promote-dock-tab', async () => {
+    const f = createSessionFixture();
+    const onAction = vi.fn();
+    const session = new SeamWindowSession(f.win, { container: f.host, target, onAction });
+    try {
+      await session.ready;
+      const socket = f.sockets[0];
+      hydrateThreePanes(socket);
+      session.setStageMode('cockpit');
+      const stage = f.host.querySelector('.seam-cockpit-stage');
+      expect(stage).not.toBeNull();
+      stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400 });
+      const activePane = stage.querySelector('.seam-pane[data-pane-id="%1"]');
+      activePane.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400 });
+
+      const dockDrag = {
+        kind: 'dock-tab',
+        tabType: 'file',
+        tabId: 11,
+        richKind: 'doc',
+        payload: { path: '/repo/PLAN.md' },
+        label: 'PLAN.md',
+      };
+      f.win.__anymuxDockDrag = dockDrag;
+
+      const dt = { types: ['application/x-anymux-tab'], dropEffect: '', getData: () => '11' };
+      const overEv = new f.win.Event('dragover', { bubbles: true, cancelable: true });
+      overEv.clientX = 580;
+      overEv.clientY = 200;
+      overEv.dataTransfer = dt;
+      activePane.dispatchEvent(overEv);
+      const overlay = stage.querySelector('.seam-stage-drop-overlay');
+      expect(overlay?.dataset.zone).toBe('right');
+      expect(overlay?.dataset.dropKind).toBe('dock-tab');
+
+      const dropEv = new f.win.Event('drop', { bubbles: true, cancelable: true });
+      dropEv.clientX = 300;
+      dropEv.clientY = 200;
+      dropEv.dataTransfer = dt;
+      activePane.dispatchEvent(dropEv);
+      expect(onAction).toHaveBeenCalledWith('promote-dock-tab', {
+        dockDrag,
+        targetPaneId: '%1',
+        zone: 'center',
+      });
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
 });
 
 describe('active cockpit wing card & group highlighting + FLIP role isolation', () => {
@@ -6476,5 +6744,56 @@ describe('Stage cards full parity (team wing, group dedup & children, compact, h
     expect(card5.querySelector('.seam-wing-child-detail')?.textContent).toBe('· 修复卡片边距');
 
     dom.window.close();
+  });
+
+  it('routes 5-zone dock-tab drops on spatial cockpit stage to promote-dock-tab', async () => {
+    const f = createSessionFixture();
+    const onAction = vi.fn();
+    const session = new SeamWindowSession(f.win, { container: f.host, target, onAction });
+    try {
+      await session.ready;
+      const socket = f.sockets[0];
+      hydrateThreePanes(socket);
+      session.setStageMode('cockpit');
+      const stage = f.host.querySelector('.seam-cockpit-stage');
+      expect(stage).not.toBeNull();
+      stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400 });
+      const activePane = stage.querySelector('.seam-pane[data-pane-id="%1"]');
+      activePane.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400 });
+
+      const dockDrag = {
+        kind: 'dock-tab',
+        tabType: 'file',
+        tabId: 11,
+        richKind: 'doc',
+        payload: { path: '/repo/PLAN.md' },
+        label: 'PLAN.md',
+      };
+      f.win.__anymuxDockDrag = dockDrag;
+
+      const dt = { types: ['application/x-anymux-tab'], dropEffect: '', getData: () => '11' };
+      const overEv = new f.win.Event('dragover', { bubbles: true, cancelable: true });
+      overEv.clientX = 580;
+      overEv.clientY = 200;
+      overEv.dataTransfer = dt;
+      activePane.dispatchEvent(overEv);
+      const overlay = stage.querySelector('.seam-stage-drop-overlay');
+      expect(overlay?.dataset.zone).toBe('right');
+      expect(overlay?.dataset.dropKind).toBe('dock-tab');
+
+      const dropEv = new f.win.Event('drop', { bubbles: true, cancelable: true });
+      dropEv.clientX = 300;
+      dropEv.clientY = 200;
+      dropEv.dataTransfer = dt;
+      activePane.dispatchEvent(dropEv);
+      expect(onAction).toHaveBeenCalledWith('promote-dock-tab', {
+        dockDrag,
+        targetPaneId: '%1',
+        zone: 'center',
+      });
+    } finally {
+      session.dispose();
+      f.close();
+    }
   });
 });

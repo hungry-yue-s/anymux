@@ -293,14 +293,21 @@ describe('opening a document straight into the dock', () => {
     expect(window.document.querySelector('.fp-dock-tab-item.active .fp-dock-tab').title).toBe('/w/p/docs/design.html');
   });
 
-  it('stays out of the way of an open modal and of screens without room for a dock', async () => {
+  it('stays out of the way of an open modal and of screens without a dockable terminal host', async () => {
     const { preview } = setup();
     await preview.openFile('/w/p/reading.html', '%1');
     await expect(preview.openDocked('/w/p/plan.html', '%1')).resolves.toBe('busy');
     dom.window.close();
     const narrow = setup({ width: 600 });
-    await expect(narrow.preview.openDocked('/w/p/plan.html', '%1')).resolves.toBe('unavailable');
+    await expect(narrow.preview.openDocked('/w/p/plan.html', '%1')).resolves.toBe('hidden');
+    expect(narrow.window.document.querySelector('.fp-mobile-dock-trigger')?.textContent).toContain('1');
     expect(modals(narrow.window)).toBe(0);
+    narrow.window.close();
+
+    const noTerminal = setup({ width: 600 });
+    noTerminal.window.document.querySelector('.ms-app')?.classList.remove('mode-terminal');
+    await expect(noTerminal.preview.openDocked('/w/p/plan.html', '%1')).resolves.toBe('unavailable');
+    expect(modals(noTerminal.window)).toBe(0);
   });
 });
 

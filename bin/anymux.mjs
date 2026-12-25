@@ -544,9 +544,13 @@ async function cmdSkills({ args, client, json, writeOut, writeErr = () => {}, pr
 async function cmdOpen({ args, client, json, writeOut, env, pid, cwd, scriptPath }) {
   takeOption(args, ['--preview', '-p'], { flag: true });
   const dock = takeOption(args, ['--dock', '-d'], { flag: true });
+  const split = takeOption(args, ['--split', '--in-pane'], { flag: true });
   const background = takeOption(args, ['--background', '-b'], { flag: true });
   const changed = takeOption(args, ['--changed'], { flag: true });
   const mode = takeOption(args, ['--mode']) || 'diff';
+  const directionOpt = takeOption(args, ['--direction']);
+  const standalone = takeOption(args, ['--standalone'], { flag: true });
+  const label = takeOption(args, ['--label']);
   const repo = takeOption(args, ['--repo', '-C']);
   const replaces = takeOption(args, ['--replaces']);
   const kind = takeOption(args, ['--kind']);
@@ -554,6 +558,13 @@ async function cmdOpen({ args, client, json, writeOut, env, pid, cwd, scriptPath
   const explicitPane = takeOption(args, ['--pane', '-t']);
   rejectUnknownOptions(args, ['open']);
   const sourceCtx = collectSourceContext({ explicitPane, env, pid });
+
+  let direction = null;
+  if (directionOpt !== null) {
+    if (directionOpt === 'vertical' || directionOpt === 'v') direction = 'vertical';
+    else if (directionOpt === 'horizontal' || directionOpt === 'h') direction = 'horizontal';
+    else throw new CliError('invalid_argument', '--direction must be horizontal|vertical', { exitCode: 2 });
+  }
 
   if (changed) {
     const absRepo = absolutePath(repo || '.', cwd);
@@ -579,11 +590,42 @@ async function cmdOpen({ args, client, json, writeOut, env, pid, cwd, scriptPath
   let retryArgs = null;
   if (/^https?:\/\//i.test(raw)) {
     body = { url: raw };
-    if (sourceCtx.paneId) body.paneId = sourceCtx.paneId;
+    if (split) {
+      body.placement = 'pane';
+      body.cwd = cwd;
+      if (direction) body.direction = direction;
+      if (standalone) body.standalone = true;
+      if (label) body.label = label;
+      Object.assign(body, sourceCtx);
+      retryArgs = [
+        'open', '--split', '--pane', '<PANE_ID>',
+        ...(direction ? ['--direction', direction] : []),
+        ...(standalone ? ['--standalone'] : []),
+        ...(label ? ['--label', label] : []),
+        raw,
+      ];
+    } else if (sourceCtx.paneId) {
+      body.paneId = sourceCtx.paneId;
+    }
   } else {
     const { target, fragment } = splitFragment(raw);
     body = { path: absolutePath(target, cwd) };
-    if (dock || background) {
+    if (split) {
+      body.placement = 'pane';
+      body.cwd = cwd;
+      if (direction) body.direction = direction;
+      if (standalone) body.standalone = true;
+      if (label) body.label = label;
+      Object.assign(body, sourceCtx);
+      retryArgs = [
+        'open', '--split', '--pane', '<PANE_ID>',
+        ...(direction ? ['--direction', direction] : []),
+        ...(standalone ? ['--standalone'] : []),
+        ...(label ? ['--label', label] : []),
+        ...(kind ? ['--kind', kind] : []),
+        raw,
+      ];
+    } else if (dock || background) {
       body.placement = 'dock';
       body.cwd = cwd;
       if (background) body.activate = false;
@@ -611,7 +653,15 @@ async function cmdOpen({ args, client, json, writeOut, env, pid, cwd, scriptPath
   });
   writeOut(formatCliSuccess(result, {
     json,
-    formatText: (res) => `requested ${res.path || res.url}${body.placement === 'dock' ? ` (side panel, window ${res.windowId}${res.paneId ? `, pane ${res.paneId}` : ''})` : ''}`,
+    formatText: (res) => {
+      if (body.placement === 'pane') {
+        return `opened ${res.path || res.url} in pane ${res.paneId || ''} (window ${res.windowId || ''})`.trim();
+      }
+      if (body.placement === 'dock') {
+        return `requested ${res.path || res.url} (side panel, window ${res.windowId}${res.paneId ? `, pane ${res.paneId}` : ''})`;
+      }
+      return `requested ${res.path || res.url}`;
+    },
   }));
 }
 

@@ -1000,8 +1000,11 @@ html:is([data-native-transparency], [data-wallpaper-active]) .seam-tile-bar {
 .seam-tile-btn:disabled { opacity: 0.45; cursor: default; }
 .seam-tile-actions { display: inline-flex; align-items: center; gap: 6px; margin-left: auto; }
 .seam-tile-body { flex: 1 1 0; min-width: 0; min-height: 0; overflow: auto; }
-.seam-tile-diff.blk-frame { background: var(--workspace-bg, var(--bg-primary)); }
-.seam-tile-diff.blk-frame > .git-block { flex: 1 1 0; width: 100%; height: 100%; min-width: 0; min-height: 0; }
+.seam-tile-diff.blk-frame,
+.seam-tile-browser.blk-frame { background: var(--workspace-bg, var(--bg-primary)); }
+.seam-tile-diff.blk-frame > .git-block,
+.seam-tile-browser.blk-frame > .browser-block { flex: 1 1 0; width: 100%; height: 100%; min-width: 0; min-height: 0; }
+.seam-tile-filter { max-width: 150px; flex: 0 1 150px; }
 .seam-tile-frame { width: 100%; height: 100%; border: 0; background: var(--workspace-bg, var(--bg-primary)); }
 .seam-tile-list { display: flex; flex-direction: column; padding: 4px 0; }
 .seam-tile-row {
@@ -1110,6 +1113,7 @@ html[data-native-transparency] .seam-pane,
 html[data-native-transparency] .seam-pane.is-active,
 html[data-native-transparency] .seam-tile,
 html[data-native-transparency] .seam-tile-diff.blk-frame,
+html[data-native-transparency] .seam-tile-browser.blk-frame,
 html[data-native-transparency] .pane-body .xterm-viewport { background: transparent !important; }
 html[data-wallpaper-active] .wb-stage.terminal-view,
 html[data-wallpaper-active] .wb-window-terminal,
@@ -1117,6 +1121,7 @@ html[data-wallpaper-active] .seam-pane,
 html[data-wallpaper-active] .seam-pane.is-active,
 html[data-wallpaper-active] .seam-tile,
 html[data-wallpaper-active] .seam-tile-diff.blk-frame,
+html[data-wallpaper-active] .seam-tile-browser.blk-frame,
 html[data-wallpaper-active] .pane-body .xterm-viewport { background: transparent !important; }
 .seam-pane:not(.is-active) {
   background: color-mix(in srgb, var(--workspace-sidebar, #16161e) var(--anymux-pane-inactive-dim, 18%), var(--workspace-bg, #1a1b26));
@@ -3271,5 +3276,246 @@ html[data-backdrop-active] .seam-mobile-pane-drawer {
     background: var(--workspace-bg, var(--bg-primary)) !important;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
+  }
+}
+
+/* Unified Pane Picker */
+.wb-pane-picker-overlay {
+  z-index: 120;
+  padding: 16px;
+}
+.wb-pane-picker-box {
+  width: min(620px, 100%);
+  max-height: min(86dvh, 720px);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  overflow: hidden;
+}
+.wb-pane-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.wb-pane-picker-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--workspace-text, var(--text-primary));
+}
+.wb-pane-picker-placements {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 2px;
+  border-radius: 8px;
+  background: var(--workspace-bg, var(--bg-primary));
+  border: 1px solid var(--workspace-line-strong, var(--border));
+}
+.wb-pane-picker-placement {
+  min-height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--workspace-muted, var(--text-secondary));
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.wb-pane-picker-placement.is-active {
+  background: var(--workspace-accent, var(--accent-blue));
+  color: var(--ui-on-accent, var(--workspace-bg, var(--bg-primary)));
+  font-weight: 600;
+}
+.wb-pane-picker-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--workspace-line, var(--border-subtle));
+  background: color-mix(in srgb, var(--workspace-bg, var(--bg-primary)) 70%, transparent);
+}
+.wb-pane-picker-section-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--workspace-muted, var(--text-secondary));
+}
+.wb-pane-picker-dock-list,
+.wb-pane-picker-suggestions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.wb-pane-picker-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  max-width: 100%;
+  padding: 4px 10px;
+  border: 1px solid var(--workspace-line-strong, var(--border));
+  border-radius: 999px;
+  background: var(--workspace-panel, var(--bg-card));
+  color: var(--workspace-text, var(--text-primary));
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.wb-pane-picker-chip:hover {
+  border-color: var(--workspace-accent, var(--accent-blue));
+  background: var(--workspace-hover, var(--bg-hover));
+}
+.wb-pane-picker-chip-badge {
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  color: var(--workspace-accent, var(--accent-blue));
+  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 14%, transparent);
+}
+.wb-pane-picker-chip-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-pane-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  overflow-y: auto;
+  padding: 2px;
+}
+.wb-pane-picker-card {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 54px;
+  padding: 8px 10px;
+  border: 1px solid var(--workspace-line, var(--border-subtle));
+  border-radius: 8px;
+  background: var(--workspace-panel, var(--bg-card));
+  color: var(--workspace-text, var(--text-primary));
+  text-align: left;
+  cursor: pointer;
+  font: inherit;
+}
+.wb-pane-picker-card:hover {
+  border-color: var(--workspace-line-strong, var(--border));
+  background: var(--workspace-hover, var(--bg-hover));
+}
+.wb-pane-picker-card.is-selected {
+  border-color: var(--workspace-accent, var(--accent-blue));
+  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 12%, var(--workspace-panel, var(--bg-card)));
+  box-shadow: inset 0 0 0 1px var(--workspace-accent, var(--accent-blue));
+}
+.wb-pane-picker-card-icon {
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 12%, transparent);
+  color: var(--workspace-accent, var(--accent-blue));
+}
+.wb-pane-picker-card-icon svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.wb-pane-picker-card-body {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.wb-pane-picker-card-label {
+  font-size: 13px;
+  font-weight: 600;
+}
+.wb-pane-picker-card-desc {
+  font-size: 11px;
+  color: var(--workspace-muted, var(--text-secondary));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.wb-pane-picker-config {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.wb-pane-picker-param-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+@media (max-width: 767px) {
+  .wb-pane-picker-overlay.is-mobile-sheet {
+    align-items: flex-end;
+    padding: 0;
+  }
+  .wb-pane-picker-overlay.is-mobile-sheet .wb-pane-picker-box {
+    width: 100%;
+    max-width: 100%;
+    max-height: 88dvh;
+    border-radius: 16px 16px 0 0;
+    padding: 16px 14px calc(16px + env(safe-area-inset-bottom, 0px));
+  }
+  .wb-pane-picker-grid {
+    grid-template-columns: 1fr;
+  }
+  .wb-pane-picker-placement,
+  .wb-pane-picker-chip,
+  .wb-pane-picker-card {
+    min-height: 44px;
+  }
+  .seam-tile-bar {
+    flex-wrap: wrap;
+    padding: 6px 8px;
+    gap: 6px;
+  }
+  .seam-tile-btn,
+  .seam-tile-input {
+    min-height: 36px;
+  }
+  .seam-tile-browser.blk-frame > .browser-block .browser-bar,
+  .seam-tile-diff.blk-frame > .git-block .git-toolbar {
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .seam-mobile-pane-reclaim {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    flex: none;
+    border: 1px solid var(--workspace-line-strong, var(--border));
+    border-radius: 999px;
+    background: var(--workspace-panel, var(--bg-card));
+    color: var(--workspace-text, var(--text-primary));
+    cursor: pointer;
+    touch-action: manipulation;
+  }
+  .seam-mobile-pane-reclaim .icon-svg {
+    width: 15px;
+    height: 15px;
+  }
+  .seam-mobile-pane-ico.is-rich {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--workspace-accent, var(--accent-blue));
   }
 }

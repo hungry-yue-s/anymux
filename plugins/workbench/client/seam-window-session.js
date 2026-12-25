@@ -1,5 +1,5 @@
 import { validateTarget, validateWindowTarget, newId } from './model.js';
-import { TileRegistry, parseTilePayload } from './tile-registry.js';
+import { TileRegistry, TILE_KIND_META, isDockableTileKind, parseTilePayload } from './tile-registry.js';
 import {
   cancelWorkplaneDrag,
   captureFlipRects,
@@ -22,6 +22,7 @@ import {
 } from './stage-view.js';
 import {
   collectStagePaneIds,
+  computeDropZone,
   containsStagePane,
   countStagePanes,
   createStageGroup,
@@ -432,6 +433,7 @@ const PANE_ICONS = {
   zoom: SVG_NS + '<path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg>',
   unzoom: SVG_NS + '<path d="M8 3v5H3M16 3v5h5M8 21v-5H3M16 21v-5h5"/></svg>',
   unstage: SVG_NS + '<path d="M11 20H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v6M13 14l8 7m-6 0h6v-6"/></svg>',
+  reclaimDock: SVG_NS + '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16M7 12h4m0 0-2-2m2 2-2 2"/></svg>',
   more: SVG_NS + '<circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg>',
   close: SVG_NS + '<path d="M18 6 6 18M6 6l12 12"/></svg>',
   device: SVG_NS + '<rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18h2"/></svg>',
@@ -3003,8 +3005,107 @@ export class SeamWindowSession {
     return { term, fitAddon };
   }
 
+  _emitUiAction(action, detail) {
+    this._interactiveAction = action;
+    try {
+      return this.onAction(action, detail);
+    } finally {
+      if (this._interactiveAction === action) this._interactiveAction = null;
+    }
+  }
+
+  consumeInteractiveAction(action) {
+    if (this._interactiveAction !== action) return false;
+    this._interactiveAction = null;
+    return true;
+  }
+
+  _clearRichPayloadTimer(entry) {
+    if (!entry) return;
+    if (entry._payloadSyncTimer != null) {
+      this.global.clearTimeout(entry._payloadSyncTimer);
+      entry._payloadSyncTimer = null;
+    }
+    entry._pendingPayloadStr = undefined;
+    entry._pendingPayloadRaw = undefined;
+  }
+
+  _scheduleRichPayloadSync(entry, nextPayload) {
+    if (this.disposed || !entry || !entry.isRich) return;
+    const serialized = typeof nextPayload === 'string'
+      ? nextPayload
+      : (nextPayload && typeof nextPayload === 'object' ? JSON.stringify(nextPayload) : '');
+    if (serialized === (entry.renderedPayload || '') && !entry._payloadSyncTimer) return;
+    if (entry._payloadSyncTimer && entry._pendingPayloadStr === serialized) return;
+    this._clearRichPayloadTimer(entry);
+    entry._pendingPayloadStr = serialized;
+    entry._pendingPayloadRaw = nextPayload;
+    entry._payloadSyncTimer = this.global.setTimeout(() => {
+      entry._payloadSyncTimer = null;
+      const pendingRaw = entry._pendingPayloadRaw;
+      const pendingStr = entry._pendingPayloadStr;
+      entry._pendingPayloadRaw = undefined;
+      entry._pendingPayloadStr = undefined;
+      if (this.disposed || !entry.isRich || pendingStr === undefined || pendingStr === (entry.renderedPayload || '')) return;
+      entry.renderedPayload = pendingStr;
+      if (entry.meta) entry.meta.payload = pendingStr;
+      this.onAction('set-pane-payload', { paneId: entry.paneId, payload: pendingRaw });
+    }, 250);
+  }
+
+  flushRichPayload(paneId) {
+    const entry = paneId ? this.panes.get(paneId) : null;
+    if (!entry || !entry._payloadSyncTimer) return null;
+    const pendingRaw = entry._pendingPayloadRaw;
+    const pendingStr = entry._pendingPayloadStr;
+    this._clearRichPayloadTimer(entry);
+    if (this.disposed || !entry.isRich || pendingStr === undefined || pendingStr === (entry.renderedPayload || '')) return null;
+    entry.renderedPayload = pendingStr;
+    if (entry.meta) entry.meta.payload = pendingStr;
+    return this.onAction('set-pane-payload', { paneId: entry.paneId, payload: pendingRaw });
+  }
+
+  _buildTileContext(entry, kind, payload) {
+    return {
+      global: this.global,
+      serverId: this.target.serverId,
+      windowId: this.target.windowId,
+      paneId: entry.paneId,
+      kind,
+      payload,
+      payloadData: parseTilePayload(payload),
+      onTitle: (title) => {
+        if (this.disposed || !this.panes.has(entry.paneId)) return;
+        const text = typeof title === 'string' ? title.trim() : '';
+        entry._tileTitle = text;
+        if (!entry.meta?.label) {
+          const nextTitle = text || TILE_KIND_META[kind]?.title || ('[' + kind + ']');
+          if (entry.titleEl.textContent !== nextTitle) entry.titleEl.textContent = nextTitle;
+          if (entry.paneId === this.activePaneId) this._publishContext();
+        }
+      },
+      onSubtitle: (sub) => {
+        if (this.disposed || !this.panes.has(entry.paneId)) return;
+        const text = typeof sub === 'string' ? sub.trim() : '';
+        entry._tileSubtitle = text;
+        if (entry.isRich && entry.cmdChip) {
+          if (entry.cmdChip.textContent !== text) entry.cmdChip.textContent = text;
+          entry.cmdChip.hidden = !text;
+        }
+      },
+      onUpdatePayload: (next) => this._scheduleRichPayloadSync(entry, next),
+      onOpenInPane: (opts = {}) => this.onAction('open-in-pane', { paneId: entry.paneId, ...opts }),
+      onSplitTerminal: (opts = {}) => this.onAction('split-terminal', { paneId: entry.paneId, ...opts }),
+      onConvertToTerminal: () => this.onAction('set-pane-kind', { paneId: entry.paneId, kind: 'terminal' }),
+      onClose: () => (this.panes.size <= 1 ? this.onAction('close-window', { paneId: entry.paneId }) : this.onAction('close-pane', { paneId: entry.paneId })),
+    };
+  }
+
   _teardownPaneRenderer(entry) {
     this._clearHoverTimer(entry);
+    this._clearRichPayloadTimer(entry);
+    entry._tileTitle = '';
+    entry._tileSubtitle = '';
     entry.inputBatchActive = false;
     entry.inputBatchBuf = '';
     entry.pointerType = null;
@@ -3045,18 +3146,7 @@ export class SeamWindowSession {
       if (entry.isRich && entry.renderedKind === kind && entry.tileHandle) {
         if (entry.renderedPayload !== payload) {
           entry.renderedPayload = payload;
-          entry.tileHandle.update?.({
-            global: this.global,
-            serverId: this.target.serverId,
-            windowId: this.target.windowId,
-            paneId: entry.paneId,
-            kind,
-            payload,
-            payloadData: parseTilePayload(payload),
-            onUpdatePayload: (next) => this.onAction('set-pane-payload', { paneId: entry.paneId, payload: next }),
-            onConvertToTerminal: () => this.onAction('set-pane-kind', { paneId: entry.paneId, kind: 'terminal' }),
-            onClose: () => (this.panes.size <= 1 ? this.onAction('close-window', { paneId: entry.paneId }) : this.onAction('close-pane', { paneId: entry.paneId })),
-          });
+          entry.tileHandle.update?.(this._buildTileContext(entry, kind, payload));
         }
         return;
       }
@@ -3067,23 +3157,17 @@ export class SeamWindowSession {
       entry.hydrated = true;
       entry.everHydrated = true;
       entry.restoring = false;
+      const wasRich = entry.el.classList.contains('is-rich');
       entry.el.classList.add('is-rich');
-      entry.tileHandle = registry.mount(kind, entry.body, {
-        global: this.global,
-        serverId: this.target.serverId,
-        windowId: this.target.windowId,
-        paneId: entry.paneId,
-        payload,
-        payloadData: parseTilePayload(payload),
-        onUpdatePayload: (next) => this.onAction('set-pane-payload', { paneId: entry.paneId, payload: next }),
-        onConvertToTerminal: () => this.onAction('set-pane-kind', { paneId: entry.paneId, kind: 'terminal' }),
-        onClose: () => (this.panes.size <= 1 ? this.onAction('close-window', { paneId: entry.paneId }) : this.onAction('close-pane', { paneId: entry.paneId })),
-      });
+      if (entry.reclaimBtn) entry.reclaimBtn.hidden = !isDockableTileKind(kind);
+      entry.tileHandle = registry.mount(kind, entry.body, this._buildTileContext(entry, kind, payload));
       this._installRichMobilePaneSwipe(entry);
+      if (!wasRich && this._isMobile()) this._renderMobilePaneBar();
       return;
     }
 
-    if (entry.isRich) {
+    const wasRich = entry.isRich;
+    if (wasRich) {
       this._teardownPaneRenderer(entry);
       entry.hydrated = false;
       entry.everHydrated = false;
@@ -3092,6 +3176,8 @@ export class SeamWindowSession {
     entry.renderedKind = 'terminal';
     entry.renderedPayload = '';
     entry.el.classList.remove('is-rich');
+    if (entry.reclaimBtn) entry.reclaimBtn.hidden = true;
+    if (wasRich && this._isMobile()) this._renderMobilePaneBar();
     if (this.nativeTerminal) {
       if (!entry.nativePlaceholder) {
         entry.nativePlaceholder = this.global.document.createElement('div');
@@ -3228,12 +3314,14 @@ export class SeamWindowSession {
     };
     const splitHBtn = makeBtn('split-h', '左右分窗', PANE_ICONS.splitH, 'is-secondary');
     const splitVBtn = makeBtn('split-v', '上下分窗', PANE_ICONS.splitV, 'is-secondary');
+    const reclaimBtn = makeBtn('reclaim-dock', '收回至右侧栏', PANE_ICONS.reclaimDock, 'is-secondary');
+    reclaimBtn.hidden = !(isRich && isDockableTileKind(meta.kind));
     const unstageBtn = makeBtn('unstage', '退回侧翼', PANE_ICONS.unstage, 'is-secondary');
     unstageBtn.hidden = true;
     const zoomBtn = makeBtn('zoom', '放大/还原窗格', PANE_ICONS.zoom, 'is-secondary');
     const menuBtn = makeBtn('menu', '窗格菜单', PANE_ICONS.more, 'is-pane-menu');
     const closeBtn = makeBtn('close', '关闭窗格', PANE_ICONS.close, 'is-secondary is-close');
-    actions.append(splitHBtn, splitVBtn, unstageBtn, zoomBtn, menuBtn, closeBtn);
+    actions.append(splitHBtn, splitVBtn, reclaimBtn, unstageBtn, zoomBtn, menuBtn, closeBtn);
 
     const confirmBox = doc.createElement('div');
     confirmBox.className = 'pane-confirm';
@@ -3299,8 +3387,8 @@ export class SeamWindowSession {
         return;
       }
       const action = btn.dataset.paneAction;
-      if (action === 'split-h') this.onAction('split', { paneId, direction: 'horizontal' });
-      else if (action === 'split-v') this.onAction('split', { paneId, direction: 'vertical' });
+      if (action === 'split-h') this._emitUiAction('split', { paneId, direction: 'horizontal' });
+      else if (action === 'split-v') this._emitUiAction('split', { paneId, direction: 'vertical' });
       else if (action === 'menu') this._openPaneRailMenu(paneId, { anchor: btn });
     });
 
@@ -3342,6 +3430,7 @@ export class SeamWindowSession {
       statusBadge,
       gitSlot,
       actions,
+      reclaimBtn,
       unstageBtn,
       zoomBtn,
       confirmBox,
@@ -3414,8 +3503,9 @@ export class SeamWindowSession {
       }
       event.stopPropagation();
       const action = btn.dataset.paneAction;
-      if (action === 'split-h') this.onAction('split', { paneId, direction: 'horizontal' });
-      else if (action === 'split-v') this.onAction('split', { paneId, direction: 'vertical' });
+      if (action === 'split-h') this._emitUiAction('split', { paneId, direction: 'horizontal' });
+      else if (action === 'split-v') this._emitUiAction('split', { paneId, direction: 'vertical' });
+      else if (action === 'reclaim-dock') this.onAction('reclaim-dock', { paneId });
       else if (action === 'unstage') this.unstagePane(paneId);
       else if (action === 'zoom') this._togglePaneZoom(paneId);
       else if (action === 'menu') this._openPaneRailMenu(paneId, { anchor: btn });
@@ -3484,22 +3574,86 @@ export class SeamWindowSession {
         }
       }
     });
+    const readTileDockDrag = (event) => {
+      const dockDrag = this.global?.__anymuxDockDrag;
+      if (dockDrag && dockDrag.kind === 'dock-tab') return dockDrag;
+      const raw = event?.dataTransfer?.getData?.('application/x-anymux-tab') || '';
+      if (raw && this.global?.FilePreview?.listDockTabs) {
+        return this.global.FilePreview.listDockTabs().find((item) => String(item.tabId) === String(raw)) || null;
+      }
+      return null;
+    };
+    const clearTileDockOverlay = () => {
+      if (entry._tileDropOverlay) {
+        entry._tileDropOverlay.remove();
+        entry._tileDropOverlay = null;
+      }
+    };
     rail.addEventListener('dragend', () => {
       this._draggingPaneId = null;
       this._clearPaneDragContext();
       this.treeHost.querySelectorAll('.seam-pane.is-drop-target').forEach((n) => n.classList.remove('is-drop-target'));
+      this.treeHost.querySelectorAll('.seam-pane > .seam-stage-drop-overlay').forEach((n) => n.remove());
     });
     el.addEventListener('dragover', (event) => {
-      if (!this._draggingPaneId || this._draggingPaneId === paneId || this.stageMode !== 'tile') return;
+      if (this.stageMode !== 'tile') {
+        clearTileDockOverlay();
+        return;
+      }
+      const dockDrag = readTileDockDrag(event);
+      if (dockDrag) {
+        const rect = el.getBoundingClientRect();
+        const railHeight = rail.getBoundingClientRect().height || 0;
+        const zone = computeDropZone(rect, event.clientX, event.clientY, { railHeight, sideRatio: 0.25 });
+        if (!zone) {
+          clearTileDockOverlay();
+          return;
+        }
+        event.preventDefault();
+        if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+        if (!entry._tileDropOverlay) {
+          entry._tileDropOverlay = doc.createElement('div');
+          entry._tileDropOverlay.className = 'seam-stage-drop-overlay';
+          entry._tileDropOverlay.setAttribute('aria-hidden', 'true');
+        }
+        if (entry._tileDropOverlay.parentNode !== el) el.append(entry._tileDropOverlay);
+        entry._tileDropOverlay.dataset.zone = zone;
+        entry._tileDropOverlay.dataset.dropKind = 'dock-tab';
+        entry._tileDropOverlay.style.setProperty('--seam-drop-side', '25%');
+        Object.assign(entry._tileDropOverlay.style, {
+          left: '0px',
+          top: railHeight + 'px',
+          width: rect.width + 'px',
+          height: Math.max(0, rect.height - railHeight) + 'px',
+        });
+        return;
+      }
+      if (!this._draggingPaneId || this._draggingPaneId === paneId) return;
       event.preventDefault();
       el.classList.add('is-drop-target');
     });
     el.addEventListener('dragleave', (event) => {
-      if (!el.contains(event.relatedTarget)) el.classList.remove('is-drop-target');
+      if (!el.contains(event.relatedTarget)) {
+        el.classList.remove('is-drop-target');
+        clearTileDockOverlay();
+      }
     });
     el.addEventListener('drop', (event) => {
       el.classList.remove('is-drop-target');
+      clearTileDockOverlay();
       if (this.stageMode !== 'tile') return;
+      const dockDrag = readTileDockDrag(event);
+      if (dockDrag) {
+        const rect = el.getBoundingClientRect();
+        const railHeight = rail.getBoundingClientRect().height || 0;
+        const zone = computeDropZone(rect, event.clientX, event.clientY, { railHeight, sideRatio: 0.25 });
+        if (!zone) return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (this.global?.__anymuxDockDrag) this.global.__anymuxDockDrag = null;
+        this.onAction('promote-dock-tab', { dockDrag, targetPaneId: paneId, zone });
+        return;
+      }
       let src = this._draggingPaneId;
       if (!src) {
         const raw = event.dataTransfer?.getData?.('text/plain') || '';
@@ -4177,16 +4331,16 @@ export class SeamWindowSession {
     const richFallbackTitle = isRich
       ? (kind === 'diff'
         ? (parsedPayload?.path && parsedPayload.path !== '.' ? 'Git · ' + basenameOf(parsedPayload.path) : 'Git 预览')
-        : '[' + kind + '] ' + (parsedPayload?.url || parsedPayload?.path || kind))
+        : (entry._tileTitle || TILE_KIND_META[kind]?.title || ('[' + kind + '] ' + (parsedPayload?.url || parsedPayload?.path || kind))))
       : '';
     let fallbackTitle = entry.meta.title || entry.meta.command || ('窗格 ' + numText);
     if (!isRich && !entry.meta.label && !entry.agentStateEl.hidden && agentIcons?.stripTitle && entry.meta.title) {
       fallbackTitle = agentIcons.stripTitle(entry.meta.title) || fallbackTitle;
     }
-    const primaryTitle = entry.meta.label || (isRich ? richFallbackTitle : fallbackTitle);
+    const primaryTitle = entry.meta.label || (isRich ? (entry._tileTitle || richFallbackTitle) : fallbackTitle);
     if (entry.titleEl.textContent !== primaryTitle) entry.titleEl.textContent = primaryTitle;
     if (entry.paneId === this.activePaneId && this.context
-      && (this.context.paneTitle !== primaryTitle || this.context.label !== (entry.meta.label || ''))) {
+      && (this.context.paneTitle !== primaryTitle || this.context.label !== (entry.meta.label || '') || this.context.kind !== (entry.meta.kind || 'terminal'))) {
       this._publishContext();
     }
     const titleTooltip = isRich && kind === 'diff' && parsedPayload?.path && parsedPayload.path !== '.'
@@ -4197,7 +4351,9 @@ export class SeamWindowSession {
     const chipCmd = (!isRich && agentInfo?.agentType && agentIcons?.labelOf && /^(?:node|nodejs|python\d?|bun|deno|agy)$/i.test(rawCmd))
       ? agentIcons.labelOf(agentInfo.agentType)
       : rawCmd;
-    const nextCmdText = chipCmd && chipCmd !== primaryTitle ? chipCmd : '';
+    const nextCmdText = isRich
+      ? (entry._tileSubtitle || '')
+      : (chipCmd && chipCmd !== primaryTitle ? chipCmd : '');
     if (entry.cmdChip.textContent !== nextCmdText) entry.cmdChip.textContent = nextCmdText;
     const nextCmdHidden = !nextCmdText;
     if (entry.cmdChip.hidden !== nextCmdHidden) entry.cmdChip.hidden = nextCmdHidden;
@@ -4739,16 +4895,21 @@ export class SeamWindowSession {
     return true;
   }
 
-  _requestAddPane({ mode = 'standalone', pos = null, kind = 'terminal', paneId = null } = {}) {
+  _requestAddPane({ mode = 'standalone', pos = null, kind, paneId = null, interactive } = {}) {
+    const resolvedKind = kind || 'terminal';
+    const isInteractive = interactive !== undefined ? Boolean(interactive) : kind === undefined;
     this._pendingStageSplit = null;
     this.recordStageNewPaneIntent({ mode, pos });
     const intent = this._pendingStageNewPane;
-    const request = this.onAction('add-pane', {
+    const payload = {
       paneId: paneId || this.activePaneId,
-      kind,
+      kind: resolvedKind,
       ...(this._parkedStageSupported ? { mode } : {}),
       ...(pos ? { pos } : {}),
-    });
+    };
+    const request = isInteractive
+      ? this._emitUiAction('add-pane', payload)
+      : this.onAction('add-pane', payload);
     if (request?.then) {
       // The REST response and the window layout can arrive in either order.
       this._pendingStageNewPane = null;
@@ -5244,6 +5405,7 @@ export class SeamWindowSession {
       onDissolveGroup: (groupId) => { this.dissolveStageGroup(groupId); },
       onSplitIn: (paneId, direction) => this.splitPaneIntoStage(paneId, direction),
       onDropOnStage: (sourcePaneId, targetPaneId, zone) => this.handleStageDrop({ sourcePaneId, targetPaneId, zone }),
+      onDropDockTab: (detail) => this.onAction('promote-dock-tab', detail),
       onOpenUrl: (url) => this._openCardUrl(url),
       onClosePane: (paneId) => this._requestCloseCollapsedPane(paneId),
       dragContext: {
@@ -5915,6 +6077,10 @@ export class SeamWindowSession {
     const primaryPaneId = (paneId && uniqueIds.includes(paneId)) ? paneId : (uniqueIds[0] || paneId || '');
     const serializedGroup = uniqueIds.length >= 2 && stageGroup ? serializeStageGroup(stageGroup) : null;
     const isGroup = uniqueIds.length >= 2 && Boolean(serializedGroup);
+    const primaryEntry = primaryPaneId ? this.panes.get(primaryPaneId) : null;
+    const isRich = !isGroup && Boolean(primaryEntry?.isRich);
+    const richKind = isRich ? (primaryEntry.renderedKind || primaryEntry.meta?.kind || '') : '';
+    const richPayload = isRich ? (primaryEntry.renderedPayload || primaryEntry.meta?.payload || '') : '';
     return {
       kind: 'stage-pane',
       serverId: this.target.serverId,
@@ -5925,6 +6091,7 @@ export class SeamWindowSession {
       groupId: isGroup ? (groupId || null) : null,
       stageGroup: isGroup ? serializedGroup : null,
       sourcePaneCount: this.panes.size,
+      ...(isRich ? { isRich: true, richKind, richPayload } : {}),
     };
   }
 
@@ -6545,6 +6712,11 @@ export class SeamWindowSession {
     return Boolean(this.global.MobileUI?.isMobile?.());
   }
 
+  isActivePaneRich() {
+    const active = this.activePaneId ? this.panes.get(this.activePaneId) : null;
+    return Boolean(active?.isRich);
+  }
+
   _isMobileSinglePane() {
     return Boolean(this._isMobile() && this.panes.size > 1 && this.activePaneId && this.panes.has(this.activePaneId));
   }
@@ -6565,13 +6737,15 @@ export class SeamWindowSession {
 
   _renderMobilePaneBar() {
     const doc = this.global.document;
-    if (!this._isMobile() || this.panes.size <= 1) {
+    const activeRich = this.isActivePaneRich();
+    if (!this._isMobile() || (this.panes.size <= 1 && !activeRich)) {
       this._mobilePaneDrawerOpen = false;
       this.mobilePaneBar.hidden = true;
       this.mobilePaneBar.replaceChildren();
       return;
     }
     this.mobilePaneBar.hidden = false;
+    const singlePane = this.panes.size <= 1;
     const sorted = [...this.panes.values()].sort((a, b) => (a.meta?.index ?? 0) - (b.meta?.index ?? 0));
     const activeIdx = Math.max(0, sorted.findIndex((item) => item.paneId === this.activePaneId));
     const activeEntry = sorted[activeIdx] || sorted[0];
@@ -6580,7 +6754,13 @@ export class SeamWindowSession {
     const formatNum = (entry) => String(Number.isInteger(entry.meta?.index) ? entry.meta.index + 1 : (Number(entry.paneId.slice(1)) || 1));
     const buildIconNode = (entry) => {
       const { isRich, agentInfo, resolvedKind } = this._resolvePaneAgentVisual(entry);
-      if (!isRich && agentIcons?.appIcon) {
+      if (isRich) {
+        const icoWrap = doc.createElement('span');
+        icoWrap.className = 'seam-mobile-pane-ico is-rich';
+        icoWrap.innerHTML = PANE_ICONS[resolvedKind] || PANE_ICONS.rich;
+        return { icoWrap, agentInfo: null };
+      }
+      if (agentIcons?.appIcon) {
         const icoWrap = doc.createElement('span');
         icoWrap.className = 'seam-mobile-pane-ico';
         const st = agentInfo?.status;
@@ -6598,7 +6778,7 @@ export class SeamWindowSession {
     };
 
     const bar = doc.createElement('div');
-    bar.className = 'seam-mobile-pane-bar';
+    bar.className = 'seam-mobile-pane-bar' + (singlePane ? ' is-single-rich' : '');
 
     const pill = doc.createElement('div');
     pill.className = 'seam-mobile-pane-pill';
@@ -6608,6 +6788,7 @@ export class SeamWindowSession {
     prevBtn.className = 'seam-mobile-pane-step is-prev';
     prevBtn.setAttribute('aria-label', '上一个窗格');
     prevBtn.innerHTML = '<svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
+    prevBtn.hidden = singlePane;
     prevBtn.addEventListener('click', () => {
       this._closeMobilePaneDrawer();
       const target = sorted[(activeIdx - 1 + sorted.length) % sorted.length];
@@ -6627,7 +6808,7 @@ export class SeamWindowSession {
     const currentBtn = doc.createElement('button');
     currentBtn.type = 'button';
     currentBtn.className = 'seam-mobile-pane-current';
-    currentBtn.setAttribute('aria-label', '切换窗格列表');
+    currentBtn.setAttribute('aria-label', singlePane ? '切换窗格类型或操作' : '切换窗格列表');
     currentBtn.setAttribute('aria-expanded', String(Boolean(this._mobilePaneDrawerOpen)));
     const { icoWrap: activeIco } = buildIconNode(activeEntry);
     const activeTitle = doc.createElement('span');
@@ -6636,6 +6817,7 @@ export class SeamWindowSession {
     const activeIdxEl = doc.createElement('span');
     activeIdxEl.className = 'seam-mobile-pane-current-idx';
     activeIdxEl.textContent = (activeIdx + 1) + '/' + sorted.length;
+    activeIdxEl.hidden = singlePane;
     if (activeIco) currentBtn.append(activeIco);
     currentBtn.append(activeTitle, createMobilePerfPill(activeEntry.paneId), activeIdxEl);
 
@@ -6644,6 +6826,7 @@ export class SeamWindowSession {
     nextBtn.className = 'seam-mobile-pane-step is-next';
     nextBtn.setAttribute('aria-label', '下一个窗格');
     nextBtn.innerHTML = '<svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
+    nextBtn.hidden = singlePane;
     nextBtn.addEventListener('click', () => {
       this._closeMobilePaneDrawer();
       const target = sorted[(activeIdx + 1) % sorted.length];
@@ -6657,6 +6840,7 @@ export class SeamWindowSession {
     countBtn.className = 'seam-mobile-pane-count';
     countBtn.setAttribute('aria-label', '所有窗格 (' + sorted.length + ')');
     countBtn.setAttribute('aria-expanded', String(Boolean(this._mobilePaneDrawerOpen)));
+    countBtn.hidden = singlePane;
     const otherAttention = sorted.some((entry) => {
       if (entry.paneId === this.activePaneId) return false;
       if (entry.el.classList.contains('is-needs-you')) return true;
@@ -6666,6 +6850,20 @@ export class SeamWindowSession {
     if (otherAttention) countBtn.classList.add('has-attention');
     countBtn.textContent = String(sorted.length);
 
+    let reclaimBtn = null;
+    if (activeEntry?.isRich && isDockableTileKind(activeEntry.renderedKind || activeEntry.meta?.kind)) {
+      reclaimBtn = doc.createElement('button');
+      reclaimBtn.type = 'button';
+      reclaimBtn.className = 'seam-mobile-pane-reclaim';
+      reclaimBtn.setAttribute('aria-label', '收回至侧栏');
+      reclaimBtn.title = '收回至侧栏';
+      reclaimBtn.innerHTML = PANE_ICONS.reclaimDock;
+      reclaimBtn.addEventListener('click', () => {
+        this._closeMobilePaneDrawer();
+        this.onAction('reclaim-dock', { paneId: activeEntry.paneId });
+      });
+    }
+
     const addBtn = doc.createElement('button');
     addBtn.type = 'button';
     addBtn.className = 'seam-mobile-pane-add';
@@ -6674,13 +6872,14 @@ export class SeamWindowSession {
     addBtn.addEventListener('click', () => {
       this._closeMobilePaneDrawer();
       if (this._parkedStageSupported) {
-        this._requestAddPane({ mode: 'standalone', paneId: activeEntry.paneId });
+        this._requestAddPane({ mode: 'standalone', paneId: activeEntry.paneId, interactive: true });
       } else {
-        this.onAction('split', { direction: 'horizontal', paneId: activeEntry.paneId });
+        this._emitUiAction('split', { direction: 'horizontal', paneId: activeEntry.paneId });
       }
     });
 
-    bar.append(pill, countBtn, addBtn);
+    if (reclaimBtn) bar.append(pill, countBtn, reclaimBtn, addBtn);
+    else bar.append(pill, countBtn, addBtn);
 
     const drawer = doc.createElement('div');
     drawer.className = 'seam-mobile-pane-drawer';
@@ -7953,10 +8152,24 @@ export class SeamWindowSession {
       ...(pos.anchor ? { anchor: pos.anchor } : {}),
       label: '窗格操作',
       items: [
-        { id: 'split-h', label: '左右分窗', action: () => this.onAction('split', { paneId, direction: 'horizontal' }) },
-        { id: 'split-v', label: '上下分窗', action: () => this.onAction('split', { paneId, direction: 'vertical' }) },
+        { id: 'split-picker', label: '新建 / 分窗…', action: () => this._emitUiAction('split', { paneId, direction: 'horizontal', allowStandalone: Boolean(this._parkedStageSupported) }) },
+        { id: 'split-h', label: '左右分窗', action: () => this._emitUiAction('split', { paneId, direction: 'horizontal' }) },
+        { id: 'split-v', label: '上下分窗', action: () => this._emitUiAction('split', { paneId, direction: 'vertical' }) },
+        {
+          id: 'switch-kind',
+          label: '切换窗格类型…',
+          action: () => this.onAction('switch-pane-kind', {
+            paneId,
+            currentKind: entry?.renderedKind || 'terminal',
+            defaultPayload: entry?.isRich ? parseTilePayload(entry.renderedPayload) : null,
+          }),
+        },
         { id: 'split-rich-browser', label: '拆分富窗格: 网页', action: () => this.onAction('split-rich', { paneId, direction: 'horizontal', kind: 'browser' }) },
         { id: 'split-rich-doc', label: '拆分富窗格: 文档', action: () => this.onAction('split-rich', { paneId, direction: 'horizontal', kind: 'doc' }) },
+        { id: 'split-rich-ports', label: '拆分富窗格: 端口服务', action: () => this.onAction('split-rich', { paneId, direction: 'horizontal', kind: 'ports' }) },
+        { id: 'split-rich-worktrees', label: '拆分富窗格: 工作树', action: () => this.onAction('split-rich', { paneId, direction: 'horizontal', kind: 'worktrees' }) },
+        { id: 'split-rich-sessions', label: '拆分富窗格: 会话归档', action: () => this.onAction('split-rich', { paneId, direction: 'horizontal', kind: 'sessions' }) },
+        { id: 'split-rich-automations', label: '拆分富窗格: 自动化任务', action: () => this.onAction('split-rich', { paneId, direction: 'horizontal', kind: 'automations' }) },
         {
           id: 'open-git-preview',
           label: '打开 Git 预览',
@@ -7967,6 +8180,9 @@ export class SeamWindowSession {
             { id: 'git-preview-right', label: '向右分窗展示', action: () => this.onAction('open-git-preview', { paneId, mode: 'split-right' }) },
           ],
         },
+        ...(entry?.isRich && isDockableTileKind(entry.renderedKind || entry.meta?.kind)
+          ? [{ id: 'reclaim-dock', label: '收回至右侧栏', action: () => this.onAction('reclaim-dock', { paneId }) }]
+          : []),
         ...(entry?.isRich ? [{ id: 'to-terminal', label: '切换回终端', action: () => this.onAction('set-pane-kind', { paneId, kind: 'terminal' }) }] : []),
         ...(this._isStageSplit() && containsStagePane(this.stageGroup, paneId) ? [
           { id: 'unstage', label: '退出窗格组', action: () => this.unstagePane(paneId) },
@@ -8024,8 +8240,12 @@ export class SeamWindowSession {
             ['browser', '新建网页窗格'],
             ['doc', '新建文档窗格'],
             ['diff', '新建 Git 变更窗格'],
+            ['ports', '新建端口服务窗格'],
+            ['worktrees', '新建工作树窗格'],
+            ['sessions', '新建会话归档窗格'],
+            ['automations', '新建自动化窗格'],
           ].map(([kind, label]) => ({
-            id: 'add-pane-' + kind, label, action: () => this._requestAddPane({ mode, kind, pos }),
+            id: 'add-pane-' + kind, label, action: () => this._requestAddPane({ mode, kind, pos, interactive: false }),
           })),
         });
         return true;
@@ -8307,8 +8527,9 @@ export class SeamWindowSession {
       title: active?.meta?.title || '',
       label: active?.meta?.label || '',
       paneTitle: active?.titleEl?.textContent?.trim() || '',
+      kind: active?.meta?.kind || 'terminal',
     });
-    if (!this.context || ['paneId', 'windowId', 'sessionId', 'cwd', 'command', 'label', 'paneTitle'].some((k) => this.context[k] !== next[k])) {
+    if (!this.context || ['paneId', 'windowId', 'sessionId', 'cwd', 'command', 'label', 'paneTitle', 'kind'].some((k) => this.context[k] !== next[k])) {
       this.context = next;
       this.onContext(next);
     }

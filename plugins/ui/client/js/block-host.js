@@ -109,6 +109,7 @@ var BlockHost = (function () {
   }
 
   function effectiveMode(instance) {
+    if (instance.mode === 'dock' && canDock()) return 'dock';
     return isCompact() ? 'sheet' : instance.mode;
   }
 
@@ -661,8 +662,29 @@ var BlockHost = (function () {
       });
     }
     menu.__syncExtraDisabled = syncExtraDisabled;
+    var promoteBtn = (instance.kind === 'git' || instance.kind === 'browser')
+      ? el('button', 'blk-menu-item', '移入主舞台分窗')
+      : null;
+    if (promoteBtn) {
+      promoteBtn.type = 'button';
+      promoteBtn.hidden = !(window.Workbench && typeof window.Workbench.promoteDockTab === 'function');
+      promoteBtn.addEventListener('click', function () {
+        menu.open = false;
+        more.focus();
+        var payload = getTabDragPayload(instance.key || instance.kind);
+        if (payload && window.Workbench && typeof window.Workbench.promoteDockTab === 'function') {
+          window.Workbench.promoteDockTab({ dockDrag: payload, zone: 'right' });
+        }
+      });
+      actions.appendChild(promoteBtn);
+    }
     menu.addEventListener('toggle', function () {
-      if (menu.open) syncExtraDisabled();
+      if (menu.open) {
+        syncExtraDisabled();
+        if (promoteBtn) {
+          promoteBtn.hidden = !(window.Workbench && typeof window.Workbench.promoteDockTab === 'function');
+        }
+      }
     });
     [
       ['浮动窗口', function () { setMode(instance.id, 'float'); }],
@@ -843,8 +865,8 @@ var BlockHost = (function () {
 
     var compact = isCompact();
     var activeSheet = compact
-      ? (instances.find(function (i) { return isHere(i) && i.sheetOpened && i.id === focusedId; })
-        || instances.filter(function (i) { return isHere(i) && i.sheetOpened; }).pop()
+      ? (instances.find(function (i) { return isHere(i) && effectiveMode(i) === 'sheet' && i.sheetOpened && i.id === focusedId; })
+        || instances.filter(function (i) { return isHere(i) && effectiveMode(i) === 'sheet' && i.sheetOpened; }).pop()
         || null)
       : null;
 
@@ -856,7 +878,8 @@ var BlockHost = (function () {
         instance.shown = false;
         return;
       }
-      if (compact && instance !== activeSheet) {
+      var mode = effectiveMode(instance);
+      if (compact && mode !== 'dock' && instance !== activeSheet) {
         captureScroll(instance);
         frame.hidden = true;
         if (frame.parentNode === document.body) frame.remove();
@@ -864,7 +887,6 @@ var BlockHost = (function () {
         return;
       }
       if (!compact) instance.sheetOpened = false;
-      var mode = effectiveMode(instance);
       frame.classList.toggle('blk-mode-dock', mode === 'dock');
       frame.classList.toggle('blk-mode-float', mode === 'float');
       frame.classList.toggle('blk-mode-max', mode === 'max');
@@ -986,7 +1008,7 @@ var BlockHost = (function () {
       existing.unread = false;
       if (options.mode && options.mode !== existing.mode) existing.mode = options.mode;
       existing.mode = placeableMode(existing.mode);
-      if (isCompact()) existing.sheetOpened = true;
+      if (effectiveMode(existing) === 'sheet') existing.sheetOpened = true;
       if (existing.impl && typeof existing.impl.update === 'function') existing.impl.update(params || {});
       activate(existing.id);
       if (!options.skipServerSync) syncBlockUpsert(existing);
@@ -995,7 +1017,7 @@ var BlockHost = (function () {
     var mode = placeableMode(options.mode || kinds[kind].defaultMode || 'dock');
     var instance = create(kind, params || {}, { mode: mode, serverId: sid, windowKey: kinds[kind].perWindow ? currentWindow() : null });
     if (!instance) return null;
-    if (isCompact()) instance.sheetOpened = true;
+    if (effectiveMode(instance) === 'sheet') instance.sheetOpened = true;
     activate(instance.id);
     if (!options.skipServerSync) syncBlockUpsert(instance);
     // A freshly built frame may have nothing focusable until its first load.
@@ -1005,7 +1027,7 @@ var BlockHost = (function () {
 
   /** Brings a docked block to the front of the sidebar once it is in the strip. */
   function frontInSidebar(instance) {
-    if (instance.mode !== 'dock' || isCompact()) return;
+    if (effectiveMode(instance) !== 'dock') return;
     var dock = sidebar();
     if (dock) dock.activate(instance.id);
   }
@@ -1309,11 +1331,37 @@ var BlockHost = (function () {
     }
   }
 
+  function has(kind) {
+    return Boolean(kind && kinds[kind]);
+  }
+
+  function getTabDragPayload(persistKey) {
+    if (!persistKey) return null;
+    var instance = instances.find(function (i) {
+      return isHere(i) && effectiveMode(i) === 'dock' && ((i.key || i.kind) === persistKey || i.id === persistKey);
+    });
+    if (!instance || (instance.kind !== 'git' && instance.kind !== 'browser')) return null;
+    var richKind = instance.kind === 'git' ? 'diff' : 'browser';
+    return {
+      kind: 'dock-tab',
+      tabType: 'block',
+      blockId: instance.id,
+      blockKind: instance.kind,
+      persistKey: instance.key || instance.kind,
+      richKind: richKind,
+      payload: Object.assign({}, instance.params || {}),
+      label: instance.title || (kinds[instance.kind] && kinds[instance.kind].title) || instance.kind,
+      serverId: instance.serverId,
+    };
+  }
+
   return {
     register: register,
+    has: has,
     open: open,
     openInWindow: openInWindow,
     mountEmbedded: mountEmbedded,
+    getTabDragPayload: getTabDragPayload,
     close: close,
     activate: activate,
     setMode: setMode,

@@ -48,6 +48,8 @@
   .fp-header .fp-btn-placement,
   .fp-header .fp-btn-close,
   .fp-header .fp-btn-more > span { display:none; }
+  .fp-dock.fp-dock-mobile-drawer .fp-header .fp-btn-promote { display:inline-flex; }
+  .fp-dock.fp-dock-mobile-drawer .fp-header .fp-btn-close { display:inline-flex; }
   .fp-header .fp-btn-more { flex:0 0 44px; min-width:44px; width:44px; }
   .fp-body { width:100%; max-width:100%; min-width:0; overflow-x:hidden; }
 

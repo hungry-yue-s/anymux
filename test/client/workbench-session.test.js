@@ -5324,4 +5324,100 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     session.dispose();
     f.close();
   });
+
+  it('shows reclaim-dock rail button only on dockable rich panes, debounces payload sync without loops, handles tile dock drops, and shows mobile bar on single rich pane', async () => {
+    const f = fixture();
+    f.win.TileRegistry = {
+      mount: vi.fn((_kind, host, ctx) => {
+        host.textContent = ctx.kind;
+        return { update: vi.fn(), dispose: vi.fn() };
+      }),
+    };
+    const actions = [];
+    const session = new SeamWindowSession(f.win, {
+      container: f.host,
+      target,
+      onAction: (action, detail) => actions.push({ action, detail }),
+    });
+    await session.ready;
+    const socket = f.sockets[0];
+    hydrateWindow(socket);
+
+    const pane1 = f.host.querySelector('.seam-pane[data-pane-id="%1"]');
+    const reclaim1 = pane1.querySelector('[data-pane-action="reclaim-dock"]');
+    expect(reclaim1.hidden).toBe(true);
+
+    // Transition %1 to dockable rich kind 'doc'
+    const entry1 = session.panes.get('%1');
+    session._ensurePaneRenderer(entry1, { id: '%1', kind: 'doc', payload: '{"path":"/a.md"}' });
+    expect(reclaim1.hidden).toBe(false);
+    reclaim1.click();
+    expect(actions).toContainEqual({ action: 'reclaim-dock', detail: { paneId: '%1' } });
+
+    // Non-dockable rich kind 'ports' hides reclaim-dock button
+    session._ensurePaneRenderer(entry1, { id: '%1', kind: 'ports', payload: '' });
+    expect(reclaim1.hidden).toBe(true);
+
+    // Debounced payload sync + flushRichPayload deduplication
+    session._ensurePaneRenderer(entry1, { id: '%1', kind: 'doc', payload: '{"path":"/a.md"}' });
+    actions.length = 0;
+    const mountCtx = f.win.TileRegistry.mount.mock.calls.at(-1)[2];
+    mountCtx.onUpdatePayload({ path: '/b.md' });
+    expect(actions.filter((a) => a.action === 'set-pane-payload')).toHaveLength(0);
+    session.flushRichPayload('%1');
+    expect(actions.filter((a) => a.action === 'set-pane-payload')).toHaveLength(1);
+    expect(actions.at(-1).detail.payload).toEqual({ path: '/b.md' });
+    // Echoed identical serialized payload must not loop
+    mountCtx.onUpdatePayload('{"path":"/b.md"}');
+    session.flushRichPayload('%1');
+    expect(actions.filter((a) => a.action === 'set-pane-payload')).toHaveLength(1);
+
+    // Tile mode 5-zone dock-tab drop
+    pane1.getBoundingClientRect = () => ({ left: 0, top: 0, width: 400, height: 300, right: 400, bottom: 300 });
+    const dockDrag = { kind: 'dock-tab', tabType: 'file', tabId: 9, richKind: 'doc', payload: { path: '/c.md' } };
+    f.win.__anymuxDockDrag = dockDrag;
+    const dropEv = new f.win.Event('drop', { bubbles: true, cancelable: true });
+    dropEv.clientX = 200;
+    dropEv.clientY = 20;
+    dropEv.dataTransfer = { types: ['application/x-anymux-tab'], getData: () => '9' };
+    pane1.dispatchEvent(dropEv);
+    expect(actions).toContainEqual({ action: 'promote-dock-tab', detail: { dockDrag, targetPaneId: '%1', zone: 'top' } });
+
+    // Mobile bar remains visible on a single rich pane with reclaim + add button
+    const fm = fixture();
+    fm.win.MobileUI = { isMobile: () => true };
+    fm.win.TileRegistry = f.win.TileRegistry;
+    const mSession = new SeamWindowSession(fm.win, { container: fm.host, target, onAction: vi.fn() });
+    await mSession.ready;
+    const sockM = fm.sockets[0];
+    sockM.readyState = 1;
+    sockM.onopen?.();
+    sockM.onmessage({ data: JSON.stringify({
+      type: 'ready',
+      clientId: 'c1',
+      protocol: 1,
+      instanceId: '42:123',
+      serverId: 'dev',
+      sessionId: '$1',
+      windowId: '@1',
+      windowCols: 48,
+      windowRows: 30,
+      inputAllowed: true,
+    }) });
+    sockM.onmessage({ data: JSON.stringify({
+      type: 'layout',
+      windowId: '@1',
+      activePaneId: '%1',
+      panes: [{ id: '%1', index: 0, kind: 'doc', payload: '{"path":"/m.md"}', title: 'm.md', active: true, width: 48, height: 30 }],
+    }) });
+    expect(mSession.mobilePaneBar.hidden).toBe(false);
+    expect(mSession.mobilePaneBar.querySelector('.seam-mobile-pane-ico.is-rich')).not.toBeNull();
+    expect(mSession.mobilePaneBar.querySelector('.seam-mobile-pane-reclaim')).not.toBeNull();
+    expect(mSession.mobilePaneBar.querySelector('.seam-mobile-pane-add')).not.toBeNull();
+
+    session.dispose();
+    mSession.dispose();
+    f.close();
+    fm.close();
+  });
 });

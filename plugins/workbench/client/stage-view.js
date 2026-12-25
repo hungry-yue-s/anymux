@@ -62,6 +62,7 @@ export const STAGE_ACTION_ICONS = {
 
 const STAGE_PANE_MIME = 'application/x-anymux-stage-pane';
 const STAGE_PANE_PREFIX = 'stage-pane:';
+const DOCK_TAB_MIME = 'application/x-anymux-tab';
 const STATUS_RANK = {
   needs_you: 0,
   failed: 1,
@@ -3178,6 +3179,15 @@ function isForeignStageDrag(payload, dragContext) {
   return false;
 }
 
+function readDockDrag(transfer, win) {
+  if (win?.__anymuxDockDrag && win.__anymuxDockDrag.kind === 'dock-tab') return win.__anymuxDockDrag;
+  const raw = transfer?.getData?.(DOCK_TAB_MIME) || '';
+  if (raw && win?.FilePreview?.listDockTabs) {
+    return win.FilePreview.listDockTabs().find((item) => String(item.tabId) === String(raw)) || null;
+  }
+  return null;
+}
+
 function bindStageDrop(stage, view) {
   let overlay = null;
   const clear = () => {
@@ -3197,6 +3207,33 @@ function bindStageDrop(stage, view) {
   stage.addEventListener('dragover', (event) => {
     const transfer = event.dataTransfer;
     const win = stage.ownerDocument?.defaultView;
+    const dockDrag = readDockDrag(transfer, win);
+    if (dockDrag && view.options.onDropDockTab && transfer) {
+      const { rect, railHeight, sideRatio, zone, targetPaneId } = targetAt(event);
+      if (!zone || !targetPaneId) {
+        clear();
+        return;
+      }
+      event.preventDefault();
+      transfer.dropEffect = 'move';
+      if (!overlay) {
+        overlay = stage.ownerDocument.createElement('div');
+        overlay.className = 'seam-stage-drop-overlay';
+        overlay.setAttribute('aria-hidden', 'true');
+      }
+      if (overlay.parentNode !== stage) stage.append(overlay);
+      const stageRect = stage.getBoundingClientRect();
+      overlay.dataset.zone = zone;
+      overlay.dataset.dropKind = 'dock-tab';
+      overlay.style.setProperty('--seam-drop-side', (sideRatio * 100) + '%');
+      Object.assign(overlay.style, {
+        left: (rect.left - stageRect.left) + 'px',
+        top: (rect.top - stageRect.top + railHeight) + 'px',
+        width: rect.width + 'px',
+        height: (rect.height - railHeight) + 'px',
+      });
+      return;
+    }
     const dragContext = view.options.dragContext || null;
     const liveDrag = win?.__anymuxPaneDrag?.kind === 'stage-pane' ? win.__anymuxPaneDrag : null;
     const dragInfo = liveDrag || stageDragPayload(transfer, null);
@@ -3228,6 +3265,7 @@ function bindStageDrop(stage, view) {
     if (overlay.parentNode !== stage) stage.append(overlay);
     const stageRect = stage.getBoundingClientRect();
     overlay.dataset.zone = zone;
+    delete overlay.dataset.dropKind;
     overlay.style.setProperty('--seam-drop-side', (sideRatio * 100) + '%');
     Object.assign(overlay.style, {
       left: (rect.left - stageRect.left) + 'px',
@@ -3242,7 +3280,18 @@ function bindStageDrop(stage, view) {
   (view.layout || view.stage).addEventListener('dragend', clear);
   stage.addEventListener('drop', (event) => {
     clear();
-    const { onDropOnStage, dragContext = null } = view.options;
+    const { onDropOnStage, onDropDockTab, dragContext = null } = view.options;
+    const win = stage.ownerDocument?.defaultView;
+    const dockDrag = readDockDrag(event.dataTransfer, win);
+    if (dockDrag && onDropDockTab && event.dataTransfer) {
+      const { zone, targetPaneId } = targetAt(event);
+      if (!zone || !targetPaneId) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (win) win.__anymuxDockDrag = null;
+      onDropDockTab({ dockDrag, targetPaneId, zone });
+      return;
+    }
     if (!onDropOnStage || !event.dataTransfer) return;
     const payload = stageDragPayload(event.dataTransfer, stage.ownerDocument?.defaultView);
     if (!payload || isForeignStageDrag(payload, dragContext)) return;

@@ -74,6 +74,10 @@ var FilePreview = (function () {
   var _mdOutlineSeq = 0;
   var _dockHidden = false;
   var _dockRestoreButton = null;
+  var _overlayOpen = false;
+  var _overlayDirty = false;
+  var _mobileDockTrigger = null;
+  var _lastOverlayViewport = null;
   var _currentOpenPath = null;
   var _refreshButton = null;
   var _actionMenu = null;
@@ -117,6 +121,7 @@ var FilePreview = (function () {
   var _savedTabOrder = null;
   var _draggedTabId = null;
   var TAB_DRAG_TYPE = 'application/x-anymux-tab';
+  var STAGE_PANE_DRAG_TYPE = 'application/x-anymux-stage-pane';
   var _blockWindowsGoneListener = null;
   var _switchingDockContext = false;
   var _pendingBlockKey = null;
@@ -337,22 +342,39 @@ var FilePreview = (function () {
   function _persistDockState(widthOverride, ratioOverride) {
     var key = _currentDockStateKey();
     if (_persistenceSuspended || !key) return;
+    var bounds = _sideWidthBounds();
+    var sideCapable = !_isMobileReader() && (window.innerWidth || 0) >= 900
+      && !!_dockContextKey && !!_dockLayout()
+      && !!document.querySelector('.terminal-view, .wb-stage, #ms-workbench-host')
+      && bounds.max >= bounds.min;
+    var overlayMode = !sideCapable && (_isMobileReader() || (window.innerWidth || 0) < 900)
+      && !!_dockContextKey && !!_dockLayout()
+      && !!document.querySelector('.terminal-view, .wb-stage, #ms-workbench-host');
+    if (overlayMode && !_overlayDirty) return;
     if (_dockContextKey) _dockRestoreCheckedKey = null;
     if (_dockTabs.length === 0 && !(_queuedDockDocuments[_dockContextKey] || []).length) {
-      if (_dockRestoreDeferred || !_canDockRight()) return;
+      if (_dockRestoreDeferred || (!sideCapable && !overlayMode)) return;
       _clearPersistedDock();
       _clearPrefs(_dockContextKey);
       return;
     }
+    var preservedDesktop = overlayMode ? (_loadDockState() || _loadPrefs(_dockContextKey) || null) : null;
+    var hiddenToPersist = overlayMode
+      ? !!(preservedDesktop && preservedDesktop.hidden === true)
+      : _dockHidden;
     var active = _activeDockTab();
-    var bounds = _sideWidthBounds();
-    var width = Number(widthOverride) || 0;
-    if (!width && _dockOverlay) {
+    var width = overlayMode ? 0 : (Number(widthOverride) || 0);
+    if (!overlayMode && !width && _dockOverlay) {
       width = parseFloat(_dockOverlay.style.flexBasis)
         || (_dockOverlay.isConnected ? _dockOverlay.getBoundingClientRect().width : 0);
     }
-    var ratio = Number(ratioOverride);
-    if (!isFinite(ratio) || ratio <= 0 || ratio > 0.7) {
+    if (overlayMode && preservedDesktop && Number(preservedDesktop.width) > 0) {
+      width = Number(preservedDesktop.width);
+    }
+    var ratio = overlayMode
+      ? ((preservedDesktop && Number(preservedDesktop.ratio) > 0 && Number(preservedDesktop.ratio) <= 0.7) ? Number(preservedDesktop.ratio) : 0)
+      : Number(ratioOverride);
+    if (!overlayMode && (!isFinite(ratio) || ratio <= 0 || ratio > 0.7)) {
       if (Number(widthOverride) > 0 && bounds.available > 0) {
         ratio = _ratioFromWidth(widthOverride, bounds.available);
       } else if (_dockWidthRatio > 0 && _dockWidthRatio <= 0.7) {
@@ -361,7 +383,7 @@ var FilePreview = (function () {
         ratio = width > 0 && bounds.available > 0 ? _ratioFromWidth(width, bounds.available) : 0;
       }
     }
-    if (ratio > 0 && ratio <= 0.7) _dockWidthRatio = ratio;
+    if (!overlayMode && ratio > 0 && ratio <= 0.7) _dockWidthRatio = ratio;
     var state = {
       version: DOCK_STATE_VERSION,
       tabs: _fileTabs().slice(0, MAX_PERSISTED_DOCK_TABS).map(function (tab) {
@@ -379,7 +401,7 @@ var FilePreview = (function () {
         return saved;
       }).filter(function (tab) { return typeof tab.path === 'string' && tab.path.charAt(0) === '/'; }),
       activePath: active && !active.block ? active.path : null,
-      hidden: _dockHidden,
+      hidden: hiddenToPersist,
       width: width > 0 ? Math.round(width) : 0,
     };
     if (ratio > 0 && ratio <= 0.7) {
@@ -394,7 +416,7 @@ var FilePreview = (function () {
     if (state.tabs.length === 0) {
       _clearPersistedDock();
       _savePrefs(_dockContextKey, {
-        hidden: _dockHidden,
+        hidden: hiddenToPersist,
         width: state.width,
         ratio: state.ratio || 0,
         order: state.order,
@@ -403,7 +425,7 @@ var FilePreview = (function () {
       return;
     }
     _savePrefs(_dockContextKey, {
-      hidden: _dockHidden,
+      hidden: hiddenToPersist,
       width: state.width,
       ratio: state.ratio || 0,
     });
@@ -514,13 +536,33 @@ var FilePreview = (function () {
       && window.matchMedia('(pointer: coarse) and (max-height: 560px) and (max-width: 1023px)').matches);
   }
 
-  function _canDockRight() {
+  function _canDockSideBySide() {
     var bounds = _sideWidthBounds();
     return !_isMobileReader() && window.innerWidth >= 900
       && !!_dockContextKey
       && !!_dockLayout()
       && !!document.querySelector('.terminal-view, .wb-stage, #ms-workbench-host')
       && bounds.max >= bounds.min;
+  }
+
+  function _canDockOverlay() {
+    return (_isMobileReader() || (window.innerWidth || 0) < 900)
+      && !_canDockSideBySide()
+      && !!_dockContextKey
+      && !!_dockLayout()
+      && !!document.querySelector('.terminal-view, .wb-stage, #ms-workbench-host');
+  }
+
+  function _canDock() {
+    return _canDockSideBySide() || _canDockOverlay();
+  }
+
+  function _isDockOverlayMode() {
+    return _canDockOverlay();
+  }
+
+  function _canDockRight() {
+    return _canDockSideBySide();
   }
 
   function _sideWidthBounds() {
@@ -1172,6 +1214,106 @@ var FilePreview = (function () {
     });
   }
 
+  function _buildDockTabDragPayload(tab) {
+    if (!tab) return null;
+    if (tab.block) {
+      var getBlockPayload = window.BlockHost && window.BlockHost.getTabDragPayload;
+      if (typeof getBlockPayload !== 'function') return null;
+      var blockPayload = getBlockPayload(tab.block.persistKey || tab.block.key);
+      if (!blockPayload) return null;
+      return Object.assign({}, blockPayload, { tabId: tab.id });
+    }
+    if (!tab.path) return null;
+    var parts = _dockContextKey ? _dockContextKey.split('\u0000') : [];
+    return {
+      kind: 'dock-tab',
+      tabType: 'file',
+      tabId: tab.id,
+      richKind: 'doc',
+      path: tab.path,
+      fragment: tab.fragment || null,
+      payload: Object.assign({ path: tab.path }, tab.fragment ? { fragment: tab.fragment } : {}),
+      label: _tabTitle(tab),
+      paneId: tab.paneId || null,
+      serverId: (tab.source && tab.source.serverId) || parts[0] || 'local',
+    };
+  }
+
+  function listDockTabs() {
+    var out = [];
+    for (var i = 0; i < _dockTabs.length; i++) {
+      var payload = _buildDockTabDragPayload(_dockTabs[i]);
+      if (payload) out.push(payload);
+    }
+    return out;
+  }
+
+  function consumeDockTab(tabRef) {
+    var ref = tabRef && (tabRef.dockDrag || tabRef.dockTab || tabRef);
+    if (!ref) return false;
+    for (var i = 0; i < _dockTabs.length; i++) {
+      var tab = _dockTabs[i];
+      var match = (ref.tabId != null && tab.id === ref.tabId)
+        || (ref.tabType === 'block' && tab.block && (tab.block.persistKey === ref.persistKey || tab.block.key === ref.persistKey))
+        || (ref.tabType !== 'block' && !tab.block && ref.path && tab.path === ref.path);
+      if (!match) continue;
+      if (tab.block) {
+        if (window.BlockHost && typeof window.BlockHost.close === 'function' && (tab.block.id || ref.blockId)) {
+          window.BlockHost.close(tab.block.id || ref.blockId);
+        } else if (typeof tab.block.onClose === 'function') {
+          tab.block.onClose();
+        }
+        return true;
+      }
+      if (!_hasDirtyEditor(tab.modal)) _removeDockTab(i);
+      else _closeDockTab(tab.id);
+      return true;
+    }
+    if (ref.tabType === 'block' && ref.blockId && window.BlockHost && typeof window.BlockHost.close === 'function') {
+      window.BlockHost.close(ref.blockId);
+      return true;
+    }
+    return false;
+  }
+
+  function _readReclaimablePaneDrag(e) {
+    var payload = window.__anymuxPaneDrag;
+    if (!payload && e && e.dataTransfer && typeof e.dataTransfer.getData === 'function') {
+      try { payload = JSON.parse(e.dataTransfer.getData(STAGE_PANE_DRAG_TYPE) || 'null'); } catch (_) { payload = null; }
+    }
+    if (!payload || payload.kind !== 'stage-pane' || !payload.paneId) return null;
+    if (!payload.isRich || !payload.richKind) return null;
+    var checker = window.TileRegistry && window.TileRegistry.isDockableTileKind;
+    var dockable = typeof checker === 'function'
+      ? checker(payload.richKind)
+      : (payload.richKind === 'doc' || payload.richKind === 'diff' || payload.richKind === 'browser');
+    return dockable ? payload : null;
+  }
+
+  function _bindDockReclaimDrop(targetEl) {
+    if (!targetEl || targetEl.__fpReclaimBound) return;
+    targetEl.__fpReclaimBound = true;
+    targetEl.addEventListener('dragover', function (e) {
+      var drag = _readReclaimablePaneDrag(e);
+      if (!drag || !(window.Workbench && typeof window.Workbench.reclaimPaneToDock === 'function')) return;
+      e.preventDefault();
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+      targetEl.classList.add('fp-dock-reclaim-target');
+    });
+    targetEl.addEventListener('dragleave', function (e) {
+      if (e.relatedTarget && targetEl.contains(e.relatedTarget)) return;
+      targetEl.classList.remove('fp-dock-reclaim-target');
+    });
+    targetEl.addEventListener('drop', function (e) {
+      targetEl.classList.remove('fp-dock-reclaim-target');
+      var drag = _readReclaimablePaneDrag(e);
+      if (!drag || !(window.Workbench && typeof window.Workbench.reclaimPaneToDock === 'function')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      window.Workbench.reclaimPaneToDock(drag.paneId);
+    });
+  }
+
   /**
    * Drag a tab onto another to put it before or after it. The data type is the
    * panel's own, so a tab dropped on the terminal is not pasted into it as text.
@@ -1184,6 +1326,8 @@ var FilePreview = (function () {
     };
     item.addEventListener('dragstart', function (e) {
       _draggedTabId = tab.id;
+      var dragPayload = _buildDockTabDragPayload(tab);
+      if (dragPayload) window.__anymuxDockDrag = dragPayload;
       if (e.dataTransfer) {
         e.dataTransfer.effectAllowed = 'move';
         e.dataTransfer.setData(TAB_DRAG_TYPE, String(tab.id));
@@ -1192,6 +1336,7 @@ var FilePreview = (function () {
     });
     item.addEventListener('dragend', function () {
       _draggedTabId = null;
+      if (window.__anymuxDockDrag) window.__anymuxDockDrag = null;
       _clearDropMarks(bar);
     });
     item.addEventListener('dragover', function (e) {
@@ -1422,6 +1567,131 @@ var FilePreview = (function () {
     proceed();
   }
 
+  function _removeMobileDockTrigger() {
+    if (_mobileDockTrigger) _mobileDockTrigger.remove();
+    _mobileDockTrigger = null;
+  }
+
+  function _syncMobileDockTrigger() {
+    if (!_isDockOverlayMode() || _dockTabs.length === 0) {
+      _removeMobileDockTrigger();
+      return;
+    }
+    var header = document.querySelector('.mobile-header');
+    var fallbackHost = header || _dockLayout();
+    if (!fallbackHost) {
+      _removeMobileDockTrigger();
+      return;
+    }
+    if (!_mobileDockTrigger) {
+      _mobileDockTrigger = document.createElement('button');
+      _mobileDockTrigger.type = 'button';
+      _mobileDockTrigger.className = 'fp-mobile-dock-trigger';
+      _mobileDockTrigger.innerHTML =
+        '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>'
+        + '<span class="fp-mobile-dock-badge"></span>';
+      _mobileDockTrigger.addEventListener('click', function () {
+        if (_overlayOpen) _closeMobileDockDrawer();
+        else _openMobileDockDrawer();
+      });
+    }
+    var unread = _dockTabs.some(function (t) { return !!t.unread; });
+    _mobileDockTrigger.classList.toggle('has-unread', unread);
+    _mobileDockTrigger.setAttribute('aria-expanded', _overlayOpen ? 'true' : 'false');
+    _mobileDockTrigger.setAttribute('aria-label', '侧栏内容 (' + _dockTabs.length + ')');
+    var badge = _mobileDockTrigger.querySelector('.fp-mobile-dock-badge');
+    if (badge) badge.textContent = String(_dockTabs.length);
+    if (header) {
+      var anchor = header.querySelector('#ms-mobile-tools, .wb-actions-mobile');
+      if (_mobileDockTrigger.parentNode !== header) {
+        if (anchor) header.insertBefore(_mobileDockTrigger, anchor);
+        else header.appendChild(_mobileDockTrigger);
+      }
+    } else if (_mobileDockTrigger.parentNode !== fallbackHost) {
+      fallbackHost.appendChild(_mobileDockTrigger);
+    }
+  }
+
+  function _syncMobileDrawerPromote() {
+    if (!_dockOverlay) return;
+    var btn = _dockOverlay.querySelector('.fp-mobile-drawer-promote');
+    if (!btn) return;
+    var payload = _buildDockTabDragPayload(_activeDockTab());
+    btn.hidden = !(payload && window.Workbench && typeof window.Workbench.promoteDockTab === 'function');
+  }
+
+  function _openMobileDockDrawer() {
+    if (!_isDockOverlayMode() || _dockTabs.length === 0) return false;
+    _ensureDockOverlay();
+    _dockOverlay.classList.add('fp-dock-mobile-drawer');
+    _dockOverlay.classList.remove('fp-restoring', 'fp-side-maximized');
+    _dockOverlay.style.width = '';
+    _dockOverlay.style.flexBasis = '';
+    _dockOverlay.removeAttribute('data-fp-parked');
+    if (_dockOverlay.parentNode !== document.body) document.body.appendChild(_dockOverlay);
+    _overlayOpen = true;
+    document.body.classList.add('fp-mobile-drawer-open');
+    _rebindEditors(_dockOverlay);
+    _activateDockTab(_activeDockTabId || _dockTabs[0].id);
+    _syncMobileDrawerPromote();
+    _syncMobileDockTrigger();
+    return true;
+  }
+
+  function _closeMobileDockDrawer(silent) {
+    _overlayOpen = false;
+    document.body.classList.remove('fp-mobile-drawer-open');
+    if (_dockOverlay) {
+      _pauseVideos(_dockOverlay);
+      _pauseEditors(_dockOverlay);
+      _disposeXlsxPopovers(_dockOverlay);
+      _dockOverlay.classList.remove('fp-dock-mobile-drawer');
+      if (_dockOverlay.isConnected) {
+        _dockOverlay.setAttribute('data-fp-parked', '1');
+        _dockOverlay.remove();
+      }
+    }
+    if (_overlay === _dockOverlay) {
+      _previewGeneration++;
+      _stopAutoRefresh();
+      _overlay = null;
+      _placement = 'modal';
+      _currentFile = null;
+      _currentPaneId = null;
+      _dirContext = null;
+    }
+    if (!silent) _syncMobileDockTrigger();
+  }
+
+  function _handleDockViewportChange() {
+    if (_overlay) _setPreviewTitle((_currentFile && _currentFile.absPath) || _currentOpenPath || '/');
+    var nowOverlay = _isDockOverlayMode();
+    if (_lastOverlayViewport === null) _lastOverlayViewport = nowOverlay;
+    if (!_dockContextKey) {
+      if (!nowOverlay) _removeMobileDockTrigger();
+      _lastOverlayViewport = nowOverlay;
+      return;
+    }
+    if (nowOverlay) {
+      if (_dockOverlay && _dockOverlay.isConnected && !_dockOverlay.classList.contains('fp-dock-mobile-drawer')) {
+        _hideDock(false);
+        _overlayOpen = false;
+      }
+      _syncMobileDockTrigger();
+    } else if (_lastOverlayViewport && _canDockSideBySide()) {
+      _removeMobileDockTrigger();
+      var wasOpen = _overlayOpen;
+      if (wasOpen) {
+        _closeMobileDockDrawer(true);
+      }
+      if (_dockTabs.length > 0) {
+        if (wasOpen || !_dockHidden) _showDock(true);
+        else _hideDock(false);
+      }
+    }
+    _lastOverlayViewport = nowOverlay;
+  }
+
   function _ensureDockOverlay() {
     if (_dockOverlay) return;
     _dockReturnFocus = _modalReturnFocus;
@@ -1433,9 +1703,43 @@ var FilePreview = (function () {
       if (_isEditingTarget(e.target, _dockOverlay)) return;
       e.preventDefault();
       e.stopPropagation();
+      if (_isDockOverlayMode() && _overlayOpen) {
+        _closeMobileDockDrawer();
+        if (_mobileDockTrigger) _mobileDockTrigger.focus();
+        return;
+      }
       _hideDock();
       if (_dockRestoreButton) _dockRestoreButton.focus();
     });
+    var drawerBar = document.createElement('div');
+    drawerBar.className = 'fp-mobile-drawer-bar';
+    var drawerTitle = document.createElement('span');
+    drawerTitle.className = 'fp-mobile-drawer-title';
+    drawerTitle.textContent = '侧栏';
+    var drawerActions = document.createElement('div');
+    drawerActions.className = 'fp-mobile-drawer-actions';
+    var drawerPromote = document.createElement('button');
+    drawerPromote.type = 'button';
+    drawerPromote.className = 'fp-mobile-drawer-promote';
+    drawerPromote.textContent = '移入分窗';
+    drawerPromote.addEventListener('click', function () {
+      var payload = _buildDockTabDragPayload(_activeDockTab());
+      if (payload && window.Workbench && typeof window.Workbench.promoteDockTab === 'function') {
+        _closeMobileDockDrawer();
+        window.Workbench.promoteDockTab({ dockDrag: payload, zone: 'right' });
+      }
+    });
+    var drawerClose = document.createElement('button');
+    drawerClose.type = 'button';
+    drawerClose.className = 'fp-mobile-drawer-close';
+    drawerClose.setAttribute('aria-label', '返回终端');
+    drawerClose.textContent = '返回终端';
+    drawerClose.addEventListener('click', function () {
+      _closeMobileDockDrawer();
+      if (_mobileDockTrigger) _mobileDockTrigger.focus();
+    });
+    drawerActions.append(drawerPromote, drawerClose);
+    drawerBar.append(drawerTitle, drawerActions);
     var tabs = document.createElement('div');
     tabs.className = 'fp-dock-tabs';
     tabs.setAttribute('role', 'tablist');
@@ -1449,8 +1753,10 @@ var FilePreview = (function () {
     }
     var panels = document.createElement('div');
     panels.className = 'fp-dock-panels';
+    _dockOverlay.appendChild(drawerBar);
     _dockOverlay.appendChild(tabs);
     _dockOverlay.appendChild(panels);
+    _bindDockReclaimDrop(_dockOverlay);
   }
 
   function _removeDockRestoreButton() {
@@ -1475,7 +1781,12 @@ var FilePreview = (function () {
   }
 
   function _showDock(preserveRequest) {
-    if (!_dockOverlay || _dockTabs.length === 0 || !_canDockRight()) return;
+    if (_dockTabs.length === 0) return;
+    if (_isDockOverlayMode()) {
+      _openMobileDockDrawer();
+      return;
+    }
+    if (!_dockOverlay || !_canDockSideBySide()) return;
     _dockHidden = false;
     _removeDockRestoreButton();
     var layout = _dockLayout();
@@ -1582,6 +1893,7 @@ var FilePreview = (function () {
       });
       var layout = _dockLayout();
       if (layout) layout.appendChild(_dockRestoreButton);
+      _bindDockReclaimDrop(_dockRestoreButton);
     }
     if (_fileTabs().length < _dockTabs.length) _dockRestoreButton.setAttribute('aria-label', '\u5C55\u5F00\u53F3\u4FA7\u8FB9\u680F');
     _syncRestoreButton();
@@ -1647,16 +1959,18 @@ var FilePreview = (function () {
     }
     _syncPlacementButton();
     _syncMaximizeButton();
+    _syncMobileDrawerPromote();
     if (!tab.block) _setPreviewTitle(tab.path);
     _renderDockTabs();
     _syncAutoRefresh();
     _persistDockState();
-    if (!tab.block && !_restoringDock && !_quietOpen && !_dockHidden) {
+    _syncMobileDockTrigger();
+    if (!tab.block && !_restoringDock && !_quietOpen && (_isDockOverlayMode() ? _overlayOpen : !_dockHidden)) {
       _syncWindowOp({ type: 'activate', key: 'file:' + tab.path });
     }
     if (_blockListener) _blockListener(tab.block ? tab.block.key : null);
     _acknowledgeFilePreview();
-    if (tab.deferred && !_dockHidden && !_restoringDock && !_restoringHidden) {
+    if (tab.deferred && (_isDockOverlayMode() ? _overlayOpen : (!_dockHidden && !_restoringHidden)) && !_restoringDock) {
       _hydrateDeferredTab(tab);
     }
   }
@@ -1707,6 +2021,12 @@ var FilePreview = (function () {
     var hasRight = idx >= 0 && idx < _dockTabs.length - 1;
     var maximized = _dockOverlay && _dockOverlay.classList.contains('fp-side-maximized');
     var items = [];
+    var promotePayload = _buildDockTabDragPayload(tab);
+    if (promotePayload && window.Workbench && typeof window.Workbench.promoteDockTab === 'function') {
+      items.push({ id: 'promote-stage', label: '移入主舞台分窗', action: function () {
+        window.Workbench.promoteDockTab({ dockDrag: promotePayload, zone: 'right' });
+      } });
+    }
     if (!tab.block) {
       items.push({ id: 'refresh', label: '刷新预览', action: function () {
         if (_activeDockTabId !== tab.id) _activateDockTab(tab.id);
@@ -1776,6 +2096,9 @@ var FilePreview = (function () {
     }
     removed.modal.remove();
     _dockTabs.splice(index, 1);
+    if (_isDockOverlayMode() && !_applyingRemote && !_switchingDockContext) {
+      _overlayDirty = true;
+    }
     if (!removed.block) {
       _syncWindowOp({ type: 'remove-file', path: removed.path });
     }
@@ -1790,7 +2113,8 @@ var FilePreview = (function () {
     if (wasActive) {
       var next = _dockTabs[Math.min(index, _dockTabs.length - 1)];
       _activeDockTabId = next.id;
-      if (!_dockHidden && !modalOpen) {
+      var shouldActivate = _isDockOverlayMode() ? (_overlayOpen && !modalOpen) : (!_dockHidden && !modalOpen);
+      if (shouldActivate) {
         // The old active tab has already been removed; do not save its globals
         // into the replacement tab when activating the neighbour.
         _placement = 'modal';
@@ -1799,6 +2123,8 @@ var FilePreview = (function () {
     }
     _renderDockTabs();
     _syncRestoreButton();
+    _syncMobileDockTrigger();
+    _syncMobileDrawerPromote();
     if (hadFocus) {
       var active = document.getElementById('fp-tab-' + _activeDockTabId);
       if (active) active.focus();
@@ -1807,6 +2133,10 @@ var FilePreview = (function () {
   }
 
   function _destroyDock(preservePersisted, preserveModal) {
+    _overlayOpen = false;
+    _overlayDirty = false;
+    document.body.classList.remove('fp-mobile-drawer-open');
+    _removeMobileDockTrigger();
     var separateOverlay = _overlay && _overlay !== _dockOverlay ? _overlay : null;
     var keepModal = preserveModal && separateOverlay;
     if (!keepModal) {
@@ -1859,7 +2189,7 @@ var FilePreview = (function () {
   }
 
   function _dockCurrentPreview() {
-    if (!_overlay || _placement === 'side' || !_canDockRight()) return false;
+    if (!_overlay || _placement === 'side' || (!_canDockRight() && !(_isDockOverlayMode() && _overlayOpen))) return false;
     _dockRestoreDeferred = false;
     var modalOverlay = _overlay;
     var modal = modalOverlay.querySelector('.fp-modal');
@@ -2006,7 +2336,7 @@ var FilePreview = (function () {
 
   function _drainDocumentArrivals() {
     var context = _dockContextKey;
-    if (_drainingDocuments || _restorePromise || document.hidden || !_canDockRight()
+    if (_drainingDocuments || _restorePromise || document.hidden || !_canDock()
       || (_overlay && _placement !== 'side')) return Promise.resolve();
     var pending = (_queuedDockDocuments[context] || []).slice();
     if (!pending.length) return Promise.resolve();
@@ -2139,7 +2469,9 @@ var FilePreview = (function () {
     if (_restorePromise) {
       return _restorePromise.then(function () { return openDocked(filePath, paneId, opts); });
     }
-    if (typeof filePath !== 'string' || filePath.charAt(0) !== '/' || !_canDockRight()) return Promise.resolve('unavailable');
+    if (typeof filePath !== 'string' || filePath.charAt(0) !== '/' || !_canDock()) return Promise.resolve('unavailable');
+    var overlayMode = _isDockOverlayMode();
+    if (overlayMode) _overlayDirty = true;
     if (window.NotificationPanel && typeof window.NotificationPanel.close === 'function') {
       try { window.NotificationPanel.close(); } catch (_) {}
     }
@@ -2158,7 +2490,9 @@ var FilePreview = (function () {
           _currentPaneId = sourcePaneId;
           _currentSource = existing.source;
         }
-        _decorate(existing.modal.querySelector('.fp-body'), existing.currentFile, existing.source);
+        if (existing.modal && existing.modal.querySelector('.fp-body')) {
+          _decorate(existing.modal.querySelector('.fp-body'), existing.currentFile, existing.source);
+        }
         dirty = true;
       }
       if (opts.fragment && existing.fragment !== opts.fragment) {
@@ -2168,6 +2502,7 @@ var FilePreview = (function () {
       if (replaced && replaced !== existing) _removeDockTab(_dockTabs.indexOf(replaced));
       if (!activate) {
         if (dirty) _persistDockState();
+        if (overlayMode) _syncMobileDockTrigger();
         if (!opts.skipServerSync && dirty) {
           _syncWindowOp({
             type: 'upsert-file',
@@ -2183,7 +2518,31 @@ var FilePreview = (function () {
         }
         return Promise.resolve('exists');
       }
-      if (_dockHidden) {
+      if (overlayMode && !_overlayOpen && !opts.revealOverlay) {
+        existing.unread = true;
+        _activeDockTabId = existing.id;
+        _syncMobileDockTrigger();
+        _persistDockState();
+        if (!opts.skipServerSync) {
+          _syncWindowOp({
+            type: 'upsert-file',
+            path: filePath,
+            paneId: existing.paneId || null,
+            replaces: opts.replaces || null,
+            fragment: existing.fragment || null,
+            automatic: opts.automatic === true,
+            unread: true,
+            activate: true,
+            keepUnread: true,
+          });
+        }
+        return Promise.resolve('hidden');
+      }
+      if (overlayMode && !_overlayOpen && opts.revealOverlay) {
+        _activeDockTabId = existing.id;
+        _openMobileDockDrawer();
+      }
+      if (!overlayMode && _dockHidden) {
         existing.unread = true;
         _syncRestoreButton();
         _persistDockState();
@@ -2224,6 +2583,38 @@ var FilePreview = (function () {
     if (!activate && !_dockTabs.length) return Promise.resolve('skipped');
 
     var contextKey = _dockContextKey;
+    if (overlayMode && !_overlayOpen && !opts.revealOverlay) {
+      var deferredSource = opts.source || _sourceForPane(paneId);
+      var deferredTab = _createDeferredFileTab({
+        path: filePath,
+        paneId: (deferredSource && deferredSource.paneId) || paneId || null,
+        source: deferredSource || { serverId: contextKey.split('\u0000')[0], paneId: paneId || null },
+        unread: true,
+        automatic: opts.automatic === true,
+        fragment: opts.fragment || null,
+      }, contextKey);
+      _dockTabs.push(deferredTab);
+      if (activate || _activeDockTabId == null) _activeDockTabId = deferredTab.id;
+      _replaceTab(deferredTab, replaced && _dockTabs.indexOf(replaced) >= 0 ? replaced : null);
+      _overlayDirty = true;
+      _syncMobileDockTrigger();
+      _persistDockState();
+      if (!opts.skipServerSync) {
+        _syncWindowOp({
+          type: 'upsert-file',
+          path: filePath,
+          paneId: deferredTab.paneId || null,
+          replaces: opts.replaces || null,
+          fragment: deferredTab.fragment || null,
+          automatic: deferredTab.automatic,
+          unread: true,
+          activate: activate,
+          keepUnread: true,
+        });
+      }
+      return Promise.resolve('hidden');
+    }
+
     var generation = _dockContextGeneration;
     var focus = document.activeElement;
     var previous = _activeDockTabId;
@@ -2238,7 +2629,7 @@ var FilePreview = (function () {
     }
     return Promise.resolve(opened).then(function (ok) {
       var ours = !!quietOverlay && _overlay === quietOverlay;
-      if (ok !== true || !ours || !_isDockContextCurrent(contextKey, generation) || !_canDockRight()) {
+      if (ok !== true || !ours || !_isDockContextCurrent(contextKey, generation) || !_canDock()) {
         if (ours) close();
         else if (quietOverlay && quietOverlay.isConnected) {
           // Something else took the preview over (a tab click): drop the offstage one.
@@ -2266,7 +2657,18 @@ var FilePreview = (function () {
         return 'exists';
       }
       var tab;
-      if (_dockOverlay && _dockHidden) {
+      if (_isDockOverlayMode() && opts.revealOverlay && !_overlayOpen) {
+        _ensureDockOverlay();
+        _dockOverlay.classList.add('fp-dock-mobile-drawer');
+        _dockOverlay.classList.remove('fp-restoring', 'fp-side-maximized');
+        _dockOverlay.style.width = '';
+        _dockOverlay.style.flexBasis = '';
+        _dockOverlay.removeAttribute('data-fp-parked');
+        if (_dockOverlay.parentNode !== document.body) document.body.appendChild(_dockOverlay);
+        _overlayOpen = true;
+        document.body.classList.add('fp-mobile-drawer-open');
+      }
+      if (!_isDockOverlayMode() && _dockOverlay && _dockHidden) {
         tab = _stashInHiddenDock(quietOverlay, modal, path);
         tab.automatic = opts.automatic === true;
         tab.fragment = opts.fragment || null;
@@ -2299,6 +2701,7 @@ var FilePreview = (function () {
       }
       _replaceTab(tab, replaced && _dockTabs.indexOf(replaced) >= 0 ? replaced : null);
       _renderDockTabs();
+      _syncMobileDockTrigger();
       _persistDockState();
       if (!opts.skipServerSync) {
         _syncWindowOp({
@@ -2348,17 +2751,18 @@ var FilePreview = (function () {
     if (!_blockTabs.length || _restoringDock || _switchingDockContext) return;
     // A file modal owns the preview globals; close() mounts once it is gone.
     if (_overlay && _placement !== 'side') return;
-    if (!_canDockRight()) return;
+    if (!_canDock()) return;
+    var overlayMode = _isDockOverlayMode();
     var blockPrefs = _fileTabs().length === 0 ? _loadPrefs(_dockContextKey) : null;
     if (blockPrefs) {
       if (!_savedTabOrder && Array.isArray(blockPrefs.order)) _savedTabOrder = blockPrefs.order;
       if (!_pendingBlockKey && typeof blockPrefs.activeBlock === 'string') _pendingBlockKey = blockPrefs.activeBlock;
     }
-    var restoreHiddenBlocks = !!(blockPrefs && blockPrefs.hidden === true && (!_dockOverlay || !_dockOverlay.isConnected || _placement !== 'side' || _overlay !== _dockOverlay) && !_dockHidden);
+    var restoreHiddenBlocks = !overlayMode && !!(blockPrefs && blockPrefs.hidden === true && (!_dockOverlay || !_dockOverlay.isConnected || _placement !== 'side' || _overlay !== _dockOverlay) && !_dockHidden);
     _blockTabs.forEach(function (block) {
       if (_findBlockTab(block.key)) return;
       _ensureDockOverlay();
-      if (blockPrefs && blockPrefs.width > 0 && !_dockOverlay.style.width) {
+      if (!overlayMode && blockPrefs && blockPrefs.width > 0 && !_dockOverlay.style.width) {
         var clamped = _clampSideWidth(blockPrefs.width);
         _dockOverlay.style.flexBasis = clamped + 'px';
         _dockOverlay.style.width = clamped + 'px';
@@ -2391,6 +2795,16 @@ var FilePreview = (function () {
         _pendingBlockKey = null;
         pendingTab = _findBlockTab(pending.key);
       }
+    }
+    if (overlayMode) {
+      if (pendingTab) _activeDockTabId = pendingTab.id;
+      if (_overlayOpen) {
+        _renderDockTabs();
+        if (pendingTab) _activateDockTab(pendingTab.id);
+      } else {
+        _syncMobileDockTrigger();
+      }
+      return;
     }
     if (restoreHiddenBlocks) {
       if (pendingTab) _activeDockTabId = pendingTab.id;
@@ -2443,6 +2857,16 @@ var FilePreview = (function () {
     if (_overlay && _placement !== 'side') {
       // Shown when the file modal on top of it closes.
       _activeDockTabId = tab.id;
+      return true;
+    }
+    if (_isDockOverlayMode()) {
+      _overlayDirty = true;
+      _activeDockTabId = tab.id;
+      if (_overlayOpen && _dockOverlay && _dockOverlay.isConnected) {
+        _activateDockTab(tab.id);
+      } else {
+        _openMobileDockDrawer();
+      }
       return true;
     }
     if (_dockHidden || !_dockOverlay.isConnected) {
@@ -2531,6 +2955,10 @@ var FilePreview = (function () {
 
   function _parkCurrentDock(contextKey) {
     if (!contextKey || _restoringDock || _skipParkNextSwitch) return false;
+    if (_isDockOverlayMode() && !_overlayOpen && !_overlayDirty) {
+      _evictParkedDock(contextKey);
+      return false;
+    }
     var fileTabs = _fileTabs();
     if (fileTabs.length === 0) {
       _evictParkedDock(contextKey);
@@ -2680,10 +3108,14 @@ var FilePreview = (function () {
     _activeDockTabId = null;
     _dockHidden = false;
     _dockWidthRatio = 0;
+    _overlayOpen = false;
+    _overlayDirty = false;
+    document.body.classList.remove('fp-mobile-drawer-open');
+    _removeMobileDockTrigger();
     if (_dockOverlay) {
       _dockOverlay.style.width = '';
       _dockOverlay.style.flexBasis = '';
-      _dockOverlay.classList.remove('fp-restoring', 'fp-side-maximized', 'fp-mode-dir', 'fp-has-back');
+      _dockOverlay.classList.remove('fp-restoring', 'fp-side-maximized', 'fp-mode-dir', 'fp-has-back', 'fp-dock-mobile-drawer');
     }
 
     var keptBlocks = [];
@@ -2712,7 +3144,7 @@ var FilePreview = (function () {
 
     var cached = _dockCache.get(nextContextKey);
     if (cached) {
-      if (!_canDockRight()) {
+      if (!_canDock()) {
         _dockRestoreDeferred = true;
         if (_dockOverlay && _dockTabs.length === 0) _destroyDock(true);
         return Promise.resolve(false);
@@ -2747,7 +3179,13 @@ var FilePreview = (function () {
       if (!targetTab && cached.activePath) targetTab = _findFileTab(cached.activePath);
       if (!targetTab) targetTab = _dockTabs[0] || null;
 
-      if (targetHidden || !_canDockRight()) {
+      if (_isDockOverlayMode()) {
+        _activeDockTabId = targetTab ? targetTab.id : null;
+        _overlayOpen = false;
+        _overlayDirty = false;
+        _mountBlockTabs({ deferShow: true });
+        _syncMobileDockTrigger();
+      } else if (targetHidden || !_canDockSideBySide()) {
         _activeDockTabId = targetTab ? targetTab.id : null;
         if (savedRatio > 0 && savedRatio <= 0.7) _dockWidthRatio = savedRatio;
         _ensureDockOverlay();
@@ -2968,12 +3406,41 @@ var FilePreview = (function () {
       saved = saved || { tabs: [], width: 0, hidden: false };
       _mergeDocumentArrivals(saved, restoringArrivals);
     }
-    if (!saved || !_canDockRight()) {
+    if (!saved || !_canDock()) {
       if (!saved) _dockRestoreCheckedKey = contextKey;
-      if (saved && !_canDockRight()) _dockRestoreDeferred = true;
+      if (saved && !_canDock()) _dockRestoreDeferred = true;
       _mountBlockTabs();
       if (_dockTabs.length === 0 && _dockOverlay && !_dockHidden) _destroyDock(true);
       return Promise.resolve(false);
+    }
+
+    if (_isDockOverlayMode()) {
+      _dockRestoreDeferred = false;
+      _restoringDock = true;
+      _persistenceSuspended = true;
+      _savedTabOrder = saved.order || saved.tabs.map(function (t) { return 'file:' + t.path; });
+      try {
+        saved.tabs.forEach(function (tab) {
+          if (!_findFileTab(tab.path)) {
+            _dockTabs.push(_createDeferredFileTab(tab, contextKey));
+          }
+          _queuedDockDocuments[contextKey] = (_queuedDockDocuments[contextKey] || []).filter(function (item) {
+            return item.path !== tab.path || restoringArrivals.indexOf(item) < 0;
+          });
+        });
+        _applySavedTabOrder();
+        var overlayActive = saved.activePath ? _findFileTab(saved.activePath) : null;
+        _activeDockTabId = (overlayActive || _dockTabs[0] || {}).id || null;
+        _pendingBlockKey = _pendingBlockKey || saved.activeBlock || null;
+        _overlayOpen = false;
+        _overlayDirty = false;
+      } finally {
+        _restoringDock = false;
+        _persistenceSuspended = false;
+      }
+      _mountBlockTabs();
+      _syncMobileDockTrigger();
+      return Promise.resolve(_dockTabs.length > 0);
     }
 
     var localPrefs = _loadPrefs(contextKey);
@@ -3254,6 +3721,16 @@ var FilePreview = (function () {
     actions.className = 'fp-actions';
 
     var btnBack = _btn('', '返回上级目录', function () {
+      if (_isDockOverlayMode() && _overlayOpen && _dockOverlay && _overlay === _dockOverlay) {
+        if (_dirContext && (!_currentFile || !_currentFile.isDirectory)) {
+          var backParent = _dirContext;
+          _dirContext = null;
+          openFile(backParent, _currentPaneId, { source: _currentSource });
+          return;
+        }
+        _closeMobileDockDrawer();
+        return;
+      }
       // On a phone, this is the reader's back affordance. Directories have
       // their own breadcrumb/up row; leaving them returns to the workspace.
       if (_isMobileReader() && (!_dirContext || (_currentFile && _currentFile.isDirectory))) {
@@ -3336,6 +3813,19 @@ var FilePreview = (function () {
     }
     var btnMore = _menuBtn('更多文件操作', '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>', function () {
       var items = _isMobileReader() ? [] : [buttonAction(btnMaximize)];
+      if (_placement === 'side' && window.Workbench && typeof window.Workbench.promoteDockTab === 'function') {
+        var activeTabPayload = _buildDockTabDragPayload(_activeDockTab());
+        if (activeTabPayload) {
+          items.push({
+            label: '移入主舞台分窗',
+            icon: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16M9 12H5m0 0 2-2m-2 2 2 2"/>',
+            run: function () {
+              if (_isDockOverlayMode() && _overlayOpen) _closeMobileDockDrawer();
+              window.Workbench.promoteDockTab({ dockDrag: activeTabPayload, zone: 'right' });
+            },
+          });
+        }
+      }
       var hasBlockItems = false;
       if (window.Blocks && _currentFile) {
         var blockBody = _overlay && _overlay.querySelector('.fp-body');
@@ -7713,6 +8203,7 @@ var FilePreview = (function () {
 
   function _prepareMarkdownNavigation(wrap, sourceAbsPath, paneId, options) {
     if (!wrap) return;
+    var onOpenFile = options && typeof options.onOpenFile === 'function' ? options.onOpenFile : null;
     if (!options || !options.skipHeadingIds) {
       var headings = Array.prototype.slice.call(wrap.querySelectorAll('h1, h2, h3, h4, h5, h6'));
       var ids = {};
@@ -7738,7 +8229,11 @@ var FilePreview = (function () {
           _notifyFailure('未找到标题：' + heading);
         }
       } else if (resolved.kind === 'file') {
-        openFile(resolved.path, paneId || _currentPaneId, { markdownFragment: resolved.headingRef, source: _currentSource });
+        if (onOpenFile && !event.ctrlKey && !event.metaKey) {
+          onOpenFile(resolved.path, resolved.headingRef || '');
+        } else {
+          openFile(resolved.path, paneId || _currentPaneId, { markdownFragment: resolved.headingRef, source: _currentSource });
+        }
       } else if (resolved.kind === 'web') {
         _openWeb(resolved.href);
       } else if (resolved.kind === 'blocked') {
@@ -8814,12 +9309,13 @@ var FilePreview = (function () {
     });
   }
 
-  function _bindMarkdownTaskToggles(wrap, filePath) {
+  function _bindMarkdownTaskToggles(wrap, filePath, mdOptions) {
+    mdOptions = mdOptions || {};
     wrap.addEventListener('change', function (event) {
       var checkbox = event.target;
       if (!checkbox || !checkbox.classList || !checkbox.classList.contains('fp-task-checkbox')) return;
       var item = checkbox.closest('li.fp-task-item');
-      var current = _currentFile;
+      var current = typeof mdOptions.getFile === 'function' ? mdOptions.getFile() : _currentFile;
       var line = item && Number(item.getAttribute('data-fp-task-line'));
       var expectedLine = item && item.getAttribute('data-fp-task-expected');
       if (
@@ -8836,7 +9332,9 @@ var FilePreview = (function () {
       item.classList.add('fp-task-saving');
       var headers = typeof Auth !== 'undefined' ? Auth.headers() : {};
       headers['Content-Type'] = 'application/json';
-      fetch(_machine() + '/api/files/markdown-task', {
+      var baseMachine = mdOptions.machine != null ? mdOptions.machine : _machine();
+      var doRefresh = typeof mdOptions.onRefresh === 'function' ? mdOptions.onRefresh : function () { return _refreshCurrent(true); };
+      fetch(baseMachine + '/api/files/markdown-task', {
         method: 'PATCH', headers: headers, cache: 'no-store',
         body: JSON.stringify({
           path: current.absPath,
@@ -8853,13 +9351,16 @@ var FilePreview = (function () {
           });
         })
         .then(function (response) {
-          if (response.status === 401) { close(); return false; }
+          if (response.status === 401) {
+            if (!mdOptions.embedded) close();
+            return false;
+          }
           if (!response.result.success) {
             var error = new Error(response.result.error || '\u4fdd\u5b58\u4efb\u52a1\u72b6\u6001\u5931\u8d25');
             error.status = response.status;
             throw error;
           }
-          return _refreshCurrent(true);
+          return doRefresh();
         })
         .then(function () {
           if (checkbox.isConnected) {
@@ -8874,7 +9375,7 @@ var FilePreview = (function () {
             item.classList.remove('fp-task-saving');
           }
           if (err && err.status === 409) {
-            _refreshCurrent(true);
+            doRefresh();
             _notifyFailure('\u6587\u4ef6\u5df2\u88ab\u5916\u90e8\u4fee\u6539\uff0c\u9884\u89c8\u5df2\u5237\u65b0');
             return;
           }
@@ -9777,8 +10278,9 @@ var FilePreview = (function () {
     return false;
   }
 
-  function _renderMarkdown(body, content, filePath, paneId, readOnly, isCurrent, fileObj, hostBody) {
+  function _renderMarkdown(body, content, filePath, paneId, readOnly, isCurrent, fileObj, hostBody, mdOptions) {
     isCurrent = isCurrent || function () { return true; };
+    mdOptions = mdOptions || {};
     body.innerHTML = '<div class="fp-loading" role="status">正在排版文档\u2026</div>';
     var hasMath = _hasMarkdownMath(content);
     var mdVendor = window.AnymuxMarkdown && window.AnymuxMarkdown.VENDOR;
@@ -9884,8 +10386,12 @@ var FilePreview = (function () {
           wrap.innerHTML = fmHtml + _renderMarkdownFragment(md, fmExtract.body, bodyLines, fmExtract.lineOffset);
           body.appendChild(wrap);
           _postProcessMarkdownRoot(wrap, filePath, readOnly);
-          _prepareMarkdownNavigation(wrap, filePath, paneId);
-          if (!readOnly) _bindMarkdownTaskToggles(wrap, filePath);
+          _prepareMarkdownNavigation(wrap, filePath, paneId, { onOpenFile: mdOptions.onOpenFile });
+          var resolveMdFile = function () {
+            if (mdOptions.embedded) return fileObj || null;
+            return (_currentFile && _currentFile.absPath === filePath) ? _currentFile : (fileObj || _currentFile);
+          };
+          if (!readOnly) _bindMarkdownTaskToggles(wrap, filePath, { getFile: resolveMdFile, onRefresh: mdOptions.onRefresh, machine: mdOptions.machine, embedded: !!mdOptions.embedded });
           if (window.ReviewNotes && !readOnly && !_hasMarkdownReviewRail()) notesDispose = _bindMarkdownReviewNotes(wrap, filePath, paneId);
           mermaidRunner.observeRoot(wrap);
           var singleHeadings = Array.prototype.slice.call(wrap.querySelectorAll('h1[id], h2[id], h3[id]'));
@@ -9907,9 +10413,6 @@ var FilePreview = (function () {
             else body.appendChild(singleShell);
             singleShell.appendChild(wrap);
           }
-          var resolveMdFile = function () {
-            return (_currentFile && _currentFile.absPath === filePath) ? _currentFile : (fileObj || _currentFile);
-          };
           var singleShellDispose = (window.AnymuxMarkdown && typeof window.AnymuxMarkdown.mountShellEnhancements === 'function')
             ? window.AnymuxMarkdown.mountShellEnhancements({
               shell: singleShell,
@@ -9921,9 +10424,11 @@ var FilePreview = (function () {
               paneId: paneId,
               readOnly: readOnly,
               rawContent: content,
-              file: fileObj || _currentFile,
+              file: mdOptions.embedded ? fileObj : (fileObj || _currentFile),
               getFile: resolveMdFile,
-              refresh: function () { return _refreshCurrent(true); },
+              refresh: function () {
+                return typeof mdOptions.onRefresh === 'function' ? mdOptions.onRefresh() : _refreshCurrent(true);
+              },
             })
             : function () {};
           wrap.__fpActivateMarkdown = function () {
@@ -10165,12 +10670,13 @@ var FilePreview = (function () {
           else body.appendChild(progShell);
           progShell.appendChild(wrap);
         }
-        _prepareMarkdownNavigation(wrap, filePath, paneId, { skipHeadingIds: true });
-        if (!readOnly) _bindMarkdownTaskToggles(wrap, filePath);
-        if (window.ReviewNotes && !readOnly && !_hasMarkdownReviewRail()) notesDispose = _bindMarkdownReviewNotes(wrap, filePath, paneId);
+        _prepareMarkdownNavigation(wrap, filePath, paneId, { skipHeadingIds: true, onOpenFile: mdOptions.onOpenFile });
         var resolveProgMdFile = function () {
+          if (mdOptions.embedded) return fileObj || null;
           return (_currentFile && _currentFile.absPath === filePath) ? _currentFile : (fileObj || _currentFile);
         };
+        if (!readOnly) _bindMarkdownTaskToggles(wrap, filePath, { getFile: resolveProgMdFile, onRefresh: mdOptions.onRefresh, machine: mdOptions.machine, embedded: !!mdOptions.embedded });
+        if (window.ReviewNotes && !readOnly && !_hasMarkdownReviewRail()) notesDispose = _bindMarkdownReviewNotes(wrap, filePath, paneId);
         var progShellDispose = (window.AnymuxMarkdown && typeof window.AnymuxMarkdown.mountShellEnhancements === 'function')
           ? window.AnymuxMarkdown.mountShellEnhancements({
             shell: progShell,
@@ -10183,9 +10689,11 @@ var FilePreview = (function () {
             readOnly: readOnly,
             rawContent: content,
             mountSection: mountSection,
-            file: fileObj || _currentFile,
+            file: mdOptions.embedded ? fileObj : (fileObj || _currentFile),
             getFile: resolveProgMdFile,
-            refresh: function () { return _refreshCurrent(true); },
+            refresh: function () {
+              return typeof mdOptions.onRefresh === 'function' ? mdOptions.onRefresh() : _refreshCurrent(true);
+            },
           })
           : function () {};
 
@@ -11685,7 +12193,7 @@ var FilePreview = (function () {
         renderText: function () { _renderCode(body, data.content, data.language, options.targetLine, true); return true; },
       });
       if (info.isMarkdown) {
-        return _renderMarkdown(body, data.content, name, options.paneId, options.readOnly, isCurrent, options.file, options.hostBody);
+        return _renderMarkdown(body, data.content, name, options.paneId, options.readOnly, isCurrent, options.file, options.hostBody, options.mdOptions);
       }
       if (html) {
         _renderHtml(body, data.content, options.targetLine, options.htmlSource);
@@ -11761,6 +12269,459 @@ var FilePreview = (function () {
       if (isCurrent()) _showError(body, err.message);
       return false;
     });
+  }
+
+  /**
+   * Self-contained file & directory browser/editor mounted inside a pane tile.
+   * Never reads or mutates module-global modal/dock state (_overlay, _currentFile, etc.).
+   */
+  function mountEmbedded(container, options) {
+    options = options || {};
+    if (!container) return null;
+
+    var disposed = false;
+    var token = 0;
+    var currentPath = '';
+    var currentFragment = '';
+    var currentFile = null;
+    var parentDir = null;
+    var backStack = [];
+    var refreshTimer = null;
+    var serverId = options.serverId || null;
+    var paneId = options.paneId || null;
+    var readOnly = Boolean(options.readOnly);
+
+    function machinePrefix() {
+      var api = typeof window !== 'undefined' ? window.Api : null;
+      if (!api || typeof api.nodeUrl !== 'function') return '';
+      return api.nodeUrl(serverId || (api.activeServerId && api.activeServerId()) || 'local', '');
+    }
+
+    function dirnameOf(p) {
+      if (!p || p === '/') return '/';
+      var clean = String(p).replace(/\/+$/, '');
+      var idx = clean.lastIndexOf('/');
+      return idx > 0 ? clean.slice(0, idx) : '/';
+    }
+
+    function basenameOf(p) {
+      if (!p || p === '/') return '/';
+      var clean = String(p).replace(/\/+$/, '');
+      var idx = clean.lastIndexOf('/');
+      return idx >= 0 ? clean.slice(idx + 1) : clean;
+    }
+
+    var root = document.createElement('div');
+    root.className = 'fp-embedded fp-embedded-pane';
+
+    var bar = document.createElement('div');
+    bar.className = 'fp-embedded-bar';
+
+    function makeBarBtn(cls, label, svgInner, onClick) {
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'fp-embedded-btn ' + cls;
+      b.title = label;
+      b.setAttribute('aria-label', label);
+      b.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + svgInner + '</svg>';
+      b.addEventListener('click', onClick);
+      return b;
+    }
+
+    var backBtn = makeBarBtn('is-back', '后退', '<path d="m15 18-6-6 6-6"/>', function () {
+      if (!backStack.length) return;
+      var prev = backStack.pop();
+      backBtn.disabled = backStack.length === 0;
+      navigateTo(prev.path, { fragment: prev.fragment || '', push: false });
+    });
+    backBtn.disabled = true;
+
+    var upBtn = makeBarBtn('is-up', '目录', '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v9H3Z"/>', function () {
+      if (!currentPath) {
+        navigateTo('.', { push: true });
+        return;
+      }
+      if (currentFile && currentFile.isDirectory) {
+        if (parentDir) navigateTo(parentDir, { push: true });
+        return;
+      }
+      navigateTo(dirnameOf(currentPath), { push: true });
+    });
+
+    var pathForm = document.createElement('form');
+    pathForm.className = 'fp-embedded-path-form';
+    var pathInput = document.createElement('input');
+    pathInput.type = 'text';
+    pathInput.className = 'fp-embedded-path-input';
+    pathInput.placeholder = '输入文件或目录路径 (.)';
+    pathInput.setAttribute('aria-label', '文件或目录路径');
+    pathInput.spellcheck = false;
+    pathInput.autocomplete = 'off';
+    pathForm.appendChild(pathInput);
+    pathForm.addEventListener('submit', function (e) {
+      e.preventDefault();
+      var val = String(pathInput.value || '').trim();
+      navigateTo(val || '.', { push: true });
+    });
+
+    var refreshBtn = makeBarBtn('is-refresh', '刷新', '<path d="M20 6v5h-5"/><path d="M4 18v-5h5"/><path d="M6.1 9a7 7 0 0 1 11.5-2.6L20 9"/><path d="m4 15 2.4 2.6A7 7 0 0 0 17.9 15"/>', function () {
+      if (!currentPath) renderEmpty(++token);
+      else refresh(true);
+    });
+
+    bar.append(backBtn, upBtn, pathForm, refreshBtn);
+
+    var bodyEl = document.createElement('div');
+    bodyEl.className = 'fp-embedded-body fp-body';
+
+    root.append(bar, bodyEl);
+    container.replaceChildren(root);
+
+    function stopTimer() {
+      if (refreshTimer != null) {
+        window.clearInterval(refreshTimer);
+        refreshTimer = null;
+      }
+    }
+
+    function scheduleTimer() {
+      stopTimer();
+      if (disposed || !currentFile || currentFile.isDirectory || !currentFile.absPath) return;
+      refreshTimer = window.setInterval(function () {
+        if (disposed || !root.isConnected || document.hidden) return;
+        if (bodyEl.querySelector('[data-fp-hold-refresh]')) return;
+        if (!currentFile || !currentFile.absPath || currentFile.isDirectory) return;
+        var headers = typeof Auth !== 'undefined' ? Auth.headers() : {};
+        var qs = '?path=' + encodeURIComponent(currentFile.absPath);
+        if (paneId) qs += '&paneId=' + encodeURIComponent(paneId);
+        fetch(machinePrefix() + '/api/files/info' + qs, { headers: headers, cache: 'no-store' })
+          .then(function (r) { return r.ok ? r.json() : null; })
+          .then(function (res) {
+            if (disposed || !res || !res.success || !res.data || !currentFile) return;
+            if (res.data.mtimeMs !== currentFile.mtimeMs || res.data.size !== currentFile.size) {
+              refresh(false);
+            }
+          })
+          .catch(function () {});
+      }, AUTO_REFRESH_MS);
+    }
+
+    function renderEmpty(mySeq) {
+      stopTimer();
+      currentPath = '';
+      currentFragment = '';
+      currentFile = null;
+      parentDir = null;
+      pathInput.value = '';
+      upBtn.disabled = false;
+      if (typeof options.onTitle === 'function') options.onTitle('文件浏览');
+      if (typeof options.onSubtitle === 'function') options.onSubtitle('');
+
+      var wrap = document.createElement('div');
+      wrap.className = 'fp-embedded-empty';
+
+      var quickActions = document.createElement('div');
+      quickActions.className = 'fp-embedded-quick-actions';
+      var dirBtn = document.createElement('button');
+      dirBtn.type = 'button';
+      dirBtn.className = 'fp-btn fp-embedded-chip';
+      dirBtn.textContent = '浏览当前目录 .';
+      dirBtn.addEventListener('click', function () { navigateTo('.', { push: true }); });
+      var boardBtn = document.createElement('button');
+      boardBtn.type = 'button';
+      boardBtn.className = 'fp-btn fp-embedded-chip';
+      boardBtn.textContent = '打开 TODO.md';
+      boardBtn.addEventListener('click', function () { navigateTo('TODO.md', { push: true }); });
+      quickActions.append(dirBtn, boardBtn);
+
+      var filterInput = document.createElement('input');
+      filterInput.type = 'search';
+      filterInput.className = 'fp-embedded-filter';
+      filterInput.placeholder = '筛选项目文件…';
+      filterInput.setAttribute('aria-label', '筛选项目文件');
+
+      var listEl = document.createElement('div');
+      listEl.className = 'fp-embedded-quick-list';
+      wrap.append(quickActions, filterInput, listEl);
+      _disposePreview(bodyEl);
+      bodyEl.replaceChildren(wrap);
+
+      var cachedFiles = null;
+      var indexRoot = '';
+      function drawFiles(query) {
+        listEl.replaceChildren();
+        if (!Array.isArray(cachedFiles)) return;
+        var q = String(query || '').trim().toLowerCase();
+        var matches = q
+          ? cachedFiles.filter(function (f) { return f.toLowerCase().indexOf(q) >= 0; })
+          : cachedFiles;
+        if (!matches.length) {
+          var empty = document.createElement('div');
+          empty.className = 'fp-embedded-empty-hint';
+          empty.textContent = q ? '没有匹配的文件' : '输入路径或点击浏览目录';
+          listEl.appendChild(empty);
+          return;
+        }
+        matches.slice(0, 24).forEach(function (rel) {
+          var row = document.createElement('button');
+          row.type = 'button';
+          row.className = 'fp-embedded-quick-item';
+          row.textContent = rel;
+          row.title = indexRoot ? (indexRoot.replace(/\/$/, '') + '/' + rel) : rel;
+          row.addEventListener('click', function () {
+            var full = indexRoot ? (indexRoot.replace(/\/$/, '') + '/' + rel) : rel;
+            navigateTo(full, { push: true });
+          });
+          listEl.appendChild(row);
+        });
+      }
+
+      filterInput.addEventListener('input', function () { drawFiles(filterInput.value); });
+
+      var headers = typeof Auth !== 'undefined' ? Auth.headers() : {};
+      var qs = '?path=.' + (paneId ? '&paneId=' + encodeURIComponent(paneId) : '');
+      fetch(machinePrefix() + '/api/files/index' + qs, { headers: headers, cache: 'no-store' })
+        .then(function (r) { return r.ok ? r.json() : null; })
+        .then(function (res) {
+          if (disposed || token !== mySeq) return;
+          var data = res && (res.data || res);
+          if (data && Array.isArray(data.files)) {
+            indexRoot = data.root || '';
+            cachedFiles = data.files;
+            drawFiles(filterInput.value);
+          }
+        })
+        .catch(function () {});
+    }
+
+    function navigateTo(targetPath, navOpts) {
+      if (disposed) return Promise.resolve(false);
+      navOpts = navOpts || {};
+      var raw = String(targetPath || '').trim();
+      var fragment = navOpts.fragment != null ? String(navOpts.fragment) : '';
+      if (!raw) {
+        renderEmpty(++token);
+        if (!navOpts.skipNotify && typeof options.onNavigate === 'function') {
+          options.onNavigate({ path: '', fragment: '' });
+        }
+        return Promise.resolve(false);
+      }
+
+      if (navOpts.push && currentPath && currentPath !== raw) {
+        backStack.push({ path: currentPath, fragment: currentFragment });
+        if (backStack.length > 40) backStack.shift();
+        backBtn.disabled = false;
+      }
+
+      var mySeq = ++token;
+      var isCurrent = function () { return !disposed && token === mySeq; };
+      pathInput.value = raw;
+      if (!navOpts.reuseScroll) {
+        stopTimer();
+        _disposePreview(bodyEl);
+        bodyEl.innerHTML = '<div class="fp-loading" role="status">正在读取…</div>';
+      }
+
+      var baseMachine = machinePrefix();
+      var headers = typeof Auth !== 'undefined' ? Auth.headers() : {};
+      var qs = '?path=' + encodeURIComponent(raw);
+      if (paneId) qs += '&paneId=' + encodeURIComponent(paneId);
+
+      return fetch(baseMachine + '/api/files/info' + qs, { headers: headers, cache: 'no-store' })
+        .then(function (r) {
+          if (!isCurrent()) return null;
+          if (r.status === 401) throw new Error('登录已失效，请刷新页面后重试');
+          return r.json();
+        })
+        .then(function (res) {
+          if (!res || !isCurrent()) return false;
+          if (!res.success) throw new Error(_errorMessage(res.error));
+          var info = res.data;
+
+          if (info.isDirectory) {
+            var prevSig = (navOpts.reuseScroll && currentFile && currentFile.isDirectory) ? currentFile.dirSignature : null;
+            var dirDraft = document.createElement('div');
+            return _renderDirectory(dirDraft, info.absPath, {
+              machine: baseMachine,
+              paneId: paneId,
+              embedded: true,
+              isCurrent: isCurrent,
+              force: !!navOpts.force,
+              previousSignature: prevSig,
+              onNavigateDir: function (nextDir) { navigateTo(nextDir, { push: true }); },
+              onOpenFile: function (fullPath) { navigateTo(fullPath, { push: true }); },
+            }).then(function (data) {
+              if (!data || !isCurrent()) return false;
+              if (data.unchanged) {
+                if (currentFile) {
+                  currentFile.size = info.size;
+                  currentFile.mtimeMs = info.mtimeMs;
+                }
+                return false;
+              }
+              var scroll = navOpts.reuseScroll ? _capturePreviewScroll(bodyEl) : null;
+              _disposePreview(bodyEl);
+              var nodes = Array.prototype.slice.call(dirDraft.childNodes);
+              bodyEl.replaceChildren.apply(bodyEl, nodes);
+              if (scroll) _restorePreviewScroll(bodyEl, scroll);
+
+              currentPath = data.absPath;
+              currentFragment = '';
+              parentDir = data.parent || null;
+              currentFile = {
+                absPath: data.absPath,
+                isDirectory: true,
+                size: info.size,
+                mtimeMs: info.mtimeMs,
+                dirSignature: data.dirSignature || null,
+              };
+              pathInput.value = currentPath;
+              upBtn.disabled = !parentDir;
+              if (typeof options.onTitle === 'function') options.onTitle((basenameOf(currentPath) || '/') + '/');
+              if (typeof options.onSubtitle === 'function') options.onSubtitle(currentPath);
+              if (!navOpts.skipNotify && typeof options.onNavigate === 'function') {
+                options.onNavigate({ path: currentPath, fragment: '' });
+              }
+              return true;
+            });
+          }
+
+          var rawUrl = _workingRawUrl(baseMachine, info);
+          var filename = basenameOf(info.absPath);
+          var isHtml = !!(info.isHtml || info.language === 'html' || /\.html?$/i.test(filename));
+          var fileObj = {
+            absPath: info.absPath,
+            rawUrl: rawUrl,
+            filename: filename,
+            isText: info.isText,
+            isImage: info.isImage,
+            isVideo: info.isVideo,
+            isPdf: info.isPdf,
+            isHtml: isHtml,
+            isXlsx: info.isXlsx,
+            isMarkdown: info.isMarkdown,
+            isArchive: info.isArchive,
+            previewUrl: null,
+            previewGrantId: null,
+            rawContent: null,
+            size: info.size,
+            mtimeMs: info.mtimeMs,
+          };
+          var resolvedServerId = serverId || _serverIdFromMachine(baseMachine) || _activeServerId();
+          var renderedDraft = document.createElement('div');
+          var renderPromise = _renderFileBody(renderedDraft, info, {
+            name: info.absPath,
+            rawUrl: rawUrl,
+            createHtmlPreviewSite: isHtml ? function () {
+              return _createHtmlPreviewSite(info.absPath, resolvedServerId, headers);
+            } : null,
+            loadContent: function () {
+              return isHtml
+                ? _loadWorkingRawText(rawUrl, headers, info.language || 'html')
+                : _loadWorkingContent(baseMachine, info.absPath, headers);
+            },
+          }, {
+            isCurrent: isCurrent,
+            readOnly: readOnly,
+            paneId: paneId,
+            gitGutter: true,
+            file: fileObj,
+            hostBody: bodyEl,
+            onContent: function (c) { fileObj.rawContent = c; },
+            onPreviewSite: function (site) {
+              fileObj.previewUrl = site.url;
+              fileObj.previewGrantId = site.grantId;
+            },
+            mdOptions: {
+              embedded: true,
+              machine: baseMachine,
+              onRefresh: function () { return refresh(true); },
+              onOpenFile: function (nextPath, nextFrag) {
+                navigateTo(nextPath, { push: true, fragment: nextFrag || '' });
+              },
+            },
+          });
+
+          return Promise.resolve(renderPromise).then(function (rendered) {
+            if (!isCurrent() || rendered === false) {
+              _disposePreview(renderedDraft);
+              return false;
+            }
+            var scroll = navOpts.reuseScroll ? _capturePreviewScroll(bodyEl) : null;
+            _disposePreview(bodyEl);
+            var nodes = Array.prototype.slice.call(renderedDraft.childNodes);
+            bodyEl.replaceChildren.apply(bodyEl, nodes);
+            var mdWrap = bodyEl.querySelector('.fp-md-wrap');
+            if (mdWrap && typeof mdWrap.__fpActivateMarkdown === 'function') mdWrap.__fpActivateMarkdown();
+            if (scroll) _restorePreviewScroll(bodyEl, scroll);
+            else if (fileObj.isMarkdown && fragment) {
+              _scrollMarkdownHeading(mdWrap, fragment);
+            }
+
+            currentPath = info.absPath;
+            currentFragment = fragment;
+            currentFile = fileObj;
+            parentDir = dirnameOf(info.absPath);
+            pathInput.value = currentPath;
+            upBtn.disabled = false;
+            if (typeof options.onTitle === 'function') options.onTitle(filename);
+            if (typeof options.onSubtitle === 'function') options.onSubtitle(currentPath);
+            if (!navOpts.skipNotify && typeof options.onNavigate === 'function') {
+              options.onNavigate({ path: currentPath, ...(fragment ? { fragment: fragment } : {}) });
+            }
+            scheduleTimer();
+            return true;
+          });
+        })
+        .catch(function (err) {
+          if (!isCurrent()) return false;
+          _disposePreview(bodyEl);
+          _showError(bodyEl, (err && err.message) || '无法读取文件', raw);
+          return false;
+        });
+    }
+
+    function refresh(force) {
+      if (disposed || !currentPath) return Promise.resolve(false);
+      return navigateTo(currentPath, {
+        fragment: currentFragment,
+        push: false,
+        reuseScroll: true,
+        force: !!force,
+        skipNotify: true,
+      });
+    }
+
+    if (options.path) {
+      navigateTo(options.path, { fragment: options.fragment || '', push: false, skipNotify: true });
+    } else {
+      renderEmpty(++token);
+    }
+
+    return {
+      update: function (next) {
+        if (disposed || !next) return;
+        if (next.serverId !== undefined) serverId = next.serverId;
+        if (next.paneId !== undefined) paneId = next.paneId;
+        if (next.readOnly !== undefined) readOnly = Boolean(next.readOnly);
+        var nextPath = String(next.path || '').trim();
+        var nextFrag = String(next.fragment || '');
+        if (nextPath !== currentPath || nextFrag !== currentFragment) {
+          navigateTo(nextPath, { fragment: nextFrag, push: false, skipNotify: true });
+        }
+      },
+      refresh: function () { return refresh(true); },
+      getState: function () {
+        return { path: currentPath, fragment: currentFragment, isDirectory: Boolean(currentFile && currentFile.isDirectory) };
+      },
+      dispose: function () {
+        disposed = true;
+        token += 1;
+        stopTimer();
+        _disposePreview(bodyEl);
+        root.remove();
+      },
+    };
   }
 
   function _renderResolvedPreview(body, info, targetLine, options) {
@@ -12281,14 +13242,28 @@ var FilePreview = (function () {
   function _renderDirectory(body, dirPath, options) {
     options = options || {};
     var navBody = options.navBody || body;
+    var baseMachine = options.machine != null ? options.machine : _machine();
+    var effectivePaneId = options.paneId !== undefined ? options.paneId : _currentPaneId;
+    var isCurrentDir = typeof options.isCurrent === 'function' ? options.isCurrent : function () { return true; };
+    var navigateToDir = typeof options.onNavigateDir === 'function'
+      ? options.onNavigateDir
+      : function (target) { _navDir(navBody, target); };
+    var openDirFile = typeof options.onOpenFile === 'function'
+      ? options.onOpenFile
+      : function (fullPath, parentAbsPath) {
+        _dirContext = parentAbsPath;
+        openFile(fullPath, _currentPaneId, { keepDirContext: true, source: _currentSource });
+      };
     body.innerHTML = '<div class="fp-loading" role="status">正在读取目录…</div>';
     var _authHeaders = typeof Auth !== 'undefined' ? Auth.headers() : {};
     var qs = '?path=' + encodeURIComponent(dirPath);
-    if (_currentPaneId) qs += '&paneId=' + encodeURIComponent(_currentPaneId);
+    if (effectivePaneId) qs += '&paneId=' + encodeURIComponent(effectivePaneId);
 
-    return fetch(_machine() + '/api/files/list' + qs, { headers: _authHeaders, cache: 'no-store' })
+    return fetch(baseMachine + '/api/files/list' + qs, { headers: _authHeaders, cache: 'no-store' })
       .then(function (r) {
+        if (!isCurrentDir()) return null;
         if (r.status === 401) {
+          if (options.embedded) throw new Error('登录已失效，请重新登录后重试');
           if (options.requestId == null || _isPreviewRequestCurrent(
             options.requestId, navBody, options.expectedFile, options.expectedPath
           )) close();
@@ -12297,7 +13272,7 @@ var FilePreview = (function () {
         return r.json();
       })
       .then(function (res) {
-        if (!res) return;
+        if (!res || !isCurrentDir()) return null;
         if (!res.success) {
           throw new Error(res.error || '目录加载失败');
         }
@@ -12336,7 +13311,7 @@ var FilePreview = (function () {
           rootLink.href = '#';
           rootLink.addEventListener('click', function (e) {
             e.preventDefault();
-            _navDir(navBody, '/');
+            navigateToDir('/');
           });
         }
         crumb.appendChild(rootLink);
@@ -12362,7 +13337,7 @@ var FilePreview = (function () {
             var target = accum;
             el.addEventListener('click', function (e) {
               e.preventDefault();
-              _navDir(navBody, target);
+              navigateToDir(target);
             });
           }
           crumb.appendChild(sep);
@@ -12389,12 +13364,12 @@ var FilePreview = (function () {
             + '<span class="fp-dir-size"></span>'
             + '<span class="fp-dir-mtime"></span>';
           var parentPath = data.parent;
-          upRow.addEventListener('click', function () { _navDir(navBody, parentPath); });
+          upRow.addEventListener('click', function () { navigateToDir(parentPath); });
           upRow.addEventListener('keydown', function (e) {
             if (e.key === 'Enter' || e.key === ' ') {
               e.preventDefault();
               e.stopPropagation();
-              _navDir(navBody, parentPath);
+              navigateToDir(parentPath);
             }
           });
           list.appendChild(upRow);
@@ -12454,11 +13429,9 @@ var FilePreview = (function () {
           var activate = function () {
             if (entry.unreadable) return;
             if (isDir) {
-              _navDir(navBody, fullPath);
+              navigateToDir(fullPath);
             } else {
-              // Remember the parent dir so the back button returns here
-              _dirContext = data.absPath;
-              openFile(fullPath, _currentPaneId, { keepDirContext: true, source: _currentSource });
+              openDirFile(fullPath, data.absPath);
             }
           };
           row.addEventListener('click', activate);
@@ -12481,7 +13454,7 @@ var FilePreview = (function () {
           if (e.key === 'Backspace' && data.parent) {
             e.preventDefault();
             e.stopPropagation();
-            _navDir(navBody, data.parent);
+            navigateToDir(data.parent);
             return;
           }
           if (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Home' || e.key === 'End') {
@@ -12624,9 +13597,8 @@ var FilePreview = (function () {
     ['tmux-theme-change', 'tmux-transparency-change', 'tmux-glass-change', 'tmux-wallpaper-change', 'anymux-appearance-change'].forEach(function (event) {
       document.addEventListener(event, _refreshPresentationTheme);
     });
-    window.addEventListener('resize', function () {
-      if (_overlay) _setPreviewTitle((_currentFile && _currentFile.absPath) || _currentOpenPath || '/');
-    });
+    window.addEventListener('resize', _handleDockViewportChange);
+    window.addEventListener('anymux:mobile-viewport-changed', _handleDockViewportChange);
   }
 
   function applyServerWindow(serverId, instanceId, windowId, winState) {
@@ -12673,7 +13645,7 @@ var FilePreview = (function () {
           if (item.fragment) existing.fragment = item.fragment;
           existing.unread = item.unread === true;
           existing.automatic = item.automatic === true;
-        } else if (_canDockRight()) {
+        } else if (_canDock()) {
           _dockTabs.push(_createDeferredFileTab({
             path: item.path,
             paneId: item.paneId || null,
@@ -12690,6 +13662,33 @@ var FilePreview = (function () {
 
       if (_dockTabs.length === 0) {
         _destroyDock(true);
+        return;
+      }
+
+      if (_isDockOverlayMode()) {
+        var overlayHandled = false;
+        var overlayActiveKey = winState && typeof winState.activeKey === 'string' ? winState.activeKey : null;
+        if (overlayActiveKey && overlayActiveKey.indexOf('file:') === 0) {
+          var overlayFileTab = _findFileTab(overlayActiveKey.slice(5));
+          if (overlayFileTab) {
+            overlayHandled = true;
+            _activeDockTabId = overlayFileTab.id;
+            if (_overlayOpen) _activateDockTab(overlayFileTab.id);
+          }
+        } else if (overlayActiveKey && overlayActiveKey.indexOf('block:') === 0) {
+          var overlayBlockKey = overlayActiveKey.slice(6);
+          var overlayBlockTab = _dockTabs.find(function (t) { return t.block && t.block.persistKey === overlayBlockKey; }) || null;
+          if (overlayBlockTab) {
+            overlayHandled = true;
+            _pendingBlockKey = null;
+            _activeDockTabId = overlayBlockTab.id;
+            if (_overlayOpen) _activateDockTab(overlayBlockTab.id);
+          } else {
+            _pendingBlockKey = overlayBlockKey;
+          }
+        }
+        if (_overlayOpen && !overlayHandled) _renderDockTabs();
+        _syncMobileDockTrigger();
         return;
       }
 
@@ -12794,11 +13793,21 @@ var FilePreview = (function () {
   }
 
   function toggleDock() {
+    if (_isDockOverlayMode()) {
+      if (_overlayOpen) {
+        _closeMobileDockDrawer();
+        return false;
+      }
+      if (_dockTabs.length > 0) {
+        return _openMobileDockDrawer();
+      }
+      return false;
+    }
     if (_dockOverlay && _dockOverlay.isConnected && !_dockHidden) {
       _hideDock();
       return false;
     }
-    if (_dockTabs.length > 0 && _canDockRight()) {
+    if (_dockTabs.length > 0 && _canDockSideBySide()) {
       _showDock();
       return true;
     }
@@ -12808,7 +13817,8 @@ var FilePreview = (function () {
   return {
     registerLinkProvider: registerLinkProvider, openFile: openFile, openDocked: openDocked, queueDocked: queueDocked,
     registerDecorator: registerDecorator,
-    renderInto: renderInto, disposeRendered: _disposePreview,
+    renderInto: renderInto, mountEmbedded: mountEmbedded, disposeRendered: _disposePreview,
+    listDockTabs: listDockTabs, consumeDockTab: consumeDockTab,
     openFromBuffer: openFromBuffer, close: close, closeModal: closeModal, closeDocked: closeDocked, toggleDock: toggleDock,
     restoreDocked: restoreDocked, switchDockContext: switchDockContext, hitTest: hitTest,
     switchViewContext: switchViewContext,
@@ -12820,11 +13830,16 @@ var FilePreview = (function () {
     activateHit: _activateLink,
     // Lets BlockHost put tool blocks in this dock's tab strip.
     blockDock: {
-      available: _canDockRight,
+      available: _canDock,
       ready: function () { return _restoreContextKey === _dockContextKey && _restorePromise || Promise.resolve(); },
       sync: _syncBlockTabs,
       activate: _activateBlockTab,
       hide: function () {
+        if (_isDockOverlayMode()) {
+          _closeMobileDockDrawer();
+          if (_mobileDockTrigger) _mobileDockTrigger.focus();
+          return;
+        }
         _hideDock();
         if (_dockRestoreButton) _dockRestoreButton.focus();
       },

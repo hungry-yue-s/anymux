@@ -1,6 +1,7 @@
 import { createViewStore, newId, validateWindowTarget } from './model.js';
 import { SeamWindowSession } from './seam-window-session.js';
-import { TileRegistry } from './tile-registry.js';
+import { TileRegistry, TILE_KIND_META, isDockableTileKind, parseTilePayload } from './tile-registry.js';
+import { openPanePicker, PANE_PICKER_KINDS } from './pane-picker.js';
 import { openHistory } from './history.js';
 import { registerWorkbenchShell } from './shell.js';
 import { STAGE_MODE_ICONS, STAGE_MODE_LABELS } from './stage-view.js';
@@ -42,10 +43,8 @@ const NARROW_SPLIT_MIN_ROWS = 10;
 const PANE_LABEL_MAX_LEN = 32;
 
 function richPanePromptTitle(kind) {
-  if (kind === 'browser') return '新建网页窗格';
-  if (kind === 'doc') return '新建文档窗格';
-  if (kind === 'diff') return '新建 Git 变更窗格';
-  return '新建窗格';
+  const title = TILE_KIND_META[kind]?.title;
+  return title ? ('新建' + title + '窗格') : '新建窗格';
 }
 
 /**
@@ -303,6 +302,49 @@ export function createWorkbench(global, options = {}) {
   const onPageHide = () => flushPendingStageViewSaves({ keepalive: true });
   global.addEventListener?.('pagehide', onPageHide);
   let promptingPaneLabel = false;
+  let promptingPaneChoice = false;
+  function buildStandalonePaneOpts(owner) {
+    const stageGrid = owner?.session?.measureStageTargetGrid?.() || null;
+    const keepStage = Boolean(owner?.session?._isMobile?.() || global.MobileUI?.isMobile?.());
+    return {
+      mode: 'standalone',
+      ...(keepStage ? { keepStage: true } : {}),
+      ...(Number.isInteger(stageGrid?.cols) && stageGrid.cols >= 2 ? { cols: stageGrid.cols } : {}),
+      ...(Number.isInteger(stageGrid?.rows) && stageGrid.rows >= 2 ? { rows: stageGrid.rows } : {}),
+    };
+  }
+  async function promptPaneChoice(options = {}) {
+    if (promptingPaneChoice) return null;
+    promptingPaneChoice = true;
+    try {
+      const cur = context();
+      const targetPane = options.paneId || cur.paneId || null;
+      const paneMeta = targetPane ? mounted?.session?.getPaneMeta?.(targetPane) : null;
+      const dockTabs = typeof global.FilePreview?.listDockTabs === 'function'
+        ? global.FilePreview.listDockTabs()
+        : [];
+      const choice = await openPanePicker(global, {
+        title: options.title || '新建 / 分窗',
+        defaultDirection: options.defaultDirection || 'horizontal',
+        defaultKind: options.defaultKind || 'terminal',
+        allowStandalone: Boolean(options.allowStandalone),
+        hidePlacement: Boolean(options.hidePlacement),
+        serverId: cur.serverId || 'local',
+        paneId: targetPane,
+        cwd: options.cwd || paneMeta?.cwd || cur.cwd || '',
+        dockTabs,
+        defaultPayload: options.defaultPayload || null,
+        maxLabelLen: PANE_LABEL_MAX_LEN,
+      });
+      if (choice === null) {
+        mounted?.session?.focus?.();
+        return null;
+      }
+      return choice;
+    } finally {
+      promptingPaneChoice = false;
+    }
+  }
   async function promptPaneLabel(explicitLabel, { title = '新建窗格' } = {}) {
     if (explicitLabel !== undefined) {
       return typeof explicitLabel === 'string' ? explicitLabel.trim().slice(0, PANE_LABEL_MAX_LEN) : '';
@@ -513,6 +555,10 @@ export function createWorkbench(global, options = {}) {
     }).finally(() => pending.delete(viewId));
     pending.set(viewId, request); return request;
   }
+  function syncMobileToolsVisibility(owner) {
+    if (!owner?.tools) return;
+    owner.tools.hidden = !mobile() || Boolean(owner.session?.isActivePaneRich?.());
+  }
   function placeToolbar(owner) {
     const topbar = doc.getElementById('ms-topbar');
     if (topbar) { if (!topbar.classList.contains('terminal-layout')) owner.addedTerminalLayout = true; topbar.classList.add('terminal-layout'); }
@@ -528,7 +574,8 @@ export function createWorkbench(global, options = {}) {
     }
     if (owner.actions.parentElement !== dest) dest.append(owner.actions);
     owner.toolbar.hidden = !!target;
-    owner.root.classList.toggle('wb-mobile', mobile()); owner.tools.hidden = !mobile();
+    owner.root.classList.toggle('wb-mobile', mobile());
+    syncMobileToolsVisibility(owner);
     if (!mobile()) { owner.closeDrawer(); owner.primaryStrip?.setSmartKeys?.(null); }
     else owner.refreshSmartKeys?.();
   }
@@ -1171,42 +1218,82 @@ export function createWorkbench(global, options = {}) {
           emit('workbench-pane-title-changed', ctx);
         }
         owner.refreshSmartKeys?.();
+        syncMobileToolsVisibility(owner);
       },
       onAction: (action, detail = {}) => {
         if (mounted !== owner) return;
+        const uiInteractive = Boolean(detail.interactive) || Boolean(owner.session?.consumeInteractiveAction?.(action));
         const run = async () => {
           if (action === 'add-pane') {
-            const { kind, paneId, label, mode } = detail;
-            const useStandaloneParked = mode === 'standalone' && Boolean(owner.session?.parkedStageSupported);
-            if (useStandaloneParked) {
-              const stageGrid = owner.session?.measureStageTargetGrid?.() || null;
-              const keepStage = Boolean(owner.session?._isMobile?.() || global.MobileUI?.isMobile?.());
-              const parkedOpts = {
-                mode: 'standalone',
-                ...(keepStage ? { keepStage: true } : {}),
-                ...(Number.isInteger(stageGrid?.cols) && stageGrid.cols >= 2 ? { cols: stageGrid.cols } : {}),
-                ...(Number.isInteger(stageGrid?.rows) && stageGrid.rows >= 2 ? { rows: stageGrid.rows } : {}),
-              };
-              if (kind === 'browser' || kind === 'doc') return api.splitRich({ direction: 'horizontal', paneId, kind, label, ...parkedOpts });
-              if (kind === 'diff') return api.openGitPreview({ paneId, mode: 'split-right', label, paneMode: 'standalone', keepStage: parkedOpts.keepStage, cols: parkedOpts.cols, rows: parkedOpts.rows });
-              return api.split('horizontal', paneId, { label, ...parkedOpts });
+            let { kind, paneId, label, mode, payload } = detail;
+            let resolvedDirection = null;
+            if (uiInteractive) {
+              const allowStandalone = Boolean(owner.session?.parkedStageSupported);
+              const choice = await promptPaneChoice({
+                title: '新建 / 分窗',
+                defaultDirection: mode === 'standalone' && allowStandalone ? 'standalone' : 'horizontal',
+                allowStandalone,
+                paneId,
+                defaultKind: kind || 'terminal',
+              });
+              if (!choice) return null;
+              if (choice.action === 'promote-dock') {
+                return api.promoteDockTab(choice.dockTab, { targetPaneId: paneId, direction: choice.direction });
+              }
+              kind = choice.kind;
+              label = choice.label;
+              payload = choice.payload;
+              resolvedDirection = choice.direction;
             }
-            const targetId = paneId || context().paneId;
-            const size = targetId ? (owner.session?.getPaneLayoutSize?.(targetId) || owner.session?.getPaneMeta?.(targetId)) : null;
-            const preferVertical = Boolean(
-              size
-              && Number(size.width) > 0
-              && Number(size.width) < NARROW_SPLIT_COLS_THRESHOLD
-              && Number(size.height) >= NARROW_SPLIT_MIN_ROWS,
-            );
-            const direction = preferVertical ? 'vertical' : 'horizontal';
-            if (kind === 'browser' || kind === 'doc') return api.splitRich({ direction, paneId, kind, label });
-            if (kind === 'diff') return api.openGitPreview({ paneId, mode: preferVertical ? 'split-down' : 'split-right', label });
-            return api.split(direction, paneId, { label });
+            const useStandaloneParked = Boolean(owner.session?.parkedStageSupported)
+              && (resolvedDirection === 'standalone' || (!resolvedDirection && mode === 'standalone'));
+            if (useStandaloneParked) {
+              const parkedOpts = buildStandalonePaneOpts(owner);
+              if (kind === 'diff' && (!payload || !payload.path)) {
+                return api.openGitPreview({
+                  paneId,
+                  mode: 'split-right',
+                  label,
+                  skipPicker: true,
+                  paneMode: 'standalone',
+                  keepStage: parkedOpts.keepStage,
+                  cols: parkedOpts.cols,
+                  rows: parkedOpts.rows,
+                });
+              }
+              if (kind && kind !== 'terminal') {
+                return api.splitRich({ direction: 'horizontal', paneId, kind, payload, label, skipPicker: true, ...parkedOpts });
+              }
+              return api.split('horizontal', paneId, { label, skipPicker: true, ...parkedOpts });
+            }
+            let direction = resolvedDirection === 'vertical' || resolvedDirection === 'horizontal' ? resolvedDirection : null;
+            if (!direction) {
+              const targetId = paneId || context().paneId;
+              const size = targetId ? (owner.session?.getPaneLayoutSize?.(targetId) || owner.session?.getPaneMeta?.(targetId)) : null;
+              const preferVertical = Boolean(
+                size
+                && Number(size.width) > 0
+                && Number(size.width) < NARROW_SPLIT_COLS_THRESHOLD
+                && Number(size.height) >= NARROW_SPLIT_MIN_ROWS,
+              );
+              direction = preferVertical ? 'vertical' : 'horizontal';
+            }
+            if (kind === 'diff' && (!payload || !payload.path)) {
+              return api.openGitPreview({ paneId, mode: direction === 'vertical' ? 'split-down' : 'split-right', label, skipPicker: true });
+            }
+            if (kind && kind !== 'terminal') {
+              return api.splitRich({ direction, paneId, kind, payload, label, skipPicker: true });
+            }
+            return api.split(direction, paneId, { label, skipPicker: true });
           }
           if (action === 'split') {
             return api.split(detail.direction || 'horizontal', detail.paneId, {
               label: detail.label,
+              interactive: uiInteractive,
+              skipPicker: detail.skipPicker,
+              allowStandalone: detail.allowStandalone,
+              cwd: detail.cwd,
+              command: detail.command,
               onBeforeRequest: () => owner.session?.recordStageSplitIntent?.(detail.direction === 'vertical' ? 'bottom' : 'right', detail.paneId),
             });
           }
@@ -1216,8 +1303,51 @@ export function createWorkbench(global, options = {}) {
               onBeforeRequest: () => owner.session?.recordStageSplitIntent?.(detail.direction === 'vertical' ? 'bottom' : 'right', detail.paneId),
             });
           }
+          if (action === 'open-in-pane') {
+            const targetPane = detail.paneId || context().paneId;
+            const direction = detail.direction === 'vertical' ? 'vertical' : 'horizontal';
+            return api.splitRich({
+              direction,
+              paneId: targetPane,
+              kind: detail.kind,
+              payload: detail.payload,
+              label: detail.label || '',
+              skipPicker: true,
+              onBeforeRequest: () => owner.session?.recordStageSplitIntent?.(direction === 'vertical' ? 'bottom' : 'right', targetPane),
+            });
+          }
+          if (action === 'split-terminal') {
+            const targetPane = detail.paneId || context().paneId;
+            const direction = detail.direction === 'vertical' ? 'vertical' : 'horizontal';
+            return api.split(direction, targetPane, {
+              label: detail.label || '',
+              cwd: detail.cwd,
+              command: detail.command,
+              skipPicker: true,
+              onBeforeRequest: () => owner.session?.recordStageSplitIntent?.(direction === 'vertical' ? 'bottom' : 'right', targetPane),
+            });
+          }
+          if (action === 'switch-pane-kind') {
+            const targetPane = detail.paneId || context().paneId;
+            const choice = await promptPaneChoice({
+              title: '切换窗格类型',
+              hidePlacement: true,
+              defaultKind: detail.currentKind || 'terminal',
+              paneId: targetPane,
+              defaultPayload: detail.defaultPayload || null,
+            });
+            if (!choice || choice.action === 'promote-dock') return null;
+            return api.setPaneKind({
+              paneId: targetPane,
+              kind: choice.kind,
+              payload: choice.kind === 'terminal' ? '' : (choice.payload || ''),
+              ...(choice.label ? { label: choice.label } : {}),
+            });
+          }
           if (action === 'set-pane-kind') return api.setPaneKind(detail);
           if (action === 'set-pane-payload') return api.setPaneKind({ paneId: detail.paneId, payload: detail.payload });
+          if (action === 'promote-dock-tab') return api.promoteDockTab(detail.dockDrag || detail, { targetPaneId: detail.targetPaneId, zone: detail.zone, direction: detail.direction });
+          if (action === 'reclaim-dock') return api.reclaimPaneToDock(detail.paneId);
           if (action === 'close-pane') return api.closePane(detail.paneId);
           if (action === 'break-pane') return api.breakPane(detail.paneId);
           if (action === 'clear-pane') return api.clearPane(detail.paneId);
@@ -1656,11 +1786,37 @@ export function createWorkbench(global, options = {}) {
         item.setAttribute('role', 'menuitem');
         return item;
       };
-      menu.append(command('左右分割', () => api.split('horizontal')), command('上下分割', () => api.split('vertical')),
+      menu.append(
+        command('新建 / 分窗…', () => api.split('horizontal', null, { interactive: true, allowStandalone: Boolean(owner.session?.parkedStageSupported) })),
+        command('左右分割', () => api.split('horizontal', null, { interactive: true })),
+        command('上下分割', () => api.split('vertical', null, { interactive: true })),
+        command('切换窗格类型…', async () => {
+          const cur = context();
+          const curMeta = cur.paneId ? owner.session?.getPaneMeta?.(cur.paneId) : null;
+          const curKind = curMeta?.kind || 'terminal';
+          const choice = await promptPaneChoice({
+            title: '切换窗格类型',
+            hidePlacement: true,
+            defaultKind: curKind,
+            paneId: cur.paneId,
+            defaultPayload: curKind !== 'terminal' ? parseTilePayload(curMeta?.payload) : null,
+          });
+          if (!choice || choice.action === 'promote-dock') return null;
+          return api.setPaneKind({
+            paneId: cur.paneId,
+            kind: choice.kind,
+            payload: choice.kind === 'terminal' ? '' : (choice.payload || ''),
+            ...(choice.label ? { label: choice.label } : {}),
+          });
+        }),
         command('快速调整布局 (⌘L)', () => global.LayoutPicker?.open?.()),
         command('拆分富窗格: 网页', () => api.splitRich({ kind: 'browser' })),
         command('拆分富窗格: 文档', () => api.splitRich({ kind: 'doc' })),
         command('拆分富窗格: Git 变更', () => api.splitRich({ kind: 'diff' })),
+        command('拆分富窗格: 端口服务', () => api.splitRich({ kind: 'ports' })),
+        command('拆分富窗格: 工作树', () => api.splitRich({ kind: 'worktrees' })),
+        command('拆分富窗格: 会话归档', () => api.splitRich({ kind: 'sessions' })),
+        command('拆分富窗格: 自动化任务', () => api.splitRich({ kind: 'automations' })),
         command('打开 Git 预览', () => api.openGitPreview({ mode: 'sidebar' })),
         command('重新连接', () => owner.session?.refresh()),
         ...(hasPlugin('upload', serverId) ? [command('上传图片 / 文件', () => owner.triggerUpload?.())] : []),
@@ -1912,27 +2068,100 @@ export function createWorkbench(global, options = {}) {
       doc.body.classList.remove('terminal-active');
       announceFocus();
     },
+    openPanePicker(options = {}) {
+      return promptPaneChoice(options);
+    },
     async split(direction = 'horizontal', targetPaneId = null, options = {}) {
       if (!['horizontal', 'vertical'].includes(direction)) throw new Error('无效分割方向');
-      const label = await promptPaneLabel(options?.label, { title: '新建窗格' });
-      if (label === null) return null;
+      const shouldPick = options?.interactive === true
+        || (options?.label === undefined && !options?.skipPicker && typeof global.showPrompt === 'function');
+      let resolvedKind = 'terminal';
+      let resolvedDirection = direction;
+      let label = '';
+      let payload = '';
+      if (shouldPick) {
+        const allowStandalone = options?.allowStandalone ?? Boolean(mounted?.session?.parkedStageSupported);
+        const choice = await promptPaneChoice({
+          title: '新建 / 分窗',
+          defaultDirection: direction,
+          allowStandalone,
+          paneId: targetPaneId,
+        });
+        if (!choice) return null;
+        if (choice.action === 'promote-dock') {
+          return api.promoteDockTab(choice.dockTab, {
+            targetPaneId,
+            direction: choice.direction,
+          });
+        }
+        resolvedKind = choice.kind || 'terminal';
+        resolvedDirection = choice.direction || direction;
+        label = choice.label || '';
+        payload = choice.payload ?? '';
+      } else {
+        const prompted = await promptPaneLabel(options?.label, { title: '新建窗格' });
+        if (prompted === null) return null;
+        label = prompted;
+      }
+      if (resolvedKind !== 'terminal') {
+        const splitDir = resolvedDirection === 'vertical' ? 'vertical' : 'horizontal';
+        const standaloneOpts = resolvedDirection === 'standalone' && mounted?.session?.parkedStageSupported
+          ? buildStandalonePaneOpts(mounted)
+          : {};
+        if (resolvedKind === 'diff' && (!payload || !payload.path)) {
+          return api.openGitPreview({
+            paneId: targetPaneId,
+            mode: splitDir === 'vertical' ? 'split-down' : 'split-right',
+            label,
+            skipPicker: true,
+            paneMode: standaloneOpts.mode || options?.mode,
+            keepStage: standaloneOpts.keepStage ?? options?.keepStage,
+            cols: standaloneOpts.cols ?? options?.cols,
+            rows: standaloneOpts.rows ?? options?.rows,
+            onBeforeRequest: resolvedDirection === 'standalone' ? undefined : options?.onBeforeRequest,
+          });
+        }
+        return api.splitRich({
+          direction: splitDir,
+          paneId: targetPaneId,
+          kind: resolvedKind,
+          payload,
+          label,
+          skipPicker: true,
+          mode: standaloneOpts.mode || options?.mode,
+          keepStage: standaloneOpts.keepStage ?? options?.keepStage,
+          cols: standaloneOpts.cols ?? options?.cols,
+          rows: standaloneOpts.rows ?? options?.rows,
+          cwd: options?.cwd,
+          command: options?.command,
+          onBeforeRequest: resolvedDirection === 'standalone' ? undefined : options?.onBeforeRequest,
+        });
+      }
       const selected = await api.focusedContext();
       if (context().key !== selected.key) throw new Error('工作台焦点已变化，请重新分窗');
-      options?.onBeforeRequest?.();
+      const standaloneOpts = resolvedDirection === 'standalone' && mounted?.session?.parkedStageSupported
+        ? buildStandalonePaneOpts(mounted)
+        : {};
+      if (resolvedDirection !== 'standalone') options?.onBeforeRequest?.();
+      const postDir = resolvedDirection === 'vertical' ? 'vertical' : 'horizontal';
       const path = '/windows/' + encodeURIComponent(selected.windowId) + '/panes';
       return global.Api.post(workspaceApiUrl(selected.serverId, path), {
         paneId: targetPaneId || selected.paneId,
-        direction,
-        ...(options?.mode ? { mode: options.mode } : {}),
-        ...(options?.keepStage ? { keepStage: true } : {}),
-        ...(Number.isInteger(options?.cols) && options.cols >= 2 ? { cols: options.cols } : {}),
-        ...(Number.isInteger(options?.rows) && options.rows >= 2 ? { rows: options.rows } : {}),
+        direction: postDir,
+        ...(standaloneOpts.mode || options?.mode ? { mode: standaloneOpts.mode || options.mode } : {}),
+        ...(standaloneOpts.keepStage ?? options?.keepStage ? { keepStage: true } : {}),
+        ...(Number.isInteger(standaloneOpts.cols ?? options?.cols) && (standaloneOpts.cols ?? options?.cols) >= 2 ? { cols: standaloneOpts.cols ?? options.cols } : {}),
+        ...(Number.isInteger(standaloneOpts.rows ?? options?.rows) && (standaloneOpts.rows ?? options?.rows) >= 2 ? { rows: standaloneOpts.rows ?? options.rows } : {}),
+        ...(options?.cwd ? { cwd: options.cwd } : {}),
+        ...(options?.command ? { command: options.command } : {}),
         ...(label ? { label } : {}),
       });
     },
-    async splitRich({ direction = 'horizontal', paneId = null, kind = 'browser', payload = '', label, mode, keepStage, cols, rows, onBeforeRequest } = {}) {
+    async splitRich({ direction = 'horizontal', paneId = null, kind = 'browser', payload = '', label, mode, keepStage, cols, rows, cwd, command, skipPicker = false, onBeforeRequest } = {}) {
       if (!['horizontal', 'vertical'].includes(direction)) throw new Error('无效分割方向');
-      const resolvedLabel = await promptPaneLabel(label, { title: richPanePromptTitle(kind) });
+      const resolvedLabel = skipPicker
+        ? (typeof label === 'string' ? label.trim().slice(0, PANE_LABEL_MAX_LEN) : '')
+        : await promptPaneLabel(label, { title: richPanePromptTitle(kind) });
       if (resolvedLabel === null) return null;
       const selected = await api.focusedContext();
       if (context().key !== selected.key) throw new Error('工作台焦点已变化，请重新分窗');
@@ -1946,20 +2175,121 @@ export function createWorkbench(global, options = {}) {
         ...(keepStage ? { keepStage: true } : {}),
         ...(Number.isInteger(cols) && cols >= 2 ? { cols } : {}),
         ...(Number.isInteger(rows) && rows >= 2 ? { rows } : {}),
+        ...(cwd ? { cwd } : {}),
+        ...(command ? { command } : {}),
         ...(payload ? { payload } : {}),
         ...(resolvedLabel ? { label: resolvedLabel } : {}),
       });
     },
-    async setPaneKind({ paneId = null, kind, payload } = {}) {
+    async setPaneKind({ paneId = null, kind, payload, label } = {}) {
       const current = context();
       const targetPane = paneId || current.paneId;
       if (!current.serverId || !targetPane) return;
       const result = await global.Api.patch(workspaceApiUrl(current.serverId, '/panes/' + encodeURIComponent(targetPane)), {
         ...(kind !== undefined ? { kind } : {}),
         ...(payload !== undefined ? { payload } : {}),
+        ...(label !== undefined && label !== '' ? { label } : {}),
       });
       mounted?.session?.requestResync?.(targetPane, kind === 'terminal');
+      syncMobileToolsVisibility(mounted);
       return result;
+    },
+    async promoteDockTab(input, options = {}) {
+      const item = input?.dockDrag || input?.dockTab || input;
+      if (!item) return null;
+      const richKind = item.richKind || (item.kind !== 'dock-tab' ? item.kind : '') || (item.tabType === 'file' ? 'doc' : '');
+      if (!isDockableTileKind(richKind)) return null;
+      const selected = await api.focusedContext();
+      const targetPane = options.targetPaneId || item.paneId || selected.paneId;
+      const zone = options.zone || input?.zone || (options.direction === 'vertical' ? 'bottom' : (options.direction === 'horizontal' ? 'right' : null)) || 'right';
+      const payload = item.payload
+        || (item.path ? { path: item.path, ...(item.fragment ? { fragment: item.fragment } : {}) } : {});
+      const label = typeof item.label === 'string' ? item.label.trim().slice(0, PANE_LABEL_MAX_LEN) : '';
+      let result = null;
+      if (zone === 'center') {
+        result = await api.setPaneKind({
+          paneId: targetPane,
+          kind: richKind,
+          payload,
+          ...(label ? { label } : {}),
+        });
+      } else if (options.direction === 'standalone' && mounted?.session?.parkedStageSupported) {
+        const parkedOpts = buildStandalonePaneOpts(mounted);
+        result = await api.splitRich({
+          direction: 'horizontal',
+          paneId: targetPane,
+          kind: richKind,
+          payload,
+          label,
+          skipPicker: true,
+          ...parkedOpts,
+        });
+      } else {
+        const splitDirection = (zone === 'top' || zone === 'bottom' || options.direction === 'vertical') ? 'vertical' : 'horizontal';
+        const intentDir = ['left', 'right', 'top', 'bottom'].includes(zone)
+          ? zone
+          : (splitDirection === 'vertical' ? 'bottom' : 'right');
+        result = await api.splitRich({
+          direction: splitDirection,
+          paneId: targetPane,
+          kind: richKind,
+          payload,
+          label,
+          skipPicker: true,
+          onBeforeRequest: () => mounted?.session?.recordStageSplitIntent?.(intentDir, targetPane),
+        });
+      }
+      global.FilePreview?.consumeDockTab?.(item);
+      return result;
+    },
+    async reclaimPaneToDock(paneId = null) {
+      const current = context();
+      const targetPane = paneId || current.paneId;
+      if (!current.serverId || !targetPane) return null;
+      await mounted?.session?.flushRichPayload?.(targetPane);
+      const entry = mounted?.session?.panes?.get?.(targetPane) || null;
+      const meta = mounted?.session?.getPaneMeta?.(targetPane) || entry?.meta || null;
+      const kind = (entry?.isRich ? entry.renderedKind : null) || meta?.kind || 'terminal';
+      if (!isDockableTileKind(kind)) return null;
+      const rawPayload = (entry?.isRich && entry.renderedPayload !== undefined && entry.renderedPayload !== null)
+        ? entry.renderedPayload
+        : (meta?.payload || '');
+      const payloadData = parseTilePayload(rawPayload);
+      if (kind === 'doc') {
+        if (typeof global.FilePreview?.openDocked !== 'function') {
+          throw new Error('当前环境未加载右侧文档栏');
+        }
+        const rawPath = payloadData.path || payloadData.raw || meta?.cwd || '.';
+        let absPath = rawPath;
+        if (!rawPath.startsWith('/')) {
+          const qs = '?path=' + encodeURIComponent(rawPath) + '&paneId=' + encodeURIComponent(targetPane);
+          const info = await global.Api.get(nodeUrl(current.serverId, '/api/files/info' + qs));
+          absPath = info?.absPath || info?.path || rawPath;
+        }
+        const docked = await global.FilePreview.openDocked(absPath, targetPane, {
+          ...(payloadData.fragment ? { fragment: payloadData.fragment } : {}),
+          activate: true,
+          source: { serverId: current.serverId, paneId: targetPane },
+        });
+        if (docked === false || docked === 'unavailable' || docked === 'busy') return null;
+      } else if (kind === 'diff') {
+        if (typeof global.BlockHost?.open !== 'function') {
+          throw new Error('当前环境未加载右侧 Git 栏');
+        }
+        const opened = global.BlockHost.open('git', { path: payloadData.path || '.', ...payloadData, paneId: targetPane }, { mode: 'dock' });
+        if (!opened) return null;
+      } else if (kind === 'browser') {
+        if (typeof global.BlockHost?.open !== 'function') {
+          throw new Error('当前环境未加载右侧浏览器栏');
+        }
+        const opened = global.BlockHost.open('browser', { ...payloadData, paneId: targetPane }, { mode: 'dock' });
+        if (!opened) return null;
+      }
+      const paneCount = mounted?.session?.panes?.size ?? 1;
+      if (paneCount <= 1) {
+        return api.respawnPane(targetPane, { skipConfirm: true });
+      }
+      return api.closePane(targetPane);
     },
     selectPane(paneId) {
       if (!paneId) return false;
@@ -2022,7 +2352,7 @@ export function createWorkbench(global, options = {}) {
       mounted?.session?.requestResync?.(targetPane, true);
       return result;
     },
-    async openGitPreview({ paneId = null, mode = 'sidebar', label, paneMode, keepStage, cols, rows, onBeforeRequest } = {}) {
+    async openGitPreview({ paneId = null, mode = 'sidebar', label, paneMode, keepStage, cols, rows, skipPicker = false, onBeforeRequest } = {}) {
       const owner = mounted;
       const current = context();
       const targetPane = paneId || current.paneId;
@@ -2030,7 +2360,9 @@ export function createWorkbench(global, options = {}) {
       if (!serverId || !targetPane) return;
       let resolvedLabel;
       if (mode === 'split-down' || mode === 'split-right') {
-        resolvedLabel = await promptPaneLabel(label, { title: richPanePromptTitle('diff') });
+        resolvedLabel = skipPicker
+          ? (typeof label === 'string' ? label.trim().slice(0, PANE_LABEL_MAX_LEN) : '')
+          : await promptPaneLabel(label, { title: richPanePromptTitle('diff') });
         if (resolvedLabel === null) return null;
       }
       let status = null;
@@ -2049,10 +2381,10 @@ export function createWorkbench(global, options = {}) {
         return api.setPaneKind({ paneId: targetPane, kind: 'diff', payload: tilePayload });
       }
       if (mode === 'split-down') {
-        return api.splitRich({ direction: 'vertical', paneId: targetPane, kind: 'diff', payload: tilePayload, label: resolvedLabel, mode: paneMode, keepStage, cols, rows, onBeforeRequest });
+        return api.splitRich({ direction: 'vertical', paneId: targetPane, kind: 'diff', payload: tilePayload, label: resolvedLabel, skipPicker: true, mode: paneMode, keepStage, cols, rows, onBeforeRequest });
       }
       if (mode === 'split-right') {
-        return api.splitRich({ direction: 'horizontal', paneId: targetPane, kind: 'diff', payload: tilePayload, label: resolvedLabel, mode: paneMode, keepStage, cols, rows, onBeforeRequest });
+        return api.splitRich({ direction: 'horizontal', paneId: targetPane, kind: 'diff', payload: tilePayload, label: resolvedLabel, skipPicker: true, mode: paneMode, keepStage, cols, rows, onBeforeRequest });
       }
       throw new Error('无效的 Git 预览位置: ' + mode);
     },
@@ -2483,6 +2815,8 @@ export function apply(ctx, config = {}) {
   ctx.effect(() => {
     const previous = globalThis.Workbench; globalThis.Workbench = api;
     const previousRegistry = globalThis.TileRegistry; globalThis.TileRegistry = TileRegistry;
+    const previousPicker = globalThis.PanePicker;
+    globalThis.PanePicker = { open: (opts) => openPanePicker(globalThis, opts), kinds: PANE_PICKER_KINDS };
     globalThis.dispatchEvent(new CustomEvent('workbench-ready'));
     const unregister = registerWorkbenchShell(globalThis, api);
     return () => {
@@ -2490,6 +2824,7 @@ export function apply(ctx, config = {}) {
       api.dispose();
       if (globalThis.Workbench === api) globalThis.Workbench = previous;
       if (globalThis.TileRegistry === TileRegistry) globalThis.TileRegistry = previousRegistry;
+      if (globalThis.PanePicker && globalThis.PanePicker.kinds === PANE_PICKER_KINDS) globalThis.PanePicker = previousPicker;
     };
   });
 }
