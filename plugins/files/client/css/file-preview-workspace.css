@@ -131,6 +131,17 @@ body.fp-side-resizing .fp-side-resizer::after { width: 2px; left: 5px; backgroun
 .fp-overlay.fp-side .fp-actions .fp-btn-more { width: 28px; min-width: 28px; flex-basis: 28px; padding: 0; }
 .fp-overlay.fp-side .fp-btn-more > span { display: none; }
 .fp-overlay.fp-side.fp-side-maximized { max-width: none; }
+.fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer {
+  inset: var(--mobile-viewport-top, 0px) 0 auto 0;
+  width: 100%;
+  min-width: 0;
+  max-width: 100vw;
+  z-index: 10000;
+  border-left: 0;
+  box-shadow: none;
+}
+.fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer .fp-side-resizer { display: none; }
+.fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer:not(.fp-has-back) .fp-header .fp-btn-back { display: none; }
 .fp-dock-restore {
   margin: 0;
   border-color: var(--workspace-line-strong, var(--fp-line));
@@ -686,7 +697,8 @@ html:is([data-native-transparency], [data-wallpaper-active]) :is(.fp-dock-tabs, 
 html[data-backdrop-active] .fp-dock-tabs {
   border-bottom-color: var(--glass-hairline);
 }
-html[data-native-transparency] .fp-overlay.fp-side.fp-side-maximized {
+html[data-native-transparency] .fp-overlay.fp-side.fp-side-maximized,
+html[data-native-transparency] .fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer {
   background: color-mix(in srgb, var(--fp-bg) 92%, transparent);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
@@ -777,7 +789,8 @@ html[data-wallpaper-active] .fp-overlay.fp-side:not(.fp-side-maximized) {
   -webkit-backdrop-filter: blur(var(--glass-chrome-blur, 14px)) saturate(var(--glass-chrome-sat, 165%)) brightness(var(--glass-chrome-bright, 1.05));
   backdrop-filter: blur(var(--glass-chrome-blur, 14px)) saturate(var(--glass-chrome-sat, 165%)) brightness(var(--glass-chrome-bright, 1.05));
 }
-html[data-wallpaper-active] .fp-overlay.fp-side.fp-side-maximized {
+html[data-wallpaper-active] .fp-overlay.fp-side.fp-side-maximized,
+html[data-wallpaper-active] .fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer {
   background: color-mix(in srgb, var(--fp-bg) 92%, transparent);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;

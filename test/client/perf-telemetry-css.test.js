@@ -125,8 +125,9 @@ describe('perf-telemetry.css native sibling alignment & responsive coexistence',
     expect(mobileRule).toBeDefined();
     expect(mobileRule.body).toMatch(/height:\s*26px/);
 
-    expect(css).toMatch(/\.mobile-header:has\(\.seam-mobile-header-switcher\)\s+\.topbar-perf-chip\.is-mobile\s+\.perf-sec\s*\{[^}]*display:\s*none/);
-    expect(css).toMatch(/\.mobile-header:has\(\.seam-mobile-header-switcher\)\s+\.topbar-perf-chip\.is-mobile:not\(\.is-off\)\s*\{[^}]*padding:\s*0 6px/);
+    expect(css).toMatch(/\.ms-app\s+\.mobile-header\s+\.topbar-perf-chip\.is-mobile\s*\{[^}]*display:\s*none/);
+    expect(css).toContain('.mobile-perf-bar');
+    expect(css).toMatch(/\.mobile-perf-bar\s*\{[^}]*min-height:\s*36px/);
     expect(css).toMatch(/\.ms-app\s+\.mobile-header\s+\.seam-mobile-header-switcher\s+\.pane-pill-perf\s*\{[^}]*display:\s*none/);
 
     // Light, backdrop, and light+backdrop modes must exist and never override :hover or [aria-expanded="true"]

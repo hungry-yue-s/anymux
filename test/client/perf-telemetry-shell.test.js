@@ -845,4 +845,41 @@ describe('AppShell sidebar, agent rows, collapsed radar, and overlay integration
     expect(scheduleSpy).toHaveBeenCalled();
     expect(chip.hidden).toBe(true);
   });
+
+  it('mounts .mobile-perf-bar inside #ms-mobile-workspace-sheet and opens host popover on tap', () => {
+    const { w, doc, setActiveServer } = bootShellDom({ withAppShell: true });
+    w.Store.setServers([{ id: 'local', name: '本机', kind: 'local', immutable: true, address: { host: '127.0.0.1' } }]);
+    const closeSpy = vi.fn();
+    w.AppShell.closeMobileWorkspaceSheet = closeSpy;
+
+    const sheet = doc.createElement('section');
+    sheet.id = 'ms-mobile-workspace-sheet';
+    sheet.innerHTML = '<div class="ms-mobile-workspace-head"><strong>会话与窗口</strong></div>';
+    doc.body.appendChild(sheet);
+
+    const P = w.PerfTelemetry;
+    P.setSnapshot('local', makeSampleFrame());
+
+    const bar = sheet.querySelector('.mobile-perf-bar[data-perf-mobile-bar]');
+    expect(bar).not.toBeNull();
+    expect(bar.textContent).toContain('43%');
+    expect(bar.textContent).toContain('41.4G');
+
+    bar.click();
+    expect(closeSpy).toHaveBeenCalledWith({ restoreFocus: false });
+    const pop = doc.querySelector('.blk-menu.perf-popover[data-perf-popover="host"]');
+    expect(pop).not.toBeNull();
+    P.closePopover();
+
+    P.setMode('off');
+    expect(bar.classList.contains('is-off')).toBe(true);
+    expect(bar.textContent).toContain('主机性能已关闭');
+    P.setMode('standard');
+    expect(bar.textContent).toContain('43%');
+
+    setActiveServer('remote-win');
+    P.setSnapshot('remote-win', { available: false, ts: 1734350002000, host: null, windows: {}, panes: {} });
+    P.notifyServerChange('remote-win');
+    expect(sheet.querySelector('.mobile-perf-bar[data-perf-mobile-bar]')).toBeNull();
+  });
 });

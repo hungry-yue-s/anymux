@@ -155,20 +155,72 @@ body.fp-side-open .topbar-perf-chip {
   display: none;
 }
 
-.mobile-header:has(.seam-mobile-header-switcher) .topbar-perf-chip.is-mobile {
-  flex: 0 0 auto;
-  border-radius: 999px;
-  overflow: hidden;
-}
-
-.mobile-header:has(.seam-mobile-header-switcher) .topbar-perf-chip.is-mobile:not(.is-off) {
-  padding: 0 6px;
-  font-size: 10.5px;
-  max-width: 68px;
-}
-
-.mobile-header:has(.seam-mobile-header-switcher) .topbar-perf-chip.is-mobile .perf-sec {
+.ms-app .mobile-header .topbar-perf-chip.is-mobile {
   display: none;
+}
+
+.mobile-perf-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 36px;
+  margin: 0 0 8px;
+  padding: 6px 10px;
+  border: 1px solid var(--workspace-line, var(--border-subtle));
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--workspace-text, var(--text-primary)) 4%, transparent);
+  color: var(--workspace-muted, var(--text-secondary));
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  text-align: left;
+  cursor: pointer;
+}
+
+.mobile-perf-bar:hover,
+.mobile-perf-bar:active {
+  background: var(--workspace-hover, var(--bg-hover));
+  color: var(--workspace-text, var(--text-primary));
+}
+
+.mobile-perf-bar.is-warn {
+  border-color: color-mix(in srgb, var(--accent-yellow, #e0af68) 38%, var(--workspace-line, var(--border-subtle)));
+}
+
+.mobile-perf-bar.is-hot {
+  border-color: color-mix(in srgb, var(--accent-red, #f7768e) 42%, var(--workspace-line, var(--border-subtle)));
+}
+
+.mobile-perf-bar.is-off {
+  opacity: 0.78;
+}
+
+.mobile-perf-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mobile-perf-item strong {
+  font-weight: 600;
+  color: var(--workspace-text, var(--text-primary));
+}
+
+.mobile-perf-item strong.is-warn {
+  color: var(--perf-warn);
+}
+
+.mobile-perf-item strong.is-hot {
+  color: var(--perf-hot);
+}
+
+.mobile-perf-chev {
+  margin-left: auto;
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0.6;
 }
 
 .topbar-perf-chip.is-off,

@@ -3344,11 +3344,14 @@ export class SeamWindowSession {
 
     const num = doc.createElement('span');
     num.className = 'pane-num';
+    const icoStack = doc.createElement('span');
+    icoStack.className = 'pane-ico-stack';
     const agentStateEl = doc.createElement('span');
     agentStateEl.className = 'pane-agent-state';
     agentStateEl.hidden = true;
     const ico = doc.createElement('span');
     ico.className = 'pane-proc-ico';
+    icoStack.append(agentStateEl, ico);
     const identity = doc.createElement('div');
     identity.className = 'pane-identity';
     const titleEl = doc.createElement('span');
@@ -3421,7 +3424,7 @@ export class SeamWindowSession {
     confirmNo.textContent = '取消';
     confirmBox.append(confirmLabel, confirmYes, confirmNo);
 
-    rail.append(num, agentStateEl, ico, identity, gitSlot, perfChip, actions, confirmBox);
+    rail.append(num, icoStack, identity, gitSlot, perfChip, actions, confirmBox);
 
     const body = doc.createElement('div');
     body.className = 'pane-body';
@@ -3502,6 +3505,7 @@ export class SeamWindowSession {
       panX: 0,
       panY: 0,
       num,
+      icoStack,
       agentStateEl,
       ico,
       titleEl,
@@ -4380,10 +4384,12 @@ export class SeamWindowSession {
       }
       const st = agentInfo?.status;
       if (st && st !== 'idle' && st !== 'session_ended' && typeof agentIcons.statusIcon === 'function') {
+        const isWorkingPane = st === 'working';
         const stateHtml = agentIcons.statusIcon(st, agentInfo.unread, {
           surface: 'pane-header',
           updatedAt: agentInfo.updatedAt,
           interactiveKind: agentInfo.interactiveKind,
+          orbit: isWorkingPane,
         });
         const stateKey = st + ':' + (agentInfo.interactiveKind || '') + ':' + Boolean(agentInfo.unread) + ':' + Boolean(stateHtml);
         if (entry._agentStateKey !== stateKey) {
@@ -4392,12 +4398,14 @@ export class SeamWindowSession {
         }
         const nextHidden = !stateHtml;
         if (entry.agentStateEl.hidden !== nextHidden) entry.agentStateEl.hidden = nextHidden;
+        entry.icoStack?.classList.toggle('is-working-orbit', isWorkingPane && Boolean(stateHtml));
       } else {
         if (entry._agentStateKey) {
           entry._agentStateKey = '';
           entry.agentStateEl.innerHTML = '';
         }
         if (!entry.agentStateEl.hidden) entry.agentStateEl.hidden = true;
+        entry.icoStack?.classList.remove('is-working-orbit');
       }
     } else {
       const icoKey = isRich ? (PANE_ICONS[kind] ? kind : 'rich') : (PANE_ICONS[kind] ? kind : 'shell');
@@ -4410,6 +4418,7 @@ export class SeamWindowSession {
         entry.agentStateEl.innerHTML = '';
       }
       if (!entry.agentStateEl.hidden) entry.agentStateEl.hidden = true;
+      entry.icoStack?.classList.remove('is-working-orbit');
     }
 
     const parsedPayload = isRich ? parseTilePayload(entry.meta.payload) : null;
@@ -6910,17 +6919,19 @@ export class SeamWindowSession {
         return { icoWrap, agentInfo: null };
       }
       if (agentIcons?.appIcon) {
-        const icoWrap = doc.createElement('span');
-        icoWrap.className = 'seam-mobile-pane-ico';
         const st = agentInfo?.status;
+        const isWorking = st === 'working';
+        const icoWrap = doc.createElement('span');
+        icoWrap.className = 'seam-mobile-pane-ico' + (isWorking ? ' is-working-orbit' : '');
         const stHtml = (st && st !== 'idle' && st !== 'session_ended' && typeof agentIcons.statusIcon === 'function')
           ? agentIcons.statusIcon(st, agentInfo.unread, {
               surface: 'pane-header',
               updatedAt: agentInfo.updatedAt,
               interactiveKind: agentInfo.interactiveKind,
+              orbit: isWorking,
             })
           : '';
-        icoWrap.innerHTML = stHtml + agentIcons.appIcon(resolvedKind);
+        icoWrap.innerHTML = stHtml + agentIcons.appIcon(resolvedKind, 'mob-' + entry.paneId);
         return { icoWrap, agentInfo };
       }
       return { icoWrap: null, agentInfo };

@@ -1195,6 +1195,9 @@ html.is-window-blurred .cmd-palette-spinner {
   animation-play-state: paused !important;
 }
 .agent-state-ico.is-working .agent-spinner > svg { width: 13px; height: 13px; display: block; }
+.agent-state-ico.is-working.is-orbit .agent-spinner {
+  animation: agent-spin 0.85s linear infinite;
+}
 .agent-state-ico.is-question { color: var(--agent-question); }
 .agent-state-ico.is-permission { color: var(--agent-permission); }
 .agent-state-ico.is-unconfirmed { color: var(--agent-unconfirmed); }
@@ -1243,6 +1246,41 @@ html.is-window-blurred .cmd-palette-spinner {
   line-height: 1;
 }
 .agent-app-icon.is-letter::after { content: attr(data-letter); }
+.agent-ico-orbit {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 20px;
+  width: 20px;
+  height: 20px;
+}
+.agent-ico-orbit > .agent-state-ico.is-working.is-orbit {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  flex: none;
+  pointer-events: none;
+}
+.agent-ico-orbit > .agent-state-ico.is-working.is-orbit .agent-spinner,
+.agent-ico-orbit > .agent-state-ico.is-working.is-orbit .agent-spinner > svg {
+  width: 100%;
+  height: 100%;
+}
+.agent-ico-orbit > .agent-app-icon {
+  flex: 0 0 11px;
+  width: 11px;
+  height: 11px;
+}
+.agent-ico-orbit > .agent-app-icon > svg,
+.agent-ico-orbit > .agent-app-icon > img.agent-app-img {
+  width: 11px;
+  height: 11px;
+}
+.agent-ico-orbit > .agent-app-icon.is-letter {
+  font-size: 7.5px;
+}
 
 .ms-app .tree-session-row .tree-item { display: flex; align-items: center; }
 .tree-session-status { display: inline-flex; align-items: center; margin-right: 2px; }

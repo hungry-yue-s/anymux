@@ -848,16 +848,20 @@
           : '';
         var appKind = info.appKind || info.agentType || global.AgentIcons.resolveKind(pane.command || pane.name, pane.agentType);
         var iconHtml = global.AgentIcons.appIcon(appKind || 'shell', 'live-' + pane.id);
+        var isWorkingItem = item.status === 'working';
         var statusHtml = global.AgentIcons.statusIcon(item.status, info.unread, {
-          surface: 'pane', updatedAt: info.updatedAt, interactiveKind: kind,
+          surface: 'pane', updatedAt: info.updatedAt, interactiveKind: kind, orbit: isWorkingItem,
         });
+        var leadIconHtml = isWorkingItem
+          ? '<span class="agent-ico-orbit is-working-orbit">' + statusHtml + iconHtml + '</span>'
+          : iconHtml;
         var tsBucket = info.updatedAt ? Math.floor(Number(info.updatedAt) / 15000) * 15000 : 0;
         var relTime = tsBucket ? global.AgentIcons.formatRelativeTime(tsBucket) : '';
         var titleHtml = paneTitle && paneTitle !== item.win.name
           ? '<strong>' + esc(paneTitle) + '</strong><span> · ' + esc(item.win.name) + '</span>'
           : '<strong>' + esc(item.win.name) + '</strong>';
-        var rightHtml = item.status === 'working'
-          ? statusHtml
+        var rightHtml = isWorkingItem
+          ? ''
           : ((cue ? '<span class="sb-live-cue">' + cue + '</span>' : '')
             + (relTime && relTime !== 'now'
               ? '<span class="sb-live-time" data-ts="' + esc(String(tsBucket)) + '">' + esc(relTime) + '</span>'
@@ -875,8 +879,8 @@
           + (isCurrent ? ' aria-current="true"' : '')
           + dragAttrs
           + navAttrs + ' data-locate="1" title="' + esc(tooltip) + '">'
-          + iconHtml + '<span class="sb-live-title">' + titleHtml + '</span>'
-          + (rightHtml ? '<span class="sb-live-right">' + rightHtml + '</span>' : '')
+          + leadIconHtml + '<span class="sb-live-title">' + titleHtml + '</span>'
+          + (rightHtml || isCurrent ? '<span class="sb-live-right">' + rightHtml + '</span>' : '')
           + '</button>';
         var liveChildrenHtml = selfLive._renderAgentChildrenHtml(info, { maxRows: 3, compactClass: 'is-live-children' });
         return '<div class="sb-live-entry"' + idAttrs + '>' + btnHtml + liveChildrenHtml + '</div>';
@@ -1277,16 +1281,22 @@
             + '</span>'
           : '';
 
+        var agentStatusHtml = global.AgentIcons.statusIcon(info.status, info.unread, {
+              surface: 'pane',
+              updatedAt: info.updatedAt,
+              interactiveKind: info.interactiveKind,
+              orbit: info.status === 'working',
+            });
+        var agentAppHtml = global.AgentIcons.appIcon(info.appKind || info.agentType || 'shell', 'pane-' + pane.id);
+        var agentLeadHtml = (info.status === 'working' && agentStatusHtml)
+          ? '<span class="agent-ico-orbit is-working-orbit">' + agentStatusHtml + agentAppHtml + '</span>'
+          : (agentStatusHtml + agentAppHtml);
+
         return '<div class="tree-agent-row' + stateClass + (childrenHtml ? ' has-children' : '') + '" data-pane="' + esc(pane.id) + '" data-session="' + esc(session.id) + '" data-window="' + esc(win.id) + '" data-server-id="' + esc(serverId) + '">'
           + '<button type="button" class="tree-agent-btn ' + (isPaneActive ? 'active' : '') + '"'
           + navAttrs
           + ' title="' + esc(tooltipText) + '">'
-          + global.AgentIcons.statusIcon(info.status, info.unread, {
-              surface: 'pane',
-              updatedAt: info.updatedAt,
-              interactiveKind: info.interactiveKind,
-            })
-          + global.AgentIcons.appIcon(info.appKind || info.agentType || 'shell', 'pane-' + pane.id)
+          + agentLeadHtml
           + '<span class="agent-row-title">' + esc(titleText) + '</span>'
           + subagentHtml
           + metaHtml
@@ -1372,13 +1382,6 @@
           || agentLabel
           || ('窗格 ' + (pane && pane.index != null ? pane.index : idx));
 
-        var statusHtml = (hasIcons && status)
-          ? global.AgentIcons.statusIcon(status, Boolean(info && info.unread), {
-              surface: 'pane',
-              updatedAt: info && info.updatedAt,
-              interactiveKind: info && info.interactiveKind,
-            })
-          : '';
         var appKind = (info && (info.appKind || info.agentType))
           || (hasIcons && typeof global.AgentIcons.resolveKind === 'function'
             ? global.AgentIcons.resolveKind((pane && (pane.command || pane.name)) || '', pane && pane.agentType)
@@ -1386,6 +1389,18 @@
         var appIconHtml = (hasIcons && appKind)
           ? global.AgentIcons.appIcon(appKind, 'pane-' + pane.id)
           : '';
+        var isWorkingPane = status === 'working';
+        var statusHtml = (hasIcons && status)
+          ? global.AgentIcons.statusIcon(status, Boolean(info && info.unread), {
+              surface: 'pane',
+              updatedAt: info && info.updatedAt,
+              interactiveKind: info && info.interactiveKind,
+              orbit: Boolean(isWorkingPane && appIconHtml),
+            })
+          : '';
+        var paneLeadHtml = (isWorkingPane && statusHtml && appIconHtml)
+          ? '<span class="agent-ico-orbit is-working-orbit">' + statusHtml + appIconHtml + '</span>'
+          : (statusHtml + appIconHtml);
 
         var cue = isQuestion
           ? (info && info.interactiveKind === 'plan' ? '待审方案' : '待回答')
@@ -1435,8 +1450,7 @@
           + navAttrs
           + ' data-locate="1"'
           + ' title="' + esc(paneName) + '">'
-          + statusHtml
-          + appIconHtml
+          + paneLeadHtml
           + '<span class="agent-row-title">' + esc(paneName) + '</span>'
           + subagentHtml
           + metaHtml
@@ -1803,6 +1817,9 @@
       if (global.AgentQuotaTelemetry && typeof global.AgentQuotaTelemetry.schedulePatch === 'function') {
         global.AgentQuotaTelemetry.schedulePatch();
       }
+      if (global.PerfTelemetry && typeof global.PerfTelemetry.schedulePatch === 'function') {
+        global.PerfTelemetry.schedulePatch();
+      }
     },
 
     openMobileWorkspaceSheet: function () {
@@ -1847,6 +1864,9 @@
       this._renderMobileWorkspaceTree();
       if (global.AgentQuotaTelemetry && typeof global.AgentQuotaTelemetry.schedulePatch === 'function') {
         global.AgentQuotaTelemetry.schedulePatch();
+      }
+      if (global.PerfTelemetry && typeof global.PerfTelemetry.schedulePatch === 'function') {
+        global.PerfTelemetry.schedulePatch();
       }
       if (global.NotificationPanel && global.NotificationPanel.syncAttention) global.NotificationPanel.syncAttention();
       this._syncNav(route);

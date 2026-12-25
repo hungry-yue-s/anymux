@@ -731,11 +731,108 @@
     return nodes;
   }
 
+  function patchMobileSheetBar(targetDoc) {
+    var doc = targetDoc || global.document;
+    if (!doc || typeof doc.getElementById !== 'function') return;
+    var sheet = doc.getElementById('ms-mobile-workspace-sheet');
+    if (!sheet) return;
+    var existing = sheet.querySelector('.mobile-perf-bar[data-perf-mobile-bar]');
+    var sid = getActiveServerId();
+    var rawSnap = _snapshots.get(sid) || null;
+    var host = getHost(sid);
+    var unavail = isNodeUnavailable(sid) || Boolean(rawSnap && rawSnap.available === false);
+    if (unavail || (_mode !== 'off' && !host)) {
+      if (existing) existing.remove();
+      return;
+    }
+
+    var bar = existing;
+    if (!bar) {
+      bar = doc.createElement('button');
+      bar.type = 'button';
+      bar.className = 'mobile-perf-bar';
+      bar.setAttribute('data-perf-mobile-bar', '1');
+      bar.setAttribute('aria-haspopup', 'dialog');
+      bar.setAttribute('aria-label', '主机性能详情');
+      bar.addEventListener('click', function () {
+        var activeSid = getActiveServerId();
+        if (global.AppShell && typeof global.AppShell.closeMobileWorkspaceSheet === 'function') {
+          global.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
+        }
+        openHostPopover(null, activeSid);
+      });
+      var quotaBar = sheet.querySelector('.mobile-quota-bar[data-quota-mobile-bar]');
+      var head = sheet.querySelector('.ms-mobile-workspace-head');
+      if (quotaBar && quotaBar.parentNode === sheet) {
+        quotaBar.insertAdjacentElement('afterend', bar);
+      } else if (head && head.parentNode === sheet) {
+        head.insertAdjacentElement('afterend', bar);
+      } else {
+        sheet.insertBefore(bar, sheet.firstChild);
+      }
+    }
+
+    if (_mode === 'off') {
+      bar.className = 'mobile-perf-bar is-off';
+      var offIco = doc.createElement('span');
+      offIco.className = 'perf-ico';
+      offIco.setAttribute('aria-hidden', 'true');
+      offIco.appendChild(createPulseSvg(doc));
+      var offText = doc.createElement('span');
+      offText.textContent = '主机性能已关闭 · 点击恢复';
+      replaceElementChildren(bar, [offIco, offText]);
+      return;
+    }
+
+    var memTotalMB = clampNonNeg(host.memTotalMB);
+    var tones = toneFor('host', {
+      cpu: host.cpu,
+      memUsedMB: host.memUsedMB,
+      memPct: host.memPct,
+      memTotalMB: memTotalMB,
+    });
+    bar.className = 'mobile-perf-bar' + (tones.overallTone !== 'cool' ? ' is-' + tones.overallTone : '');
+
+    var ico = doc.createElement('span');
+    ico.className = 'perf-ico';
+    ico.setAttribute('aria-hidden', 'true');
+    ico.appendChild(createPulseSvg(doc));
+
+    var cpuItem = doc.createElement('span');
+    cpuItem.className = 'mobile-perf-item';
+    cpuItem.appendChild(doc.createTextNode('CPU '));
+    var cpuStrong = doc.createElement('strong');
+    cpuStrong.className = 'perf-cpu' + (tones.cpuTone !== 'cool' ? ' is-' + tones.cpuTone : '');
+    cpuStrong.textContent = formatCpu(host.cpu);
+    cpuItem.appendChild(cpuStrong);
+
+    var sep = doc.createElement('span');
+    sep.className = 'perf-sep';
+    sep.setAttribute('aria-hidden', 'true');
+    sep.textContent = '·';
+
+    var memItem = doc.createElement('span');
+    memItem.className = 'mobile-perf-item';
+    memItem.appendChild(doc.createTextNode('内存 '));
+    var memStrong = doc.createElement('strong');
+    memStrong.className = 'perf-mem' + (tones.memTone !== 'cool' ? ' is-' + tones.memTone : '');
+    memStrong.textContent = formatMem(host.memUsedMB) + (memTotalMB > 0 ? ' / ' + formatMem(memTotalMB) : '');
+    memItem.appendChild(memStrong);
+
+    var chev = doc.createElement('span');
+    chev.className = 'mobile-perf-chev';
+    chev.setAttribute('aria-hidden', 'true');
+    chev.textContent = '›';
+
+    replaceElementChildren(bar, [ico, cpuItem, sep, memItem, chev]);
+  }
+
   function _patchRoot(root) {
     var nodes = collectPerfNodes(root);
     for (var i = 0; i < nodes.length; i += 1) {
       patchElement(nodes[i]);
     }
+    patchMobileSheetBar(global.document);
     notifyListeners(_patchListeners, {
       root: root || global.document,
       serverId: getActiveServerId(),
@@ -959,7 +1056,9 @@
     if (hasAnchorBox && top + popH > vh - margin && (rect.top - popH - 6) >= margin) {
       top = rect.top - popH - 6;
     }
-    var preferredLeft = (hasAnchorBox && rect.right > vw / 2) ? (rect.right - popW) : rect.left;
+    var preferredLeft = (!hasAnchorBox && vw <= 767)
+      ? Math.round((vw - popW) / 2)
+      : ((hasAnchorBox && rect.right > vw / 2) ? (rect.right - popW) : rect.left);
     var left = Math.max(margin, Math.min(preferredLeft, Math.max(margin, vw - popW - margin)));
     top = Math.max(margin, Math.min(top, Math.max(margin, vh - popH - margin)));
 

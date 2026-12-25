@@ -1234,4 +1234,17 @@ describe('tabs in the order the user puts them', () => {
     tabItem.dispatchEvent(new win.Event('dragend', { bubbles: true }));
     expect(win.__anymuxDockDrag).toBeNull();
   });
+
+  it('keeps mobile dock preview drawer full-width and omits top-left back button unless drilling down a directory', () => {
+    const mobileFilesCss = fs.readFileSync('plugins/files/client/css/mobile-files.css', 'utf8');
+    const workspaceFilesCss = fs.readFileSync('plugins/files/client/css/file-preview-workspace.css', 'utf8');
+
+    expect(workspaceFilesCss).toMatch(/\.fp-overlay\.fp-side\.fp-dock\.fp-dock-mobile-drawer\s*\{[^}]*max-width:\s*100vw/);
+    expect(workspaceFilesCss).toMatch(/\.fp-overlay\.fp-side\.fp-dock\.fp-dock-mobile-drawer\s*\{[^}]*border-left:\s*0/);
+    expect(workspaceFilesCss).toMatch(/\.fp-overlay\.fp-side\.fp-dock\.fp-dock-mobile-drawer:not\(\.fp-has-back\)\s+\.fp-header\s+\.fp-btn-back\s*\{\s*display:\s*none;\s*\}/);
+
+    expect(mobileFilesCss).toMatch(/\.fp-overlay\.fp-side\.fp-dock\.fp-dock-mobile-drawer:not\(\.fp-has-back\)\s+\.fp-header\s+\.fp-btn-back\s*\{\s*display:\s*none;\s*\}/);
+    expect(mobileFilesCss).toMatch(/\.fp-overlay\.fp-side\.fp-dock\.fp-dock-mobile-drawer\.fp-has-back\s+\.fp-header\s+\.fp-btn-back\s*\{[^}]*white-space:\s*nowrap/);
+    expect(mobileFilesCss).toMatch(/\.fp-header\s+\.fp-btn-back\s*\{[^}]*white-space:\s*nowrap/);
+  });
 });

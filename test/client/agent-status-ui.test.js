@@ -788,4 +788,53 @@ describe('AgentIcons & AgentStatus UI integration', () => {
     w.AgentStatus.refreshRelativeTimes();
     expect(timerNode.textContent).toBe('剩余 5m');
   });
+
+  it('integrates working spinner as an orbit ring around app icons in live strip and agent rows', () => {
+    const w = bootSidebarDom();
+    const now = Date.now();
+    const orbitHtml = w.AgentIcons.statusIcon('working', false, { surface: 'pane', orbit: true });
+    expect(orbitHtml).toContain('is-orbit');
+    expect(orbitHtml).toContain('r="7"');
+    const plainHtml = w.AgentIcons.statusIcon('working', false, { surface: 'pane' });
+    expect(plainHtml).not.toContain('is-orbit');
+    expect(plainHtml).toContain('r="5.5"');
+
+    w.Store.setServers([{ id: 'local', name: 'local', kind: 'local' }]);
+    w.Store.setWorkspace('local', {
+      provider: 'tmux',
+      instanceId: '1:1',
+      actions: {},
+      sessions: [{
+        id: '$1',
+        name: 'work',
+        windows: [{ id: '@1', index: 0, name: 'dev', panes: [{ id: '%1', index: 0, command: 'claude', active: true }] }],
+      }],
+    });
+    w.AgentStatus.setSnapshot('local', {
+      hasAgents: true,
+      serverInstance: '1:1',
+      updatedAt: now,
+      panes: {
+        '%1': { paneId: '%1', agentType: 'claude', appKind: 'claude', status: 'working', prompt: '重构中', updatedAt: now },
+      },
+      windows: { '@1': { windowId: '@1', status: 'working', appKind: 'claude', agentCount: 1, updatedAt: now } },
+      sessions: { '$1': { sessionId: '$1', sessionName: 'work', status: 'working', appKind: 'claude', agentCount: 1, updatedAt: now } },
+    });
+
+    const tree = w.document.getElementById('tree');
+    tree.innerHTML = w.AppShell._renderTree('local', { name: 'terminal', params: { serverId: 'local', sessionId: '$1', windowId: '@1', paneId: '%1' } });
+    const liveOrbit = tree.querySelector('.sb-live-item.is-working .agent-ico-orbit.is-working-orbit');
+    expect(liveOrbit).not.toBeNull();
+    expect(liveOrbit.querySelector('.agent-state-ico.is-working.is-orbit .agent-spinner')).not.toBeNull();
+    expect(liveOrbit.querySelector('.agent-app-icon.is-kind-claude')).not.toBeNull();
+
+    // Standalone pill count remains separate
+    expect(tree.querySelector('.sb-win-pill.is-working .agent-state-ico.is-working:not(.is-orbit)')).not.toBeNull();
+
+    tree.innerHTML = w.AppShell._renderAgentRows('local', { id: '$1' }, { id: '@1', index: 0, name: 'dev', panes: [{ id: '%1', index: 0, command: 'claude' }] }, {});
+    const rowOrbit = tree.querySelector('.tree-agent-btn .agent-ico-orbit.is-working-orbit');
+    expect(rowOrbit).not.toBeNull();
+    expect(rowOrbit.querySelector('.agent-state-ico.is-working.is-orbit')).not.toBeNull();
+    expect(rowOrbit.querySelector('.agent-app-icon.is-kind-claude')).not.toBeNull();
+  });
 });
