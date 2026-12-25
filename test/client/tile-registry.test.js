@@ -198,5 +198,20 @@ describe('TileRegistry & mixed rich Seam panes', () => {
     handle.dispose();
     expect(disposedCount).toBe(1);
     expect(host.querySelector('.seam-tile-diff')).toBeNull();
+
+    // Preserves fromDock across diff payload persistence while excluding it from git block params
+    const persisted = [];
+    const dockHandle = registry.mount('diff', host, {
+      global: win,
+      serverId: 'dev',
+      payload: JSON.stringify({ path: '/repo/docked', fromDock: true }),
+      onUpdatePayload: (next) => persisted.push(next),
+    });
+    const lastMountCall = win.BlockHost.mountEmbedded.mock.calls.at(-1);
+    expect(lastMountCall[2].params).toEqual({ path: '/repo/docked' });
+    expect(lastMountCall[2].params).not.toHaveProperty('fromDock');
+    lastMountCall[2].onParams({ path: '/repo/docked', commit: 'def456' });
+    expect(persisted).toEqual([{ path: '/repo/docked', commit: 'def456', fromDock: true }]);
+    dockHandle.dispose();
   });
 });

@@ -299,6 +299,7 @@ function pickDiffPersistPayload(params = {}, base = {}) {
   for (const key of DIFF_PERSIST_KEYS) {
     if (merged[key] !== undefined && merged[key] !== null) out[key] = merged[key];
   }
+  if (merged.fromDock === true) out.fromDock = true;
   if (!out.path) out.path = '.';
   return out;
 }

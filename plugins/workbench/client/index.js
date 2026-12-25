@@ -2202,8 +2202,9 @@ export function createWorkbench(global, options = {}) {
       const selected = await api.focusedContext();
       const targetPane = options.targetPaneId || item.paneId || selected.paneId;
       const zone = options.zone || input?.zone || (options.direction === 'vertical' ? 'bottom' : (options.direction === 'horizontal' ? 'right' : null)) || 'right';
-      const payload = item.payload
+      const rawPayload = item.payload
         || (item.path ? { path: item.path, ...(item.fragment ? { fragment: item.fragment } : {}) } : {});
+      const payload = { ...(rawPayload && typeof rawPayload === 'object' ? rawPayload : {}), fromDock: true };
       const label = typeof item.label === 'string' ? item.label.trim().slice(0, PANE_LABEL_MAX_LEN) : '';
       let result = null;
       if (zone === 'center') {
@@ -2240,6 +2241,8 @@ export function createWorkbench(global, options = {}) {
         });
       }
       global.FilePreview?.consumeDockTab?.(item);
+      mounted?.session?._resetResizeGuard?.();
+      mounted?.session?.fit?.();
       return result;
     },
     async reclaimPaneToDock(paneId = null) {
@@ -2255,11 +2258,12 @@ export function createWorkbench(global, options = {}) {
         ? entry.renderedPayload
         : (meta?.payload || '');
       const payloadData = parseTilePayload(rawPayload);
+      const { fromDock: _omitFromDock, ...dockPayload } = payloadData;
       if (kind === 'doc') {
         if (typeof global.FilePreview?.openDocked !== 'function') {
           throw new Error('当前环境未加载右侧文档栏');
         }
-        const rawPath = payloadData.path || payloadData.raw || meta?.cwd || '.';
+        const rawPath = dockPayload.path || dockPayload.raw || meta?.cwd || '.';
         let absPath = rawPath;
         if (!rawPath.startsWith('/')) {
           const qs = '?path=' + encodeURIComponent(rawPath) + '&paneId=' + encodeURIComponent(targetPane);
@@ -2267,7 +2271,7 @@ export function createWorkbench(global, options = {}) {
           absPath = info?.absPath || info?.path || rawPath;
         }
         const docked = await global.FilePreview.openDocked(absPath, targetPane, {
-          ...(payloadData.fragment ? { fragment: payloadData.fragment } : {}),
+          ...(dockPayload.fragment ? { fragment: dockPayload.fragment } : {}),
           activate: true,
           source: { serverId: current.serverId, paneId: targetPane },
         });
@@ -2276,20 +2280,22 @@ export function createWorkbench(global, options = {}) {
         if (typeof global.BlockHost?.open !== 'function') {
           throw new Error('当前环境未加载右侧 Git 栏');
         }
-        const opened = global.BlockHost.open('git', { path: payloadData.path || '.', ...payloadData, paneId: targetPane }, { mode: 'dock' });
+        const opened = global.BlockHost.open('git', { path: dockPayload.path || '.', ...dockPayload, paneId: targetPane }, { mode: 'dock' });
         if (!opened) return null;
       } else if (kind === 'browser') {
         if (typeof global.BlockHost?.open !== 'function') {
           throw new Error('当前环境未加载右侧浏览器栏');
         }
-        const opened = global.BlockHost.open('browser', { ...payloadData, paneId: targetPane }, { mode: 'dock' });
+        const opened = global.BlockHost.open('browser', { ...dockPayload, paneId: targetPane }, { mode: 'dock' });
         if (!opened) return null;
       }
       const paneCount = mounted?.session?.panes?.size ?? 1;
-      if (paneCount <= 1) {
-        return api.respawnPane(targetPane, { skipConfirm: true });
-      }
-      return api.closePane(targetPane);
+      const result = paneCount <= 1
+        ? await api.respawnPane(targetPane, { skipConfirm: true })
+        : await api.closePane(targetPane);
+      mounted?.session?._resetResizeGuard?.();
+      mounted?.session?.fit?.();
+      return result;
     },
     selectPane(paneId) {
       if (!paneId) return false;

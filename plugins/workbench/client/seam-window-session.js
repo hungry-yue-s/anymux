@@ -2323,6 +2323,9 @@ export class SeamWindowSession {
     }
     const nextGroupKey = this.stageGroup ? stageGroupTopologyKey(this.stageGroup) : '';
     const stageGroupMutated = !this._isMobile() && Boolean(standaloneNewPaneId || stageGroupsChanged || (hadSpatial && prevGroupKey && nextGroupKey && prevGroupKey !== nextGroupKey && (insertedStagePaneId || paneRemoved)));
+    if (paneAdded || paneRemoved || stageGroupMutated) {
+      this._resetResizeGuard();
+    }
 
     let panesTopologyChanged = Boolean(this._pendingPanesChanged);
     this._pendingPanesChanged = false;
@@ -2427,9 +2430,23 @@ export class SeamWindowSession {
       this._ensurePaneRenderer(entry, meta);
       if (!entry.isRich && entry.term && !entry.restoring && Number.isInteger(meta.width) && Number.isInteger(meta.height) && meta.width >= 2 && meta.height >= 2 && !this._shouldSkipOffstageLayoutResize(entry, meta)) {
         if (inFlip && entry.everHydrated && (entry.term.cols !== meta.width || entry.term.rows !== meta.height)) {
+          const prevDeferred = entry._flipDeferredResize;
+          if (prevDeferred && (prevDeferred.cols !== meta.width || prevDeferred.rows !== meta.height)
+            && (entry._flipDeferredResizeOutputs?.length || 0) > 0) {
+            entry._flipDeferredResizeMultiStep = true;
+          }
           entry._flipDeferredResize = { cols: meta.width, rows: meta.height };
+          entry._flipDeferredResizeEpoch = this.epoch;
+          entry._flipDeferredResizeOutputs ||= [];
           this._scheduleFlipDeferredSafetyFlush();
         } else {
+          if (entry._flipDeferredResize) {
+            if (inFlip && (entry._flipDeferredResizeOutputs?.length || 0) > 0
+              && (entry._flipDeferredResize.cols !== meta.width || entry._flipDeferredResize.rows !== meta.height)) {
+              entry._flipDeferredResizeMultiStep = true;
+            }
+            this._flushDeferredFlipResize(entry);
+          }
           this._resizePaneTerminal(entry, meta.width, meta.height);
         }
       }
@@ -2445,12 +2462,20 @@ export class SeamWindowSession {
     this._becameReady();
     this._reportPaneFocus({ deferSnapshot: Boolean(shouldRezoomActive) });
     this._notifyStageView({ persist: stageGroupMutated });
-    if (!this._draggingDivider && this.status === 'live'
-      && !(this._spatialFlipUntil > Date.now() && !shouldUnzoomForStageSplit && !shouldUnzoomForSavedMode && !explicitTmuxUnzoom)
-      && (this._isMobile() || hadSpatial || this.stageMode === 'cockpit' || this.stageMode === 'deck' || shouldUnzoomForSavedMode || explicitTmuxUnzoom)) {
-      this.fit();
-      if (shouldUnzoomForStageSplit && this._stageLayoutSupported && !this._stageLayoutOverrideActive && !this._stageLayoutTimer) {
-        this.zoomPane(this.activePaneId, false);
+    const shouldFitAfterLayout = Boolean(
+      !this._draggingDivider
+      && this.status === 'live'
+      && (this._isMobile() || hadSpatial || this.stageMode === 'cockpit' || this.stageMode === 'deck' || shouldUnzoomForSavedMode || explicitTmuxUnzoom),
+    );
+    if (shouldFitAfterLayout) {
+      if (this._spatialFlipUntil > Date.now() && !shouldUnzoomForStageSplit && !shouldUnzoomForSavedMode && !explicitTmuxUnzoom) {
+        this._flipDeferredFit = true;
+        this._scheduleFlipDeferredSafetyFlush();
+      } else {
+        this.fit();
+        if (shouldUnzoomForStageSplit && this._stageLayoutSupported && !this._stageLayoutOverrideActive && !this._stageLayoutTimer) {
+          this.zoomPane(this.activePaneId, false);
+        }
       }
     }
     this._scheduleViewportDemand();
@@ -2461,6 +2486,47 @@ export class SeamWindowSession {
     entry._flipDeferredSnapshot = null;
     entry._flipDeferredOutputs = [];
     entry._flipDeferredOutputBytes = 0;
+  }
+
+  _clearDeferredFlipResize(entry) {
+    if (!entry) return;
+    entry._flipDeferredResize = null;
+    entry._flipDeferredResizeEpoch = 0;
+    entry._flipDeferredResizeOutputs = [];
+    entry._flipDeferredResizeOutputBytes = 0;
+    entry._flipDeferredResizeMultiStep = false;
+  }
+
+  _flushDeferredFlipResize(entry) {
+    if (!entry?._flipDeferredResize) return;
+    const pending = entry._flipDeferredResize;
+    const epoch = entry._flipDeferredResizeEpoch;
+    const queuedOutputs = entry._flipDeferredResizeOutputs || [];
+    const multiStep = Boolean(entry._flipDeferredResizeMultiStep);
+    this._clearDeferredFlipResize(entry);
+    if (this.disposed || entry.isRich || !entry.term || !this.panes.has(entry.paneId)) return;
+    if (!entry.restoring
+      && entry.el?.isConnected && !entry.el.closest?.('.seam-stage-ghost')
+      && !this._shouldSkipOffstageLayoutResize(entry, { width: pending.cols, height: pending.rows })) {
+      this._resizePaneTerminal(entry, pending.cols, pending.rows);
+    }
+    if (queuedOutputs.length && (!epoch || epoch === this.epoch)) {
+      if (entry.restoring) {
+        for (const chunk of queuedOutputs) {
+          entry.pendingBytes += chunk.byteLength;
+          if (entry.pendingBytes > MAX_RENDER_BACKLOG) { this._drop(true, '终端输出积压，正在恢复'); return; }
+          entry.pendingWrites.push(chunk);
+        }
+      } else if (entry.hydrated) {
+        for (const chunk of queuedOutputs) {
+          this._observeLivePaneOutput(entry, chunk);
+          this._queueLiveWrite(entry, chunk, this.epoch);
+        }
+      }
+    }
+    if (multiStep && !entry.restoring && this.status === 'live') {
+      this.requestResync(entry.paneId, true);
+    }
   }
 
   _flushDeferredFlipSnapshot(entry) {
@@ -2523,15 +2589,7 @@ export class SeamWindowSession {
         hasDeferredOffstage = true;
       } else {
         this._flushDeferredFlipSnapshot(entry);
-      }
-      if (entry._flipDeferredResize) {
-        const pending = entry._flipDeferredResize;
-        entry._flipDeferredResize = null;
-        if (!this.disposed && !entry.isRich && entry.term && !entry.restoring
-          && entry.el?.isConnected && !entry.el.closest?.('.seam-stage-ghost')
-          && !this._shouldSkipOffstageLayoutResize(entry, { width: pending.cols, height: pending.rows })) {
-          this._resizePaneTerminal(entry, pending.cols, pending.rows);
-        }
+        this._flushDeferredFlipResize(entry);
       }
       if (entry._domBlockFillDeferred) {
         entry._domBlockFillDeferred = false;
@@ -2552,8 +2610,9 @@ export class SeamWindowSession {
       this._ensurePaneRenderer(entry, entry.meta);
     }
     if (entry.isRich) return;
-    if (entry._flipDeferredSnapshot && !(this._spatialFlipUntil > Date.now())) {
+    if ((entry._flipDeferredSnapshot || entry._flipDeferredResize) && !(this._spatialFlipUntil > Date.now())) {
       this._flushDeferredFlipSnapshot(entry);
+      this._flushDeferredFlipResize(entry);
     }
     if (frame.kind === 'output') {
       if (!entry.term) {
@@ -2571,6 +2630,12 @@ export class SeamWindowSession {
         entry._flipDeferredOutputBytes = (entry._flipDeferredOutputBytes || 0) + frame.data.byteLength;
         if (entry._flipDeferredOutputBytes > MAX_RENDER_BACKLOG) { this._drop(true, '终端输出积压，正在恢复'); return; }
         entry._flipDeferredOutputs.push(frame.data);
+        return;
+      }
+      if (entry._flipDeferredResize && (!entry._flipDeferredResizeEpoch || entry._flipDeferredResizeEpoch === epoch)) {
+        entry._flipDeferredResizeOutputBytes = (entry._flipDeferredResizeOutputBytes || 0) + frame.data.byteLength;
+        if (entry._flipDeferredResizeOutputBytes > MAX_RENDER_BACKLOG) { this._drop(true, '终端输出积压，正在恢复'); return; }
+        (entry._flipDeferredResizeOutputs ||= []).push(frame.data);
         return;
       }
       if (entry.restoring) {
@@ -2646,6 +2711,9 @@ export class SeamWindowSession {
       entry._flipDeferredSnapshot = { frame, epoch };
       entry._flipDeferredOutputs = [];
       entry._flipDeferredOutputBytes = 0;
+      entry._flipDeferredResizeOutputs = [];
+      entry._flipDeferredResizeOutputBytes = 0;
+      entry._flipDeferredResizeMultiStep = false;
       entry.lastSeq = frame.seq;
       this._applySnapshotHistory(entry, frame.historyLines, frame.historyTotal);
       this._scheduleFlipDeferredSafetyFlush();
@@ -2657,7 +2725,7 @@ export class SeamWindowSession {
   }
 
   _applySnapshotFrame(entry, frame, epoch) {
-    entry._flipDeferredResize = null;
+    this._clearDeferredFlipResize(entry);
 
     // Snapshot fence (`0x02` or assembled `0x03`): always authoritative over an ordered WebSocket.
     let restoreAnchor = null;
@@ -3130,6 +3198,8 @@ export class SeamWindowSession {
     entry.tileHandle?.dispose?.();
     entry.tileHandle = null;
     entry.opened = false;
+    this._clearDeferredFlipSnapshot(entry);
+    this._clearDeferredFlipResize(entry);
     entry._pendingSnapshot = null;
     entry._pendingOutput = [];
     entry._pendingOutputBytes = 0;
@@ -3147,6 +3217,7 @@ export class SeamWindowSession {
         if (entry.renderedPayload !== payload) {
           entry.renderedPayload = payload;
           entry.tileHandle.update?.(this._buildTileContext(entry, kind, payload));
+          this._syncPaneStageButtons(entry);
         }
         return;
       }
@@ -3161,6 +3232,7 @@ export class SeamWindowSession {
       entry.el.classList.add('is-rich');
       if (entry.reclaimBtn) entry.reclaimBtn.hidden = !isDockableTileKind(kind);
       entry.tileHandle = registry.mount(kind, entry.body, this._buildTileContext(entry, kind, payload));
+      this._syncPaneStageButtons(entry);
       this._installRichMobilePaneSwipe(entry);
       if (!wasRich && this._isMobile()) this._renderMobilePaneBar();
       return;
@@ -3177,6 +3249,7 @@ export class SeamWindowSession {
     entry.renderedPayload = '';
     entry.el.classList.remove('is-rich');
     if (entry.reclaimBtn) entry.reclaimBtn.hidden = true;
+    this._syncPaneStageButtons(entry);
     if (wasRich && this._isMobile()) this._renderMobilePaneBar();
     if (this.nativeTerminal) {
       if (!entry.nativePlaceholder) {
@@ -3469,6 +3542,11 @@ export class SeamWindowSession {
       _pendingSnapshot: null,
       _pendingOutput: [],
       _pendingOutputBytes: 0,
+      _flipDeferredResize: null,
+      _flipDeferredResizeEpoch: 0,
+      _flipDeferredResizeOutputs: [],
+      _flipDeferredResizeOutputBytes: 0,
+      _flipDeferredResizeMultiStep: false,
       kittyTracker: new TerminalKittyKeyboardModeTracker(),
       mobileModes: createMobileModeTracker(),
       selectionOverlay: null,
@@ -4396,10 +4474,26 @@ export class SeamWindowSession {
     }
   }
 
+  _isDockOriginatedPane(entry) {
+    if (!entry) return false;
+    const kind = (entry.isRich ? entry.renderedKind : null) || entry.meta?.kind || '';
+    if (!kind || kind === 'terminal' || !isDockableTileKind(kind)) return false;
+    const rawPayload = (entry.renderedPayload !== undefined && entry.renderedPayload !== null && entry.renderedPayload !== '')
+      ? entry.renderedPayload
+      : (entry.meta?.payload || '');
+    return parseTilePayload(rawPayload)?.fromDock === true;
+  }
+
   _syncPaneStageButtons(entry) {
     if (!entry) return;
     const isSpatial = this._isSpatialFocusMode();
-    const showUnstage = Boolean(isSpatial && this._isStageSplit() && !this._isMobileSinglePane() && containsStagePane(this.stageGroup, entry.paneId));
+    const showUnstage = Boolean(
+      isSpatial
+      && this._isStageSplit()
+      && !this._isMobileSinglePane()
+      && containsStagePane(this.stageGroup, entry.paneId)
+      && !this._isDockOriginatedPane(entry),
+    );
     if (entry.unstageBtn) entry.unstageBtn.hidden = !showUnstage;
     const isZoomed = this._isPaneFocusedStage(entry.paneId);
     entry.zoomBtn.classList.toggle('is-zoomed', isZoomed);
@@ -7371,13 +7465,21 @@ export class SeamWindowSession {
                 this._clearNativeFlipRestBoxes({ cancelAnimations: false });
                 if (this.nativeTerminal && !this.parked && this.visible) {
                   this._scheduleNativeGeometry();
+                  if (this._flipDeferredFit && !this._draggingDivider && this.status === 'live') {
+                    this._flipDeferredFit = false;
+                    this.fit();
+                  }
                 } else if (!flipSync && !this.parked && this.visible) {
                   for (const pid of this._stagePaneIds()) {
                     this._syncVisiblePaneRenderer(this.panes.get(pid));
                   }
                   if (!this._draggingDivider && this.status === 'live') {
+                    this._flipDeferredFit = false;
                     this.fit();
                   }
+                } else if (this._flipDeferredFit && !this.parked && this.visible && !this._draggingDivider && this.status === 'live') {
+                  this._flipDeferredFit = false;
+                  this.fit();
                 }
               },
             });
@@ -7386,6 +7488,10 @@ export class SeamWindowSession {
             this._spatialFlipUntil = 0;
             host.classList?.remove('is-stage-transitioning');
             this._flushDeferredFlipSnapshots();
+            if (this._flipDeferredFit && !this.parked && this.visible && !this._draggingDivider && this.status === 'live') {
+              this._flipDeferredFit = false;
+              this.fit();
+            }
             this._syncDisconnectedPaneWebgl();
           }
           if (this.nativeTerminal && !this.parked && this.visible && !syncedNativeWithTransition) this._syncNativeGeometryOrPendingWindowEnter();
@@ -8185,7 +8291,7 @@ export class SeamWindowSession {
           : []),
         ...(entry?.isRich ? [{ id: 'to-terminal', label: '切换回终端', action: () => this.onAction('set-pane-kind', { paneId, kind: 'terminal' }) }] : []),
         ...(this._isStageSplit() && containsStagePane(this.stageGroup, paneId) ? [
-          { id: 'unstage', label: '退出窗格组', action: () => this.unstagePane(paneId) },
+          ...(!this._isDockOriginatedPane(entry) ? [{ id: 'unstage', label: '退出窗格组', action: () => this.unstagePane(paneId) }] : []),
           ...(this.activeStageGroupId ? [{ id: 'dissolve-stage-group', label: '解散窗格组', action: () => this.dissolveStageGroup(this.activeStageGroupId) }] : []),
         ] : []),
         { id: 'zoom', label: this._isPaneFocusedStage(paneId) ? '还原窗格' : '最大化窗格', action: () => this._togglePaneZoom(paneId) },
@@ -8256,12 +8362,17 @@ export class SeamWindowSession {
       }
 
       const stagedCardItems = (paneId) => {
+        const entry = this.panes.get(paneId);
         const stagedItems = [];
         if (paneId !== this.activePaneId) {
           stagedItems.push({ id: 'focus', label: '聚焦窗格', action: () => this.selectPane(paneId) });
         }
         if (this._isStageSplit()) {
-          stagedItems.push({ id: 'unstage', label: '收回至后台', action: () => this.unstagePane(paneId) });
+          if (this._isDockOriginatedPane(entry)) {
+            stagedItems.push({ id: 'reclaim-dock', label: '收回至右侧栏', action: () => this.onAction('reclaim-dock', { paneId }) });
+          } else {
+            stagedItems.push({ id: 'unstage', label: '收回至后台', action: () => this.unstagePane(paneId) });
+          }
         }
         const moveItem = this._buildMoveToWindowMenuItem({ paneId });
         if (moveItem) stagedItems.push(moveItem);
@@ -9045,6 +9156,7 @@ export class SeamWindowSession {
   _resetResizeGuard() {
     this.lastRequestedSize = null;
     this.lastRequestedStageSize = null;
+    this._lastStageSplitSizeSig = null;
     this._resizeHistory?.clear();
     this._resizeHistoryEnv = null;
   }

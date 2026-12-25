@@ -5389,6 +5389,257 @@ describe('active cockpit wing card & group highlighting + FLIP role isolation', 
     }
   });
 
+  it('buffers live output during cockpit mid-FLIP _flipDeferredResize and flushes it strictly after resizing term', async () => {
+    vi.useFakeTimers();
+    const f = createSessionFixture();
+    const session = new SeamWindowSession(f.win, { container: f.host, target, stageMode: 'cockpit' });
+    try {
+      await session.ready;
+      const ws = f.sockets[0];
+      hydrateThreePanes(ws, { zoomed: false, activePaneId: '%1' });
+      session.stageGroup = {
+        type: 'split',
+        dir: 'row',
+        ratios: [0.5, 0.5],
+        children: [{ type: 'pane', paneId: '%1' }, { type: 'pane', paneId: '%2' }],
+      };
+      session._renderTree();
+
+      const p1 = session.panes.get('%1');
+      const p2 = session.panes.get('%2');
+      const stageEl = f.host.querySelector('.seam-cockpit-stage');
+      stageEl.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 660 });
+      p1.el.getBoundingClientRect = () => ({ left: 8, top: 8, width: p1.el.closest?.('.seam-split') ? 346 : 700, height: 660 });
+      p2.el.getBoundingClientRect = () => ({ left: 362, top: 8, width: 346, height: 660 });
+
+      const animHandles = [];
+      f.win.HTMLElement.prototype.animate = function mockAnimate() {
+        const handle = { onfinish: null, oncancel: null, cancel() {} };
+        animHandles.push(handle);
+        return handle;
+      };
+      f.win.HTMLElement.prototype.getAnimations = () => [];
+
+      const events = [];
+      const origResize = p1.term.resize.bind(p1.term);
+      const origWrite = p1.term.write.bind(p1.term);
+      vi.spyOn(p1.term, 'resize').mockImplementation((cols, rows) => {
+        events.push(`resize:${cols}x${rows}`);
+        origResize(cols, rows);
+      });
+      vi.spyOn(p1.term, 'write').mockImplementation((data, done) => {
+        const text = typeof data === 'string' ? data : new TextDecoder().decode(data);
+        events.push(`write:${p1.term.cols}:${text}`);
+        origWrite(data, done);
+      });
+
+      // Reclaim/close %2 in Cockpit: paneRemoved FLIP starts while %1 expands 40 -> 120 cols
+      ws.onmessage({ data: JSON.stringify({
+        type: 'layout',
+        windowId: '@1',
+        windowCols: 120,
+        windowRows: 36,
+        zoomed: false,
+        activePaneId: '%1',
+        layoutString: 'after-reclaim',
+        tree: {
+          type: 'split', dir: 'row', width: 120, height: 36,
+          children: [
+            { type: 'pane', id: '%1', index: 0, width: 120, height: 36 },
+            { type: 'pane', id: '%3', index: 1, width: 38, height: 36, parked: true },
+          ],
+        },
+        panes: [
+          { id: '%1', index: 0, active: true, command: 'claude', width: 120, height: 36 },
+          { id: '%3', index: 1, active: false, command: 'npm', width: 38, height: 36, parked: true },
+        ],
+      }) });
+
+      expect(animHandles.length).toBeGreaterThan(0);
+      expect(p1._flipDeferredResize).toEqual({ cols: 120, rows: 36 });
+      expect(events).toEqual([]);
+
+      // Live TUI SIGWINCH redraw arrives at new width while term is still 40 cols during FLIP
+      ws.onmessage({ data: encodeOutputBinary({ paneId: '%1', seq: 10, text: '\x1b[?7lwide-tui-redraw' }) });
+      await Promise.resolve();
+      expect(events).toEqual([]);
+
+      // Once FLIP settles, resize runs synchronously before buffered wide output writes
+      animHandles.forEach((h) => h.onfinish?.());
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(p1._flipDeferredResize).toBeNull();
+      expect(p1.term.cols).toBe(120);
+      expect(events).toEqual([
+        'resize:120x36',
+        'write:120:\x1b[?7lwide-tui-redraw',
+      ]);
+      expect(ws.sent.some((m) => m.type === 'resync' && m.forceSnapshot === true)).toBe(false);
+    } finally {
+      session.dispose();
+      f.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('requests forceSnapshot resync when multiple deferred layout sizes interleave with live output during a single FLIP', async () => {
+    vi.useFakeTimers();
+    const f = createSessionFixture();
+    const session = new SeamWindowSession(f.win, { container: f.host, target, stageMode: 'cockpit' });
+    try {
+      await session.ready;
+      const ws = f.sockets[0];
+      hydrateThreePanes(ws, { zoomed: false, activePaneId: '%1' });
+      session.stageGroup = {
+        type: 'split',
+        dir: 'row',
+        ratios: [0.5, 0.5],
+        children: [{ type: 'pane', paneId: '%1' }, { type: 'pane', paneId: '%2' }],
+      };
+      session._renderTree();
+
+      const p1 = session.panes.get('%1');
+      const p2 = session.panes.get('%2');
+      const stageEl = f.host.querySelector('.seam-cockpit-stage');
+      stageEl.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 660 });
+      p1.el.getBoundingClientRect = () => ({ left: 8, top: 8, width: p1.el.closest?.('.seam-split') ? 346 : 700, height: 660 });
+      p2.el.getBoundingClientRect = () => ({ left: 362, top: 8, width: 346, height: 660 });
+
+      const animHandles = [];
+      f.win.HTMLElement.prototype.animate = function mockAnimate() {
+        const handle = { onfinish: null, oncancel: null, cancel() {} };
+        animHandles.push(handle);
+        return handle;
+      };
+      f.win.HTMLElement.prototype.getAnimations = () => [];
+
+      // First deferred layout step (40 -> 120 cols) + live output
+      ws.onmessage({ data: JSON.stringify({
+        type: 'layout',
+        windowId: '@1',
+        windowCols: 120,
+        windowRows: 36,
+        zoomed: false,
+        activePaneId: '%1',
+        layoutString: 'step-1',
+        tree: { type: 'pane', id: '%1', index: 0, width: 120, height: 36 },
+        panes: [
+          { id: '%1', index: 0, active: true, command: 'claude', width: 120, height: 36 },
+          { id: '%3', index: 1, active: false, command: 'npm', width: 38, height: 36, parked: true },
+        ],
+      }) });
+      ws.onmessage({ data: encodeOutputBinary({ paneId: '%1', seq: 10, text: 'step1-output' }) });
+
+      // Second deferred layout step during the same FLIP (120 -> 95 cols) + live output
+      ws.onmessage({ data: JSON.stringify({
+        type: 'layout',
+        windowId: '@1',
+        windowCols: 95,
+        windowRows: 36,
+        zoomed: false,
+        activePaneId: '%1',
+        layoutString: 'step-2',
+        tree: { type: 'pane', id: '%1', index: 0, width: 95, height: 36 },
+        panes: [
+          { id: '%1', index: 0, active: true, command: 'claude', width: 95, height: 36 },
+          { id: '%3', index: 1, active: false, command: 'npm', width: 38, height: 36, parked: true },
+        ],
+      }) });
+      ws.onmessage({ data: encodeOutputBinary({ paneId: '%1', seq: 11, text: 'step2-output' }) });
+      expect(p1._flipDeferredResize).toEqual({ cols: 95, rows: 36 });
+
+      ws.sent.length = 0;
+      animHandles.forEach((h) => h.onfinish?.());
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(p1.term.cols).toBe(95);
+      expect(ws.sent).toContainEqual({ type: 'resync', paneId: '%1', forceSnapshot: true });
+    } finally {
+      session.dispose();
+      f.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('resets resize guard and defers layout fit() during FLIP until onfinish settles', async () => {
+    vi.useFakeTimers();
+    const f = createSessionFixture();
+    const session = new SeamWindowSession(f.win, { container: f.host, target, stageMode: 'cockpit' });
+    try {
+      await session.ready;
+      Object.defineProperties(session.treeHost, {
+        clientWidth: { configurable: true, get: () => 1000 },
+        clientHeight: { configurable: true, get: () => 680 },
+      });
+      const ws = f.sockets[0];
+      hydrateThreePanes(ws, { zoomed: false, activePaneId: '%1' });
+      session.stageGroup = {
+        type: 'split',
+        dir: 'row',
+        ratios: [0.5, 0.5],
+        children: [{ type: 'pane', paneId: '%1' }, { type: 'pane', paneId: '%2' }],
+      };
+      session._renderTree();
+
+      // Saturate resize guard prior to pane removal
+      session.lastRequestedSize = '124:36';
+      session._lastStageSplitSizeSig = '%1:60x36,%2:60x36';
+      session._resizeHistory.add('100:36');
+      session._resizeHistory.add('110:36');
+      session._resizeHistory.add('124:36');
+
+      const p1 = session.panes.get('%1');
+      const p2 = session.panes.get('%2');
+      const stageEl = f.host.querySelector('.seam-cockpit-stage');
+      stageEl.getBoundingClientRect = () => ({ left: 8, top: 8, width: 700, height: 660 });
+      p1.el.getBoundingClientRect = () => ({ left: 8, top: 8, width: p1.el.closest?.('.seam-split') ? 346 : 700, height: 660 });
+      p2.el.getBoundingClientRect = () => ({ left: 362, top: 8, width: 346, height: 660 });
+
+      const animHandles = [];
+      f.win.HTMLElement.prototype.animate = function mockAnimate() {
+        const handle = { onfinish: null, oncancel: null, cancel() {} };
+        animHandles.push(handle);
+        return handle;
+      };
+      f.win.HTMLElement.prototype.getAnimations = () => [];
+
+      const fitSpy = vi.spyOn(session, 'fit');
+      ws.sent.length = 0;
+
+      ws.onmessage({ data: JSON.stringify({
+        type: 'layout',
+        windowId: '@1',
+        windowCols: 90,
+        windowRows: 36,
+        zoomed: false,
+        activePaneId: '%1',
+        layoutString: 'removed-2',
+        tree: { type: 'pane', id: '%1', index: 0, width: 90, height: 36 },
+        panes: [
+          { id: '%1', index: 0, active: true, command: 'claude', width: 90, height: 36 },
+          { id: '%3', index: 1, active: false, command: 'npm', width: 38, height: 36, parked: true },
+        ],
+      }) });
+
+      expect(session.lastRequestedSize).toBeNull();
+      expect(session._lastStageSplitSizeSig).toBeNull();
+      expect(session._resizeHistory.size).toBe(0);
+      expect(session._flipDeferredFit).toBe(true);
+      expect(fitSpy).not.toHaveBeenCalled();
+
+      animHandles.forEach((h) => h.onfinish?.());
+      expect(fitSpy).toHaveBeenCalledTimes(1);
+      expect(session._flipDeferredFit).toBe(false);
+
+      vi.advanceTimersByTime(50);
+      expect(ws.sent.some((m) => m.type === 'resize-window')).toBe(true);
+    } finally {
+      session.dispose();
+      f.close();
+      vi.useRealTimers();
+    }
+  });
+
   it('reads cockpit wing scrollTop before mutating stage DOM on renderCockpitView', () => {
     const f = createSessionFixture();
     const doc = f.win.document;

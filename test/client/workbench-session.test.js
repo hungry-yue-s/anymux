@@ -5420,4 +5420,120 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     f.close();
     fm.close();
   });
+
+  it('hides unstage rail button and unstage menu entries for fromDock rich panes while keeping reclaim-dock', async () => {
+    const f = fixture();
+    const menus = [];
+    f.win.ContextMenu = { open: (spec) => menus.push(spec), installLongPress: () => () => {} };
+    f.win.TileRegistry = {
+      mount: vi.fn((_kind, host, ctx) => {
+        host.textContent = ctx.kind;
+        return { update: vi.fn(), dispose: vi.fn() };
+      }),
+    };
+    const actions = [];
+    const session = new SeamWindowSession(f.win, {
+      container: f.host,
+      target,
+      stageMode: 'cockpit',
+      onAction: (action, detail) => actions.push({ action, detail }),
+    });
+    await session.ready;
+    const socket = f.sockets[0];
+    socket.readyState = 1;
+    socket.onopen?.();
+    socket.onmessage({ data: JSON.stringify({
+      type: 'ready',
+      protocol: 1,
+      instanceId: '42:123',
+      sessionId: '$1',
+      windowId: '@1',
+      windowCols: 150,
+      windowRows: 36,
+      zoomed: false,
+      sizeLease: 'owner',
+      inputAllowed: true,
+      foreignClient: false,
+      soloClient: true,
+    }) });
+
+    const panes = [
+      { id: '%1', index: 0, active: false, width: 50, height: 36, cwd: '/app', command: 'claude' },
+      { id: '%2', index: 1, active: true, width: 50, height: 36, cwd: '/app', kind: 'doc', payload: JSON.stringify({ path: '/app/README.md', fromDock: true }) },
+      { id: '%3', index: 2, active: false, width: 50, height: 36, cwd: '/app', kind: 'diff', payload: JSON.stringify({ path: '/app' }) },
+      { id: '%4', index: 3, active: false, width: 50, height: 36, cwd: '/app', command: 'zsh' },
+    ];
+    sendLayout(socket, {
+      windowCols: 150,
+      windowRows: 36,
+      zoomed: false,
+      activePaneId: '%2',
+      panes,
+      tree: {
+        type: 'split',
+        dir: 'row',
+        width: 150,
+        height: 36,
+        children: panes.map((p) => ({ type: 'pane', paneId: p.id, width: p.width, height: p.height })),
+      },
+    });
+
+    session.stageGroup = {
+      type: 'split',
+      dir: 'row',
+      ratios: [0.34, 0.33, 0.33],
+      children: [
+        { type: 'pane', paneId: '%1' },
+        { type: 'pane', paneId: '%2' },
+        { type: 'pane', paneId: '%3' },
+      ],
+    };
+    session.stageGroups = [{ id: 'sg-1', root: session.stageGroup, activePaneId: '%2' }];
+    session.activeStageGroupId = 'sg-1';
+    session._treeTopologyKey = '';
+    session._renderTree();
+    session._syncActivePaneState();
+
+    // Dock-originated rich pane %2: shows reclaim-dock rail button, hides unstage ('退回侧翼')
+    const pane2 = f.host.querySelector('.seam-pane[data-pane-id="%2"]');
+    expect(pane2.querySelector('[data-pane-action="reclaim-dock"]')?.hidden).toBe(false);
+    expect(pane2.querySelector('[data-pane-action="unstage"]')?.hidden).toBe(true);
+
+    // Non-dock rich pane %3: shows both reclaim-dock and unstage rail buttons
+    const pane3 = f.host.querySelector('.seam-pane[data-pane-id="%3"]');
+    expect(pane3.querySelector('[data-pane-action="reclaim-dock"]')?.hidden).toBe(false);
+    expect(pane3.querySelector('[data-pane-action="unstage"]')?.hidden).toBe(false);
+
+    // Rail context menu on %2 includes reclaim-dock and omits unstage; %3 keeps both
+    const rail2 = pane2.querySelector('.seam-rail');
+    rail2.dispatchEvent(new f.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 12, clientY: 16 }));
+    const rail2Menu = menus.at(-1);
+    expect(rail2Menu.items.some((i) => i.id === 'reclaim-dock')).toBe(true);
+    expect(rail2Menu.items.some((i) => i.id === 'unstage')).toBe(false);
+
+    const rail3 = pane3.querySelector('.seam-rail');
+    rail3.dispatchEvent(new f.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 12, clientY: 16 }));
+    const rail3Menu = menus.at(-1);
+    expect(rail3Menu.items.some((i) => i.id === 'reclaim-dock')).toBe(true);
+    expect(rail3Menu.items.some((i) => i.id === 'unstage')).toBe(true);
+
+    // Wing staged group member context menu replaces 'unstage' with 'reclaim-dock' on %2
+    const stagedRow2 = f.host.querySelector('.seam-group-member-row[data-pane-id="%2"]');
+    expect(stagedRow2).not.toBeNull();
+    stagedRow2.dispatchEvent(new f.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 24 }));
+    const staged2Menu = menus.at(-1);
+    expect(staged2Menu.items.some((i) => i.id === 'reclaim-dock')).toBe(true);
+    expect(staged2Menu.items.some((i) => i.id === 'unstage')).toBe(false);
+    staged2Menu.items.find((i) => i.id === 'reclaim-dock').action();
+    expect(actions).toContainEqual({ action: 'reclaim-dock', detail: { paneId: '%2' } });
+
+    const stagedRow3 = f.host.querySelector('.seam-group-member-row[data-pane-id="%3"]');
+    expect(stagedRow3).not.toBeNull();
+    stagedRow3.dispatchEvent(new f.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 24 }));
+    const staged3Menu = menus.at(-1);
+    expect(staged3Menu.items.some((i) => i.id === 'unstage')).toBe(true);
+
+    session.dispose();
+    f.close();
+  });
 });

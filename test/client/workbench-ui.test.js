@@ -1927,42 +1927,57 @@ describe('native workbench UI', () => {
     await f.api.render('dev', view.id, { container: f.host });
     const session = f.sessions[0];
     session.flushRichPayload = vi.fn(async () => {});
+    session._resetResizeGuard = vi.fn();
+    session.fit = vi.fn();
 
-    // 1. Promote file tab to split & center replace
-    await f.api.promoteDockTab({ kind: 'dock-tab', tabType: 'file', tabId: 3, richKind: 'doc', payload: { path: '/srv/README.md' }, label: 'README.md' }, { targetPaneId: '%1', zone: 'bottom' });
+    // 1. Promote file tab to split & center replace (stamps fromDock without mutating input)
+    const docPayload = { path: '/srv/README.md' };
+    await f.api.promoteDockTab({ kind: 'dock-tab', tabType: 'file', tabId: 3, richKind: 'doc', payload: docPayload, label: 'README.md' }, { targetPaneId: '%1', zone: 'bottom' });
+    expect(docPayload).toEqual({ path: '/srv/README.md' });
     expect(f.win.Api.post).toHaveBeenLastCalledWith('/n/dev/api/workspace/windows/%401/panes', {
       paneId: '%1',
       direction: 'vertical',
       kind: 'doc',
-      payload: { path: '/srv/README.md' },
+      payload: { path: '/srv/README.md', fromDock: true },
       label: 'README.md',
     });
     expect(consumeDockTab).toHaveBeenCalledTimes(1);
+    expect(session._resetResizeGuard).toHaveBeenCalledTimes(1);
+    expect(session.fit).toHaveBeenCalledTimes(1);
 
     await f.api.promoteDockTab({ kind: 'dock-tab', tabType: 'block', persistKey: 'git:repo', richKind: 'diff', payload: { path: '/srv/repo' }, label: 'Git' }, { targetPaneId: '%1', zone: 'center' });
     expect(f.win.Api.patch).toHaveBeenLastCalledWith('/n/dev/api/workspace/panes/%251', {
       kind: 'diff',
-      payload: { path: '/srv/repo' },
+      payload: { path: '/srv/repo', fromDock: true },
       label: 'Git',
     });
 
     // 2. Single-pane reclaim re-opens in dock and respawns (NEVER close-window)
-    session.panes = new Map([['%1', { paneId: '%1', isRich: true, renderedKind: 'doc', renderedPayload: '{"path":"/srv/NOTES.md"}', meta: { kind: 'doc', payload: '{"path":"/srv/NOTES.md"}' } }]]);
+    session._resetResizeGuard.mockClear();
+    session.fit.mockClear();
+    session.panes = new Map([['%1', { paneId: '%1', isRich: true, renderedKind: 'doc', renderedPayload: '{"path":"/srv/NOTES.md","fromDock":true}', meta: { kind: 'doc', payload: '{"path":"/srv/NOTES.md","fromDock":true}' } }]]);
     await f.api.reclaimPaneToDock('%1');
     expect(session.flushRichPayload).toHaveBeenCalledWith('%1');
     expect(openDocked).toHaveBeenCalledWith('/srv/NOTES.md', '%1', expect.objectContaining({ activate: true }));
     expect(f.win.Api.post).toHaveBeenLastCalledWith('/n/dev/api/workspace/panes/%251/respawn', {});
     expect(f.win.Api.del).not.toHaveBeenCalled();
+    expect(session._resetResizeGuard).toHaveBeenCalledTimes(1);
+    expect(session.fit).toHaveBeenCalledTimes(1);
 
-    // 3. Multi-pane reclaim closes only the pane after opening in dock
+    // 3. Multi-pane reclaim closes only the pane after opening in dock and strips fromDock from BlockHost params
+    session._resetResizeGuard.mockClear();
+    session.fit.mockClear();
     session.panes.set('%2', { paneId: '%2', isRich: false, meta: { kind: 'terminal' } });
     session.getPaneMeta = (id) => session.panes.get(id)?.meta || null;
     session.panes.get('%1').renderedKind = 'diff';
-    session.panes.get('%1').renderedPayload = '{"path":"/srv/repo"}';
-    session.panes.get('%1').meta = { kind: 'diff', payload: '{"path":"/srv/repo"}' };
+    session.panes.get('%1').renderedPayload = '{"path":"/srv/repo","fromDock":true}';
+    session.panes.get('%1').meta = { kind: 'diff', payload: '{"path":"/srv/repo","fromDock":true}' };
     await f.api.reclaimPaneToDock('%1');
-    expect(f.win.BlockHost.open).toHaveBeenCalledWith('git', expect.objectContaining({ path: '/srv/repo', paneId: '%1' }), { mode: 'dock' });
+    expect(f.win.BlockHost.open).toHaveBeenCalledWith('git', { path: '/srv/repo', paneId: '%1' }, { mode: 'dock' });
+    expect(f.win.BlockHost.open.mock.calls[0][1]).not.toHaveProperty('fromDock');
     expect(f.win.Api.del).toHaveBeenCalledWith('/n/dev/api/workspace/panes/%251');
+    expect(session._resetResizeGuard).toHaveBeenCalledTimes(1);
+    expect(session.fit).toHaveBeenCalledTimes(1);
 
     // 4. Mobile soft-key bar hides on rich panes and returns on terminal panes
     const fm = fixture();
