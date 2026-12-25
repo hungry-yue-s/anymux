@@ -555,9 +555,84 @@ export function createWorkbench(global, options = {}) {
     }).finally(() => pending.delete(viewId));
     pending.set(viewId, request); return request;
   }
+  function syncMobileMenuItems(owner) {
+    if (!owner?.menu) return;
+    const isMob = mobile();
+    const isRichActive = Boolean(owner.session?.isActivePaneRich?.());
+    for (const item of owner.menu.querySelectorAll('.wb-menu-item')) {
+      if (item.dataset.wbRole === 'new-or-split') {
+        item.textContent = isMob ? '新建 / 打开…' : '新建 / 分窗…';
+      }
+      const hideDesktopOnly = item.dataset.wbDesktopOnly === '1' && isMob;
+      const hideTerminalOnly = item.dataset.wbTerminalOnly === '1' && isMob && isRichActive;
+      item.hidden = Boolean(hideDesktopOnly || hideTerminalOnly);
+    }
+  }
   function syncMobileToolsVisibility(owner) {
-    if (!owner?.tools) return;
-    owner.tools.hidden = !mobile() || Boolean(owner.session?.isActivePaneRich?.());
+    const isMob = mobile();
+    const isRichActive = Boolean(owner?.session?.isActivePaneRich?.());
+    if (owner?.tools) owner.tools.hidden = !isMob || isRichActive;
+    if (owner?.richBar) {
+      owner.richBar.hidden = !isMob || !isRichActive;
+      if (!owner.richBar.hidden) owner.syncRichBar?.();
+    }
+    syncMobileMenuItems(owner);
+  }
+  async function openMobilePreview(kind, { paneId = null, payload = null } = {}) {
+    const current = context();
+    const targetPane = paneId || current.paneId;
+    if (!current.serverId || !targetPane) return null;
+    if (kind === 'doc') {
+      const rawPath = typeof payload?.path === 'string' ? payload.path.trim() : '';
+      if (!rawPath || rawPath === '.') {
+        if (typeof global.FilePreview?.openFile === 'function') {
+          return global.FilePreview.openFile('.', targetPane, { source: { serverId: current.serverId, paneId: targetPane } });
+        }
+        return null;
+      }
+      let absPath = rawPath;
+      if (!rawPath.startsWith('/') && typeof global.Api?.get === 'function') {
+        try {
+          const qs = '?path=' + encodeURIComponent(rawPath) + '&paneId=' + encodeURIComponent(targetPane);
+          const info = await global.Api.get(nodeUrl(current.serverId, '/api/files/info' + qs));
+          absPath = info?.absPath || info?.path || rawPath;
+        } catch { /* fall back to rawPath */ }
+      }
+      if (typeof global.FilePreview?.openDocked === 'function') {
+        const res = await global.FilePreview.openDocked(absPath, targetPane, {
+          ...(payload?.fragment ? { fragment: payload.fragment } : {}),
+          activate: true,
+          revealOverlay: true,
+          source: { serverId: current.serverId, paneId: targetPane },
+        });
+        if (res && res !== 'busy' && res !== 'unavailable') return res;
+      }
+      if (typeof global.FilePreview?.openFile === 'function') {
+        return global.FilePreview.openFile(absPath, targetPane, { source: { serverId: current.serverId, paneId: targetPane } });
+      }
+      return null;
+    }
+    if (kind === 'diff') {
+      return api.openGitPreview({ paneId: targetPane, mode: 'sidebar' });
+    }
+    if (kind === 'browser') {
+      let url = typeof payload?.url === 'string' ? payload.url.trim() : '';
+      if (!url) {
+        const choice = await promptPaneChoice({
+          title: '打开网页预览',
+          defaultKind: 'browser',
+          hidePlacement: true,
+          paneId: targetPane,
+        });
+        if (!choice) return null;
+        url = typeof choice.payload?.url === 'string' ? choice.payload.url.trim() : '';
+      }
+      if (typeof global.BlockHost?.open !== 'function') {
+        throw new Error('当前环境未加载网页预览');
+      }
+      return global.BlockHost.open('browser', { ...(url ? { url } : {}), paneId: targetPane }, { mode: 'dock' });
+    }
+    return null;
   }
   function placeToolbar(owner) {
     const topbar = doc.getElementById('ms-topbar');
@@ -1121,6 +1196,40 @@ export function createWorkbench(global, options = {}) {
     });
     owner.triggerUpload = triggerUpload;
     owner.tools = tools; owner.primaryStrip = primaryStrip; owner.closeDrawer = () => toggleDrawer(false);
+    const richBar = element('div', 'wb-mobile-rich-bar');
+    richBar.hidden = true;
+    const findBackTerminalPaneId = () => {
+      const panes = owner.session?.panes;
+      if (!panes || typeof panes.get !== 'function') return null;
+      if (owner.lastTerminalPaneId && panes.has(owner.lastTerminalPaneId) && !panes.get(owner.lastTerminalPaneId)?.isRich) {
+        return owner.lastTerminalPaneId;
+      }
+      for (const entry of panes.values()) {
+        if (!entry.isRich) return entry.paneId;
+      }
+      return null;
+    };
+    const richBack = button('终端', '返回终端', () => {
+      const targetId = findBackTerminalPaneId();
+      if (targetId) owner.session?.selectPane?.(targetId);
+    }, 'wb-mobile-rich-back');
+    richBack.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg><span>终端</span>';
+    const richActions = element('div', 'wb-mobile-rich-actions');
+    const richSwitch = button('切换', '切换终端与预览', () => owner.session?.toggleMobilePaneDrawer?.(), 'wb-mobile-rich-action');
+    const richRevert = button('切回终端', '将当前窗格切回终端', () => {
+      const curId = owner.session?.activePaneId || context().paneId;
+      if (curId) void api.setPaneKind({ paneId: curId, kind: 'terminal' }).catch(notify);
+    }, 'wb-mobile-rich-action');
+    richActions.append(richSwitch, richRevert);
+    richBar.append(richBack, richActions);
+    owner.richBar = richBar;
+    owner.syncRichBar = () => {
+      const backTermId = findBackTerminalPaneId();
+      const paneCount = owner.session?.panes?.size ?? 1;
+      richBack.hidden = !backTermId;
+      richRevert.hidden = Boolean(backTermId && paneCount > 1);
+    };
+    owner.root.append(richBar);
     owner.toolsCleanup = () => {
       primaryStrip.destroy();
       global.removeEventListener?.('agent-status-changed', onAgentStatusChanged);
@@ -1209,6 +1318,9 @@ export function createWorkbench(global, options = {}) {
         if (mounted !== owner || !store.get(view.id)) return;
         const saved = store.get(view.id);
         if (saved.sessionId !== confirmed.sessionId || saved.windowId !== confirmed.windowId) { store.follow(view.id, confirmed); changed(); }
+        if (confirmed?.paneId && !owner.session?.isActivePaneRich?.()) {
+          owner.lastTerminalPaneId = confirmed.paneId;
+        }
         consumePendingFocusPane(owner.session, confirmed.paneId);
         announceFocus();
         const ctx = context();
@@ -1230,7 +1342,7 @@ export function createWorkbench(global, options = {}) {
             if (uiInteractive) {
               const allowStandalone = Boolean(owner.session?.parkedStageSupported);
               const choice = await promptPaneChoice({
-                title: '新建 / 分窗',
+                title: mobile() ? '新建 / 打开' : '新建 / 分窗',
                 defaultDirection: mode === 'standalone' && allowStandalone ? 'standalone' : 'horizontal',
                 allowStandalone,
                 paneId,
@@ -1244,6 +1356,9 @@ export function createWorkbench(global, options = {}) {
               label = choice.label;
               payload = choice.payload;
               resolvedDirection = choice.direction;
+            }
+            if (mobile() && kind && kind !== 'terminal') {
+              return openMobilePreview(kind, { paneId, payload });
             }
             const useStandaloneParked = Boolean(owner.session?.parkedStageSupported)
               && (resolvedDirection === 'standalone' || (!resolvedDirection && mode === 'standalone'));
@@ -1346,6 +1461,7 @@ export function createWorkbench(global, options = {}) {
           }
           if (action === 'set-pane-kind') return api.setPaneKind(detail);
           if (action === 'set-pane-payload') return api.setPaneKind({ paneId: detail.paneId, payload: detail.payload });
+          if (action === 'mobile-open-preview') return openMobilePreview(detail.kind, detail);
           if (action === 'promote-dock-tab') return api.promoteDockTab(detail.dockDrag || detail, { targetPaneId: detail.targetPaneId, zone: detail.zone, direction: detail.direction });
           if (action === 'reclaim-dock') return api.reclaimPaneToDock(detail.paneId);
           if (action === 'close-pane') return api.closePane(detail.paneId);
@@ -1781,15 +1897,18 @@ export function createWorkbench(global, options = {}) {
       const menu = element('div', 'wb-command-menu');
       menu.setAttribute('role', 'menu');
       menu.setAttribute('aria-label', '更多终端操作');
-      const command = (label, run) => {
+      const command = (label, run, { desktopOnly = false, terminalOnly = false, roleKey = '' } = {}) => {
         const item = button(label, label, () => { more.open = false; return run(); }, 'wb-menu-item');
         item.setAttribute('role', 'menuitem');
+        if (desktopOnly) item.dataset.wbDesktopOnly = '1';
+        if (terminalOnly) item.dataset.wbTerminalOnly = '1';
+        if (roleKey) item.dataset.wbRole = roleKey;
         return item;
       };
       menu.append(
-        command('新建 / 分窗…', () => api.split('horizontal', null, { interactive: true, allowStandalone: Boolean(owner.session?.parkedStageSupported) })),
-        command('左右分割', () => api.split('horizontal', null, { interactive: true })),
-        command('上下分割', () => api.split('vertical', null, { interactive: true })),
+        command('新建 / 分窗…', () => api.split('horizontal', null, { interactive: true, allowStandalone: Boolean(owner.session?.parkedStageSupported) }), { roleKey: 'new-or-split' }),
+        command('左右分割', () => api.split('horizontal', null, { interactive: true }), { desktopOnly: true }),
+        command('上下分割', () => api.split('vertical', null, { interactive: true }), { desktopOnly: true }),
         command('切换窗格类型…', async () => {
           const cur = context();
           const curMeta = cur.paneId ? owner.session?.getPaneMeta?.(cur.paneId) : null;
@@ -1808,38 +1927,41 @@ export function createWorkbench(global, options = {}) {
             payload: choice.kind === 'terminal' ? '' : (choice.payload || ''),
             ...(choice.label ? { label: choice.label } : {}),
           });
-        }),
-        command('快速调整布局 (⌘L)', () => global.LayoutPicker?.open?.()),
-        command('拆分富窗格: 网页', () => api.splitRich({ kind: 'browser' })),
-        command('拆分富窗格: 文档', () => api.splitRich({ kind: 'doc' })),
-        command('拆分富窗格: Git 变更', () => api.splitRich({ kind: 'diff' })),
-        command('拆分富窗格: 端口服务', () => api.splitRich({ kind: 'ports' })),
-        command('拆分富窗格: 工作树', () => api.splitRich({ kind: 'worktrees' })),
-        command('拆分富窗格: 会话归档', () => api.splitRich({ kind: 'sessions' })),
-        command('拆分富窗格: 自动化任务', () => api.splitRich({ kind: 'automations' })),
-        command('打开 Git 预览', () => api.openGitPreview({ mode: 'sidebar' })),
+        }, { desktopOnly: true }),
+        command('快速调整布局 (⌘L)', () => global.LayoutPicker?.open?.(), { desktopOnly: true }),
+        command('拆分富窗格: 网页', () => api.splitRich({ kind: 'browser' }), { desktopOnly: true }),
+        command('拆分富窗格: 文档', () => api.splitRich({ kind: 'doc' }), { desktopOnly: true }),
+        command('拆分富窗格: Git 变更', () => api.splitRich({ kind: 'diff' }), { desktopOnly: true }),
+        command('拆分富窗格: 端口服务', () => api.splitRich({ kind: 'ports' }), { desktopOnly: true }),
+        command('拆分富窗格: 工作树', () => api.splitRich({ kind: 'worktrees' }), { desktopOnly: true }),
+        command('拆分富窗格: 会话归档', () => api.splitRich({ kind: 'sessions' }), { desktopOnly: true }),
+        command('拆分富窗格: 自动化任务', () => api.splitRich({ kind: 'automations' }), { desktopOnly: true }),
+        command('打开 Git 预览', () => api.openGitPreview({ mode: 'sidebar' }), { desktopOnly: true }),
         command('重新连接', () => owner.session?.refresh()),
         ...(hasPlugin('upload', serverId) ? [command('上传图片 / 文件', () => owner.triggerUpload?.())] : []),
         command('粘贴', async () => {
           const selected = context(); const text = await global.navigator.clipboard.readText();
           if (context().key !== selected.key) throw new Error('原生焦点已变化，请重新粘贴');
           if (!owner.session?.paste(text)) throw new Error('终端尚未连接，内容未发送');
-        }), command('更多历史', () => api.openHistory()),
-        command('重置窗格', () => api.respawnPane()),
-        command('减小字号', () => owner.session?.setFontSize(owner.session.fontSize - 1)),
-        command('增大字号', () => owner.session?.setFontSize(owner.session.fontSize + 1)),
-        command('重命名工作台', () => api.renameView(viewId)),
+        }, { terminalOnly: true }), command('更多历史', () => api.openHistory(), { terminalOnly: true }),
+        command('重置窗格', () => api.respawnPane(), { terminalOnly: true }),
+        command('减小字号', () => owner.session?.setFontSize(owner.session.fontSize - 1), { terminalOnly: true }),
+        command('增大字号', () => owner.session?.setFontSize(owner.session.fontSize + 1), { terminalOnly: true }),
+        command('重命名工作台', () => api.renameView(viewId), { desktopOnly: true }),
         command('关闭本地工作台', () => {
           const closing = viewNow() || view;
           global.MsApp?.allowLegacyTerminal?.(serverId, closing?.sessionId, closing?.windowId);
           api.closeView(viewId);
           global.Router.go({ name: 'terminal', params: { serverId } });
-        }));
-      const getMenuItems = () => Array.from(menu.querySelectorAll('.wb-menu-item:not([disabled])'));
+        }, { desktopOnly: true }));
+      const getMenuItems = () => Array.from(menu.querySelectorAll('.wb-menu-item:not([disabled]):not([hidden])'));
       more.addEventListener('toggle', () => {
         summary.setAttribute('aria-expanded', String(more.open));
-        if (more.open && doc.activeElement === summary) {
-          getMenuItems()[0]?.focus({ preventScroll: true });
+        if (more.open) {
+          syncMobileMenuItems(owner);
+          if (doc.activeElement === summary) {
+            getMenuItems()[0]?.focus({ preventScroll: true });
+          }
         }
       });
       more.addEventListener('keydown', (event) => {
@@ -2104,6 +2226,9 @@ export function createWorkbench(global, options = {}) {
         label = prompted;
       }
       if (resolvedKind !== 'terminal') {
+        if (mobile()) {
+          return openMobilePreview(resolvedKind, { paneId: targetPaneId, payload });
+        }
         const splitDir = resolvedDirection === 'vertical' ? 'vertical' : 'horizontal';
         const standaloneOpts = resolvedDirection === 'standalone' && mounted?.session?.parkedStageSupported
           ? buildStandalonePaneOpts(mounted)

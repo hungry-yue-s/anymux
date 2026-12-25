@@ -13,6 +13,8 @@ export const PANE_PICKER_KINDS = Object.freeze([
   { kind: 'automations', label: '自动化任务', desc: '查看并立即触发定时任务', paramType: null },
 ]);
 
+export const MOBILE_PANE_PICKER_KINDS = Object.freeze(['terminal', 'doc', 'diff', 'browser']);
+
 const KIND_ICONS = Object.freeze({
   terminal: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 8 4 4-4 4M13 16h5"/></svg>',
   browser: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>',
@@ -103,17 +105,21 @@ export function openPanePicker(global = globalThis, options = {}) {
   const prevClose = activeClosers.get(doc);
   if (typeof prevClose === 'function') prevClose(null);
 
-  const titleText = options.title || '新建 / 分窗';
-  const hidePlacement = Boolean(options.hidePlacement);
+  const mobileSheet = isMobileViewport(global);
+  const visibleKinds = mobileSheet
+    ? MOBILE_PANE_PICKER_KINDS.map((k) => PANE_PICKER_KINDS.find((item) => item.kind === k)).filter(Boolean)
+    : PANE_PICKER_KINDS;
+  const titleText = options.title || (mobileSheet ? '新建 / 打开' : '新建 / 分窗');
+  const hidePlacement = Boolean(options.hidePlacement || mobileSheet);
   const allowStandalone = Boolean(options.allowStandalone);
   const validDirections = allowStandalone ? ['horizontal', 'vertical', 'standalone'] : ['horizontal', 'vertical'];
   let currentDirection = validDirections.includes(options.defaultDirection) ? options.defaultDirection : 'horizontal';
-  let currentKind = PANE_PICKER_KINDS.some((item) => item.kind === options.defaultKind) ? options.defaultKind : 'terminal';
+  let currentKind = visibleKinds.some((item) => item.kind === options.defaultKind) ? options.defaultKind : 'terminal';
   const maxLabelLen = Number.isInteger(options.maxLabelLen) && options.maxLabelLen > 0 ? options.maxLabelLen : 64;
   const serverId = options.serverId || 'local';
   const paneId = options.paneId || null;
   const defaultCwd = typeof options.cwd === 'string' ? options.cwd.trim() : '';
-  const dockTabs = Array.isArray(options.dockTabs) ? options.dockTabs.filter(Boolean) : [];
+  const dockTabs = (!mobileSheet && Array.isArray(options.dockTabs)) ? options.dockTabs.filter(Boolean) : [];
   const defaultPayload = options.defaultPayload && typeof options.defaultPayload === 'object' ? options.defaultPayload : {};
 
   return new Promise((resolve) => {
@@ -122,7 +128,7 @@ export function openPanePicker(global = globalThis, options = {}) {
     const prevFocus = doc.activeElement && typeof doc.activeElement.focus === 'function' ? doc.activeElement : null;
 
     const overlay = doc.createElement('div');
-    overlay.className = 'modal-overlay wb-pane-picker-overlay' + (isMobileViewport(global) ? ' is-mobile-sheet' : '');
+    overlay.className = 'modal-overlay wb-pane-picker-overlay' + (mobileSheet ? ' is-mobile-sheet' : '');
 
     const box = doc.createElement('div');
     box.className = 'modal-box wb-pane-picker-box';
@@ -203,7 +209,7 @@ export function openPanePicker(global = globalThis, options = {}) {
     grid.setAttribute('aria-label', '窗格类型');
 
     const cardEls = [];
-    for (const spec of PANE_PICKER_KINDS) {
+    for (const spec of visibleKinds) {
       const card = doc.createElement('button');
       card.type = 'button';
       card.className = 'wb-pane-picker-card';
@@ -384,7 +390,7 @@ export function openPanePicker(global = globalThis, options = {}) {
     }
 
     function selectKind(kind, { focusInput = false } = {}) {
-      const spec = PANE_PICKER_KINDS.find((item) => item.kind === kind) || PANE_PICKER_KINDS[0];
+      const spec = visibleKinds.find((item) => item.kind === kind) || visibleKinds[0];
       currentKind = spec.kind;
       for (const card of cardEls) {
         const selected = card.dataset.pickerKind === currentKind;
@@ -400,7 +406,7 @@ export function openPanePicker(global = globalThis, options = {}) {
         } else {
           paramInput.value = typeof defaultPayload.path === 'string' ? defaultPayload.path : defaultCwd;
         }
-        labelInput.placeholder = '窗格名称（可选）';
+        labelInput.placeholder = mobileSheet ? '名称（可选）' : '窗格名称（可选）';
       } else {
         paramRow.hidden = true;
         paramInput.value = '';
@@ -410,6 +416,9 @@ export function openPanePicker(global = globalThis, options = {}) {
           ? '名称（可留空，回车立即创建终端）'
           : '窗格名称（可选）';
       }
+      confirmBtn.textContent = hidePlacement
+        ? (spec.kind === 'terminal' ? '创建终端' : (mobileSheet ? '打开' : '切换类型'))
+        : '创建窗格';
       suggestionToken += 1;
       void loadSuggestions(spec, suggestionToken);
       if (focusInput) {
@@ -426,7 +435,7 @@ export function openPanePicker(global = globalThis, options = {}) {
     }
 
     function submit() {
-      const spec = PANE_PICKER_KINDS.find((item) => item.kind === currentKind) || PANE_PICKER_KINDS[0];
+      const spec = visibleKinds.find((item) => item.kind === currentKind) || visibleKinds[0];
       const label = labelInput.value.trim().slice(0, maxLabelLen);
       const payload = buildPayload(spec);
       close({

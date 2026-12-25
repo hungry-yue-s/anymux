@@ -1827,7 +1827,12 @@
       var self = this;
       sheet.innerHTML = '<div class="ms-mobile-workspace-head">'
         + '<div><strong>会话与窗口</strong></div>'
+        + '<div class="ms-mobile-workspace-head-actions">'
+        + '<button type="button" class="icon-btn" data-action="mobile-search" aria-label="搜索窗口与命令">'
+        + '<svg class="ms-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>'
+        + '</button>'
         + '<button type="button" class="icon-btn" data-action="mobile-workspace-close" aria-label="关闭菜单">×</button>'
+        + '</div>'
         + '</div><div id="ms-mobile-workspace-tree" class="ms-mobile-workspace-tree"></div>'
         + '<div class="ms-mobile-workspace-search">'
         + '<input type="search" id="ms-mobile-workspace-filter" class="ms-mobile-workspace-filter" placeholder="筛选会话或窗口…" aria-label="筛选会话或窗口">'

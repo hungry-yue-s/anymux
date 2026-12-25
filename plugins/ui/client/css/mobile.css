@@ -70,6 +70,13 @@
   .ms-app .mobile-title strong { order:1; font-size:15px; font-weight:600; letter-spacing:-.02em; }
   .ms-app .mobile-title small { order:0; font-size:11px; color:var(--workspace-muted); }
   .ms-app.mode-terminal .mobile-title { flex:1 1 auto; align-items:center; text-align:center; padding:0 4px; }
+  .ms-app.mode-terminal .mobile-header>[data-action="mobile-search"] { display:none; }
+  .ms-app.mode-terminal .mobile-header:has(.seam-mobile-header-switcher)>.mobile-workspace-trigger {
+    flex:0 0 auto; width:auto; max-width:none; padding:0 2px 0 0;
+  }
+  .ms-app.mode-terminal .mobile-header:has(.seam-mobile-header-switcher)>.mobile-workspace-trigger .mobile-title {
+    display:none;
+  }
   .mobile-header-action {
     display:inline-flex; position:relative; align-items:center; justify-content:center;
     width:44px; height:44px; flex:0 0 44px; border:0; border-radius:50%;
@@ -180,6 +187,8 @@
   .ms-mobile-workspace-head strong { font-size:20px; letter-spacing:-.03em; }
   .ms-mobile-workspace-head small { display:block; margin-top:2px; color:var(--workspace-muted); font-size:12px; }
   .ms-mobile-workspace-head .icon-btn { width:44px; height:44px; border-radius:50%; background:var(--workspace-hover); font-size:24px; }
+  .ms-mobile-workspace-head-actions { display:inline-flex; align-items:center; gap:8px; }
+  .ms-mobile-workspace-head .icon-btn .ms-icon { width:18px; height:18px; }
   .ms-mobile-workspace-search { padding:10px 0 2px; border-top:1px solid var(--workspace-line); flex:0 0 auto; }
   .ms-mobile-workspace-filter {
     width:100%; min-height:42px; padding:8px 14px;

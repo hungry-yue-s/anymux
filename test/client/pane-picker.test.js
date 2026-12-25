@@ -47,8 +47,8 @@ describe('PanePicker unified modal and bottom sheet', () => {
     expect(doc.activeElement).toBe(opener);
   });
 
-  it('loads dynamic suggestions for browser/doc/diff, promotes dockTabs, and adapts to mobile sheet', async () => {
-    const dom = makeDom({ width: 390, mobile: true });
+  it('loads dynamic suggestions for browser/doc/diff and promotes dockTabs on desktop', async () => {
+    const dom = makeDom({ width: 1280, mobile: false });
     const doc = dom.window.document;
     dom.window.__anymuxStatus = {
       sessions: [{ windowDetails: [{ name: 'dev', panes: [{ command: 'vite', ports: [5173, 3888] }] }] }],
@@ -64,7 +64,8 @@ describe('PanePicker unified modal and bottom sheet', () => {
 
     const dockTabs = [{ kind: 'dock-tab', tabType: 'file', tabId: 7, richKind: 'doc', path: '/repo/NOTES.md', label: 'NOTES.md' }];
     const pDock = openPanePicker(dom.window, { dockTabs, hidePlacement: false, serverId: 'local', paneId: '%1' });
-    expect(doc.querySelector('.wb-pane-picker-overlay')?.classList.contains('is-mobile-sheet')).toBe(true);
+    expect(doc.querySelector('.wb-pane-picker-overlay')?.classList.contains('is-mobile-sheet')).toBe(false);
+    expect(doc.querySelector('.wb-pane-picker-dock')).not.toBeNull();
     doc.querySelector('.wb-pane-picker-chip.is-dock-tab').click();
     await expect(pDock).resolves.toMatchObject({ action: 'promote-dock', dockTab: dockTabs[0], direction: 'horizontal' });
 
@@ -98,6 +99,45 @@ describe('PanePicker unified modal and bottom sheet', () => {
     });
     doc.querySelector('.wb-pane-picker-confirm').click();
     await expect(pSwitch).resolves.toEqual({
+      kind: 'diff',
+      direction: 'horizontal',
+      label: '',
+      payload: { path: '/repo' },
+    });
+  });
+
+  it('keeps mobile sheet focused on 4 core kinds without placement splits or dock section', async () => {
+    const dom = makeDom({ width: 390, mobile: true });
+    const doc = dom.window.document;
+    dom.window.Api = {
+      get: vi.fn(async (url) => {
+        if (url.includes('/api/files/index')) return { root: '/repo', files: ['README.md'] };
+        if (url.includes('/api/git/status')) return { root: '/repo' };
+        return {};
+      }),
+    };
+
+    const dockTabs = [{ kind: 'dock-tab', tabType: 'file', tabId: 7, richKind: 'doc', path: '/repo/NOTES.md', label: 'NOTES.md' }];
+    const pMobile = openPanePicker(dom.window, { dockTabs, allowStandalone: true, serverId: 'local', paneId: '%1' });
+    expect(doc.querySelector('.wb-pane-picker-overlay')?.classList.contains('is-mobile-sheet')).toBe(true);
+    expect(doc.querySelector('.wb-pane-picker-title')?.textContent).toBe('新建 / 打开');
+    expect(doc.querySelector('.wb-pane-picker-placements')).toBeNull();
+    expect(doc.querySelector('.wb-pane-picker-dock')).toBeNull();
+    expect(Array.from(doc.querySelectorAll('.wb-pane-picker-card')).map((c) => c.dataset.pickerKind)).toEqual([
+      'terminal',
+      'doc',
+      'diff',
+      'browser',
+    ]);
+    expect(doc.querySelector('.wb-pane-picker-confirm')?.textContent).toBe('创建终端');
+
+    doc.querySelector('[data-picker-kind="diff"]').click();
+    expect(doc.querySelector('.wb-pane-picker-confirm')?.textContent).toBe('打开');
+    await vi.waitFor(() => {
+      expect(doc.querySelector('.wb-pane-picker-param').value).toBe('/repo');
+    });
+    doc.querySelector('.wb-pane-picker-confirm').click();
+    await expect(pMobile).resolves.toEqual({
       kind: 'diff',
       direction: 'horizontal',
       label: '',

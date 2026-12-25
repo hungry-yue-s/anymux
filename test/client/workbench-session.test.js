@@ -1251,11 +1251,12 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     expect(f.host.querySelectorAll('.seam-pane')).toHaveLength(1);
     expect(f.host.querySelector('.seam-pane').dataset.paneId).toBe('%2');
 
-    // Clicking visible rail menu button opens pane-rail ContextMenu items anchored to button
+    // Clicking visible rail menu button opens pruned mobile ContextMenu items anchored to button
     const menuBtn = f.host.querySelector('[data-pane-action="menu"]');
     menuBtn.click();
     expect(menus.at(-1).anchor).toBe(menuBtn);
-    expect(menus.at(-1).items.some((i) => i.id === 'open-git-preview')).toBe(true);
+    expect(menus.at(-1).items.some((i) => i.id === 'open-git-preview')).toBe(false);
+    expect(menus.at(-1).items.some((i) => i.id === 'rename')).toBe(true);
     expect(menus.at(-1).items.some((i) => i.id === 'respawn')).toBe(true);
 
     // Touch swipe scrolls normal scrollback via term.scrollLines and toggles ↓ 底部 pill
@@ -5412,7 +5413,7 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     }) });
     expect(mSession.mobilePaneBar.hidden).toBe(false);
     expect(mSession.mobilePaneBar.querySelector('.seam-mobile-pane-ico.is-rich')).not.toBeNull();
-    expect(mSession.mobilePaneBar.querySelector('.seam-mobile-pane-reclaim')).not.toBeNull();
+    expect(mSession.mobilePaneBar.querySelector('.seam-mobile-pane-reclaim')).toBeNull();
     expect(mSession.mobilePaneBar.querySelector('.seam-mobile-pane-add')).not.toBeNull();
 
     session.dispose();
@@ -5534,6 +5535,134 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     expect(staged3Menu.items.some((i) => i.id === 'unstage')).toBe(true);
 
     session.dispose();
+    f.close();
+  });
+
+  it('hosts mobile switcher inside .mobile-header with unified terminal + preview sheet and prunes desktop menu items', async () => {
+    const f = fixture();
+    const doc = f.win.document;
+    const header = doc.createElement('header');
+    header.className = 'mobile-header';
+    const wsTrigger = doc.createElement('button');
+    wsTrigger.className = 'mobile-workspace-trigger';
+    header.append(wsTrigger);
+    doc.body.prepend(header);
+
+    f.win.MobileUI = { isMobile: () => true };
+    const menus = [];
+    f.win.ContextMenu = { open: (spec) => menus.push(spec), installLongPress: () => () => {} };
+    let dockTabs = [{ tabId: 41, richKind: 'doc', label: 'DESIGN.md', unread: true }];
+    const openDockTab = vi.fn(() => true);
+    const closeDockTab = vi.fn();
+    f.win.FilePreview = {
+      listDockTabs: () => dockTabs,
+      openDockTab,
+      closeDockTab,
+    };
+    f.win.TileRegistry = {
+      mount: vi.fn((_kind, host, ctx) => {
+        host.textContent = ctx.kind;
+        return { update: vi.fn(), dispose: vi.fn() };
+      }),
+    };
+
+    const actions = [];
+    const session = new SeamWindowSession(f.win, {
+      container: f.host,
+      target,
+      onAction: (action, detail) => actions.push({ action, detail }),
+    });
+    await session.ready;
+    const socket = f.sockets[0];
+    socket.readyState = 1;
+    socket.onopen?.();
+    socket.onmessage({ data: JSON.stringify({
+      type: 'ready',
+      protocol: 1,
+      instanceId: '42:123',
+      sessionId: '$1',
+      windowId: '@1',
+      windowCols: 48,
+      windowRows: 30,
+      sizeLease: 'owner',
+      inputAllowed: true,
+      parkedStage: true,
+    }) });
+    sendLayout(socket, {
+      windowCols: 48,
+      windowRows: 30,
+      activePaneId: '%1',
+      panes: [
+        { id: '%1', index: 0, active: true, width: 48, height: 30, command: 'claude' },
+        { id: '%2', index: 1, active: false, width: 48, height: 30, kind: 'doc', payload: '{"path":"/app/README.md"}', parked: true },
+      ],
+      tree: { type: 'pane', paneId: '%1', width: 48, height: 30 },
+    });
+
+    // Header hosts the single switcher while mobilePaneBar collapses height
+    expect(session.mobilePaneBar.classList.contains('is-header-hosted')).toBe(true);
+    expect(session.mobilePaneBar.querySelector('.seam-mobile-pane-bar')).toBeNull();
+    const headerSwitcher = header.querySelector('.seam-mobile-header-switcher');
+    expect(headerSwitcher).not.toBeNull();
+    expect(headerSwitcher.querySelector('.seam-mobile-pane-current-idx')?.textContent).toBe('1/2');
+    // dockTabs non-empty -> dock trigger handles badge, so rich-jump stays omitted
+    expect(headerSwitcher.querySelector('.seam-mobile-rich-jump')).toBeNull();
+
+    // Emptying dockTabs exposes quick-jump chip to in-window doc pane %2
+    dockTabs = [];
+    f.win.dispatchEvent(new f.win.CustomEvent('anymux-dock-tabs-changed'));
+    const jumpBtn = header.querySelector('.seam-mobile-rich-jump');
+    expect(jumpBtn).not.toBeNull();
+    expect(jumpBtn.querySelector('.seam-mobile-rich-jump-badge')?.textContent).toBe('1');
+    jumpBtn.click();
+    expect(session.activePaneId).toBe('%2');
+
+    // Restore a synced dockTab while back on %1 and verify unified bottom sheet
+    session.selectPane('%1');
+    dockTabs = [{ tabId: 41, richKind: 'doc', label: 'DESIGN.md', unread: true }];
+    f.win.dispatchEvent(new f.win.CustomEvent('anymux-dock-tabs-changed'));
+
+    header.querySelector('.seam-mobile-pane-current').click();
+    const drawer = session.mobilePaneBar.querySelector('.seam-mobile-pane-drawer');
+    expect(drawer.hidden).toBe(false);
+    const sections = drawer.querySelectorAll('.seam-mobile-sheet-section');
+    expect(sections).toHaveLength(2);
+    expect(sections[0].querySelector('[data-mobile-add-kind="terminal"]')).not.toBeNull();
+    expect(sections[1].querySelector('[data-mobile-preview-kind="doc"]')).not.toBeNull();
+    expect(sections[1].querySelector('[data-mobile-preview-kind="diff"]')).not.toBeNull();
+    expect(sections[1].querySelector('[data-mobile-preview-kind="browser"]')).not.toBeNull();
+
+    // + 新建终端 triggers standalone terminal creation without split picker
+    drawer.querySelector('[data-mobile-add-kind="terminal"]').click();
+    expect(drawer.hidden).toBe(true);
+    expect(actions).toContainEqual({ action: 'add-pane', detail: { mode: 'standalone', kind: 'terminal', paneId: '%1' } });
+
+    // Re-open drawer -> + 文档 triggers mobile-open-preview
+    header.querySelector('.seam-mobile-pane-current').click();
+    session.mobilePaneBar.querySelector('[data-mobile-preview-kind="doc"]').click();
+    expect(actions).toContainEqual({ action: 'mobile-open-preview', detail: { kind: 'doc', paneId: '%1' } });
+
+    // Clicking synced dock item opens via FilePreview.openDockTab; close calls closeDockTab
+    header.querySelector('.seam-mobile-pane-current').click();
+    session.mobilePaneBar.querySelector('[data-dock-tab-id="41"]').click();
+    expect(openDockTab).toHaveBeenCalledWith(41);
+    session.mobilePaneBar.querySelector('.seam-mobile-preview-close').click();
+    expect(closeDockTab).toHaveBeenCalledWith(41);
+
+    // Mobile row menu omits all desktop split/sidebar/move entries
+    header.querySelector('.seam-mobile-pane-current').click();
+    session.mobilePaneBar.querySelector('.seam-mobile-pane-row-menu').click();
+    const rowMenu = menus.at(-1);
+    const ids = rowMenu.items.map((item) => item.id).filter(Boolean);
+    expect(ids).toEqual(['rename', 'history', 'clear', 'respawn', 'close']);
+
+    // setParked(true) removes header switcher, setParked(false) restores it, dispose() cleans up
+    session.setParked(true);
+    expect(header.querySelector('.seam-mobile-header-switcher')).toBeNull();
+    session.setParked(false);
+    expect(header.querySelector('.seam-mobile-header-switcher')).not.toBeNull();
+    session.dispose();
+    expect(header.querySelector('.seam-mobile-header-switcher')).toBeNull();
     f.close();
   });
 });

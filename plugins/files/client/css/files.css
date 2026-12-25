@@ -1259,59 +1259,61 @@ html[data-wallpaper-active] .fp-dock .fp-modal, html[data-wallpaper-active] .fp-
   max-width: 100%;
   height: var(--mobile-viewport-height, 100dvh);
   z-index: 60;
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
   background: var(--fp-panel, var(--bg-primary));
   padding-top: env(safe-area-inset-top, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
 .fp-dock.fp-dock-mobile-drawer .fp-mobile-drawer-bar {
+  grid-column: 1;
+  grid-row: 2;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  min-height: 44px;
-  padding: 6px 12px;
-  border-bottom: 1px solid var(--fp-line, var(--border-subtle));
+  min-height: 52px;
+  padding: 6px 6px 6px max(10px, env(safe-area-inset-left, 0px));
+  border-top: 1px solid var(--fp-line, var(--border-subtle));
   background: var(--fp-panel, var(--bg-card));
-  flex: none;
 }
 
-.fp-mobile-drawer-title {
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--fp-text, var(--text-primary));
-}
-
-.fp-mobile-drawer-actions {
+.fp-mobile-drawer-close {
   display: inline-flex;
   align-items: center;
-  gap: 8px;
-}
-
-.fp-mobile-drawer-promote,
-.fp-mobile-drawer-close {
-  min-height: 36px;
-  padding: 0 12px;
-  border: 1px solid var(--fp-border, var(--border-subtle));
-  border-radius: 8px;
-  background: var(--fp-bg, var(--bg-primary));
-  color: var(--fp-text, var(--text-primary));
-  font: inherit;
-  font-size: 12.5px;
+  gap: 4px;
+  min-height: 40px;
+  padding: 0 12px 0 8px;
+  border: 1px solid color-mix(in srgb, var(--fp-accent, var(--accent-blue)) 32%, transparent);
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fp-accent, var(--accent-blue)) 14%, var(--fp-bg, var(--bg-primary)));
+  color: var(--fp-accent, var(--accent-blue));
+  font: 600 13px/1 var(--font-ui);
+  white-space: nowrap;
   cursor: pointer;
+  touch-action: manipulation;
 }
 
-.fp-mobile-drawer-close {
-  background: var(--fp-accent, var(--accent-blue));
-  border-color: var(--fp-accent, var(--accent-blue));
-  color: var(--ui-on-accent, #fff);
-  font-weight: 600;
+.fp-mobile-drawer-close svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .fp-dock.fp-dock-mobile-drawer .fp-dock-tabs {
-  flex: none;
+  grid-column: 2;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  padding: 6px max(10px, env(safe-area-inset-right, 0px)) 6px 4px;
+  border-top: 1px solid var(--fp-line, var(--border-subtle));
+  border-bottom: 0;
+  background: var(--fp-panel, var(--bg-card));
   overflow-x: auto;
   scrollbar-width: none;
 }
@@ -1321,6 +1323,8 @@ html[data-wallpaper-active] .fp-dock .fp-modal, html[data-wallpaper-active] .fp-
 }
 
 .fp-dock.fp-dock-mobile-drawer .fp-dock-panels {
-  flex: 1 1 0;
+  grid-column: 1 / -1;
+  grid-row: 1;
+  min-width: 0;
   min-height: 0;
 }

@@ -654,7 +654,10 @@ var BlockHost = (function () {
         });
         actions.appendChild(button);
       });
-      actions.appendChild(el('div', 'blk-menu-section', '窗口'));
+    }
+    var winSectionLabel = el('div', 'blk-menu-section', '窗口');
+    if (extraControls.length) {
+      actions.appendChild(winSectionLabel);
     }
     function syncExtraDisabled() {
       extraControls.forEach(function (pair) {
@@ -667,7 +670,7 @@ var BlockHost = (function () {
       : null;
     if (promoteBtn) {
       promoteBtn.type = 'button';
-      promoteBtn.hidden = !(window.Workbench && typeof window.Workbench.promoteDockTab === 'function');
+      promoteBtn.hidden = isCompact() || !(window.Workbench && typeof window.Workbench.promoteDockTab === 'function');
       promoteBtn.addEventListener('click', function () {
         menu.open = false;
         more.focus();
@@ -678,23 +681,35 @@ var BlockHost = (function () {
       });
       actions.appendChild(promoteBtn);
     }
-    menu.addEventListener('toggle', function () {
-      if (menu.open) {
-        syncExtraDisabled();
-        if (promoteBtn) {
-          promoteBtn.hidden = !(window.Workbench && typeof window.Workbench.promoteDockTab === 'function');
-        }
-      }
-    });
+    var desktopOnlyButtons = [];
+    var hideSidebarBtn = null;
     [
-      ['浮动窗口', function () { setMode(instance.id, 'float'); }],
-      ['最大化', function () { setMode(instance.id, 'max'); }],
-      ['隐藏右侧边栏（Esc）', function () { sidebar().hide(); }],
+      ['浮动窗口', function () { setMode(instance.id, 'float'); }, true],
+      ['最大化', function () { setMode(instance.id, 'max'); }, true],
+      ['隐藏右侧边栏（Esc）', function () { sidebar().hide(); }, false],
     ].forEach(function (action) {
       var button = el('button', 'blk-menu-item', action[0]);
       button.type = 'button';
       button.addEventListener('click', function () { menu.open = false; more.focus(); action[1](); });
+      if (action[2]) desktopOnlyButtons.push(button);
+      else hideSidebarBtn = button;
       actions.appendChild(button);
+    });
+    function syncDockMenuForViewport() {
+      var compact = isCompact();
+      winSectionLabel.hidden = compact;
+      if (promoteBtn) {
+        promoteBtn.hidden = compact || !(window.Workbench && typeof window.Workbench.promoteDockTab === 'function');
+      }
+      desktopOnlyButtons.forEach(function (btn) { btn.hidden = compact; });
+      if (hideSidebarBtn) hideSidebarBtn.textContent = compact ? '返回终端' : '隐藏右侧边栏（Esc）';
+    }
+    syncDockMenuForViewport();
+    menu.addEventListener('toggle', function () {
+      if (menu.open) {
+        syncExtraDisabled();
+        syncDockMenuForViewport();
+      }
     });
     menu.addEventListener('keydown', function (e) {
       if (e.key !== 'Escape' || !menu.open) return;

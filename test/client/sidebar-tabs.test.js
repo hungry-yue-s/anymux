@@ -1172,17 +1172,26 @@ describe('tabs in the order the user puts them', () => {
     win.localStorage.setItem(fileKey, savedDesktop);
     win.localStorage.setItem(prefsKey, savedPrefs);
 
+    const dockChangedEvents = [];
+    win.addEventListener('anymux-dock-tabs-changed', (ev) => dockChangedEvents.push(ev.detail));
+
     await preview.switchDockContext('local', '@0', INSTANCE);
     const trigger = doc.querySelector('.fp-mobile-dock-trigger');
     expect(trigger).not.toBeNull();
+    expect(trigger.getAttribute('aria-label')).toContain('文档与预览');
+    expect(trigger.getAttribute('aria-label')).not.toContain('侧栏');
     expect(trigger.querySelector('.fp-mobile-dock-badge')?.textContent).toBe('1');
     expect(trigger.classList.contains('has-unread')).toBe(true);
     expect(doc.querySelector('.fp-dock')).toBeNull();
+    expect(dockChangedEvents.at(-1)).toEqual({ count: 1, unread: true, open: false });
 
-    // Tapping trigger opens overlay drawer and hydrates the deferred file tab
+    // Tapping trigger opens overlay drawer and hydrates the deferred file tab without sidebar/promote chrome
     trigger.click();
     const drawer = doc.querySelector('.fp-dock.fp-dock-mobile-drawer');
     expect(drawer).not.toBeNull();
+    expect(drawer.querySelector('.fp-mobile-drawer-promote')).toBeNull();
+    expect(drawer.querySelector('.fp-mobile-drawer-title')).toBeNull();
+    expect(drawer.querySelector('.fp-mobile-drawer-close')?.textContent).toContain('终端');
     expect(tabNames(doc)).toEqual(['mobile-doc.md']);
 
     // Closing drawer returns to terminal without clobbering desktop width/hidden prefs
@@ -1191,6 +1200,14 @@ describe('tabs in the order the user puts them', () => {
     const storedAfter = JSON.parse(win.localStorage.getItem(fileKey));
     expect(storedAfter.width).toBe(520);
     expect(storedAfter.hidden).toBe(false);
+
+    // openDockTab / closeDockTab API works seamlessly for unified mobile switcher
+    const listed = preview.listDockTabs();
+    expect(listed).toHaveLength(1);
+    expect(preview.openDockTab(listed[0].tabId)).toBe(true);
+    expect(preview.isMobileDrawerOpen()).toBe(true);
+    preview.closeDockTab(listed[0].tabId);
+    expect(preview.listDockTabs()).toHaveLength(0);
   });
 
   it('sets __anymuxDockDrag without writing text/plain when dragging a dock tab', async () => {

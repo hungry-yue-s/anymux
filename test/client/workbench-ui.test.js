@@ -1109,7 +1109,7 @@ describe('native workbench UI', () => {
     // 3. Command menu supports ArrowDown / ArrowUp / Escape keyboard navigation
     const details = f.win.document.querySelector('.wb-workbench-menu');
     const summary = details.querySelector('summary');
-    const items = [...details.querySelectorAll('.wb-menu-item')];
+    const items = [...details.querySelectorAll('.wb-menu-item:not([hidden])')];
     expect(details.querySelector('.wb-command-menu').getAttribute('role')).toBe('menu');
     expect(items[0].getAttribute('role')).toBe('menuitem');
     summary.focus();
@@ -1997,5 +1997,71 @@ describe('native workbench UI', () => {
     fm.api.unmount();
     f.close();
     fm.close();
+  });
+
+  it('prunes desktop menu items on mobile, shows rich-pane thumb back bar, and opens previews fullscreen without tmux splits', async () => {
+    const f = fixture();
+    const header = f.win.document.createElement('header');
+    header.className = 'mobile-header';
+    f.win.document.body.prepend(header);
+    f.win.MobileUI = { isMobile: () => true };
+    const openFile = vi.fn(async () => 'activated');
+    const openDocked = vi.fn(async () => 'activated');
+    f.win.FilePreview = { openFile, openDocked };
+    f.win.BlockHost = { open: vi.fn(() => ({})) };
+
+    const view = await f.api.create({ serverId: 'dev', ...remote });
+    await f.api.render('dev', view.id, { container: f.host });
+    const session = f.sessions[0];
+    session.panes = new Map([
+      ['%1', { paneId: '%1', isRich: false, meta: { kind: 'terminal' } }],
+      ['%2', { paneId: '%2', isRich: true, renderedKind: 'doc', meta: { kind: 'doc' } }],
+    ]);
+    session.activePaneId = '%1';
+    session.selectPane = vi.fn((id) => { session.activePaneId = id; return true; });
+    let richActive = false;
+    session.isActivePaneRich = () => richActive;
+
+    // 1. Desktop-only items stay hidden on mobile [⋯] menu; first item renamed to 新建 / 打开…
+    const menuItems = Array.from(header.querySelectorAll('.wb-command-menu .wb-menu-item'));
+    const visibleLabels = menuItems.filter((item) => !item.hidden).map((item) => item.textContent);
+    expect(visibleLabels).toContain('新建 / 打开…');
+    expect(visibleLabels).not.toContain('左右分割');
+    expect(visibleLabels).not.toContain('上下分割');
+    expect(visibleLabels).not.toContain('快速调整布局 (⌘L)');
+    expect(visibleLabels).not.toContain('拆分富窗格: 网页');
+    expect(visibleLabels).not.toContain('打开 Git 预览');
+    expect(visibleLabels).not.toContain('关闭本地工作台');
+
+    // 2. Context tracking + rich-pane thumb bar returns to last terminal pane
+    session.options.onContext({ sessionId: '$1', windowId: '@1', paneId: '%1' });
+    expect(f.host.querySelector('.wb-mobile-tools')?.hidden).toBe(false);
+    expect(f.host.querySelector('.wb-mobile-rich-bar')?.hidden).toBe(true);
+
+    richActive = true;
+    session.activePaneId = '%2';
+    session.options.onContext({ sessionId: '$1', windowId: '@1', paneId: '%2' });
+    expect(f.host.querySelector('.wb-mobile-tools')?.hidden).toBe(true);
+    const richBar = f.host.querySelector('.wb-mobile-rich-bar');
+    expect(richBar?.hidden).toBe(false);
+    richBar.querySelector('.wb-mobile-rich-back')?.click();
+    expect(session.selectPane).toHaveBeenCalledWith('%1');
+
+    // 3. Mobile preview shortcuts open fullscreen preview/dock without splitting tmux panes
+    f.win.Api.post.mockClear();
+    await session.options.onAction('mobile-open-preview', { kind: 'doc', paneId: '%1' });
+    expect(openFile).toHaveBeenCalledWith('.', '%1', { source: { serverId: 'dev', paneId: '%1' } });
+    expect(f.win.Api.post).not.toHaveBeenCalled();
+
+    const pBrowserAdd = session.options.onAction('add-pane', { paneId: '%1', interactive: true });
+    f.win.document.querySelector('[data-picker-kind="browser"]').click();
+    f.win.document.querySelector('.wb-pane-picker-param').value = '5173';
+    f.win.document.querySelector('.wb-pane-picker-confirm').click();
+    await pBrowserAdd;
+    expect(f.win.BlockHost.open).toHaveBeenCalledWith('browser', { url: 'http://localhost:5173', paneId: '%1' }, { mode: 'dock' });
+    expect(f.win.Api.post).not.toHaveBeenCalled();
+
+    f.api.unmount();
+    f.close();
   });
 });

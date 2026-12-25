@@ -131,7 +131,9 @@
     Object.keys(_noticed).forEach(function (key) { if (now - _noticed[key].at >= NOTICE_REPEAT_MS) delete _noticed[key]; });
     _noticed[key] = { at: now, paneId: paneId };
     var name = event.path.split('/').pop();
+    var isMobile = !!(window.MobileUI && typeof window.MobileUI.isMobile === 'function' && window.MobileUI.isMobile());
     var message = result === 'activated' ? '已打开' + (KIND_LABELS[event.kind] || '文档') + '：' + name
+      : isMobile ? '新文档已收到：' + name
       : result === 'queued' ? '文档已加入所属窗口的侧栏：' + name
       : result === 'hidden' ? '新文档已加入收起的侧栏：' + name : '新文档：' + name;
     var open = function () { return revealDocument(event, target); };
