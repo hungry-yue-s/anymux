@@ -390,6 +390,18 @@
   .ms-app.mode-terminal .mobile-header .mobile-pane-strip .pane-pill.active {
     flex:0 0 44px; min-width:44px; min-height:44px; gap:2px; padding:0 2px!important; border-radius:10px;
   }
+  .ms-app.mode-terminal .mobile-header:has(.seam-mobile-header-switcher)>.mobile-workspace-trigger .mobile-workspace-mark {
+    width:36px; height:36px; padding:0; justify-content:center;
+  }
+  .ms-app.mode-terminal .mobile-header:has(.seam-mobile-header-switcher)>.mobile-workspace-trigger .mobile-workspace-mark::after {
+    content:none;
+  }
+  .ms-app.mode-terminal .mobile-header:has(.seam-mobile-header-switcher)>.mobile-header-action {
+    margin-inline:-3px;
+  }
+  .ms-app.mode-terminal .mobile-header:has(.seam-mobile-header-switcher)>.wb-actions-mobile {
+    margin-left:-3px; margin-right:-4px;
+  }
 }
 /* Search stays inside the visible viewport when an IME or a landscape phone
    makes it shorter; only the results scroll. */

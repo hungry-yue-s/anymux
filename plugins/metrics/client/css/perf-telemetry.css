@@ -155,6 +155,22 @@ body.fp-side-open .topbar-perf-chip {
   display: none;
 }
 
+.mobile-header:has(.seam-mobile-header-switcher) .topbar-perf-chip.is-mobile {
+  flex: 0 0 auto;
+  border-radius: 999px;
+  overflow: hidden;
+}
+
+.mobile-header:has(.seam-mobile-header-switcher) .topbar-perf-chip.is-mobile:not(.is-off) {
+  padding: 0 6px;
+  font-size: 10.5px;
+  max-width: 68px;
+}
+
+.mobile-header:has(.seam-mobile-header-switcher) .topbar-perf-chip.is-mobile .perf-sec {
+  display: none;
+}
+
 .topbar-perf-chip.is-off,
 body.fp-side-open .topbar-perf-chip.is-off {
   width: 26px;
@@ -563,7 +579,8 @@ body.fp-side-open .topbar-perf-chip.is-off .perf-ico,
   margin-left: auto;
 }
 
-.ms-app .mobile-header .mobile-pane-strip .pane-pill .pane-pill-perf {
+.ms-app .mobile-header .mobile-pane-strip .pane-pill .pane-pill-perf,
+.ms-app .mobile-header .seam-mobile-header-switcher .pane-pill-perf {
   display: none;
 }
 

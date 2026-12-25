@@ -1252,6 +1252,13 @@ html[data-wallpaper-active] .fp-dock .fp-modal, html[data-wallpaper-active] .fp-
   background: var(--fp-accent, var(--accent-blue));
 }
 
+@media (max-width: 420px) {
+  .mobile-header:has(.seam-mobile-header-switcher) .fp-mobile-dock-trigger {
+    padding: 0 6px;
+    gap: 3px;
+  }
+}
+
 .fp-dock.fp-dock-mobile-drawer {
   position: fixed;
   inset: var(--mobile-viewport-top, 0px) 0 auto 0;

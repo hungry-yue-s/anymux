@@ -6959,13 +6959,14 @@ export class SeamWindowSession {
       activeIdxEl.textContent = (activeIdx + 1) + '/' + sorted.length;
       activeIdxEl.hidden = singlePane;
       if (activeIco) btn.append(activeIco);
-      btn.append(activeTitle, createMobilePerfPill(activeEntry.paneId), activeIdxEl);
       if (compact) {
         const chev = doc.createElement('span');
         chev.className = 'seam-mobile-pane-chev';
         chev.setAttribute('aria-hidden', 'true');
         chev.innerHTML = '<svg class="icon-svg" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg>';
-        btn.append(chev);
+        btn.append(activeTitle, activeIdxEl, chev);
+      } else {
+        btn.append(activeTitle, createMobilePerfPill(activeEntry.paneId), activeIdxEl);
       }
       return btn;
     };

@@ -5605,6 +5605,9 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     const headerSwitcher = header.querySelector('.seam-mobile-header-switcher');
     expect(headerSwitcher).not.toBeNull();
     expect(headerSwitcher.querySelector('.seam-mobile-pane-current-idx')?.textContent).toBe('1/2');
+    // Header pill omits redundant per-pane perf badge; drawer rows keep .pane-pill-perf
+    expect(headerSwitcher.querySelector('.seam-mobile-pane-current .pane-pill-perf')).toBeNull();
+    expect(session.mobilePaneBar.querySelector('.seam-mobile-pane-tab .pane-pill-perf')).not.toBeNull();
     // dockTabs non-empty -> dock trigger handles badge, so rich-jump stays omitted
     expect(headerSwitcher.querySelector('.seam-mobile-rich-jump')).toBeNull();
 

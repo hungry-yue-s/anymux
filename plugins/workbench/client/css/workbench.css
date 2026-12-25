@@ -733,23 +733,33 @@ html[data-color-scheme="light"] :where(.wb-stage.terminal-view, .wb-history) {
   order: 1;
   flex: 1 1 0;
   min-width: 0;
+  max-width: 100%;
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
+  overflow: hidden;
+  container-type: inline-size;
+  container-name: mobile-switcher;
 }
 .seam-mobile-header-switcher .seam-mobile-pane-current {
   position: relative;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
-  height: 40px;
-  padding: 0 10px 0 12px;
+  max-width: 100%;
+  height: 36px;
+  padding: 0 8px 0 10px;
   border: 1px solid var(--workspace-line, var(--border-subtle));
   border-radius: 999px;
   background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 88%, var(--workspace-bg, var(--bg-primary)));
   color: var(--workspace-text, var(--text-primary));
   justify-content: flex-start;
-  gap: 6px;
+  gap: 4px;
+  overflow: hidden;
   font: 600 13px/1 var(--font-ui);
+}
+.seam-mobile-header-switcher .seam-mobile-pane-current-name {
+  flex: 1 1 auto;
+  text-align: left;
 }
 .seam-mobile-header-switcher .seam-mobile-pane-current[aria-expanded="true"] {
   border-color: var(--workspace-accent, var(--accent-blue));
@@ -774,15 +784,34 @@ html[data-color-scheme="light"] :where(.wb-stage.terminal-view, .wb-history) {
   color: var(--workspace-muted, var(--text-secondary));
 }
 .seam-mobile-pane-chev .icon-svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
+@container mobile-switcher (max-width: 132px) {
+  .seam-mobile-pane-current {
+    padding: 0 7px 0 8px;
+    gap: 4px;
+  }
+  .seam-mobile-pane-chev { display: none; }
+}
+@container mobile-switcher (max-width: 88px) {
+  .seam-mobile-pane-current {
+    padding: 0 6px;
+    gap: 3px;
+  }
+  .seam-mobile-pane-current:has(.seam-mobile-pane-current-idx:not([hidden])) {
+    justify-content: center;
+  }
+  .seam-mobile-pane-current:has(.seam-mobile-pane-current-idx:not([hidden])) .seam-mobile-pane-current-name {
+    display: none;
+  }
+}
 .seam-mobile-rich-jump {
   position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-width: 44px;
-  height: 40px;
-  padding: 0 10px;
+  min-width: 40px;
+  height: 36px;
+  padding: 0 8px;
   border: 1px solid var(--workspace-line, var(--border-subtle));
   border-radius: 999px;
   background: var(--workspace-panel, var(--bg-card));
@@ -857,6 +886,7 @@ html[data-color-scheme="light"] :where(.wb-stage.terminal-view, .wb-history) {
   align-items: center;
   justify-content: center;
   gap: 6px;
+  overflow: hidden;
   font: 600 12px/1 var(--font-ui);
   cursor: pointer;
   touch-action: manipulation;
