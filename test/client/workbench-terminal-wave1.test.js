@@ -34,6 +34,7 @@ import {
   backgroundImageForUniformBlockRun,
   createWebglRecoveryPolicy,
   forceRepaintThroughRenderPause,
+  installWebglClearBeforeRender,
   openTerminalWithHoistedStyles,
   readStableCellSize,
   repairPaneWebglCanvasDpr,
@@ -583,5 +584,74 @@ describe('openTerminalWithHoistedStyles', () => {
     const mockTerm = { open: vi.fn() };
     openTerminalWithHoistedStyles(mockTerm, doc.getElementById('b'));
     expect(mockTerm.open).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('installWebglClearBeforeRender', () => {
+  function makeWebglTerm({ attached = true, lost = false, hasGlyph = true, hasRect = true } = {}) {
+    const events = [];
+    const gl = {
+      COLOR_BUFFER_BIT: 0x4000,
+      clearColor: vi.fn((r, g, b, a) => events.push(['clearColor', r, g, b, a])),
+      clear: vi.fn((mask) => events.push(['clear', mask])),
+      isContextLost: vi.fn(() => lost),
+    };
+    const origRenderRows = vi.fn((start, end) => events.push(['renderRows', start, end]));
+    const renderer = {
+      _gl: gl,
+      _isAttached: attached,
+      _glyphRenderer: { value: hasGlyph ? {} : null },
+      _rectangleRenderer: { value: hasRect ? {} : null },
+      renderRows: origRenderRows,
+    };
+    const term = {
+      _core: {
+        _renderService: {
+          _renderer: { value: renderer },
+        },
+      },
+    };
+    return { term, renderer, gl, origRenderRows, events };
+  }
+
+  it('clears the WebGL color buffer to transparent black before renderRows when ready', () => {
+    const { term, renderer, origRenderRows, events } = makeWebglTerm();
+    expect(installWebglClearBeforeRender(term)).toBe(true);
+    renderer.renderRows(3, 7);
+    expect(origRenderRows).toHaveBeenCalledWith(3, 7);
+    expect(events).toEqual([
+      ['clearColor', 0, 0, 0, 0],
+      ['clear', 0x4000],
+      ['renderRows', 3, 7],
+    ]);
+  });
+
+  it('skips gl.clear when unattached, context-lost, or sub-renderers are absent', () => {
+    for (const opts of [
+      { attached: false },
+      { lost: true },
+      { hasGlyph: false },
+      { hasRect: false },
+    ]) {
+      const { term, renderer, gl, origRenderRows } = makeWebglTerm(opts);
+      expect(installWebglClearBeforeRender(term)).toBe(true);
+      renderer.renderRows(0, 1);
+      expect(gl.clearColor).not.toHaveBeenCalled();
+      expect(gl.clear).not.toHaveBeenCalled();
+      expect(origRenderRows).toHaveBeenCalledWith(0, 1);
+    }
+  });
+
+  it('is idempotent and safely no-ops on terminals without a WebGL renderer', () => {
+    const { term, renderer, gl, origRenderRows } = makeWebglTerm();
+    expect(installWebglClearBeforeRender(term)).toBe(true);
+    expect(installWebglClearBeforeRender(term)).toBe(true);
+    renderer.renderRows(0, 0);
+    expect(gl.clear).toHaveBeenCalledTimes(1);
+    expect(origRenderRows).toHaveBeenCalledTimes(1);
+
+    expect(installWebglClearBeforeRender(null)).toBe(false);
+    expect(installWebglClearBeforeRender({})).toBe(false);
+    expect(installWebglClearBeforeRender({ _core: { _renderService: { _renderer: { value: {} } } } })).toBe(false);
   });
 });

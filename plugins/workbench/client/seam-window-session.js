@@ -74,6 +74,7 @@ import {
   createWebglRecoveryPolicy,
   flushPendingEcho,
   forceRepaintThroughRenderPause,
+  installWebglClearBeforeRender,
   openTerminalWithHoistedStyles,
   readStableCellSize,
   repairPaneWebglCanvasDpr,
@@ -3890,6 +3891,7 @@ export class SeamWindowSession {
         }
       });
       entry.term.loadAddon(addon);
+      installWebglClearBeforeRender(entry.term);
       entry.webglAddon = addon;
     } catch {
       if (entry.term?.element) applyDomBlockFills(entry.term.element);

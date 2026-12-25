@@ -293,6 +293,33 @@ export function flushPendingEcho(term) {
   }
 }
 
+/**
+ * Ensure WebglRenderer clears its color buffer to transparent black before each
+ * full-viewport redraw. With `allowTransparency: true` (`rgba(0, 0, 0, 0)`),
+ * xterm's viewport quad blends as a no-op under SRC_ALPHA, so two renders inside
+ * one compositor frame (e.g. `rAF` + synchronous `flushPendingEcho`) otherwise
+ * leave stale block-cursor rectangles behind newly drawn glyphs until the next
+ * swap.
+ */
+export function installWebglClearBeforeRender(term) {
+  const renderer = term?._core?._renderService?._renderer?.value;
+  if (!renderer || typeof renderer.renderRows !== 'function') return false;
+  if (renderer._anymuxClearBeforeRenderPatched) return true;
+  const origRenderRows = renderer.renderRows;
+  renderer._anymuxClearBeforeRenderPatched = true;
+  renderer.renderRows = function anymuxClearBeforeRenderRows(start, end) {
+    const gl = this._gl;
+    if (gl && this._isAttached && this._glyphRenderer?.value && this._rectangleRenderer?.value
+      && typeof gl.clearColor === 'function' && typeof gl.clear === 'function'
+      && (typeof gl.isContextLost !== 'function' || !gl.isContextLost())) {
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
+    return origRenderRows.call(this, start, end);
+  };
+  return true;
+}
+
 /** Release xterm's paused render latch and synchronously flush viewport repaint on reveal/unpark. */
 export function forceRepaintThroughRenderPause(term) {
   const service = term?._core?._renderService;

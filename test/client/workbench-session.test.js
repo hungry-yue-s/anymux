@@ -2174,6 +2174,72 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     }
   });
 
+  it('clears the transparent WebGL color buffer before drawing during flushPendingEcho', async () => {
+    const f = fixture();
+    f.win.__anymuxNativeTerminal = false;
+    const events = [];
+    const gl = {
+      COLOR_BUFFER_BIT: 0x4000,
+      clearColor: vi.fn((r, g, b, a) => events.push(['clearColor', r, g, b, a])),
+      clear: vi.fn((mask) => events.push(['clear', mask])),
+      isContextLost: () => false,
+    };
+    const origRenderRows = vi.fn((start, end) => events.push(['renderRows', start, end]));
+    const renderer = {
+      _gl: gl,
+      _isAttached: true,
+      _glyphRenderer: { value: {} },
+      _rectangleRenderer: { value: {} },
+      renderRows: origRenderRows,
+    };
+    const OrigTerminal = f.win.Terminal;
+    f.win.Terminal = class extends OrigTerminal {
+      loadAddon(addon) { addon?.activate?.(this); }
+    };
+    f.win.WebglAddon = {
+      WebglAddon: class {
+        onContextLoss() {}
+        activate(term) { term._core._renderService._renderer = { value: renderer }; }
+        dispose() {}
+      },
+    };
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    try {
+      await session.ready;
+      const socket = f.sockets[0];
+      hydrateWindow(socket);
+      const { term, webglAddon } = session.panes.get('%1');
+      expect(webglAddon).toBeTruthy();
+      expect(renderer._anymuxClearBeforeRenderPatched).toBe(true);
+      const cancelAnimationFrame = vi.fn();
+      Object.assign(term._core._renderService, {
+        _isPaused: false,
+        _coreService: { decPrivateModes: { synchronizedOutput: false } },
+        _renderDebouncer: {
+          _animationFrame: 42,
+          _rowStart: 0,
+          _rowEnd: 0,
+          _innerRefresh: () => renderer.renderRows(0, 0),
+          _coreBrowserService: { window: { cancelAnimationFrame } },
+        },
+      });
+      const now = vi.spyOn(f.win.performance, 'now').mockReturnValue(100);
+      term._core.coreService.triggerDataEvent('，', true);
+      now.mockReturnValue(110);
+      socket.onmessage({ data: encodeOutputBinary({ paneId: '%1', seq: 1, text: '，' }) });
+      await Promise.resolve();
+      expect(cancelAnimationFrame).toHaveBeenCalledWith(42);
+      expect(events).toEqual([
+        ['clearColor', 0, 0, 0, 0],
+        ['clear', 0x4000],
+        ['renderRows', 0, 0],
+      ]);
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
   it('uses the cached layout mode on output and updates the history pill only when its state changes', async () => {
     const f = fixture();
     const isMobile = vi.spyOn(f.win.MobileUI, 'isMobile');

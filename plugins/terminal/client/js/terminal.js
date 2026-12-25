@@ -2528,6 +2528,22 @@ function _mountTerminal(termContainer, nozoom) {
           if (terminalState.term === term) term.refresh(0, term.rows - 1);
         });
         term.loadAddon(webglAddon);
+        var webglRenderer = term._core && term._core._renderService && term._core._renderService._renderer && term._core._renderService._renderer.value;
+        if (webglRenderer && typeof webglRenderer.renderRows === 'function' && !webglRenderer._anymuxClearBeforeRenderPatched) {
+          var origRenderRows = webglRenderer.renderRows;
+          webglRenderer._anymuxClearBeforeRenderPatched = true;
+          webglRenderer.renderRows = function anymuxClearBeforeRenderRows(start, end) {
+            var gl = this._gl;
+            if (gl && this._isAttached && this._glyphRenderer && this._glyphRenderer.value
+              && this._rectangleRenderer && this._rectangleRenderer.value
+              && typeof gl.clearColor === 'function' && typeof gl.clear === 'function'
+              && (typeof gl.isContextLost !== 'function' || !gl.isContextLost())) {
+              gl.clearColor(0, 0, 0, 0);
+              gl.clear(gl.COLOR_BUFFER_BIT);
+            }
+            return origRenderRows.call(this, start, end);
+          };
+        }
       } catch (_e) {
         if (webglAddon) {
           try { webglAddon.dispose(); } catch (_disposeError) {}
