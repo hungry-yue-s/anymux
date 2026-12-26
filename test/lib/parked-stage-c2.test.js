@@ -848,4 +848,139 @@ describe('Option C2 parked-stage unit tests', () => {
       expect(joinedCalls.some((c) => c.includes(`-t %80 ${HOST_WINDOW_OPTION} @50`) && c.includes('remain-on-exit on') && c.includes(buildHostPaneDiedHookCommand('@50', '%80', '%81')))).toBe(true);
     });
   });
+
+  describe('pane-border-status border-row compensation for parked and single-stage resize', () => {
+    it('adds pane-border-status top border row (+1) in resizeBackingPane, resizePanes, and viewport-demand C2 fast path without affecting borderless windows', async () => {
+      const FIELD_SEP = '=:=';
+      const withChecksum = (body) => `${tmuxLayoutChecksum(body)},${body}`;
+      const makePool = (borderRows) => {
+        const state = {
+          panes: [
+            { id: '%54', winId: '@0', parked: false, width: 57, height: 39, winCols: 57, winRows: 39 + borderRows, top: borderRows, command: 'agy', active: true, order: 0 },
+            { id: '%69', winId: '@26', parked: true, width: 55, height: 37, winCols: 55, winRows: 37 + borderRows, top: borderRows, command: 'agy', active: true, order: 1 },
+          ],
+        };
+        const buildQueryOutput = () => {
+          const lines = [];
+          for (const p of state.panes) {
+            const layout = withChecksum(`${p.winCols}x${p.winRows},0,0,${p.id.slice(1)}`);
+            lines.push([
+              'P', '100:1700000000', '$0', p.winId, '0', String(p.winCols), String(p.winRows), '0', layout,
+              p.id, '0', '0', String(p.top), String(p.width), String(p.height), p.active ? '1' : '0', p.command, '',
+            ].join(FIELD_SEP));
+          }
+          for (const p of state.panes) {
+            lines.push(['O', p.id, p.parked ? '1' : '0', '@0', String(p.order), '1700000000', '100', '0'].join(FIELD_SEP));
+          }
+          return lines.join('\n') + '\n';
+        };
+
+        const commands = [];
+        class BorderMockControl extends EventEmitter {
+          constructor() {
+            super();
+            this.child = { pid: 999 };
+          }
+          async command(text, { onResult, blocks = 1, collect = false } = {}) {
+            commands.push(text);
+            if (text.includes('#{client_pid}')) {
+              const bytes = Buffer.from('100:1700000000|$0|441');
+              onResult?.(bytes);
+              return bytes;
+            }
+            for (const match of text.matchAll(/resize-window -t (@\d+)(?: -x (\d+))?(?: -y (\d+))?/g)) {
+              const [, winId, xStr, yStr] = match;
+              const p = state.panes.find((item) => item.winId === winId);
+              if (p) {
+                if (xStr) { p.winCols = Number(xStr); p.width = p.winCols; }
+                if (yStr) { p.winRows = Number(yStr); p.height = Math.max(1, p.winRows - borderRows); }
+              }
+            }
+            if (text.includes('capture-pane -Q -p -t ')) {
+              const m = /capture-pane -Q -p -t (%\d+)/.exec(text);
+              const p = state.panes.find((item) => item.id === m[1]) || state.panes[0];
+              const snap = Buffer.from(JSON.stringify({
+                version: 1,
+                instanceId: '100:1700000000',
+                windowId: p.winId,
+                paneId: p.id,
+                cols: p.width,
+                rows: p.height,
+                historyLines: 1,
+                historyTotal: 1,
+                dataBase64: Buffer.from(`SNAP-${p.id}`).toString('base64'),
+              }));
+              const value = collect ? [Buffer.alloc(0), snap].slice(0, blocks) : snap;
+              onResult?.(value);
+              return value;
+            }
+            return Buffer.alloc(0);
+          }
+          dispose() {}
+        }
+
+        const pool = new ControlPool({
+          tmux: {
+            run: async (argv) => {
+              if (argv[0] === 'list-panes') return buildQueryOutput();
+              if (argv[0] === 'list-clients') return '';
+              if (argv[0] === 'display-message') return '1';
+              return '';
+            },
+          },
+          workspace: { invalidate: () => {} },
+          outputBatchMs: 0,
+          zoomSettleMaxMs: 20,
+          createControl: () => new BorderMockControl(),
+        });
+        return { pool, state, commands };
+      };
+
+      // Case 1: pane-border-status top (borderRows = 1)
+      const withBorder = makePool(1);
+      const target = { instanceId: '100:1700000000', sessionId: '$0', windowId: '@0' };
+      const lease1 = await withBorder.pool.subscribeWindow(target, () => {});
+      withBorder.commands.length = 0;
+
+      // 1a. resizeBackingPane on parked pane %69 requesting 57x39 content -> resize-window -y 40 (so pane becomes 57x39)
+      await lease1.resizeBackingPane({ paneId: '%69', cols: 57, rows: 39 });
+      expect(withBorder.commands).toContain('resize-window -t @26 -x 57 -y 40');
+      expect(withBorder.state.panes.find((p) => p.id === '%69')).toMatchObject({ width: 57, height: 39, winRows: 40 });
+
+      // 1b. resizeBackingPane on sole on-stage pane %54 requesting 57x41 content -> resize-window -y 42
+      withBorder.commands.length = 0;
+      await lease1.resizeBackingPane({ paneId: '%54', cols: 57, rows: 41 });
+      expect(withBorder.commands).toContain('resize-window -t @0 -x 57 -y 42');
+      expect(withBorder.state.panes.find((p) => p.id === '%54')).toMatchObject({ width: 57, height: 41, winRows: 42 });
+
+      // 1c. resizePaneBatch on parked pane %69 requesting 60x38 content -> resize-window -y 39
+      withBorder.commands.length = 0;
+      await lease1.resizePaneBatch([{ paneId: '%69', cols: 60, rows: 38 }]);
+      expect(withBorder.commands.some((cmd) => cmd.includes('resize-window -t @26 -x 60 -y 39'))).toBe(true);
+
+      // 1d. viewport-demand C2 fast path (multi-client: desktop on %54 + mobile on %69) adds +1 border row to BOTH
+      const lease2 = await withBorder.pool.subscribeWindow(target, () => {});
+      await lease1.selectPane('%54');
+      await lease2.selectPane('%69');
+      withBorder.commands.length = 0;
+      await lease1.setViewportDemand({ mode: 'spatial', panes: [{ paneId: '%54', cols: 120, rows: 44 }] });
+      await lease2.setViewportDemand({ mode: 'mobile', panes: [{ paneId: '%69', cols: 57, rows: 39 }] });
+      const combinedCmds = withBorder.commands.join('\n');
+      expect(combinedCmds).toContain('resize-window -t @26 -x 57 -y 40');
+      expect(combinedCmds).toContain('resize-window -t @0 -x 120 -y 45');
+
+      lease1.close();
+      lease2.close();
+      withBorder.pool.dispose();
+
+      // Case 2: pane-border-status off (borderRows = 0) -> exact rows without +1
+      const noBorder = makePool(0);
+      const leaseNoBorder = await noBorder.pool.subscribeWindow(target, () => {});
+      noBorder.commands.length = 0;
+      await leaseNoBorder.resizeBackingPane({ paneId: '%69', cols: 57, rows: 39 });
+      expect(noBorder.commands).toContain('resize-window -t @26 -x 57 -y 39');
+      leaseNoBorder.close();
+      noBorder.pool.dispose();
+    });
+  });
 });

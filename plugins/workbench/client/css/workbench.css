@@ -2028,7 +2028,10 @@ html[data-native-transparency] .wb-mobile .wb-mobile-tools {
   user-select: none;
 }
 .wb-mobile .seam-pane:not(.is-rich) .pane-body,
-html.mobile-layout .seam-pane:not(.is-rich) .pane-body,
+html.mobile-layout .seam-pane:not(.is-rich) .pane-body {
+  padding-bottom: 0;
+  touch-action: none;
+}
 .wb-mobile .seam-pane:not(.is-rich) .pane-body > .xterm,
 html.mobile-layout .seam-pane:not(.is-rich) .pane-body > .xterm {
   touch-action: none;

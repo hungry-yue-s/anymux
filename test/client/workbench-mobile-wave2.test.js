@@ -1042,21 +1042,21 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
       _cellMetrics: () => ({ width: 8, height: 18 }),
       _syncMobileViewportTransform: SeamWindowSession.prototype._syncMobileViewportTransform,
     };
-    // Initial expanded baseline (availH = 611 - PANE_PAD_Y(10) = 601)
+    // Initial expanded baseline (availH = 611 - MOBILE_PANE_PAD_Y(4) = 607)
     fakeLiftSess._syncMobileViewportTransform(altEntry);
-    expect(altEntry._expandedAvailH).toBe(601);
+    expect(altEntry._expandedAvailH).toBe(607);
     // Simulate CSS --mobile-viewport-height shrinking container by 300px when keyboard opens
     win.document.documentElement.classList.add('mobile-keyboard-open');
     bodyClientH = 311;
     fakeLiftSess._mobileKeyboardLift = 300;
     fakeLiftSess._syncMobileViewportTransform(altEntry);
-    // Alt-screen panY already shifts by 301 - 684 = -383; must NOT double-subtract another 300px!
-    expect(altEl.style.transform).toContain('translate3d(0.0px, -383.0px, 0)');
-    // Unshrunk container (iOS visual-only resize): remainingLift lifts by 300px so bottom row reaches 301
+    // Alt-screen panY already shifts by 307 - 684 = -377; must NOT double-subtract another 300px!
+    expect(altEl.style.transform).toContain('translate3d(0.0px, -377.0px, 0)');
+    // Unshrunk container (iOS visual-only resize): remainingLift lifts by 300px so bottom row reaches 307
     altEntry.panY = 0;
     bodyClientH = 611;
     fakeLiftSess._syncMobileViewportTransform(altEntry);
-    expect(altEl.style.transform).toContain('translate3d(0.0px, -383.0px, 0)');
+    expect(altEl.style.transform).toContain('translate3d(0.0px, -377.0px, 0)');
     win.document.documentElement.classList.remove('mobile-keyboard-open');
 
     // bindFlickGesture suppresses browser click arriving ~20ms after pointerup on repeatable & flick keys

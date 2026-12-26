@@ -544,6 +544,7 @@ const PANE_RAIL_PX = 30;
 const MOBILE_PANE_RAIL_PX = 0;
 const PANE_PAD_X = 16;
 const PANE_PAD_Y = 10;
+const MOBILE_PANE_PAD_Y = 4; // mobile .pane-body sets padding-bottom: 0 (toolbar provides bottom breathing room)
 const PANE_MIN_PAD_X = 8; // left padding before canvas; right 8px is compressible breathing room
 const PANE_MIN_PAD_Y = 4; // top padding before canvas; bottom 6px is compressible breathing room
 const DIVIDER_PX = 1;
@@ -552,13 +553,14 @@ function measureLayoutMetrics(node, panes, cell, railPx = PANE_RAIL_PX, extra = 
   const dividerPx = extra?.dividerPx ?? DIVIDER_PX;
   const paneBorderX = extra?.paneBorderX ?? 0;
   const paneBorderY = extra?.paneBorderY ?? 0;
+  const panePadY = extra?.panePadY ?? PANE_PAD_Y;
   const fallback = {
     chromeW: PANE_PAD_X + paneBorderX,
-    chromeH: railPx + PANE_PAD_Y + paneBorderY,
+    chromeH: railPx + panePadY + paneBorderY,
     contentCols: 1,
     contentRows: 1,
     netWidthPx: PANE_PAD_X + paneBorderX,
-    netHeightPx: railPx + PANE_PAD_Y + paneBorderY,
+    netHeightPx: railPx + panePadY + paneBorderY,
     minNetWidthPx: PANE_MIN_PAD_X + paneBorderX,
     minNetHeightPx: railPx + PANE_MIN_PAD_Y + paneBorderY,
   };
@@ -567,7 +569,7 @@ function measureLayoutMetrics(node, panes, cell, railPx = PANE_RAIL_PX, extra = 
     const entry = panes?.get(node.paneId);
     const isRich = Boolean(entry?.isRich);
     const chromeW = (isRich ? 0 : PANE_PAD_X) + paneBorderX;
-    const chromeH = railPx + (isRich ? 0 : PANE_PAD_Y) + paneBorderY;
+    const chromeH = railPx + (isRich ? 0 : panePadY) + paneBorderY;
     const minChromeW = (isRich ? 0 : PANE_MIN_PAD_X) + paneBorderX;
     const minChromeH = railPx + (isRich ? 0 : PANE_MIN_PAD_Y) + paneBorderY;
     const layoutW = node.width || entry?.meta?.width || 1;
@@ -9778,7 +9780,7 @@ export class SeamWindowSession {
     const activeEntry = entry || (this.activePaneId && this.panes.get(this.activePaneId)) || this.panes.values().next().value;
     const isRich = Boolean(activeEntry?.isRich);
     const chromeW = isRich ? 0 : PANE_PAD_X;
-    const chromeH = this._effectiveRailPx() + (isRich ? 0 : PANE_PAD_Y);
+    const chromeH = this._effectiveRailPx() + (isRich ? 0 : MOBILE_PANE_PAD_Y);
     const usableW = Math.max(cell.width * 2, w - chromeW);
     const usableH = Math.max(cell.height * 2, h - chromeH);
     return {
@@ -9905,7 +9907,7 @@ export class SeamWindowSession {
       const activeEntry = (this.activePaneId && this.panes.get(this.activePaneId)) || this.panes.values().next().value;
       const isRich = Boolean(activeEntry?.isRich);
       const chromeW = isRich ? 0 : PANE_PAD_X;
-      const chromeH = railPx + (isRich ? 0 : PANE_PAD_Y);
+      const chromeH = railPx + (isRich ? 0 : MOBILE_PANE_PAD_Y);
       const usableW = Math.max(cell.width * 2, w - chromeW);
       const usableH = Math.max(cell.height * 2, h - chromeH);
       const targetCols = Math.max(2, Math.floor(usableW / cell.width));
@@ -9967,7 +9969,7 @@ export class SeamWindowSession {
       }
       const isRich = Boolean(activeEntry?.isRich);
       let padX = isRich ? 0 : PANE_PAD_X;
-      let padY = isRich ? 0 : PANE_PAD_Y;
+      let padY = isRich ? 0 : (this._isMobile() ? MOBILE_PANE_PAD_Y : PANE_PAD_Y);
       if (!isRich && activeEntry?.body?.isConnected && typeof this.global?.getComputedStyle === 'function') {
         const bcs = this.global.getComputedStyle(activeEntry.body);
         const measuredX = (parseFloat(bcs?.paddingLeft) || 0) + (parseFloat(bcs?.paddingRight) || 0);
@@ -10001,7 +10003,8 @@ export class SeamWindowSession {
         w = Math.max(cell.width * 2, w - tileChrome.hostPadX);
         h = Math.max(cell.height * 2, h - tileChrome.hostPadY);
       }
-      layoutMetrics = measureLayoutMetrics(this.layoutTree, this.panes, cell, railPx, tileChrome);
+      const metricsExtra = this._isMobile() ? { ...tileChrome, panePadY: MOBILE_PANE_PAD_Y } : tileChrome;
+      layoutMetrics = measureLayoutMetrics(this.layoutTree, this.panes, cell, railPx, metricsExtra);
       ({ netWidthPx, netHeightPx } = layoutMetrics);
     }
     const usableW = Math.max(cell.width * 2, w - netWidthPx);
@@ -10227,7 +10230,7 @@ export class SeamWindowSession {
       return;
     }
     const availW = Math.max(1, entry.body.clientWidth - PANE_PAD_X);
-    const availH = Math.max(1, (entry.body.clientHeight || 200) - PANE_PAD_Y);
+    const availH = Math.max(1, (entry.body.clientHeight || 200) - MOBILE_PANE_PAD_Y);
     const cell = this._cellMetrics();
     const contentW = Math.max(1, (entry.term.cols || 80) * cell.width);
     const contentH = Math.max(1, (entry.term.rows || 24) * cell.height);

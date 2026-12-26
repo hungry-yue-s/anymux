@@ -1332,35 +1332,35 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     socket.onmessage({ data: encodeSnapshotBinary({ paneId: '%1', seq: 0, cols: 96, rows: 89, text: 'p1' }) });
     socket.onmessage({ data: encodeSnapshotBinary({ paneId: '%2', seq: 0, cols: 105, rows: 89, text: 'p2' }) });
 
-    // Wait 80ms -> computes fixed-overhead mobile target (targetCols=48, share=105/201 -> 93x36 with 0px mobile rail)
+    // Wait 80ms -> computes fixed-overhead mobile target (targetCols=48, share=105/201 -> 93x37 with 0px mobile rail & MOBILE_PANE_PAD_Y=4)
     socket.sent.length = 0;
     await vi.advanceTimersByTimeAsync(100);
     expect(socket.sent.filter((m) => m.type === 'resize-window')).toEqual([
-      { type: 'resize-window', cols: 93, rows: 36 },
+      { type: 'resize-window', cols: 93, rows: 37 },
     ]);
 
-    // Case A: ready(88x36) arrives BEFORE layout(88x36, %2=48x35).
+    // Case A: ready(88x37) arrives BEFORE layout(88x37, %2=48x36).
     // Even if delayed >80ms or immediately followed by layout, no bogus resize against stale %2=105x89 is scheduled/fired.
     socket.sent.length = 0;
     socket.onmessage({ data: JSON.stringify({
       type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
-      windowCols: 88, windowRows: 36, zoomed: false, sizeLease: 'owner', inputAllowed: true, foreignClient: false,
+      windowCols: 88, windowRows: 37, zoomed: false, sizeLease: 'owner', inputAllowed: true, foreignClient: false,
     }) });
     await vi.advanceTimersByTimeAsync(100);
     expect(socket.sent.filter((m) => m.type === 'resize-window')).toHaveLength(0);
 
-    // Matching layout confirms %2 is already exact (48x35) -> zero further resizes
+    // Matching layout confirms %2 is already exact (48x36) -> zero further resizes
     sendLayout(socket, {
-      windowCols: 88, windowRows: 36, activePaneId: '%2',
+      windowCols: 88, windowRows: 37, activePaneId: '%2',
       panes: [
-        { id: '%1', index: 0, active: false, width: 39, height: 35, command: 'fish' },
-        { id: '%2', index: 1, active: true, width: 48, height: 35, command: 'bash' },
+        { id: '%1', index: 0, active: false, width: 39, height: 36, command: 'fish' },
+        { id: '%2', index: 1, active: true, width: 48, height: 36, command: 'bash' },
       ],
       tree: {
-        type: 'split', dir: 'row', width: 88, height: 36,
+        type: 'split', dir: 'row', width: 88, height: 37,
         children: [
-          { type: 'pane', paneId: '%1', width: 39, height: 36 },
-          { type: 'pane', paneId: '%2', width: 48, height: 36 },
+          { type: 'pane', paneId: '%1', width: 39, height: 37 },
+          { type: 'pane', paneId: '%2', width: 48, height: 37 },
         ],
       },
     });
@@ -1369,36 +1369,36 @@ describe('SeamWindowSession multi-pane workbench session', () => {
 
     // Case B: If a resize timer IS armed and a subsequent fit() converges (cols === windowCols && rows === windowRows), cancel timer
     sendLayout(socket, {
-      windowCols: 92, windowRows: 36, activePaneId: '%2',
+      windowCols: 92, windowRows: 37, activePaneId: '%2',
       panes: [
-        { id: '%1', index: 0, active: false, width: 41, height: 35, command: 'fish' },
-        { id: '%2', index: 1, active: true, width: 50, height: 35, command: 'bash' },
+        { id: '%1', index: 0, active: false, width: 41, height: 36, command: 'fish' },
+        { id: '%2', index: 1, active: true, width: 50, height: 36, command: 'bash' },
       ],
       tree: {
-        type: 'split', dir: 'row', width: 92, height: 36,
+        type: 'split', dir: 'row', width: 92, height: 37,
         children: [
-          { type: 'pane', paneId: '%1', width: 41, height: 36 },
-          { type: 'pane', paneId: '%2', width: 50, height: 36 },
+          { type: 'pane', paneId: '%1', width: 41, height: 37 },
+          { type: 'pane', paneId: '%2', width: 50, height: 37 },
         ],
       },
     });
     expect(session.resizeTimer).not.toBeNull();
-    // Before 80ms elapses, tmux settles at 88x36 (%2=48x35) -> must cancel the pending resizeTimer
+    // Before 80ms elapses, tmux settles at 88x37 (%2=48x36) -> must cancel the pending resizeTimer
     socket.onmessage({ data: JSON.stringify({
       type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
-      windowCols: 88, windowRows: 36, zoomed: false, sizeLease: 'owner', inputAllowed: true, foreignClient: false,
+      windowCols: 88, windowRows: 37, zoomed: false, sizeLease: 'owner', inputAllowed: true, foreignClient: false,
     }) });
     sendLayout(socket, {
-      windowCols: 88, windowRows: 36, activePaneId: '%2',
+      windowCols: 88, windowRows: 37, activePaneId: '%2',
       panes: [
-        { id: '%1', index: 0, active: false, width: 39, height: 35, command: 'fish' },
-        { id: '%2', index: 1, active: true, width: 48, height: 35, command: 'bash' },
+        { id: '%1', index: 0, active: false, width: 39, height: 36, command: 'fish' },
+        { id: '%2', index: 1, active: true, width: 48, height: 36, command: 'bash' },
       ],
       tree: {
-        type: 'split', dir: 'row', width: 88, height: 36,
+        type: 'split', dir: 'row', width: 88, height: 37,
         children: [
-          { type: 'pane', paneId: '%1', width: 39, height: 36 },
-          { type: 'pane', paneId: '%2', width: 48, height: 36 },
+          { type: 'pane', paneId: '%1', width: 39, height: 37 },
+          { type: 'pane', paneId: '%2', width: 48, height: 37 },
         ],
       },
     });
@@ -5864,6 +5864,55 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     session.mobilePaneBar.querySelector('.seam-mobile-pane-backdrop').click();
     expect(drawer.hidden).toBe(true);
     expect(backRemove).toHaveBeenCalledWith('mobile-pane-drawer', { fromPopstate: false });
+
+    session.dispose();
+    f.close();
+  });
+
+  it('uses MOBILE_PANE_PAD_Y=4 (zero bottom padding) on mobile to recover an extra terminal row and avoid bottom gap', async () => {
+    const f = fixture();
+    const doc = f.win.document;
+    f.win.MobileUI = { isMobile: () => true };
+
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    await session.ready;
+    const socket = f.sockets[0];
+    socket.readyState = 1;
+    socket.onopen?.();
+    socket.onmessage({ data: JSON.stringify({
+      type: 'ready',
+      protocol: 1,
+      instanceId: '42:123',
+      sessionId: '$1',
+      windowId: '@1',
+      windowCols: 55,
+      windowRows: 38,
+      sizeLease: 'owner',
+      inputAllowed: true,
+      parkedStage: true,
+    }) });
+    sendLayout(socket, {
+      windowCols: 55,
+      windowRows: 38,
+      activePaneId: '%1',
+      panes: [
+        { id: '%1', index: 0, active: true, width: 55, height: 37, command: 'agy' },
+        { id: '%2', index: 1, active: false, width: 55, height: 37, command: 'agy', parked: true },
+      ],
+      tree: { type: 'pane', paneId: '%1', width: 55, height: 37 },
+    });
+
+    // Simulate real phone viewport where (708 - 10) / 18 = 38.78 -> 38 rows,
+    // while (708 - 4) / 18 = 39.11 -> 39 full rows with bottom padding removed.
+    Object.defineProperty(session.treeHost, 'clientWidth', { value: 390, configurable: true });
+    Object.defineProperty(session.treeHost, 'clientHeight', { value: 708, configurable: true });
+    session._cellMetrics = () => ({ width: 7.0, height: 18.0 });
+
+    const mobileGrid = session._measureMobileTargetGrid(session.panes.get('%2'));
+    expect(mobileGrid.rows).toBe(39);
+
+    const wbCss = readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
+    expect(wbCss).toMatch(/\.wb-mobile \.seam-pane:not\(\.is-rich\) \.pane-body[\s\S]*?padding-bottom:\s*0;/);
 
     session.dispose();
     f.close();
