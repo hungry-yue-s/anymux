@@ -24,6 +24,20 @@
   }
 
   var MAX_EDIT_BYTES = 2 * 1024 * 1024;
+  function isMobileViewport() {
+    if (typeof window === 'undefined') return false;
+    if (window.MobileUI && typeof window.MobileUI.isMobile === 'function') {
+      return !!window.MobileUI.isMobile();
+    }
+    if (typeof window.matchMedia === 'function') {
+      try {
+        if (window.matchMedia('(max-width: 767px)').matches) return true;
+        if (window.matchMedia('(pointer: coarse) and (max-height: 500px)').matches) return true;
+      } catch (_) { /* ignore */ }
+    }
+    return typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth < 768;
+  }
+
   function canEdit(file) {
     if (!file || file.isDirectory || !file.isText || file.rawContent == null) return false;
     if (typeof file.size === 'number' && file.size > MAX_EDIT_BYTES) return false;
@@ -86,9 +100,10 @@
       window.AnymuxMarkdown.openEditor(body, file, refresh, { ui: ui });
       return;
     }
-    var wrap = el('div', 'blk-editor');
+    var mobile = isMobileViewport();
+    var wrap = el('div', 'blk-editor' + (mobile ? ' blk-mobile-compact' : ''));
     wrap.setAttribute('data-fp-hold-refresh', '');
-    var bar = el('div', 'blk-toolbar');
+    var bar = el('div', 'blk-toolbar' + (mobile ? ' blk-mobile-compact' : ''));
     var title = el('div', 'blk-toolbar-title');
     title.innerHTML = icon('edit');
     title.appendChild(el('strong', '', file.filename || file.absPath.split('/').pop()));
@@ -126,7 +141,9 @@
       if (!dirty) { refresh(); return; }
       confirmAction({ title: '放弃未保存的修改？', confirmLabel: '放弃', danger: true }).then(function (ok) { if (ok) refresh(); });
     }
-    var saveBtn = button('保存', save, { className: 'blk-btn-primary blk-btn-small', kbd: 'Mod+S' });
+    var saveBtn = button('保存', save, mobile
+      ? { className: 'blk-btn-primary blk-btn-small' }
+      : { className: 'blk-btn-primary blk-btn-small', kbd: 'Mod+S' });
     var actions = el('div', 'blk-row');
     actions.append(button('取消', cancel, { className: 'blk-btn-ghost blk-btn-small' }), saveBtn);
     bar.append(title, actions);
@@ -165,7 +182,7 @@
         el: host,
         height: '100%',
         initialEditType: 'wysiwyg',
-        previewStyle: 'vertical',
+        previewStyle: mobile ? 'tab' : 'vertical',
         initialValue: file.rawContent,
         usageStatistics: false,
         theme: isDark() ? 'dark' : 'light',
@@ -345,12 +362,14 @@
     var board = parseBoard(file.rawContent);
     var expected = { mtimeMs: file.mtimeMs, size: file.size };
     var paneId = currentContext().paneId;
+    var mobile = isMobileViewport();
     var filterMode = 'all'; // 'all' | 'open' | 'done'
-    var overviewOpen = true;
+    var overviewOpen = !mobile;
+    var activeColIndex = 0;
 
-    var wrap = el('div', 'blk-board blk-board-rich');
+    var wrap = el('div', 'blk-board blk-board-rich' + (mobile ? ' blk-mobile-compact' : ''));
     wrap.setAttribute('data-fp-hold-refresh', '');
-    var bar = el('div', 'blk-toolbar');
+    var bar = el('div', 'blk-toolbar' + (mobile ? ' blk-mobile-compact' : ''));
     var title = el('div', 'blk-toolbar-title');
     title.innerHTML = icon('board');
     title.appendChild(el('strong', '', file.filename || 'TODO.md'));
@@ -380,6 +399,7 @@
           .then(function (name) {
             if (!name) return;
             board.columns.push({ heading: '## ' + name.trim(), title: name.trim(), notes: [], cards: [] });
+            if (mobile) activeColIndex = board.columns.length - 1;
             draw();
             save();
           });
@@ -392,8 +412,12 @@
     bar.append(title, actions);
 
     var overviewHost = el('div', 'blk-board-overview-host');
+    var mobileTabs = el('div', 'blk-board-mobile-tabs');
+    mobileTabs.setAttribute('role', 'tablist');
+    mobileTabs.setAttribute('aria-label', '看板列切换');
+    mobileTabs.hidden = !mobile;
     var lanes = el('div', 'blk-lanes');
-    wrap.append(bar, overviewHost, lanes);
+    wrap.append(bar, overviewHost, mobileTabs, lanes);
     var prevMdWrap = body.querySelector && body.querySelector('.fp-md-wrap');
     if (prevMdWrap && typeof prevMdWrap.__fpMarkdownDispose === 'function') {
       try { prevMdWrap.__fpMarkdownDispose(); } catch (_) { /* ignore */ }
@@ -523,7 +547,34 @@
         }
       }
       var tools = el('div', 'blk-card-tools');
-      tools.appendChild(iconButton('edit', '编辑', function () { editCard(); }));
+      tools.appendChild(iconButton('edit', '编辑', function () { editCard(); }, 'blk-card-edit-btn'));
+      if (mobile && board.columns.length > 1) {
+        var moveBtn = iconButton('chevronRight', '移动到其他列', function () {
+          var fromIdx = board.columns.indexOf(col);
+          var hasDoneLane = board.statusMode || board.columns.some(function (c) { return DONE_TITLE_RE.test(c.title); });
+          var moveTo = function (targetIdx) {
+            if (targetIdx < 0 || targetIdx >= board.columns.length || targetIdx === fromIdx) return;
+            var cardIdx = col.cards.indexOf(card);
+            if (cardIdx === -1) return;
+            col.cards.splice(cardIdx, 1);
+            var targetCol = board.columns[targetIdx];
+            targetCol.cards.push(card);
+            if (hasDoneLane) setCardDone(card, isDoneColumn(board, targetCol));
+            activeColIndex = targetIdx;
+            draw();
+            save();
+          };
+          if (window.ContextMenu && typeof window.ContextMenu.open === 'function') {
+            var moveItems = board.columns.map(function (c, idx) {
+              return { label: c.title, disabled: idx === fromIdx, action: function () { moveTo(idx); } };
+            });
+            window.ContextMenu.open({ anchor: moveBtn, label: '移动到列', title: '移动到列', items: moveItems });
+            return;
+          }
+          moveTo((fromIdx + 1) % board.columns.length);
+        }, 'blk-card-move-btn');
+        tools.appendChild(moveBtn);
+      }
       tools.appendChild(iconButton('trash', '删除', function () { removeCard(col, card); }, 'blk-btn-danger'));
       item.appendChild(tools);
       item._card = card;
@@ -552,6 +603,7 @@
         input.addEventListener('blur', function () { finish(true); });
       }
       text.addEventListener('dblclick', function (ev) {
+        if (mobile) return;
         if (ev.target && ev.target.closest && ev.target.closest('a')) return;
         editCard();
       });
@@ -599,7 +651,30 @@
       renderOverview();
       lanes.replaceChildren();
       lanes.classList.toggle('is-few-lanes', board.columns.length <= 3);
+      if (mobile) {
+        activeColIndex = Math.max(0, Math.min(activeColIndex, Math.max(0, board.columns.length - 1)));
+        mobileTabs.replaceChildren();
+        mobileTabs.hidden = false;
+        board.columns.forEach(function (col, idx) {
+          var isSelected = idx === activeColIndex;
+          var count = col.cards.filter(cardMatchesFilter).length;
+          var tab = el('button', 'blk-board-tab' + (isSelected ? ' active' : ''));
+          tab.type = 'button';
+          tab.setAttribute('role', 'tab');
+          tab.setAttribute('aria-selected', String(isSelected));
+          tab.dataset.col = String(idx);
+          tab.append(el('span', 'blk-board-tab-label', col.title), el('span', 'blk-pill', String(count)));
+          tab.addEventListener('click', function () {
+            activeColIndex = idx;
+            draw();
+          });
+          mobileTabs.appendChild(tab);
+        });
+      } else {
+        mobileTabs.hidden = true;
+      }
       board.columns.forEach(function (col, colIndex) {
+        if (mobile && colIndex !== activeColIndex) return;
         var colNotesText = trimBlankEnd(col.notes).join('\n').trim();
         var visibleCards = col.cards.filter(cardMatchesFilter);
         var taskCards = col.cards.filter(function (c) { return TASK_RE.test(c.lines[0]); });
@@ -633,12 +708,13 @@
         list.dataset.col = String(colIndex);
         visibleCards.forEach(function (card) { list.appendChild(cardNode(col, card)); });
         if (!visibleCards.length && !colNotesText) {
-          list.appendChild(el('div', 'blk-lane-empty', filterMode === 'all' ? '拖到这里' : '当前筛选下无卡片'));
+          list.appendChild(el('div', 'blk-lane-empty', filterMode === 'all' ? (mobile ? '当前列暂无卡片' : '拖到这里') : '当前筛选下无卡片'));
         }
         lane.appendChild(list);
         addComposer(lane, col);
         lanes.appendChild(lane);
       });
+      if (mobile) return;
       loadScript(CDN.sortable).then(function () {
         if (filterMode !== 'all') return;
         lanes.querySelectorAll('.blk-cards').forEach(function (list) {

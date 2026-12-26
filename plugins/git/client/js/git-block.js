@@ -261,9 +261,9 @@
     var left = el('div', 'blk-row git-bar-left');
     left.append(ctxTrigger, ctxSep, branchBtn, trackBox);
     var segmented = el('div', 'blk-segmented');
-    var changesTab = button('更改', function () { show('changes'); }, { icon: 'changes', className: 'is-active' });
+    var changesTab = button('更改', function () { show('changes'); }, { icon: 'file-diff', className: 'is-active' });
     var historyTab = button('历史', function () { show('history'); }, { icon: 'history' });
-    var branchesTab = button('分支', function () { show('branches'); }, { icon: 'lanes' });
+    var branchesTab = button('分支', function () { show('branches'); }, { icon: 'git-branch' });
     changesTab.setAttribute('aria-label', '更改');
     historyTab.setAttribute('aria-label', '历史');
     branchesTab.setAttribute('aria-label', '分支');
@@ -273,10 +273,10 @@
     segmented.append(changesTab, historyTab, branchesTab);
 
     var GRAPH_MODES = [
-      { id: 'compact', label: '拓扑图', icon: 'git', desc: '压缩泳道，高亮主干与完整血缘' },
+      { id: 'compact', label: '拓扑图', icon: 'git-graph', desc: '压缩泳道，高亮主干与完整血缘' },
       { id: 'smartlog', label: '活跃骨架', icon: 'smartlog', desc: '折叠长串线性提交，突出分支与合并节点' },
       { id: 'first-parent', label: '仅主干', icon: 'firstParent', desc: '只看主线里程碑，可就地展开合并内容' },
-      { id: 'lanes', label: '分支泳道', icon: 'lanes', desc: '固定分支列视图，归拢 releases/*' },
+      { id: 'lanes', label: '分支泳道', icon: 'columns-3', desc: '固定分支列视图，归拢 releases/*' },
     ];
     var graphMode = api.params.graphMode || 'compact';
     var logOrder = api.params.logOrder || 'topo';
@@ -288,7 +288,7 @@
 
     var historyTools = el('div', 'git-history-tools');
     historyTools.hidden = true;
-    var modeBtn = button('拓扑图', function () { toggleModeMenu(); }, { icon: 'git', className: 'blk-btn-ghost blk-btn-small git-mode-btn', title: '切换提交图显示模式' });
+    var modeBtn = button('拓扑图', function () { toggleModeMenu(); }, { icon: 'git-graph', className: 'blk-btn-ghost blk-btn-small git-mode-btn', title: '切换提交图显示模式' });
     modeBtn.setAttribute('aria-label', '切换历史视图模式');
     modeBtn.setAttribute('aria-haspopup', 'menu');
     modeBtn.setAttribute('aria-expanded', 'false');
@@ -389,12 +389,79 @@
       resizeHistory(e.key === 'Home' ? 38 : historyWidth + (e.key === 'ArrowLeft' ? -2 : 2), true);
     });
 
+    function isMobileMode() {
+      if (window.MobileUI && typeof window.MobileUI.isMobile === 'function') {
+        return Boolean(window.MobileUI.isMobile());
+      }
+      return (window.innerWidth || 1280) < 768;
+    }
+    function effectiveDiffLayout() {
+      return isMobileMode() ? 'unified' : diffLayout;
+    }
+
     var wrapDiff = api.params.wrapDiff !== false;
-    root.classList.toggle('is-wrap-diff', wrapDiff);
+    var mobileDetailOpen = false;
+    var MOBILE_DETAIL_BACK_ID = 'git-mobile-detail:' + api.id;
+    var lastMobileMode = isMobileMode();
+
+    function closeMobileDetail(opts) {
+      var openNoteEditor = root.querySelector('.blk-diff-note-editor');
+      if (openNoteEditor) {
+        if (typeof openNoteEditor.__closeNoteEditor === 'function') openNoteEditor.__closeNoteEditor({ restoreFocus: false });
+        else openNoteEditor.remove();
+      }
+      var wasOpen = mobileDetailOpen || root.classList.contains('is-mobile-detail-open');
+      mobileDetailOpen = false;
+      root.classList.remove('is-mobile-detail-open');
+      if (wasOpen && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+        window.AnymuxBackStack.remove(MOBILE_DETAIL_BACK_ID, { fromPopstate: Boolean(opts && opts.fromPopstate) });
+      }
+    }
+
+    function openMobileDetail(label) {
+      if (!isMobileMode()) return;
+      mobileDetailOpen = true;
+      root.classList.add('is-mobile-master-detail', 'is-mobile-detail-open');
+      if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+        window.AnymuxBackStack.push({
+          id: MOBILE_DETAIL_BACK_ID,
+          level: 1,
+          label: label || '返回列表',
+          onBack: function () { closeMobileDetail({ fromPopstate: true }); },
+        });
+      }
+    }
+
+    function makeMobileBackButton(label) {
+      var btn = button(label || '返回列表', function () { closeMobileDetail(); }, {
+        icon: 'chevron-left',
+        className: 'blk-btn-ghost blk-btn-small git-mobile-back-btn',
+      });
+      btn.setAttribute('aria-label', label || '返回列表');
+      return btn;
+    }
+
+    function syncMobileLayout() {
+      var mobile = isMobileMode();
+      root.classList.toggle('is-mobile-master-detail', mobile);
+      root.classList.toggle('is-wrap-diff', mobile ? true : wrapDiff);
+      if (!mobile && mobileDetailOpen) {
+        closeMobileDetail({ fromPopstate: false });
+      } else {
+        root.classList.toggle('is-mobile-detail-open', mobile && mobileDetailOpen);
+      }
+      if (mobile !== lastMobileMode) {
+        lastMobileMode = mobile;
+        if (status && activeTab === 'changes' && selection) showDiff(true);
+      }
+    }
+    syncMobileLayout();
+    window.addEventListener('resize', syncMobileLayout);
+
     function wrapToggle() {
       var toggle = button('自动换行', function () {
         wrapDiff = !wrapDiff;
-        root.classList.toggle('is-wrap-diff', wrapDiff);
+        root.classList.toggle('is-wrap-diff', isMobileMode() ? true : wrapDiff);
         root.querySelectorAll('.git-wrap-toggle').forEach(function (b) { b.setAttribute('aria-pressed', String(wrapDiff)); });
         api.setParams({ wrapDiff: wrapDiff });
       }, { className: 'blk-btn-ghost blk-btn-small git-wrap-toggle' });
@@ -796,7 +863,19 @@
     }
 
     var wtMenu = null;
-    function closeWorktreeMenu() {
+    var GIT_POPOVER_BACK_ID = 'git-popover:' + api.id;
+    function pushPopoverBack(label, onBack) {
+      if (!isMobileMode()) return;
+      if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+        window.AnymuxBackStack.push({ id: GIT_POPOVER_BACK_ID, level: 3, label: label || '关闭菜单', onBack: onBack });
+      }
+    }
+    function removePopoverBack(fromPopstate) {
+      if (window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+        window.AnymuxBackStack.remove(GIT_POPOVER_BACK_ID, { fromPopstate: Boolean(fromPopstate) });
+      }
+    }
+    function closeWorktreeMenu(opts) {
       if (!wtMenu) return;
       if (typeof wtMenu.hidePopover === 'function') {
         try { wtMenu.hidePopover(); } catch (_) {}
@@ -806,6 +885,7 @@
       ctxTrigger.setAttribute('aria-expanded', 'false');
       document.removeEventListener('mousedown', onWtOutside, true);
       document.removeEventListener('keydown', onWtKeydown, true);
+      removePopoverBack(opts && opts.fromPopstate);
     }
     function onWtOutside(e) {
       if (wtMenu && !wtMenu.contains(e.target) && !ctxTrigger.contains(e.target)) closeWorktreeMenu();
@@ -867,6 +947,7 @@
       positionFixedMenu(wtMenu, ctxTrigger, 420);
       document.addEventListener('mousedown', onWtOutside, true);
       document.addEventListener('keydown', onWtKeydown, true);
+      pushPopoverBack('关闭仓库菜单', function () { closeWorktreeMenu({ fromPopstate: true }); });
 
       if (!(status.isWorktree || status.hasWorktrees)) return;
 
@@ -1073,17 +1154,18 @@
 
     function showStashDiff(st) {
       lastDiffKey = '';
+      openMobileDetail('返回列表');
       var head = el('div', 'git-diff-head');
       var title = el('div', 'git-diff-title');
       title.appendChild(el('strong', '', st.ref));
       title.appendChild(el('span', 'blk-muted', st.message || st.date));
-      head.append(title, layoutToggle(function () { showStashDiff(st); }), wrapToggle());
+      head.append(makeMobileBackButton('返回列表'), title, layoutToggle(function () { showStashDiff(st); }), wrapToggle());
       var box = el('div', 'git-diff-scroll');
       box.appendChild(ui.spinnerLine('读取贮藏差异'));
       disposePreviews(main);
       main.replaceChildren(head, box);
       c.get('/api/git/stash-show', Object.assign({ ref: st.ref }, target)).then(function (data) {
-        ui.renderDiffInto(box, data.diff || '', { layout: diffLayout, fileHeaders: true, emptyTitle: '贮藏为空', emptyText: '该贮藏记录没有文本差异。' });
+        ui.renderDiffInto(box, data.diff || '', { layout: effectiveDiffLayout(), fileHeaders: true, emptyTitle: '贮藏为空', emptyText: '该贮藏记录没有文本差异。' });
       }).catch(function (err) { box.replaceChildren(ui.errorBox(err)); });
     }
 
@@ -1185,12 +1267,12 @@
         if (window.FilePreview) FilePreview.openFile(rootPath(file.path), null);
       }));
       row.append(badge, name, actions);
-      row.addEventListener('click', function () { select(file.path, staged); });
+      row.addEventListener('click', function () { select(file.path, staged, { openDetail: true }); });
       row.addEventListener('dblclick', function () { act(staged ? 'unstage' : 'stage', [file.path]); });
       return row;
     }
 
-    function select(path, staged) {
+    function select(path, staged, opts) {
       if (!selection || selection.path !== path || selection.staged !== staged) viewSide = 'after';
       selection = { path: path, staged: staged };
       rows().forEach(function (r) {
@@ -1199,6 +1281,7 @@
         r.setAttribute('aria-selected', String(on));
         if (on) r.scrollIntoView({ block: 'nearest' });
       });
+      if (opts && opts.openDetail) openMobileDetail('返回列表');
       showDiff();
     }
 
@@ -1255,7 +1338,7 @@
           c.get('/api/git/diff', Object.assign({ file: file.path, staged: '0', untracked: '0' }, target)).then(function (d) {
             if (diffAsked !== asked) return;
             var fallbackBox = el('div', 'git-diff-scroll');
-            ui.renderDiffInto(fallbackBox, d.diff, { fileHeaders: false, layout: diffLayout });
+            ui.renderDiffInto(fallbackBox, d.diff, { fileHeaders: false, layout: effectiveDiffLayout() });
             main.replaceChildren(head, fallbackBox);
           });
           return;
@@ -1348,7 +1431,7 @@
         var cTitle = el('div', 'git-diff-title');
         cTitle.appendChild(el('strong', '', cParts.name));
         if (cParts.dir) cTitle.appendChild(el('span', 'blk-muted', cParts.dir.replace(/\/$/, '')));
-        cHead.append(cTitle, el('span', 'blk-pill is-conflict', '合并冲突'), iconButton('file', '打开文件', function () {
+        cHead.append(makeMobileBackButton('返回列表'), cTitle, el('span', 'blk-pill is-conflict', '合并冲突'), iconButton('file', '打开文件', function () {
           if (window.FilePreview) FilePreview.openFile(rootPath(file.path), null);
         }));
         showConflictResolver(file, cHead);
@@ -1369,8 +1452,9 @@
         var mode = modeFor(isBinaryDiff(data.diff), fileKey);
         var versions = changeVersions(file, staged);
         var side = sideFor(versions);
+        var effLayout = effectiveDiffLayout();
         // The diff stands in for the file's content: unchanged, nothing is redrawn.
-        var key = [fileKey, mode, side, diffLayout, data.diff].join('\u0000');
+        var key = [fileKey, mode, side, effLayout, data.diff].join('\u0000');
         if (!force && key === lastDiffKey) return; // keep line selections and the preview across background refreshes
         lastDiffKey = key;
         var scroll = main.querySelector('.git-diff-scroll');
@@ -1382,7 +1466,7 @@
         if (parts.dir) title.appendChild(el('span', 'blk-muted', parts.dir.replace(/\/$/, '')));
         var stats = el('span', 'blk-diff-stats');
         var scope = el('span', 'blk-pill', staged ? '已暂存' : (file.untracked ? '新文件' : '工作区'));
-        head.append(title, stats, scope, viewSwitch(versions, mode, side, fileKey, function () { showDiff(true); }), iconButton('file', '打开文件', function () {
+        head.append(makeMobileBackButton('返回列表'), title, stats, scope, viewSwitch(versions, mode, side, fileKey, function () { showDiff(true); }), iconButton('file', '打开文件', function () {
           if (window.FilePreview) FilePreview.openFile(rootPath(file.path), null);
         }));
         disposePreviews(main);
@@ -1396,7 +1480,7 @@
         var files = ui.renderDiffInto(box, data.diff, {
           fileHeaders: false,
           fileName: file.path,
-          layout: diffLayout,
+          layout: effLayout,
           reviewScope: 'git:' + (status && status.root || target.path || ''),
           paneId: (ui.selectedContext() || {}).paneId,
           serverId: api.serverId,
@@ -1505,7 +1589,7 @@
     }
 
     var branchMenu = null;
-    function closeBranchMenu() {
+    function closeBranchMenu(opts) {
       if (!branchMenu) return;
       if (typeof branchMenu.hidePopover === 'function') {
         try { branchMenu.hidePopover(); } catch (_) {}
@@ -1515,6 +1599,7 @@
       branchBtn.setAttribute('aria-expanded', 'false');
       document.removeEventListener('mousedown', onOutside, true);
       document.removeEventListener('keydown', onBranchKeydown, true);
+      removePopoverBack(opts && opts.fromPopstate);
     }
     function onOutside(e) {
       if (branchMenu && !branchMenu.contains(e.target) && !branchBtn.contains(e.target)) closeBranchMenu();
@@ -1543,6 +1628,7 @@
       positionFixedMenu(branchMenu, branchBtn, 380);
       document.addEventListener('mousedown', onOutside, true);
       document.addEventListener('keydown', onBranchKeydown, true);
+      pushPopoverBack('关闭分支菜单', function () { closeBranchMenu({ fromPopstate: true }); });
       input.focus();
       var branches = [];
       var items = [];
@@ -1721,7 +1807,7 @@
       loadHistory();
     }
 
-    function closeToolMenu() {
+    function closeToolMenu(opts) {
       if (!activeToolMenu) return;
       var cur = activeToolMenu;
       activeToolMenu = null;
@@ -1729,6 +1815,7 @@
       if (cur.trigger) cur.trigger.setAttribute('aria-expanded', 'false');
       document.removeEventListener('mousedown', onToolMenuOutside, true);
       document.removeEventListener('keydown', onToolMenuKeydown, true);
+      removePopoverBack(opts && opts.fromPopstate);
     }
     function onToolMenuOutside(e) {
       if (!activeToolMenu) return;
@@ -1770,6 +1857,7 @@
       activeToolMenu = { trigger: trigger || null, menu: menu };
       document.addEventListener('mousedown', onToolMenuOutside, true);
       document.addEventListener('keydown', onToolMenuKeydown, true);
+      pushPopoverBack('关闭菜单', function () { closeToolMenu({ fromPopstate: true }); });
       return true;
     }
 
@@ -2138,7 +2226,15 @@
     function gitMoreEntries() {
       var noRepo = function () { return !status; };
       return [
+        { icon: 'down', label: '拉取（Pull）', isDisabled: noRepo, run: function () { if (status) sync('pull', pullBtn); } },
+        { icon: 'up', label: '推送（Push）', isDisabled: noRepo, run: function () { if (status) sync('push', pushBtn); } },
         { icon: 'fetch', label: '获取远程更新', isDisabled: noRepo, run: function () { if (status) sync('fetch', refreshBtn); } },
+        { icon: 'folder', label: '仓库与 Worktree…', isDisabled: noRepo, run: function () { if (status) toggleWorktreeMenu(); } },
+        { icon: 'filter', label: '历史筛选与排序…', isDisabled: noRepo, run: function () {
+          if (!status) return;
+          if (activeTab !== 'history') show('history');
+          toggleFilterMenu();
+        } },
         { icon: 'merge', label: '合并分支…', isDisabled: noRepo, run: function () { if (status) pickRefAndRun('merge'); } },
         { icon: 'rebase', label: '变基到分支…', isDisabled: noRepo, run: function () { if (status) pickRefAndRun('rebase'); } },
         { icon: 'stash', label: '贮藏工作区改动…', isDisabled: noRepo, run: function () { if (status) promptStashPush(); } },
@@ -2148,6 +2244,22 @@
     }
 
     function toggleMoreMenu() {
+      if (isMobileMode() && window.ContextMenu && typeof window.ContextMenu.open === 'function') {
+        closeAllMenus();
+        window.ContextMenu.open({
+          title: 'Git 操作',
+          anchor: moreBtn,
+          items: gitMoreEntries().map(function (item) {
+            return {
+              label: item.label,
+              icon: item.icon,
+              disabled: typeof item.isDisabled === 'function' ? !!item.isDisabled() : !!item.disabled,
+              onSelect: function () { item.run(); },
+            };
+          }),
+        });
+        return;
+      }
       var menu = el('div', 'blk-menu git-tool-menu git-more-menu');
       menu.setAttribute('role', 'menu');
       gitMoreEntries().forEach(function (item) {
@@ -2912,7 +3024,7 @@
             rerenderCurrentHistory();
             return;
           }
-          openCommit(commit, line);
+          openCommit(commit, line, { openDetail: true });
         });
         return line;
       }
@@ -2949,7 +3061,7 @@
       if (openHash) log.setAttribute('aria-activedescendant', api.id + '-commit-' + openHash);
       log.scrollTop = listTop;
       if (compareMode && compareBase && compareHead) {
-        openCompare(compareBase, compareHead);
+        openCompare(compareBase, compareHead, { openDetail: true });
       }
       // Only visible tracks reserve space beside the text. A complicated merge
       // hundreds of rows below must not indent the entire commit list.
@@ -2994,7 +3106,7 @@
         if (requested) {
           var requestedLine = commitRows.find(function (line) { return line.id === api.id + '-commit-' + pendingCommit; });
           pendingCommit = null;
-          if (requestedLine) { openCommit(requested.commit, requestedLine); requestedLine.scrollIntoView({ block: 'nearest' }); }
+          if (requestedLine) { openCommit(requested.commit, requestedLine, { openDetail: true }); requestedLine.scrollIntoView({ block: 'nearest' }); }
         }
       }
       if (pendingJumpToHead) {
@@ -3037,7 +3149,7 @@
           }
           ui.renderDiffInto(diffs, diffText, {
             maxLines: INLINE_DIFF_LINES,
-            layout: diffLayout,
+            layout: effectiveDiffLayout(),
             emptyTitle: '没有文本改动', emptyText: '这个范围只改了二进制文件或文件权限。',
           });
         }
@@ -3087,7 +3199,7 @@
                 if (!active || !diffIsCurrent(body)) return;
                 body.style.minHeight = '';
                 ui.renderDiffInto(body, text, {
-                  fileHeaders: false, fileName: file.path, maxLines: LAZY_DIFF_LINES, layout: diffLayout,
+                  fileHeaders: false, fileName: file.path, maxLines: LAZY_DIFF_LINES, layout: effectiveDiffLayout(),
                   emptyTitle: '没有文本差异', emptyText: '只改了文件名或权限。',
                 });
               }, function (err) {
@@ -3155,7 +3267,7 @@
             ui.renderDiffInto(one, text, {
               fileHeaders: false,
               fileName: file.path,
-              layout: diffLayout,
+              layout: effectiveDiffLayout(),
               emptyTitle: '没有文本差异',
               emptyText: file.binary ? '这是二进制文件，切到“预览”查看。' : '只改了文件名或权限。',
             });
@@ -3219,18 +3331,23 @@
           }
           addRows();
         }
-        detail.replaceChildren(card, listEl, diffs);
+        var mobileBar = el('div', 'git-mobile-detail-bar');
+        mobileBar.appendChild(makeMobileBackButton('返回列表'));
+        detail.replaceChildren(mobileBar, card, listEl, diffs);
         showAll();
         detail.scrollTop = 0;
       }
 
-      function openCompare(baseHash, headHash) {
+      function openCompare(baseHash, headHash, opts) {
+        if (opts && opts.openDetail) openMobileDetail('返回列表');
         stopLazyDiffs();
         var asked = {};
         detail.__commit = asked;
         detail.__openCommit = null;
         disposePreviews(detail);
-        detail.replaceChildren(ui.spinnerLine('对比提交 ' + baseHash.slice(0, 7) + ' .. ' + headHash.slice(0, 7)));
+        var loadBar = el('div', 'git-mobile-detail-bar');
+        loadBar.appendChild(makeMobileBackButton('返回列表'));
+        detail.replaceChildren(loadBar, ui.spinnerLine('对比提交 ' + baseHash.slice(0, 7) + ' .. ' + headHash.slice(0, 7)));
         c.get('/api/git/compare', Object.assign({ base: baseHash, head: headHash }, target)).then(function (res) {
           if (disposed || detail.__commit !== asked) return;
           var card = el('header', 'git-commit-card git-compare-card');
@@ -3261,11 +3378,16 @@
             };
           });
         }).catch(function (err) {
-          if (!disposed && detail.__commit === asked) detail.replaceChildren(ui.errorBox(err));
+          if (!disposed && detail.__commit === asked) {
+            var errBar = el('div', 'git-mobile-detail-bar');
+            errBar.appendChild(makeMobileBackButton('返回列表'));
+            detail.replaceChildren(errBar, ui.errorBox(err));
+          }
         });
       }
 
-      function openCommit(commit, line) {
+      function openCommit(commit, line, opts) {
+        if (opts && opts.openDetail) openMobileDetail('返回列表');
         setSavedCommit(commit.hash);
         commitRows.forEach(function (r) {
           r.classList.toggle('is-active', r === line);
@@ -3279,7 +3401,9 @@
         detail.__commit = asked;
         detail.__openCommit = commit.hash;
         disposePreviews(detail);
-        detail.replaceChildren(ui.spinnerLine('读取提交'));
+        var loadBar = el('div', 'git-mobile-detail-bar');
+        loadBar.appendChild(makeMobileBackButton('返回列表'));
+        detail.replaceChildren(loadBar, ui.spinnerLine('读取提交'));
         c.get('/api/git/show', Object.assign({ commit: commit.hash }, target)).then(function (res) {
           if (disposed || detail.__commit !== asked) return;
           var at = res.diff.indexOf('\ndiff --git ');
@@ -3346,7 +3470,7 @@
                 var targetLine = commitRows.find(function (l) { return l.id === api.id + '-commit-' + pHash; });
                 var targetRow = findCommitRow(data.rows, pHash);
                 if (targetLine && targetRow) {
-                  openCommit(targetRow.commit, targetLine);
+                  openCommit(targetRow.commit, targetLine, { openDetail: true });
                   targetLine.scrollIntoView({ block: 'nearest' });
                 } else {
                   historyAnchor = pHash;
@@ -3385,7 +3509,11 @@
           });
           acknowledgeCommit();
         }).catch(function (err) {
-          if (!disposed && detail.__commit === asked) detail.replaceChildren(ui.errorBox(err));
+          if (!disposed && detail.__commit === asked) {
+            var errBar = el('div', 'git-mobile-detail-bar');
+            errBar.appendChild(makeMobileBackButton('返回列表'));
+            detail.replaceChildren(errBar, ui.errorBox(err));
+          }
         });
       }
     }
@@ -3699,6 +3827,8 @@
 
     function show(which) {
       activeTab = which;
+      closeMobileDetail();
+      syncMobileLayout();
       changesTab.classList.toggle('is-active', which === 'changes');
       historyTab.classList.toggle('is-active', which === 'history');
       branchesTab.classList.toggle('is-active', which === 'branches');
@@ -3755,7 +3885,7 @@
       toolbar: right,
       dockMenuTitle: 'Git 操作',
       dockMenuItems: gitMoreEntries,
-      onShow: function () { acknowledgeWorktree(); acknowledgeCommit(); if (!firstLoad) load(false); },
+      onShow: function () { syncMobileLayout(); acknowledgeWorktree(); acknowledgeCommit(); if (!firstLoad) load(false); },
       update: function (params) {
         if (params && params.commit) {
           pendingCommit = params.commit;
@@ -3797,6 +3927,8 @@
         if (graphFrame !== null) cancelAnimationFrame(graphFrame);
         if (historyResize) historyResize.disconnect();
         fitGraphGutter = function () {};
+        closeMobileDetail();
+        window.removeEventListener('resize', syncMobileLayout);
         window.removeEventListener('focus', onFocus);
         closeAllMenus();
         stopLazyDiffs();

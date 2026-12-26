@@ -37,18 +37,49 @@
   }
 
 
+  function isMobileViewport() {
+    if (typeof window === 'undefined') return false;
+    if (window.MobileUI && typeof window.MobileUI.isMobile === 'function') {
+      return !!window.MobileUI.isMobile();
+    }
+    if (typeof window.matchMedia === 'function') {
+      try {
+        if (window.matchMedia('(max-width: 767px)').matches) return true;
+        if (window.matchMedia('(pointer: coarse) and (max-height: 500px)').matches) return true;
+      } catch (_) { /* ignore */ }
+    }
+    return typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth < 768;
+  }
+
   function renderSqlite(body, info) {
     var api = client();
     var source = { path: info.absPath };
-    var wrap = el('div', 'blk-db');
+    var mobile = isMobileViewport();
+    var wrap = el('div', 'blk-db' + (mobile ? ' blk-mobile-compact' : ''));
     // The preview's auto-refresh would rebuild this view after every edit.
     wrap.setAttribute('data-fp-hold-refresh', '');
-    var bar = el('div', 'blk-toolbar');
+    var bar = el('div', 'blk-toolbar' + (mobile ? ' blk-mobile-compact' : ''));
     var title = el('div', 'blk-toolbar-title');
     title.innerHTML = icon('database');
     var name = el('strong', '', info.absPath.split('/').pop());
     var meta = el('span', 'blk-muted', '');
     title.append(name, meta);
+    if (mobile) title.hidden = true;
+
+    var tableSelect = null;
+    if (mobile) {
+      tableSelect = el('select', 'blk-input blk-db-mobile-select blk-db-table-select');
+      tableSelect.setAttribute('aria-label', '选择数据表');
+      tableSelect.addEventListener('change', function () {
+        if (!schema || !schema.tables) return;
+        var next = schema.tables.find(function (t) { return t.name === tableSelect.value; });
+        if (!next) return;
+        current = { table: next, offset: 0, order: null, dir: 'asc' };
+        if (active === 'browse') showBrowse();
+        else show('browse');
+      });
+    }
+
     var tabs = el('div', 'blk-segmented');
     tabs.setAttribute('role', 'tablist');
     var views = {
@@ -77,7 +108,8 @@
       show(nextKey);
       views[nextKey].tab.focus();
     });
-    bar.append(title, tabs);
+    if (tableSelect) bar.append(title, tableSelect, tabs);
+    else bar.append(title, tabs);
     var stage = el('div', 'blk-db-stage');
     wrap.append(bar, stage);
     body.appendChild(wrap);
@@ -88,6 +120,29 @@
     var active = 'browse';
     var browseSeq = 0;
     var browseShell = null;
+    var mobileEditMode = false;
+
+    function syncTableSelect() {
+      if (!tableSelect) return;
+      tableSelect.replaceChildren();
+      var tables = (schema && schema.tables) || [];
+      if (!tables.length) {
+        var emptyOpt = el('option', '', '无数据表');
+        emptyOpt.value = '';
+        tableSelect.appendChild(emptyOpt);
+        tableSelect.disabled = true;
+        return;
+      }
+      tableSelect.disabled = false;
+      tables.forEach(function (t) {
+        var opt = el('option', '', t.name + (t.rows != null ? ' (' + t.rows + ')' : ''));
+        opt.value = t.name;
+        tableSelect.appendChild(opt);
+      });
+      if (current && current.table) {
+        tableSelect.value = current.table.name;
+      }
+    }
 
     function show(key) {
       active = key;
@@ -126,6 +181,7 @@
           if (fresh) current.table = fresh;
           else current = data.tables.length ? { table: data.tables[0], offset: 0, order: null, dir: 'asc' } : null;
         }
+        syncTableSelect();
         if (opts && opts.keepExecute && active === 'execute') return;
         show(data.tables.length ? active : 'execute');
       }).catch(function (err) {
@@ -201,6 +257,9 @@
 
     function syncBrowseSideSelection(side) {
       var activeName = current && current.table ? current.table.name : '';
+      if (tableSelect && activeName && tableSelect.value !== activeName) {
+        tableSelect.value = activeName;
+      }
       var rows = side.querySelectorAll('.blk-list-row');
       for (var i = 0; i < rows.length; i++) {
         var btn = rows[i];
@@ -220,6 +279,7 @@
       var layoutBox = el('div', 'blk-db-browse');
       var side = el('nav', 'blk-db-side');
       side.setAttribute('aria-label', '表');
+      if (mobile) side.hidden = true;
       schema.tables.forEach(function (table) {
         var isActive = Boolean(current && current.table.name === table.name);
         var row = el('button', 'blk-list-row' + (isActive ? ' is-active' : ''));
@@ -245,6 +305,9 @@
 
     function showBrowse() {
       var seq = ++browseSeq;
+      if (tableSelect && current && current.table) {
+        tableSelect.value = current.table.name;
+      }
       var shell = ensureBrowseShell();
       var main = shell.main;
       main.replaceChildren();
@@ -267,7 +330,16 @@
         var next = iconButton('chevronRight', '下一页', function () { current.offset += data.limit; showBrowse(); });
         next.disabled = end >= data.total;
         pager.append(prev, next);
-        if (table.type === 'table') {
+        var cellEditable = Boolean(data.editable && (!mobile || mobileEditMode));
+        if (mobile && data.editable) {
+          var editToggle = button(mobileEditMode ? '只读' : '编辑', function () {
+            mobileEditMode = !mobileEditMode;
+            showBrowse();
+          }, { className: 'blk-btn-ghost blk-btn-small blk-db-edit-toggle' + (mobileEditMode ? ' is-active' : '') });
+          editToggle.setAttribute('aria-pressed', String(mobileEditMode));
+          pager.appendChild(editToggle);
+        }
+        if (table.type === 'table' && (!mobile || mobileEditMode)) {
           pager.appendChild(button('新记录', function () {
             api.send('POST', '/api/sqlite/row', Object.assign({ table: table.name }, source))
               .then(function () {
@@ -282,7 +354,7 @@
         tools.append(label, pager);
         main.appendChild(tools);
         var scroller = el('div', 'blk-grid-wrap');
-        scroller.appendChild(grid(data.columns, data.rows, data.editable, true, table));
+        scroller.appendChild(grid(data.columns, data.rows, cellEditable, true, table));
         main.appendChild(scroller);
         if (!data.rows.length) main.appendChild(emptyState(null, '暂无数据', ''));
       }).catch(function (err) {
@@ -360,13 +432,21 @@
             } else {
               td.tabIndex = -1;
             }
-            td.title = '双击或按回车编辑';
+            td.title = mobile ? '点按编辑' : '双击或按回车编辑';
             td.addEventListener('mousedown', function () { setRovingCell(td); });
             td.addEventListener('focus', function () { setRovingCell(td); });
             td.addEventListener('dblclick', function () {
+              if (mobile) return;
               setRovingCell(td);
               editCell(td, row, colName, targetTable, colMetaMap[colName]);
             });
+            if (mobile) {
+              td.addEventListener('click', function () {
+                if (td.querySelector('input')) return;
+                setRovingCell(td);
+                editCell(td, row, colName, targetTable, colMetaMap[colName]);
+              });
+            }
             td.addEventListener('keydown', function (e) {
               if (td.querySelector('input')) return;
               if (e.key === 'Enter' || e.key === ' ' || e.key === 'F2') {
@@ -509,7 +589,9 @@
       area.spellcheck = false;
       area.setAttribute('aria-label', 'SQL');
       var tools = el('div', 'blk-toolbar blk-toolbar-sub');
-      var run = button('执行', runQuery, { icon: 'play', className: 'blk-btn-primary blk-btn-small', kbd: 'Mod+Enter' });
+      var run = button('执行', runQuery, mobile
+        ? { icon: 'play', className: 'blk-btn-primary blk-btn-small' }
+        : { icon: 'play', className: 'blk-btn-primary blk-btn-small', kbd: 'Mod+Enter' });
       var writeLabel = el('label', 'blk-switch');
       var write = el('input');
       write.type = 'checkbox';
@@ -531,8 +613,7 @@
       area.addEventListener('keydown', function (e) {
         if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); runQuery(); }
       });
-      var isMobile = (window.MobileUI && typeof window.MobileUI.isMobile === 'function' && window.MobileUI.isMobile()) || window.innerWidth < 768;
-      if (!isMobile) area.focus({ preventScroll: true });
+      if (!mobile) area.focus({ preventScroll: true });
 
       function renderResult(result, error) {
         out.replaceChildren();

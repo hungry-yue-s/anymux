@@ -232,7 +232,9 @@ describe('opening a document straight into the dock', () => {
     await open();
     expect(window.Router.go).toHaveBeenCalledWith(expect.objectContaining({ params: expect.objectContaining({ windowId: '@5' }) }));
     expect(window.FilePreview.blockDock.context()).toBe(['local', INSTANCE, '@5'].join('\0'));
-    expect(modals(window)).toBe(1);
+    expect(window.FilePreview.isMobileDrawerOpen()).toBe(true);
+    expect(tabs(window).find((t) => t.active)?.name).toBe('notice.html');
+    expect(modals(window)).toBe(0);
   });
 
   it('makes a dock with the document, shows no modal and leaves the keyboard in the terminal', async () => {
@@ -300,7 +302,7 @@ describe('opening a document straight into the dock', () => {
     dom.window.close();
     const narrow = setup({ width: 600 });
     await expect(narrow.preview.openDocked('/w/p/plan.html', '%1')).resolves.toBe('hidden');
-    expect(narrow.window.document.querySelector('.fp-mobile-dock-trigger')?.textContent).toContain('1');
+    expect(narrow.window.document.querySelector('.fp-mobile-edge-handle')?.textContent).toContain('1');
     expect(modals(narrow.window)).toBe(0);
     narrow.window.close();
 
@@ -462,12 +464,13 @@ describe('documents announced by a pane', () => {
     expect(modals(window)).toBe(1);
   });
 
-  it('opens a notice in the mobile reader when the screen cannot show a dock', async () => {
+  it('opens a notice in the mobile drawer when the screen cannot show a side dock', async () => {
     const { window, openers, toast, notices } = setup({ width: 600 });
     await openers['open-file'].run({ placement: 'dock', path: '/w/mobile.html', paneId: '%1' });
     await notices.mock.calls[0][1]();
-    expect(modals(window)).toBe(1);
-    expect(window.document.querySelector('.fp-title').textContent).toContain('mobile.html');
+    expect(window.FilePreview.isMobileDrawerOpen()).toBe(true);
+    expect(modals(window)).toBe(0);
+    expect(tabs(window).find((t) => t.active)?.name).toBe('mobile.html');
   });
 
   it('reveals the requested document after expanding a collapsed dock', async () => {
@@ -790,5 +793,42 @@ describe('the bar above an agent document', () => {
     replyBtn.click();
     await settle();
     expect(focusedPanes).toEqual(['%2']);
+  });
+
+  it('folds proposals into a single-line disclosure on mobile and auto-collapses preview drawer after reply', async () => {
+    const proposal = { status: 'proposed', target: 'docs/plan.md', reason: '同类在 docs/', alternatives: ['docs/alt.md'], also: null };
+    const { window, preview, sent } = setup({ width: 390, docInfo: { kind: 'draft', label: '草稿', owner: 'anymux', proposal } });
+    window.MobileUI = { isMobile: () => true };
+
+    await preview.openDocked('/w/p/.anymux/docs/plan.html', '%2');
+    preview.openDockTab();
+    await settle();
+    expect(preview.isMobileDrawerOpen()).toBe(true);
+
+    const bar = window.document.querySelector('.fp-dock .ad-bar');
+    expect(bar.classList.contains('is-mobile-compact')).toBe(true);
+    const fold = bar.querySelector('details.ad-proposal-fold');
+    expect(fold).not.toBeNull();
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector('.ad-proposal-summary').textContent).toContain('docs/plan.md');
+
+    // Clicking Reply sends prefill and auto-collapses the mobile drawer while preserving dock tabs
+    const replyBtn = Array.from(bar.querySelectorAll('button')).find((b) => b.textContent === '回复…');
+    replyBtn.click();
+    await settle();
+    expect(sent.at(-1)).toEqual(['POST', '/api/agent-docs/reply', { paneId: '%2', text: '关于 plan.html：' }]);
+    expect(preview.isMobileDrawerOpen()).toBe(false);
+    expect(preview.listDockTabs()).toHaveLength(1);
+
+    // Also verifies closeMobileDrawer() hook is preferred when exposed
+    const closeDrawerSpy = vi.fn();
+    window.FilePreview = {
+      isMobileDrawerOpen: () => true,
+      closeMobileDrawer: closeDrawerSpy,
+    };
+    const confirmBtn = Array.from(bar.querySelectorAll('button')).find((b) => b.textContent === '确认');
+    confirmBtn.click();
+    await settle();
+    expect(closeDrawerSpy).toHaveBeenCalledTimes(1);
   });
 });

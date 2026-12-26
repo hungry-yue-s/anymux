@@ -1225,6 +1225,25 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
     expect(mobileCss).not.toContain('margin-inline:-3px');
     expect(mobileCss).not.toContain('margin-right:-4px');
     expect(mobileCss).not.toContain('.mobile-workspace-mark::after {\n    content:none;');
+    expect(wbCss).not.toContain('.seam-mobile-rich-jump');
+    expect(wbCss).not.toContain('.seam-mobile-preview-badge');
+    expect(wbCss).toContain('.seam-mobile-preview-icon');
+
+    // Mobile "+ 文档" action routes directory browsing straight into FilePreview.openMobileDirInDock
+    const openMobileDirInDock = vi.fn(() => Promise.resolve(true));
+    const openFile = vi.fn(() => Promise.resolve(true));
+    win.FilePreview = { openMobileDirInDock, openFile };
+    await sessions[0].options.onAction('mobile-open-preview', { kind: 'doc', paneId: '%1' });
+    expect(openMobileDirInDock).toHaveBeenCalledWith('.', '%1', { source: { serverId: 'dev', paneId: '%1' } });
+    expect(openFile).not.toHaveBeenCalled();
+
+    // Quick files button in mobile workbench also routes into FilePreview.openMobileDirInDock
+    openMobileDirInDock.mockClear();
+    const quickFilesBtn = host.querySelector('[data-wb-quick="files"]');
+    if (quickFilesBtn) {
+      quickFilesBtn.click();
+      expect(openMobileDirInDock).toHaveBeenCalledWith('.', '%1', { source: { serverId: 'dev', paneId: '%1' } });
+    }
 
     api.unmount();
     dom.window.close();

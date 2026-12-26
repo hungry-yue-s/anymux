@@ -333,15 +333,16 @@ describe('agent commit previews', () => {
     expect(doc.querySelector('.fp-dock-tab-item.active').textContent).toContain('repo');
   });
 
-  it('reveals a commit sheet after asynchronous notice navigation on mobile', async () => {
+  it('reveals a commit in the unified mobile drawer after asynchronous notice navigation on mobile', async () => {
     const { win, doc, get } = setup(); await settled();
     Object.defineProperty(win, 'innerWidth', { value: 375, configurable: true });
     const workspace = { instanceId: INSTANCE, sessions: [{ id: '$1', windows: [{ id: '@2', panes: [{ id: '%7' }] }] }] };
     get.mockImplementation(async (path) => path === '/api/workspace' ? workspace : { root: '/repo', files: [], head: null });
     win.Router = { go() { win.setTimeout(() => win.FilePreview.switchDockContext('local', '@2', INSTANCE), 25); } };
     await win.Blocks.openGitNotice({ serverId: 'local', path: '/repo', commit: COMMIT, target: { instanceId: INSTANCE, windowId: '@2' } });
-    expect(doc.querySelector('.blk-mode-sheet')).not.toBeNull();
-    expect(doc.body.classList.contains('blk-sheet-open')).toBe(true);
+    expect(doc.querySelector('.fp-dock-mobile-drawer')).not.toBeNull();
+    expect(doc.body.classList.contains('fp-mobile-drawer-open')).toBe(true);
+    expect(doc.querySelector('.fp-dock-mobile-drawer .blk-frame.blk-mode-dock')).not.toBeNull();
   });
 
   it('defers a mobile arrival without opening or locking the terminal', async () => {
@@ -350,6 +351,7 @@ describe('agent commit previews', () => {
     await win.FilePreview.switchDockContext('local', '@2', INSTANCE);
     win.BlockHost.openInWindow('git', { path: '/repo', commit: COMMIT }, { serverId: 'local', instanceId: INSTANCE, windowId: '@2' });
     expect(doc.body.classList.contains('blk-sheet-open')).toBe(false);
+    expect(doc.body.classList.contains('fp-mobile-drawer-open')).toBe(false);
     expect(doc.querySelector('.blk-mode-sheet')).toBeNull();
   });
 
@@ -2186,5 +2188,152 @@ describe('Git workbench extensions (modes, filters, split diff, conflicts, stash
     }));
     expect(frame.querySelector('.git-changes').hidden).toBe(false);
     expect(toastHost.textContent).toContain('已将 feat 压缩合并到暂存区，请提交');
+  });
+});
+
+describe('mobile Git Master-Detail, narrow-screen actions, icon alignment & fallback sheet', () => {
+  const ICONS_JS = fs.readFileSync('plugins/ui/client/js/icon-registry.js', 'utf8');
+  const MOBILE_UI_JS = fs.readFileSync('plugins/ui/client/js/mobile-ui.js', 'utf8');
+  const BACK_STACK_JS = fs.readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8');
+
+  it('eliminates double-lanes icon collision and aligns Git toolbar/more icons to AnymuxIcons', async () => {
+    const context = setup();
+    context.win.eval(ICONS_JS);
+    // Open a second Git block after AnymuxIcons is loaded so icons forward through AnymuxIcons
+    context.win.BlockHost.open('git', { path: '/repo-icons' });
+    await settled();
+    const instances = context.win.BlockHost._test.instances();
+    const frame = instances[instances.length - 1].frame;
+
+    const changesSvg = frame.querySelector('button[aria-label="更改"] svg');
+    const historySvg = frame.querySelector('button[aria-label="历史"] svg');
+    const branchesSvg = frame.querySelector('button[aria-label="分支"] svg');
+    expect(changesSvg.getAttribute('data-icon')).toBe('file-diff');
+    expect(historySvg.getAttribute('data-icon')).toBe('history');
+    expect(branchesSvg.getAttribute('data-icon')).toBe('git-branch');
+
+    // Switch to history and open graph mode menu: 'lanes' uses columns-3 (distinct from branchesTab git-branch)
+    context.press('历史', frame);
+    await settled();
+    const modeBtn = frame.querySelector('.git-mode-btn');
+    expect(modeBtn.querySelector('svg').getAttribute('data-icon')).toBe('git-graph');
+    modeBtn.click();
+    const modeMenu = context.doc.querySelector('.git-mode-menu');
+    const lanesRow = [...modeMenu.querySelectorAll('.git-mode-item')].find((r) => r.textContent.includes('分支泳道'));
+    expect(lanesRow.querySelector('svg').getAttribute('data-icon')).toBe('columns-3');
+    expect(lanesRow.querySelector('svg').getAttribute('data-icon')).not.toBe(branchesSvg.getAttribute('data-icon'));
+
+    // More buttons render 3 solid circles (ellipsis)
+    const moreSvg = frame.querySelector('.blk-window-menu > summary svg');
+    expect(moreSvg.getAttribute('data-icon')).toBe('ellipsis');
+    expect(moreSvg.querySelectorAll('circle')).toHaveLength(3);
+  });
+
+  it('keeps Pull, Push, Worktree switcher, and History filter reachable from More menu on narrow screens', async () => {
+    const context = setup({
+      '/api/worktrees': () => ({
+        repoRoot: '/repo',
+        worktrees: [{ path: '/repo', branch: 'main', isMain: true, dirtyCount: 1 }],
+      }),
+    });
+    Object.defineProperty(context.win, 'innerWidth', { value: 375, configurable: true });
+    context.win.dispatchEvent(new context.win.Event('resize'));
+    await settled();
+
+    const frame = context.frame();
+    const winMenu = frame.querySelector('.blk-window-menu');
+    const labels = [...winMenu.querySelectorAll('button')].map((b) => b.textContent.trim());
+    expect(labels).toContain('拉取（Pull）');
+    expect(labels).toContain('推送（Push）');
+    expect(labels).toContain('获取远程更新');
+    expect(labels).toContain('仓库与 Worktree…');
+    expect(labels).toContain('历史筛选与排序…');
+
+    // Trigger Pull & Push through More menu
+    [...winMenu.querySelectorAll('button')].find((b) => b.textContent.trim() === '拉取（Pull）').click();
+    await settled();
+    expect(context.send).toHaveBeenCalledWith('POST', '/api/git/sync', expect.objectContaining({ action: 'pull' }));
+
+    [...winMenu.querySelectorAll('button')].find((b) => b.textContent.trim() === '推送（Push）').click();
+    await settled();
+    expect(context.send).toHaveBeenCalledWith('POST', '/api/git/sync', expect.objectContaining({ action: 'push' }));
+
+    // Trigger Worktree menu through More menu
+    [...winMenu.querySelectorAll('button')].find((b) => b.textContent.trim() === '仓库与 Worktree…').click();
+    await settled();
+    expect(frame.querySelector('.git-wt-menu')).not.toBeNull();
+
+    // Trigger History filter through More menu
+    [...winMenu.querySelectorAll('button')].find((b) => b.textContent.trim() === '历史筛选与排序…').click();
+    await settled();
+    expect(context.doc.querySelector('.git-filter-menu')).not.toBeNull();
+  });
+
+  it('uses single-column Master-Detail with forced unified wrap diff and AnymuxBackStack on mobile', async () => {
+    const context = setup();
+    Object.defineProperty(context.win, 'innerWidth', { value: 375, configurable: true });
+    context.win.eval(MOBILE_UI_JS);
+    context.win.eval(BACK_STACK_JS);
+    context.win.BlockHost.open('git', { path: '/repo-mobile', diffLayout: 'split', wrapDiff: false });
+    await settled();
+
+    const instances = context.win.BlockHost._test.instances();
+    const frame = instances[instances.length - 1].frame;
+    const gitRoot = frame.querySelector('.git-block');
+
+    // Lands on file list first, forces wrap-diff, does not jump directly to detail
+    expect(gitRoot.classList.contains('is-mobile-master-detail')).toBe(true);
+    expect(gitRoot.classList.contains('is-mobile-detail-open')).toBe(false);
+    expect(gitRoot.classList.contains('is-wrap-diff')).toBe(true);
+
+    // Clicking a file opens detail with < 返回列表 and forces unified diff (no split rows)
+    const noteRow = frame.querySelector('.git-file[data-path="notes.md"]');
+    noteRow.click();
+    await settled();
+    expect(gitRoot.classList.contains('is-mobile-detail-open')).toBe(true);
+    const backBtn = frame.querySelector('.git-diff-head .git-mobile-back-btn');
+    expect(backBtn).not.toBeNull();
+    expect(backBtn.textContent).toContain('返回列表');
+    expect(frame.querySelectorAll('.blk-split-row')).toHaveLength(0);
+    expect(frame.querySelectorAll('.blk-line').length).toBeGreaterThan(0);
+
+    // BackStack pops detail back to list without closing the mobile drawer
+    expect(context.win.AnymuxBackStack.handleBack()).toBe(true);
+    expect(gitRoot.classList.contains('is-mobile-detail-open')).toBe(false);
+    expect(context.doc.body.classList.contains('fp-mobile-drawer-open')).toBe(true);
+
+    // History tab lands on commit list first; clicking a commit enters detail and < 返回列表 returns
+    context.press('历史', frame);
+    await settled();
+    expect(gitRoot.classList.contains('is-mobile-detail-open')).toBe(false);
+    frame.querySelector('.git-log-row.has-commit').click();
+    await settled();
+    expect(gitRoot.classList.contains('is-mobile-detail-open')).toBe(true);
+    const histBack = frame.querySelector('.git-mobile-detail-bar .git-mobile-back-btn');
+    expect(histBack).not.toBeNull();
+    histBack.click();
+    expect(gitRoot.classList.contains('is-mobile-detail-open')).toBe(false);
+  });
+
+  it('wires fallback .blk-mode-sheet outside terminal mode to AnymuxBackStack and AnymuxIcons close icon', async () => {
+    const context = setup();
+    Object.defineProperty(context.win, 'innerWidth', { value: 375, configurable: true });
+    context.win.eval(ICONS_JS);
+    context.win.eval(MOBILE_UI_JS);
+    context.win.eval(BACK_STACK_JS);
+    // Simulate non-terminal context where dock is unavailable
+    context.win.FilePreview.blockDock.available = () => false;
+
+    context.win.BlockHost.open('git', { path: '/repo-sheet' });
+    await settled();
+    const sheet = context.doc.querySelector('.blk-mode-sheet');
+    expect(sheet).not.toBeNull();
+    expect(context.doc.body.classList.contains('blk-sheet-open')).toBe(true);
+    expect(sheet.querySelector('.blk-frame-close svg').getAttribute('data-icon')).toBe('x');
+
+    // Back button closes the fallback sheet cleanly
+    expect(context.win.AnymuxBackStack.handleBack()).toBe(true);
+    expect(context.doc.querySelector('.blk-mode-sheet')).toBeNull();
+    expect(context.doc.body.classList.contains('blk-sheet-open')).toBe(false);
   });
 });

@@ -5610,21 +5610,19 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     // Header pill omits redundant per-pane perf badge; drawer rows keep .pane-pill-perf
     expect(headerSwitcher.querySelector('.seam-mobile-pane-current .pane-pill-perf')).toBeNull();
     expect(session.mobilePaneBar.querySelector('.seam-mobile-pane-tab .pane-pill-perf')).not.toBeNull();
-    // dockTabs non-empty -> dock trigger handles badge, so rich-jump stays omitted
+    // Topbar switcher omits .seam-mobile-rich-jump regardless of dockTabs (right-edge handle owns preview entry)
     expect(headerSwitcher.querySelector('.seam-mobile-rich-jump')).toBeNull();
-
-    // Emptying dockTabs exposes quick-jump chip to in-window doc pane %2
     dockTabs = [];
     f.win.dispatchEvent(new f.win.CustomEvent('anymux-dock-tabs-changed'));
-    const jumpBtn = header.querySelector('.seam-mobile-rich-jump');
-    expect(jumpBtn).not.toBeNull();
-    expect(jumpBtn.querySelector('.seam-mobile-rich-jump-badge')?.textContent).toBe('1');
-    jumpBtn.click();
-    expect(session.activePaneId).toBe('%2');
+    expect(header.querySelector('.seam-mobile-rich-jump')).toBeNull();
 
-    // Restore a synced dockTab while back on %1 and verify unified bottom sheet
+    // Restore synced dockTabs of multiple kinds and verify 16px linear AnymuxIcons (no blue text capsules)
     session.selectPane('%1');
-    dockTabs = [{ tabId: 41, richKind: 'doc', label: 'DESIGN.md', unread: true }];
+    dockTabs = [
+      { tabId: 41, richKind: 'doc', label: 'DESIGN.md', unread: true },
+      { tabId: 42, richKind: 'diff', label: 'Git', unread: false },
+      { tabId: 43, richKind: 'browser', label: 'Preview', unread: false },
+    ];
     f.win.dispatchEvent(new f.win.CustomEvent('anymux-dock-tabs-changed'));
 
     header.querySelector('.seam-mobile-pane-current').click();
@@ -5636,6 +5634,10 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     expect(sections[1].querySelector('[data-mobile-preview-kind="doc"]')).not.toBeNull();
     expect(sections[1].querySelector('[data-mobile-preview-kind="diff"]')).not.toBeNull();
     expect(sections[1].querySelector('[data-mobile-preview-kind="browser"]')).not.toBeNull();
+    expect(drawer.querySelector('.seam-mobile-preview-badge')).toBeNull();
+    const previewIcons = [...drawer.querySelectorAll('.seam-mobile-preview-icon')];
+    expect(previewIcons.map((el) => el.dataset.previewIcon)).toEqual(['file-text', 'file-diff', 'globe']);
+    expect(previewIcons.every((el) => el.querySelector('svg')?.getAttribute('width') === '16')).toBe(true);
 
     // + 新建终端 triggers standalone terminal creation without split picker
     drawer.querySelector('[data-mobile-add-kind="terminal"]').click();

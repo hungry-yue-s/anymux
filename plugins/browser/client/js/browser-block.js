@@ -21,6 +21,38 @@
   var SANDBOX_DEV = 'allow-scripts allow-forms allow-same-origin allow-popups allow-modals allow-downloads';
   var SANDBOX_PREVIEW = 'allow-scripts allow-forms';
 
+  function isMobileViewport() {
+    if (typeof window === 'undefined') return false;
+    if (window.MobileUI && typeof window.MobileUI.isMobile === 'function') {
+      return !!window.MobileUI.isMobile();
+    }
+    if (typeof window.matchMedia === 'function') {
+      try {
+        if (window.matchMedia('(max-width: 767px)').matches) return true;
+        if (window.matchMedia('(pointer: coarse) and (max-height: 500px)').matches) return true;
+      } catch (_) { /* ignore */ }
+    }
+    return typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth < 768;
+  }
+
+  function isLoopbackHost(host) {
+    var h = String(host || '').trim().toLowerCase().replace(/^\[|\]$/g, '');
+    return !h || h === 'localhost' || h === '::1' || h === '0.0.0.0' || h === '127.0.0.1' || h.indexOf('127.') === 0;
+  }
+
+  function localAccessHost() {
+    if (typeof window === 'undefined' || !window.location) return 'localhost';
+    var host = String(window.location.hostname || '').trim();
+    if (!host || isLoopbackHost(host)) return 'localhost';
+    // Rewrite loopback targets to window.location.hostname when accessed over http://
+    // (direct LAN/Tailscale reachability without HTTPS mixed-content block) or on mobile
+    // where client-side localhost points to the phone itself and always fails.
+    if (window.location.protocol === 'http:' || isMobileViewport()) {
+      return host;
+    }
+    return 'localhost';
+  }
+
   function currentContext() {
     var ctx = ui.currentContext ? ui.currentContext() : {};
     var serverId = (ctx && ctx.serverId) || (window.Api && Api.activeServerId && Api.activeServerId()) || 'local';
@@ -67,7 +99,10 @@
   }
 
   function buildBrowserUrl(serverId, server, entry, isLoopback) {
-    if (serverId === 'local' || isLoopback) {
+    if (serverId === 'local') {
+      return 'http://' + formatHostForUrl(localAccessHost()) + ':' + entry.port;
+    }
+    if (isLoopback) {
       return 'http://localhost:' + entry.port;
     }
     var addr = (server && server.address) || {};
@@ -78,6 +113,28 @@
       if (rawAddr && rawAddr !== '*' && rawAddr !== '0.0.0.0' && rawAddr !== '::') host = rawAddr;
     }
     return 'http://' + formatHostForUrl(host || 'localhost') + ':' + entry.port;
+  }
+
+  function rewriteLoopbackTarget(target) {
+    var accessHost = localAccessHost();
+    if (!target || accessHost === 'localhost') {
+      return { url: target, rewritten: false, fromHost: '', toHost: '' };
+    }
+    var parsed = parseTargetUrl(target);
+    if (!parsed || (parsed.protocol !== 'http:' && parsed.protocol !== 'https:')) {
+      return { url: target, rewritten: false, fromHost: '', toHost: '' };
+    }
+    if (!isLoopbackHost(parsed.hostname)) {
+      return { url: target, rewritten: false, fromHost: '', toHost: '' };
+    }
+    var fromHost = parsed.hostname;
+    var next = new URL(parsed.href);
+    next.hostname = formatHostForUrl(accessHost);
+    var out = next.href;
+    if ((!parsed.pathname || parsed.pathname === '/') && !/\/$/.test(target) && out.endsWith('/')) {
+      out = out.slice(0, -1);
+    }
+    return { url: out, rewritten: true, fromHost: fromHost, toHost: accessHost };
   }
 
   function normalizeUrl(value) {
@@ -195,8 +252,9 @@
       return { paneId: (api.params && api.params.paneId) || (ctx && ctx.paneId) || '', serverId: serverId };
     }
 
-    var root = el('div', 'browser-block');
-    var bar = el('form', 'blk-toolbar browser-bar');
+    var mobile = isMobileViewport();
+    var root = el('div', 'browser-block' + (mobile ? ' blk-mobile-compact' : ''));
+    var bar = el('form', 'blk-toolbar browser-bar' + (mobile ? ' blk-mobile-compact' : ''));
     var back = iconButton('chevronLeft', '后退', function () { go(index - 1); });
     var forward = iconButton('chevronRight', '前进', function () { go(index + 1); }, 'browser-nav-forward');
     var reload = iconButton('refresh', '重新加载', function () { reloadFrame(); });
@@ -215,7 +273,7 @@
     var initialViewportId = api.params && api.params.viewport;
     var initialViewportIdx = VIEWPORTS.findIndex(function (v) { return v.id === initialViewportId; });
     var viewportIndex = initialViewportIdx >= 0 ? initialViewportIdx : 0;
-    var viewportBtn = button(VIEWPORTS[viewportIndex].label, function () { cycleViewport(); }, { className: 'browser-viewport-btn' });
+    var viewportBtn = button(VIEWPORTS[viewportIndex].label, function () { cycleViewport(); }, { className: 'browser-viewport-btn browser-viewport-group' });
     viewportBtn.title = VIEWPORTS[viewportIndex].title;
     viewportBtn.setAttribute('aria-label', VIEWPORTS[viewportIndex].title);
 
@@ -223,8 +281,17 @@
       var target = history[index];
       if (target) window.open(target, '_blank', 'noopener');
     });
-    var grabBtn = iconButton('code', '抓取元素上下文到终端', function () { grabElementToTerminal(); });
-    bar.append(back, forward, reload, homeBtn, field, viewportBtn, grabBtn, external);
+    var grabBtn = iconButton('code', '抓取元素上下文到终端', function () { grabElementToTerminal(); }, 'browser-pick-btn');
+    var moreBtn = iconButton('more', '更多浏览器操作', function () { openMoreMenu(); }, 'browser-more-btn');
+    moreBtn.hidden = !mobile;
+    if (mobile) {
+      back.hidden = true;
+      forward.hidden = true;
+      homeBtn.hidden = true;
+      viewportBtn.hidden = true;
+      grabBtn.hidden = true;
+    }
+    bar.append(back, forward, reload, homeBtn, field, viewportBtn, grabBtn, external, moreBtn);
 
     var stage = el('div', 'browser-stage');
     var banner = el('div', 'browser-banner');
@@ -337,7 +404,42 @@
       applyViewportScale();
     }
 
-    function loadFrameUrl(target) {
+    function openMoreMenu() {
+      var current = history[index];
+      var items = [
+        { label: '后退', disabled: index <= 0, action: function () { go(index - 1); } },
+        { label: '前进', disabled: index >= history.length - 1, action: function () { go(index + 1); } },
+        { label: showingStart || !current ? '刷新本机服务' : '本机服务与首页', action: function () { toggleStartView(); } },
+      ];
+      if (current && !showingStart) {
+        items.push({
+          label: '复制当前链接',
+          action: function () {
+            if (window._copyToClipboard) window._copyToClipboard(current);
+            else if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(current).catch(function () {});
+            toast('已复制链接');
+          },
+        });
+      }
+      if (window.ContextMenu && typeof window.ContextMenu.open === 'function') {
+        window.ContextMenu.open({ anchor: moreBtn, label: '浏览器操作', title: '浏览器操作', items: items });
+        return;
+      }
+      var existing = root.querySelector('.browser-more-fallback');
+      if (existing) { existing.remove(); return; }
+      var menu = el('div', 'blk-menu browser-more-fallback');
+      menu.setAttribute('role', 'menu');
+      items.forEach(function (it) {
+        var b = el('button', 'blk-menu-item', it.label);
+        b.type = 'button';
+        b.disabled = !!it.disabled;
+        b.addEventListener('click', function () { menu.remove(); if (it.action) it.action(); });
+        menu.appendChild(b);
+      });
+      root.appendChild(menu);
+    }
+
+    function loadFrameUrl(target, meta) {
       if (!target) return;
       cancelPendingReload();
       if (isPanelSelfUrl(target)) {
@@ -348,8 +450,18 @@
         return;
       }
       frame.setAttribute('sandbox', isCapabilityPreviewUrl(target) ? SANDBOX_PREVIEW : SANDBOX_DEV);
+      var rewriteHost = meta && meta.rewrittenHost;
       if (isMixedContentBlocked(target)) {
-        showBanner('当前面板为 HTTPS，浏览器会拦截非本机 HTTP 内嵌。', '在新标签页打开', function () {
+        var mixedMsg = rewriteHost
+          ? ('当前面板为 HTTPS，已将本机地址替换为 ' + rewriteHost + '（内嵌被拦截，请在新标签页打开）。')
+          : '当前面板为 HTTPS，浏览器会拦截非本机 HTTP 内嵌。';
+        showBanner(mixedMsg, '在新标签页打开', function () {
+          window.open(target, '_blank', 'noopener');
+        });
+      } else if (rewriteHost) {
+        var hint = '已将本机地址替换为 ' + rewriteHost
+          + (meta && meta.loopbackOnly ? '（若无法打开请确认服务监听 0.0.0.0）' : '');
+        showBanner(hint, '在新标签页打开', function () {
           window.open(target, '_blank', 'noopener');
         });
       } else {
@@ -425,14 +537,16 @@
     }
 
     function navigate(value, opts) {
-      var target = normalizeUrl(value);
-      if (!target) {
+      var rawTarget = normalizeUrl(value);
+      if (!rawTarget) {
         render();
         if (String(value || '').trim()) {
           showBanner('仅支持 http://、https:// 或端口号（如 3000）。');
         }
         return;
       }
+      var rewrite = rewriteLoopbackTarget(rawTarget);
+      var target = rewrite.url;
       if (isPanelSelfUrl(target)) {
         render();
         showBanner('不能在浏览器块中嵌套面板自身页面。', '在新标签页打开', function () {
@@ -444,7 +558,11 @@
       history.push(target);
       index = history.length - 1;
       showingStart = false;
-      loadFrameUrl(target);
+      var loadMeta = {
+        rewrittenHost: rewrite.rewritten ? rewrite.toHost : ((opts && opts.rewrittenHost) || ''),
+        loopbackOnly: Boolean(opts && opts.loopbackOnly),
+      };
+      loadFrameUrl(target, loadMeta);
       if (!opts || !opts.skipSetParams) api.setParams({ url: target });
       render();
     }
@@ -464,13 +582,20 @@
         return;
       }
 
+      var localHost = serverId === 'local' ? localAccessHost() : 'localhost';
+      var rewrittenLocal = serverId === 'local' && localHost !== 'localhost';
+
       ports.forEach(function (p) {
         var row = el('div', 'browser-port-row');
         var loopback = isLoopbackAddress(p.address);
         var targetUrl = buildBrowserUrl(serverId, server, p, loopback);
         var displayLabel = targetUrl.replace(/^https?:\/\//, '');
-        var chip = button(displayLabel, function () { navigate(targetUrl); }, { icon: 'plug', className: 'browser-port' });
-        var meta = [p.command, p.window].filter(Boolean).join(' · ');
+        var chip = button(displayLabel, function () {
+          navigate(targetUrl, rewrittenLocal ? { rewrittenHost: localHost, loopbackOnly: loopback } : undefined);
+        }, { icon: 'plug', className: 'browser-port' });
+        var metaParts = [p.command, p.window];
+        if (rewrittenLocal) metaParts.push(loopback ? '仅本机监听' : '已映射当前主机');
+        var meta = metaParts.filter(Boolean).join(' · ');
         if (meta) chip.appendChild(el('span', 'blk-muted', meta));
         row.appendChild(chip);
         if (serverId !== 'local') {

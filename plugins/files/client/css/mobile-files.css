@@ -1,5 +1,5 @@
 /* A file is a reading destination on a phone, never a narrow desktop dialog. */
-.fp-back-label { display:none; }
+.fp-back-label { display:none; white-space:nowrap; flex-shrink:0; }
 
 @media (max-width:767px), (pointer:coarse) and (max-height:560px) and (max-width:1023px) {
   /* A file opened from a tool stays above that tool's mobile sheet. */
@@ -44,7 +44,25 @@
     gap:2px; justify-content:flex-start; white-space:nowrap; color:var(--fp-accent); background:none;
   }
   .fp-btn-back svg { width:20px; height:20px; }
-  .fp-back-label { display:inline; font-size:13px; font-weight:500; }
+  .fp-back-label { display:inline; font-size:13px; font-weight:500; white-space:nowrap; flex-shrink:0; }
+  .fp-overlay.fp-mode-dir .fp-header.fp-has-dir-crumb .fp-title { display:none; }
+  .fp-overlay.fp-mode-dir .fp-header.fp-has-dir-crumb .fp-header-dir-crumb {
+    display:flex; flex:1 1 0; min-width:0; align-items:center; gap:2px;
+    overflow-x:auto; white-space:nowrap; scrollbar-width:none; overscroll-behavior-x:contain;
+    font:500 13px/1.35 -apple-system,BlinkMacSystemFont,sans-serif;
+  }
+  .fp-overlay.fp-mode-dir .fp-header-dir-crumb .fp-dir-crumb-seg {
+    display:inline-flex; align-items:center; flex:0 0 auto; min-height:44px; padding:0 6px;
+    border:0; border-radius:8px; background:transparent; color:var(--fp-muted); font:inherit;
+    cursor:pointer; touch-action:manipulation;
+  }
+  .fp-overlay.fp-mode-dir .fp-header-dir-crumb .fp-dir-crumb-seg.fp-dir-crumb-current {
+    color:var(--fp-text); font-weight:600; cursor:default;
+  }
+  .fp-overlay.fp-mode-dir .fp-header-dir-crumb .fp-dir-crumb-seg:active { background:var(--fp-hover); }
+  .fp-overlay.fp-mode-dir .fp-dir-wrap > .fp-dir-crumb { display:none; }
+  .fp-overlay.fp-mode-dir .fp-dir-row.fp-dir-parent { display:none; }
+  .fp-overlay.fp-mode-dir .fp-header .fp-btn-upload { color:var(--fp-accent); }
   .fp-header .fp-btn-placement,
   .fp-header .fp-btn-close,
   .fp-header .fp-btn-more > span { display:none; }

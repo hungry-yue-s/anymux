@@ -75,6 +75,53 @@
     return '来自' + (parts.length > 1 ? ' ' : '') + parts.join(' / ');
   }
 
+  function isMobileViewport() {
+    if (window.MobileUI && typeof window.MobileUI.isMobile === 'function') {
+      return !!window.MobileUI.isMobile();
+    }
+    if (typeof window.matchMedia === 'function') {
+      try {
+        if (window.matchMedia('(max-width: 767px)').matches) return true;
+        if (window.matchMedia('(pointer: coarse) and (max-height: 500px)').matches) return true;
+      } catch (_) { /* ignore */ }
+    }
+    return typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth < 768;
+  }
+
+  function collapseMobilePreviewForTerminal() {
+    var fp = window.FilePreview;
+    if (!fp) return false;
+    var hasDrawerCheck = typeof fp.isMobileDrawerOpen === 'function';
+    var drawerOpen = hasDrawerCheck ? !!fp.isMobileDrawerOpen() : false;
+    if (drawerOpen) {
+      if (typeof fp.closeMobileDrawer === 'function') {
+        fp.closeMobileDrawer();
+        return true;
+      }
+      if (fp.blockDock && typeof fp.blockDock.hide === 'function') {
+        fp.blockDock.hide();
+        return true;
+      }
+      if (typeof fp.toggleDock === 'function') {
+        fp.toggleDock();
+        return true;
+      }
+    }
+    if (!hasDrawerCheck && typeof fp.closeMobileDrawer === 'function') {
+      fp.closeMobileDrawer();
+      return true;
+    }
+    if (typeof fp.closeModal === 'function') {
+      fp.closeModal();
+      return true;
+    }
+    if (typeof fp.close === 'function') {
+      fp.close();
+      return true;
+    }
+    return false;
+  }
+
   /** Types `text` into the pane; the terminal gets the keyboard back when it shows that pane. */
   function reply(serverId, paneId, text) {
     var api = client(serverId);
@@ -83,8 +130,10 @@
       var pane = sourceParts({ source: { serverId: serverId }, paneId: paneId }).pop();
       toast('已填入' + (pane === '窗格' ? pane : ' ' + pane) + '，在终端里补充后按回车发送');
       var ctx = Blocks.ui.selectedContext ? Blocks.ui.selectedContext() : null;
-      var isMobile = window.MobileUI && typeof window.MobileUI.isMobile === 'function' && window.MobileUI.isMobile();
-      if (!isMobile && ctx && ctx.paneId === paneId) {
+      var isMobile = isMobileViewport();
+      if (isMobile) {
+        collapseMobilePreviewForTerminal();
+      } else if (ctx && ctx.paneId === paneId) {
         var session = window.Workbench && typeof window.Workbench.focusedSession === 'function'
           ? window.Workbench.focusedSession()
           : null;
@@ -128,8 +177,10 @@
     var fullSource = paneId ? sourceLabel(context) : '';
     var hasProposal = !!(doc && doc.proposal && doc.proposal.status === 'proposed' && doc.proposal.target);
 
+    var mobile = isMobileViewport();
     bar.classList.toggle('ad-has-doc', !!doc);
     bar.classList.toggle('ad-has-proposal', hasProposal);
+    bar.classList.toggle('is-mobile-compact', mobile);
     if (modal && modal.classList) {
       modal.classList.add('fp-has-ad-bar');
       modal.classList.toggle('fp-has-ad-proposal', hasProposal);
@@ -181,7 +232,25 @@
       }));
       box.appendChild(actions);
     }
-    bar.appendChild(box);
+    if (mobile) {
+      var fold = el('details', 'ad-proposal-fold');
+      var summary = el('summary', 'ad-proposal-summary');
+      var summaryText = el('span', 'ad-proposal-summary-text');
+      summaryText.appendChild(document.createTextNode('建议放进项目：'));
+      summaryText.appendChild(el('code', '', proposal.target));
+      var chev = el('span', 'ad-proposal-chev', '展开');
+      chev.setAttribute('aria-hidden', 'true');
+      summary.appendChild(summaryText);
+      summary.appendChild(chev);
+      fold.addEventListener('toggle', function () {
+        chev.textContent = fold.open ? '收起' : '展开';
+      });
+      fold.appendChild(summary);
+      fold.appendChild(box);
+      bar.appendChild(fold);
+    } else {
+      bar.appendChild(box);
+    }
   }
 
   FilePreview.registerDecorator(function (context) {

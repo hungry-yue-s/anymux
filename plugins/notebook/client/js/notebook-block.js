@@ -22,6 +22,20 @@
   function joinSource(src) { return Array.isArray(src) ? src.join('') : String(src || ''); }
   function stripAnsi(text) { return String(text || '').replace(ANSI_RE, ''); }
 
+  function isMobileViewport() {
+    if (typeof window === 'undefined') return false;
+    if (window.MobileUI && typeof window.MobileUI.isMobile === 'function') {
+      return !!window.MobileUI.isMobile();
+    }
+    if (typeof window.matchMedia === 'function') {
+      try {
+        if (window.matchMedia('(max-width: 767px)').matches) return true;
+        if (window.matchMedia('(pointer: coarse) and (max-height: 500px)').matches) return true;
+      } catch (_) { /* ignore */ }
+    }
+    return typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth < 768;
+  }
+
   function sanitizeMarkdownLinks(container) {
     container.querySelectorAll('a[href]').forEach(function (link) {
       var href = String(link.getAttribute('href') || '').trim();
@@ -85,12 +99,15 @@
     }
     var meta = nb.metadata || {};
     var lang = (meta.language_info && meta.language_info.name) || (meta.kernelspec && meta.kernelspec.language) || 'python';
-    var wrap = el('div', 'blk-nb fp-md-wrap');
-    var bar = el('div', 'blk-toolbar blk-nb-bar');
+    var mobile = isMobileViewport();
+    var wrap = el('div', 'blk-nb fp-md-wrap' + (mobile ? ' blk-mobile-compact' : ''));
+    var bar = el('div', 'blk-toolbar blk-nb-bar' + (mobile ? ' blk-mobile-compact' : ''));
     var label = el('div', 'blk-toolbar-title');
     label.innerHTML = icon('notebook');
     label.appendChild(el('strong', '', (meta.kernelspec && meta.kernelspec.display_name) || lang));
-    label.appendChild(el('span', 'blk-muted', cells.length + ' 个单元 · ' + cells.filter(function (c) { return c.cell_type === 'code'; }).length + ' 段代码'));
+    label.appendChild(el('span', 'blk-muted', mobile
+      ? (cells.length + ' 单元')
+      : (cells.length + ' 个单元 · ' + cells.filter(function (c) { return c.cell_type === 'code'; }).length + ' 段代码')));
     bar.appendChild(label);
     if (!options.readOnly) {
       var run = button('运行全部', function () {
@@ -131,7 +148,7 @@
           }
           pre.appendChild(code);
           box.append(prompt, pre);
-          (cell.outputs || []).forEach(function (output) { box.appendChild(renderOutput(output)); });
+          (cell.outputs || []).forEach(function (output) { box.appendChild(renderOutput(output, mobile)); });
         } else {
           box.appendChild(el('pre', 'blk-cell-src', source));
         }
@@ -142,7 +159,7 @@
     });
   }
 
-  function renderOutput(output) {
+  function renderOutput(output, mobile) {
     var box = el('div', 'blk-out');
     if (output.output_type === 'stream') {
       box.appendChild(el('pre', 'blk-out-text' + (output.name === 'stderr' ? ' is-stderr' : ''), stripAnsi(joinSource(output.text))));
@@ -165,6 +182,10 @@
       var frame = el('iframe', 'blk-out-frame');
       frame.setAttribute('sandbox', '');
       frame.title = '富文本输出';
+      if (mobile) {
+        frame.style.resize = 'none';
+        frame.setAttribute('data-mobile-no-resize', '1');
+      }
       frame.srcdoc = joinSource(data['text/html'] || data['image/svg+xml']);
       var expandBtn = button('展开', function () {
         var expanded = frameWrap.classList.toggle('is-expanded');

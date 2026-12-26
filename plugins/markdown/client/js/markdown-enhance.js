@@ -1619,9 +1619,28 @@
       document.removeEventListener('keydown', onDocKeydown, true);
     });
 
+    function isTouchOrMobile() {
+      if (typeof window === 'undefined') return false;
+      if (window.MobileUI && typeof window.MobileUI.isMobile === 'function') {
+        if (window.MobileUI.isMobile()) return true;
+      }
+      if (typeof window.matchMedia === 'function') {
+        try {
+          if (window.matchMedia('(pointer: coarse)').matches) return true;
+          if (!window.MobileUI && window.matchMedia('(max-width: 767px)').matches) return true;
+        } catch (_) { /* ignore */ }
+      }
+      if (!window.MobileUI && typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth < 768) {
+        return true;
+      }
+      return false;
+    }
+
     // 3f. Double-click paragraph to open headless editor when editable
+    // (desktop only; mobile/coarse-pointer relies on the explicit Edit button)
     if (!readOnly) {
       var onDblClick = function (e) {
+        if (isTouchOrMobile()) return;
         var targetEl = e && e.target ? (e.target.nodeType === 1 ? e.target : e.target.parentElement) : null;
         if (!targetEl || (typeof targetEl.closest === 'function' && targetEl.closest('a, button, input, textarea, select, summary, img, .fp-md-code-bar, .fp-md-find-bar, .fp-md-float-capsule, .fp-md-review-rail, .fp-md-minimap, .fp-fm-toggle, .fp-callout-title'))) return;
         openMarkdownEditor();

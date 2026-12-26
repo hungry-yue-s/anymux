@@ -58,17 +58,30 @@ var BlockHost = (function () {
     float: '<rect x="3" y="4" width="18" height="16" rx="2"/><rect x="11" y="11" width="8" height="6" rx="1"/>',
     max: '<path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/>',
     restore: '<path d="M3 8h5V3M21 8h-5V3M3 16h5v5M21 16h-5v5"/>',
-    close: '<path d="M18 6 6 18M6 6l12 12"/>',
-    more: '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>',
+    close: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+    more: '<circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/>',
   };
 
-  function svg(paths) {
-    return '<svg class="blk-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"'
+  function svg(paths, iconName) {
+    var attr = iconName ? ' data-icon="' + iconName + '"' : '';
+    return '<svg class="blk-svg"' + attr + ' viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"'
       + ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + paths + '</svg>';
   }
 
   function iconMarkup(name) {
-    if (ICON_PATHS[name]) return svg(ICON_PATHS[name]);
+    if (window.AnymuxIcons && typeof window.AnymuxIcons.has === 'function') {
+      var mapped = name === 'close' ? 'x' : name === 'more' ? 'ellipsis' : name;
+      if (window.AnymuxIcons.has(mapped)) {
+        return window.AnymuxIcons.svg(mapped, { className: 'blk-svg', size: 16 });
+      }
+    }
+    if (ICON_PATHS[name]) {
+      if (name === 'more') {
+        return '<svg class="blk-svg" data-icon="ellipsis" viewBox="0 0 24 24" fill="currentColor" stroke="none"'
+          + ' aria-hidden="true" focusable="false">' + ICON_PATHS[name] + '</svg>';
+      }
+      return svg(ICON_PATHS[name], name === 'close' ? 'x' : name);
+    }
     if (window.Blocks && window.Blocks.icon) return window.Blocks.icon(name);
     return '';
   }
@@ -705,10 +718,38 @@ var BlockHost = (function () {
       if (hideSidebarBtn) hideSidebarBtn.textContent = compact ? '返回终端' : '隐藏右侧边栏（Esc）';
     }
     syncDockMenuForViewport();
+    var dockMenuBackId = 'blk-dock-menu:' + instance.id;
+    var dockMenuBackActive = false;
+    function syncDockMenuBackStack(open, fromPopstate) {
+      if (!window.AnymuxBackStack) return;
+      if (open && isCompact()) {
+        if (!dockMenuBackActive && typeof window.AnymuxBackStack.push === 'function') {
+          dockMenuBackActive = true;
+          window.AnymuxBackStack.push({
+            id: dockMenuBackId,
+            level: 3,
+            label: '关闭菜单',
+            onBack: function () {
+              dockMenuBackActive = false;
+              menu.open = false;
+            },
+          });
+        }
+      } else if (dockMenuBackActive) {
+        dockMenuBackActive = false;
+        if (typeof window.AnymuxBackStack.remove === 'function') {
+          window.AnymuxBackStack.remove(dockMenuBackId, { fromPopstate: Boolean(fromPopstate) });
+        }
+      }
+    }
+    instance._clearDockMenuBack = function () { syncDockMenuBackStack(false, false); };
     menu.addEventListener('toggle', function () {
       if (menu.open) {
         syncExtraDisabled();
         syncDockMenuForViewport();
+        syncDockMenuBackStack(true, false);
+      } else {
+        syncDockMenuBackStack(false, false);
       }
     });
     menu.addEventListener('keydown', function (e) {
@@ -871,6 +912,30 @@ var BlockHost = (function () {
     return isHere(instance) && instance.frame.isConnected && !instance.frame.hidden;
   }
 
+  var activeSheetBackId = null;
+
+  function syncSheetBackStack(activeSheet, fromPopstate) {
+    var nextId = activeSheet ? ('blk-mobile-sheet:' + activeSheet.id) : null;
+    if (activeSheetBackId && activeSheetBackId !== nextId) {
+      var prevId = activeSheetBackId;
+      activeSheetBackId = null;
+      if (window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+        window.AnymuxBackStack.remove(prevId, { fromPopstate: Boolean(fromPopstate) });
+      }
+    }
+    if (nextId && activeSheetBackId !== nextId) {
+      activeSheetBackId = nextId;
+      if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+        window.AnymuxBackStack.push({
+          id: nextId,
+          level: 2,
+          label: '关闭面板',
+          onBack: function () { close(activeSheet.id, { fromPopstate: true }); },
+        });
+      }
+    }
+  }
+
   function render() {
     restoreHere();
     adoptUnbound();
@@ -939,9 +1004,11 @@ var BlockHost = (function () {
         instance.shown = false;
       }
     });
-    document.body.classList.toggle('blk-sheet-open', instances.some(function (i) {
+    var visibleSheet = instances.find(function (i) {
       return isVisible(i) && effectiveMode(i) === 'sheet';
-    }));
+    }) || null;
+    document.body.classList.toggle('blk-sheet-open', Boolean(visibleSheet));
+    syncSheetBackStack(visibleSheet, false);
   }
 
   function raise(instance) {
@@ -1086,9 +1153,13 @@ var BlockHost = (function () {
     focusInstance(instance);
   }
 
-  function discard(instance) {
+  function discard(instance, opts) {
     if (instance._cancelInteraction) instance._cancelInteraction();
+    if (instance._clearDockMenuBack) instance._clearDockMenuBack();
     if (instance.closeDockMenu) document.removeEventListener('mousedown', instance.closeDockMenu, true);
+    if (activeSheetBackId === 'blk-mobile-sheet:' + instance.id) {
+      syncSheetBackStack(null, Boolean(opts && opts.fromPopstate));
+    }
     if (instance.impl && typeof instance.impl.dispose === 'function') {
       try { instance.impl.dispose(); } catch (_) { /* best effort */ }
     }
@@ -1099,12 +1170,12 @@ var BlockHost = (function () {
     if (focusedId === instance.id) focusedId = null;
   }
 
-  function close(id) {
+  function close(id, opts) {
     var instance = instances.find(function (i) { return i.id === id; });
     if (!instance) return;
     var scope = scopeOf(instance);
     var persistKey = instance.key || instance.kind;
-    discard(instance);
+    discard(instance, opts);
     render();
     persist(scope);
     syncServerOp(scope, { type: 'remove-block', persistKey: persistKey });

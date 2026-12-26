@@ -262,12 +262,27 @@
     var viewportRafFallback = false;
 
     // --- DOM scaffold ---------------------------------------------------------
+    function isMobileEditorViewport() {
+      if (typeof window === 'undefined') return false;
+      if (window.MobileUI && typeof window.MobileUI.isMobile === 'function') {
+        return !!window.MobileUI.isMobile();
+      }
+      if (typeof window.matchMedia === 'function') {
+        try {
+          if (window.matchMedia('(max-width: 767px)').matches) return true;
+          if (window.matchMedia('(pointer: coarse) and (max-height: 500px)').matches) return true;
+        } catch (_) { /* ignore */ }
+      }
+      return typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth < 768;
+    }
+
     var prevMdWrap = body.querySelector && body.querySelector('.fp-md-wrap');
     if (prevMdWrap && typeof prevMdWrap.__fpMarkdownDispose === 'function') {
       try { prevMdWrap.__fpMarkdownDispose(); } catch (_) { /* ignore */ }
     }
     body.innerHTML = '';
-    var wrap = makeEl('div', 'fp-md-editor');
+    var isMobileEditor = isMobileEditorViewport();
+    var wrap = makeEl('div', 'fp-md-editor' + (isMobileEditor ? ' is-mobile-compact' : ''));
     wrap.setAttribute('data-fp-hold-refresh', '1');
 
     var bar = makeEl('div', 'fp-md-editor-bar');
@@ -275,6 +290,7 @@
     var titleName = makeEl('strong', '', fileName);
     titleName.title = filePath || fileName;
     titleBox.append(titleName);
+    if (isMobileEditor) titleBox.hidden = true;
 
     var seg = makeEl('div', 'fp-md-editor-seg');
     seg.setAttribute('role', 'group');
@@ -298,7 +314,9 @@
 
     var actions = makeEl('div', 'fp-md-editor-actions');
     var cancelBtn = ui.button('取消', onCancel, { className: 'blk-btn-ghost blk-btn-small' });
-    var saveBtn = ui.button('保存', onSave, { className: 'blk-btn-primary blk-btn-small', kbd: 'Mod+S' });
+    var saveBtn = ui.button('保存', onSave, isMobileEditor
+      ? { className: 'blk-btn-primary blk-btn-small' }
+      : { className: 'blk-btn-primary blk-btn-small', kbd: 'Mod+S' });
     actions.append(cancelBtn, saveBtn);
 
     bar.append(titleBox, seg, reasonEl, statusEl, actions);

@@ -282,4 +282,79 @@ describe('browser-block & browser tile local dev preview', () => {
     frame.dispatchEvent(new window.Event('load'));
     expect(stage.classList.contains('is-loading')).toBe(false);
   });
+
+  it('rewrites localhost/loopback targets to window.location.hostname on LAN/mobile access and slims mobile browser-bar', async () => {
+    const dom = new JSDOM('<div id="root"></div>', { url: 'http://192.168.1.20:7681/', runScripts: 'outside-only' });
+    cleanups.push(() => dom.window.close());
+    const { window } = dom;
+    window.MobileUI = { isMobile: () => true };
+    const openedMenus = [];
+    window.ContextMenu = { open: vi.fn((opts) => openedMenus.push(opts)) };
+    window.__anymuxStatus = {
+      sessions: [{ name: 'dev', windowDetails: [{ name: 'web', panes: [{ id: '%1', command: 'vite', ports: [7681, 3000] }] }] }],
+    };
+    window.Api = { activeServerId: () => 'local', nodeUrl: (_s, p) => p };
+    window.PanelSlots = { commands: { register() {} }, openers: { register() {} } };
+    let blockSpec = null;
+    window.BlockHost = { register(_id, spec) { blockSpec = spec; }, open: vi.fn() };
+    window.eval(blocksKitSource);
+    window.Blocks.ui.currentContext = () => ({ serverId: 'local', paneId: '%1' });
+    window.Blocks.ui.client = () => ({
+      get: vi.fn(async () => ({
+        listeners: [
+          { port: 7681, pid: 100, address: '0.0.0.0:7681', command: 'node' },
+          { port: 5173, pid: 200, address: '127.0.0.1:5173', command: 'vite' },
+        ],
+        byPane: {},
+      })),
+      send: vi.fn(async () => ({ ok: true })),
+    });
+    window.eval(browserSource);
+
+    const api = { params: {}, setTitle: vi.fn(), setSubtitle: vi.fn(), setParams: vi.fn() };
+    const instance = blockSpec.create(api);
+    window.document.getElementById('root').appendChild(instance.el);
+
+    // Compact mobile bar hides viewport switcher, pick button, and back/forward/home while exposing overflow menu
+    expect(instance.el.classList.contains('blk-mobile-compact')).toBe(true);
+    expect(instance.toolbar.classList.contains('blk-mobile-compact')).toBe(true);
+    expect(instance.toolbar.querySelector('.browser-viewport-group').hidden).toBe(true);
+    expect(instance.toolbar.querySelector('.browser-pick-btn').hidden).toBe(true);
+    const moreBtn = instance.toolbar.querySelector('.browser-more-btn');
+    expect(moreBtn.hidden).toBe(false);
+
+    // Local listeners rewrite localhost -> 192.168.1.20
+    await vi.waitFor(() => {
+      expect(instance.el.textContent).toContain('192.168.1.20:5173');
+    });
+    expect(instance.el.textContent).toContain('192.168.1.20:3000');
+    expect(instance.el.textContent).not.toContain('localhost:5173');
+
+    // Bare port / explicit localhost input rewrites to LAN hostname with rewrite banner
+    const input = instance.toolbar.querySelector('.browser-input');
+    const frame = instance.el.querySelector('.browser-frame');
+    const banner = instance.el.querySelector('.browser-banner');
+    input.value = 'http://localhost:3000/mobile';
+    instance.toolbar.dispatchEvent(new window.Event('submit', { cancelable: true }));
+    expect(frame.getAttribute('src')).toBe('http://192.168.1.20:3000/mobile');
+    expect(banner.hidden).toBe(false);
+    expect(banner.textContent).toContain('192.168.1.20');
+
+    // Rewritten panel self-port is still blocked from self-embedding
+    input.value = ':7681';
+    instance.toolbar.dispatchEvent(new window.Event('submit', { cancelable: true }));
+    expect(frame.getAttribute('src')).toBe('http://192.168.1.20:3000/mobile');
+    expect(banner.textContent).toContain('嵌套面板自身');
+
+    // Overflow button opens ContextMenu with navigation actions
+    moreBtn.click();
+    expect(openedMenus).toHaveLength(1);
+    expect(openedMenus[0].items.map((i) => i.label)).toContain('本机服务与首页');
+
+    // Local desktop loopback panel keeps localhost untouched
+    const localDesktop = setupBrowserBlock({ url: 'http://localhost:7681/' });
+    await vi.waitFor(() => expect(localDesktop.instance.el.textContent).toContain('localhost:5173'));
+    expect(localDesktop.instance.el.classList.contains('blk-mobile-compact')).toBe(false);
+    expect(localDesktop.instance.toolbar.querySelector('.browser-more-btn').hidden).toBe(true);
+  });
 });

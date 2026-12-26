@@ -448,4 +448,65 @@ describe('BlockHost & inline diff review note regressions', () => {
       dom.window.close();
     }
   });
+
+  it('aligns Blocks.icon() to AnymuxIcons (24x24 / 1.75px, 3-dot ellipsis, linear markdown) and supports mobile tap-line-number review notes with AnymuxBackStack', () => {
+    const dom = new JSDOM('<!doctype html><body><div id="box"></div></body>', {
+      url: 'https://panel.test/',
+      runScripts: 'outside-only',
+    });
+    try {
+      const win = dom.window;
+      Object.defineProperty(win, 'innerWidth', { value: 375, configurable: true });
+      const saved = [];
+      win.ReviewNotes = {
+        addNote: (note) => { const entry = { id: 'n1', ...note }; saved.push(entry); return entry; },
+        listNotes: () => saved,
+        removeNote: () => {},
+        injectToTerminal: async () => true,
+      };
+      win.eval(fs.readFileSync('plugins/ui/client/js/icon-registry.js', 'utf8'));
+      win.eval(fs.readFileSync('plugins/ui/client/js/mobile-ui.js', 'utf8'));
+      win.eval(fs.readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
+      win.eval(BLOCKS);
+
+      // Verify AnymuxIcons alignment
+      expect(win.Blocks.icon('more')).toContain('data-icon="ellipsis"');
+      expect(win.Blocks.icon('more')).toContain('fill="currentColor"');
+      expect(win.Blocks.icon('markdown')).toContain('data-icon="file-text"');
+      expect(win.Blocks.icon('markdown')).toContain('stroke-width="1.75"');
+      expect(win.Blocks.icon('git-branch')).toContain('data-icon="git-branch"');
+      expect(win.Blocks.icon('columns-3')).toContain('data-icon="columns-3"');
+
+      // Mobile tap on line number opens bottom-pinned note bar & registers with AnymuxBackStack
+      const box = win.document.getElementById('box');
+      win.Blocks.ui.renderDiffInto(box, DIFF, { reviewScope: 'mobile:a.txt' });
+      const ln = box.querySelector('.blk-line.is-add .blk-ln');
+      expect(ln.classList.contains('is-note-tap-target')).toBe(true);
+      ln.click();
+      const editor = box.querySelector('.blk-diff-note-editor');
+      expect(editor).not.toBeNull();
+      expect(editor.classList.contains('is-mobile-note-bar')).toBe(true);
+      expect(win.AnymuxBackStack.handleBack()).toBe(true);
+      expect(box.querySelector('.blk-diff-note-editor')).toBeNull();
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('exports Slice 3B & coordinated Slice 3C mobile classes in blocks.css', () => {
+    const css = fs.readFileSync('plugins/ui/client/css/blocks.css', 'utf8');
+    for (const selector of [
+      '.git-mobile-back-btn',
+      '.git-mobile-detail-bar',
+      '.is-mobile-master-detail',
+      '.is-mobile-detail-open',
+      '.is-mobile-note-bar',
+      '.blk-mobile-compact',
+      '.blk-board-mobile-tabs',
+      '.blk-board-tab',
+      '.blk-board-tab.active',
+    ]) {
+      expect(css).toContain(selector);
+    }
+  });
 });

@@ -1176,22 +1176,28 @@ describe('tabs in the order the user puts them', () => {
     win.addEventListener('anymux-dock-tabs-changed', (ev) => dockChangedEvents.push(ev.detail));
 
     await preview.switchDockContext('local', '@0', INSTANCE);
-    const trigger = doc.querySelector('.fp-mobile-dock-trigger');
+    expect(doc.querySelector('.mobile-header .fp-mobile-dock-trigger')).toBeNull();
+    expect(doc.querySelector('.mobile-header .fp-mobile-edge-handle')).toBeNull();
+    const trigger = doc.querySelector('.fp-mobile-edge-handle');
     expect(trigger).not.toBeNull();
+    expect(trigger.parentNode).toBe(doc.body);
+    expect(trigger.classList.contains('is-empty')).toBe(false);
     expect(trigger.getAttribute('aria-label')).toContain('文档与预览');
     expect(trigger.getAttribute('aria-label')).not.toContain('侧栏');
-    expect(trigger.querySelector('.fp-mobile-dock-badge')?.textContent).toBe('1');
+    expect(trigger.querySelector('.fp-edge-count')?.textContent).toBe('1');
+    expect(trigger.querySelector('.fp-edge-icon svg')?.getAttribute('data-icon')).toBe('file-text');
     expect(trigger.classList.contains('has-unread')).toBe(true);
     expect(doc.querySelector('.fp-dock')).toBeNull();
     expect(dockChangedEvents.at(-1)).toEqual({ count: 1, unread: true, open: false });
 
-    // Tapping trigger opens overlay drawer and hydrates the deferred file tab without sidebar/promote chrome
+    // Tapping right-edge handle opens overlay drawer and hydrates the deferred file tab without sidebar/promote chrome
     trigger.click();
     const drawer = doc.querySelector('.fp-dock.fp-dock-mobile-drawer');
     expect(drawer).not.toBeNull();
     expect(drawer.querySelector('.fp-mobile-drawer-promote')).toBeNull();
     expect(drawer.querySelector('.fp-mobile-drawer-title')).toBeNull();
     expect(drawer.querySelector('.fp-mobile-drawer-close')?.textContent).toContain('终端');
+    expect(drawer.querySelector('.fp-mobile-drawer-close svg')?.getAttribute('data-icon')).toBe('chevron-left');
     expect(tabNames(doc)).toEqual(['mobile-doc.md']);
 
     // Closing drawer returns to terminal without clobbering desktop width/hidden prefs
@@ -1208,6 +1214,10 @@ describe('tabs in the order the user puts them', () => {
     expect(preview.isMobileDrawerOpen()).toBe(true);
     preview.closeDockTab(listed[0].tabId);
     expect(preview.listDockTabs()).toHaveLength(0);
+    // Closing the last tab returns the edge handle to empty state (still mounted in mobile terminal mode)
+    const emptyHandle = doc.querySelector('.fp-mobile-edge-handle');
+    expect(emptyHandle).not.toBeNull();
+    expect(emptyHandle.classList.contains('is-empty')).toBe(true);
   });
 
   it('sets __anymuxDockDrag without writing text/plain when dragging a dock tab', async () => {
@@ -1284,7 +1294,7 @@ describe('tabs in the order the user puts them', () => {
     await mPreview.switchDockContext('local', '@0', INSTANCE);
 
     const msApp = mDoc.querySelector('.ms-app');
-    const trigger = mDoc.querySelector('.fp-mobile-dock-trigger');
+    const trigger = mDoc.querySelector('.fp-mobile-edge-handle');
     expect(trigger).not.toBeNull();
     trigger.click();
     const drawer = mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer');
@@ -1394,8 +1404,8 @@ describe('tabs in the order the user puts them', () => {
     win.localStorage.setItem(preview._test.dockStateKey('local', '@0', INSTANCE), saved);
     await preview.switchDockContext('local', '@0', INSTANCE);
 
-    // Open mobile drawer via trigger -> pushes fp-mobile-drawer at level 1
-    doc.querySelector('.fp-mobile-dock-trigger').click();
+    // Open mobile drawer via right-edge handle -> pushes fp-mobile-drawer at level 1
+    doc.querySelector('.fp-mobile-edge-handle').click();
     expect(preview.isMobileDrawerOpen()).toBe(true);
     expect(backPush).toHaveBeenCalledWith(expect.objectContaining({ id: 'fp-mobile-drawer', level: 1 }));
 
@@ -1410,10 +1420,247 @@ describe('tabs in the order the user puts them', () => {
 
     // Reopen and close via UI "< 终端" button -> removes with fromPopstate: false
     backRemove.mockClear();
-    doc.querySelector('.fp-mobile-dock-trigger').click();
+    doc.querySelector('.fp-mobile-edge-handle').click();
     expect(preview.isMobileDrawerOpen()).toBe(true);
     doc.querySelector('.fp-mobile-drawer-close').click();
     expect(preview.isMobileDrawerOpen()).toBe(false);
     expect(backRemove).toHaveBeenCalledWith('fp-mobile-drawer', { fromPopstate: false });
+  });
+
+  it('mounts empty-state .fp-mobile-edge-handle with idle fade, Y drag persistence/clamping, pull-left gesture, and auto-hide CSS', async () => {
+    vi.useFakeTimers();
+    try {
+      const { win, doc, preview } = setup({ context: null, width: 390 });
+      win.MobileUI = { isMobile: () => true };
+      Object.defineProperty(win, 'innerHeight', { value: 844, configurable: true });
+      win.fetch = vi.fn((url) => {
+        if (String(url).includes('/api/files/list')) {
+          return Promise.resolve({
+            status: 200,
+            json: () => Promise.resolve({
+              success: true,
+              data: { absPath: '/repo', parent: '/', entries: [], truncated: false },
+            }),
+          });
+        }
+        return Promise.resolve({
+          status: 200,
+          json: () => Promise.resolve({ success: true, data: { absPath: '/repo', isDirectory: true, mtimeMs: 1, size: 0 } }),
+        });
+      });
+
+      await preview.switchDockContext('local', '@0', INSTANCE);
+      const handle = doc.querySelector('.fp-mobile-edge-handle');
+      expect(handle).not.toBeNull();
+      expect(handle.parentNode).toBe(doc.body);
+      expect(doc.querySelector('.mobile-header .fp-mobile-edge-handle')).toBeNull();
+      expect(handle.classList.contains('is-empty')).toBe(true);
+      expect(handle.querySelector('.fp-edge-count').hidden).toBe(true);
+      expect(handle.style.top).toBe('56%');
+      expect(handle.classList.contains('is-idle')).toBe(false);
+
+      // Fades to idle after 3 seconds without interaction
+      vi.advanceTimersByTime(3000);
+      expect(handle.classList.contains('is-idle')).toBe(true);
+
+      // Clamping honors both 18%-72% range and top>=64px / bottom>=72px bounds
+      expect(preview._test.clampEdgeYPercent(5, 844, 48)).toBe(18);
+      expect(preview._test.clampEdgeYPercent(95, 844, 48)).toBe(72);
+      expect(preview._test.clampEdgeYPercent(10, 320, 56)).toBe(20);
+      expect(preview._test.clampEdgeYPercent(90, 320, 56)).toBe(60);
+
+      // Vertical drag repositions Y, persists to localStorage, and does not open drawer
+      handle.getBoundingClientRect = () => ({ top: 472, left: 366, width: 24, height: 48, right: 390, bottom: 520 });
+      const mkPtr = (type, init) => Object.assign(new win.Event(type, { bubbles: true, cancelable: true }), init);
+      handle.dispatchEvent(mkPtr('pointerdown', { clientX: 380, clientY: 480, pointerId: 1, button: 0 }));
+      expect(handle.classList.contains('is-idle')).toBe(false);
+      win.dispatchEvent(mkPtr('pointermove', { clientX: 380, clientY: 320, pointerId: 1 }));
+      expect(handle.classList.contains('is-dragging')).toBe(true);
+      win.dispatchEvent(mkPtr('pointerup', { clientX: 380, clientY: 320, pointerId: 1 }));
+      expect(handle.classList.contains('is-dragging')).toBe(false);
+      const savedY = Number(win.localStorage.getItem('anymux_mobile_edge_y_v1'));
+      expect(savedY).toBeGreaterThanOrEqual(18);
+      expect(savedY).toBeLessThanOrEqual(72);
+      expect(savedY).toBeLessThan(56);
+      expect(preview.isMobileDrawerOpen()).toBe(false);
+
+      // Pull-left >= 28px opens mobile drawer and loads current directory in empty state
+      handle.dispatchEvent(mkPtr('pointerdown', { clientX: 384, clientY: 340, pointerId: 2, button: 0 }));
+      win.dispatchEvent(mkPtr('pointermove', { clientX: 350, clientY: 342, pointerId: 2 }));
+      expect(handle.classList.contains('is-pulling')).toBe(true);
+      win.dispatchEvent(mkPtr('pointerup', { clientX: 348, clientY: 342, pointerId: 2 }));
+      await vi.runOnlyPendingTimersAsync();
+      expect(preview.isMobileDrawerOpen()).toBe(true);
+      expect(doc.querySelector('.fp-dock.fp-dock-mobile-drawer')).not.toBeNull();
+      expect(doc.querySelector('.fp-overlay:not(.fp-side)')).toBeNull();
+
+      // Verify CSS rules for right-edge handle z-index, auto-hide, glass, and reduced motion
+      const filesCss = fs.readFileSync('plugins/files/client/css/files.css', 'utf8');
+      const workspaceCss = fs.readFileSync('plugins/files/client/css/file-preview-workspace.css', 'utf8');
+      expect(filesCss).toContain('.fp-mobile-edge-handle');
+      expect(filesCss).toMatch(/z-index:\s*var\(--z-mobile-edge-handle,\s*32\)/);
+      expect(filesCss).toContain('touch-action: none');
+      expect(filesCss).toContain('html.mobile-keyboard-open .fp-mobile-edge-handle');
+      expect(filesCss).toContain('body.fp-mobile-drawer-open .fp-mobile-edge-handle');
+      expect(filesCss).toContain('body:has(.wb-sel-overlay:not([hidden])) .fp-mobile-edge-handle');
+      expect(filesCss).toContain('body:has(.ms-app:not(.mode-terminal)) .fp-mobile-edge-handle');
+      expect(workspaceCss).toContain('.fp-mobile-edge-handle');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('browses directories and files in-place inside .fp-dock-mobile-drawer with 3-step BackStack, scroll restore, upload, closeMobileDrawer, and no fp-side-open leak', async () => {
+    const flush = () => new Promise((r) => setTimeout(r, 0));
+    const { win, doc, preview } = setup({ context: null, width: 390 });
+    win.MobileUI = { isMobile: () => true };
+    const stack = [];
+    win.AnymuxBackStack = {
+      push: vi.fn((entry) => {
+        const idx = stack.findIndex((e) => e.id === entry.id);
+        if (idx >= 0) stack.splice(idx, 1);
+        stack.push(entry);
+      }),
+      remove: vi.fn((id) => {
+        const idx = stack.findIndex((e) => e.id === id);
+        if (idx >= 0) stack.splice(idx, 1);
+      }),
+    };
+    const uploads = [];
+    win.TerminalUpload = {
+      uploadName: (f) => f.name,
+      upload: vi.fn((serverId, file, name) => {
+        uploads.push({ serverId, name });
+        return Promise.resolve('/tmp/uploads/' + name);
+      }),
+    };
+    win.fetch = vi.fn((url) => {
+      const parsed = new URL(String(url), 'https://panel.test/');
+      const path = parsed.searchParams.get('path') || '.';
+      if (parsed.pathname.endsWith('/api/files/list')) {
+        if (path === '.' || path === '/repo') {
+          return Promise.resolve({
+            status: 200,
+            json: () => Promise.resolve({
+              success: true,
+              data: {
+                absPath: '/repo',
+                parent: '/',
+                entries: [
+                  { name: 'src', type: 'dir', size: 0, mtime: 10 },
+                  { name: 'README.md', type: 'file', size: 120, mtime: 20 },
+                ],
+                truncated: false,
+              },
+            }),
+          });
+        }
+        if (path === '/repo/src') {
+          return Promise.resolve({
+            status: 200,
+            json: () => Promise.resolve({
+              success: true,
+              data: {
+                absPath: '/repo/src',
+                parent: '/repo',
+                entries: [{ name: 'app.js', type: 'file', size: 80, mtime: 30 }],
+                truncated: false,
+              },
+            }),
+          });
+        }
+      }
+      if (parsed.pathname.endsWith('/api/files/info')) {
+        return Promise.resolve({
+          status: 200,
+          json: () => Promise.resolve({
+            success: true,
+            data: { absPath: path, isText: true, size: 80, mtimeMs: 30 },
+          }),
+        });
+      }
+      if (parsed.pathname.endsWith('/api/files/content')) {
+        return Promise.resolve({
+          status: 200,
+          json: () => Promise.resolve({ success: true, data: { content: 'console.log(1);', language: 'javascript' } }),
+        });
+      }
+      return Promise.resolve({ status: 404, json: () => Promise.resolve({ success: false }) });
+    });
+
+    await preview.switchDockContext('local', '@0', INSTANCE);
+    await preview.openMobileDirInDock('.', '%1', { source: { serverId: 'local', paneId: '%1' } });
+    const drawer = doc.querySelector('.fp-dock.fp-dock-mobile-drawer');
+    expect(drawer).not.toBeNull();
+    expect(doc.querySelector('.fp-overlay:not(.fp-side)')).toBeNull();
+    expect(drawer.classList.contains('fp-mode-dir')).toBe(true);
+    expect(drawer.classList.contains('fp-has-back')).toBe(false);
+    // Single-row mobile path bar + directory upload button with upload icon
+    const headerCrumb = drawer.querySelector('.fp-header-dir-crumb');
+    expect(headerCrumb).not.toBeNull();
+    expect(headerCrumb.hidden).toBe(false);
+    const uploadBtn = drawer.querySelector('.fp-btn-upload');
+    expect(uploadBtn).not.toBeNull();
+    expect(uploadBtn.hidden).toBe(false);
+    expect(uploadBtn.querySelector('svg')?.getAttribute('data-icon')).toBe('upload');
+    // Dock tab uses 16px linear folder icon
+    expect(drawer.querySelector('.fp-dock-tab svg')?.getAttribute('data-icon')).toBe('folder');
+    expect(drawer.querySelector('.fp-dock-tab svg')?.getAttribute('width')).toBe('16');
+
+    // Directory upload triggers TerminalUpload.upload
+    const uploaded = await preview._test.uploadFilesForDirectory([{ name: 'spec.txt' }], '/repo', '%1', { serverId: 'local', paneId: '%1' });
+    expect(uploaded).toEqual(['/tmp/uploads/spec.txt']);
+    expect(uploads).toEqual([{ serverId: 'local', name: 'spec.txt' }]);
+
+    // Drill down into /repo/src preserving /repo scrollTop = 180
+    const dirBody = drawer.querySelector('.fp-body');
+    dirBody.scrollTop = 180;
+    drawer.querySelector('.fp-dir-row[data-fp-dir-path="/repo/src"]').click();
+    await flush();
+    expect(doc.querySelector('.fp-overlay:not(.fp-side)')).toBeNull();
+    expect(drawer.classList.contains('fp-has-back')).toBe(true);
+    expect(drawer.querySelector('.fp-btn-back svg')?.getAttribute('data-icon')).toBe('chevron-left');
+    expect(drawer.querySelector('.fp-title').textContent).toBe('src');
+
+    // Open file /repo/src/app.js preserving /repo/src scrollTop = 260
+    dirBody.scrollTop = 260;
+    drawer.querySelector('.fp-dir-row[data-fp-dir-path="/repo/src/app.js"]').click();
+    await flush();
+    expect(doc.querySelector('.fp-overlay:not(.fp-side)')).toBeNull();
+    expect(drawer.classList.contains('fp-has-back')).toBe(true);
+    expect(drawer.querySelector('.fp-title').textContent).toBe('app.js');
+
+    // Back #1 (popstate): file -> /repo/src dir with scrollTop restored to 260
+    stack.find((e) => e.id === 'fp-mobile-drawer').onBack({ source: 'popstate', id: 'fp-mobile-drawer' });
+    await flush();
+    expect(preview.isMobileDrawerOpen()).toBe(true);
+    expect(drawer.classList.contains('fp-mode-dir')).toBe(true);
+    expect(drawer.querySelector('.fp-title').textContent).toBe('src');
+    expect(drawer.querySelector('.fp-body').scrollTop).toBe(260);
+
+    // Back #2 (popstate): /repo/src -> /repo dir with scrollTop restored to 180
+    stack.find((e) => e.id === 'fp-mobile-drawer').onBack({ source: 'popstate', id: 'fp-mobile-drawer' });
+    await flush();
+    expect(preview.isMobileDrawerOpen()).toBe(true);
+    expect(drawer.querySelector('.fp-title').textContent).toBe('repo');
+    expect(drawer.querySelector('.fp-body').scrollTop).toBe(180);
+    expect(drawer.classList.contains('fp-has-back')).toBe(false);
+
+    // Back #3 (popstate): root dir -> close drawer back to terminal
+    stack.find((e) => e.id === 'fp-mobile-drawer').onBack({ source: 'popstate', id: 'fp-mobile-drawer' });
+    expect(preview.isMobileDrawerOpen()).toBe(false);
+    expect(doc.querySelector('.fp-dock.fp-dock-mobile-drawer')).toBeNull();
+
+    // closeMobileDrawer() public API closes open drawer cleanly and returns false when already closed
+    await preview.openMobileDirInDock('.', '%1', { source: { serverId: 'local', paneId: '%1' } });
+    expect(preview.isMobileDrawerOpen()).toBe(true);
+    expect(preview.closeMobileDrawer()).toBe(true);
+    expect(preview.isMobileDrawerOpen()).toBe(false);
+    expect(preview.closeMobileDrawer()).toBe(false);
+
+    // Closing a modal preview while mobile dock overlay exists in background must NOT add fp-side-open
+    await preview.openFile('/repo/src/app.js', '%1');
+    preview.close();
+    expect(doc.body.classList.contains('fp-side-open')).toBe(false);
   });
 });

@@ -18,6 +18,21 @@
     return typeof window !== 'undefined' ? window : null;
   }
 
+  function isMobileViewport() {
+    var win = getWindow();
+    if (!win) return false;
+    if (win.MobileUI && typeof win.MobileUI.isMobile === 'function') {
+      return !!win.MobileUI.isMobile();
+    }
+    if (typeof win.matchMedia === 'function') {
+      try {
+        if (win.matchMedia('(max-width: 767px)').matches) return true;
+        if (win.matchMedia('(pointer: coarse) and (max-height: 500px)').matches) return true;
+      } catch (_) { /* ignore */ }
+    }
+    return typeof win.innerWidth === 'number' && win.innerWidth > 0 && win.innerWidth < 768;
+  }
+
   function getReviewNotes() {
     var win = getWindow();
     if (win && win.ReviewNotes) return win.ReviewNotes;
@@ -164,7 +179,7 @@
   function isExcludedElement(node, wrap) {
     var el = node && node.nodeType === 3 ? node.parentElement : node;
     if (!el || typeof el.closest !== 'function') return false;
-    if (el.closest('input, textarea, select, [contenteditable="true"], .fp-md-code-bar, .fp-md-find-bar, .fp-md-minimap, .fp-md-float-capsule, .fp-md-note-popover, .fp-md-review-rail')) {
+    if (el.closest('input, textarea, select, [contenteditable="true"], .fp-md-code-bar, .fp-md-find-bar, .fp-md-minimap, .fp-md-float-capsule, .fp-md-note-popover, .fp-md-review-rail, .fp-md-review-badge')) {
       return true;
     }
     return wrap ? !nodeInContainer(wrap, el) : false;
@@ -259,6 +274,11 @@
     var selectionTimer = null;
     var jumpTimer = null;
     var disposed = false;
+    var mobileRailExpanded = false;
+    var popoverBackStackPushed = false;
+    var railBackStackPushed = false;
+    var POPOVER_BACK_ID = 'md-note-popover';
+    var RAIL_BACK_ID = 'md-review-rail';
 
     // --- Adaptive Review Rail ---
     var railEl = document.createElement('aside');
@@ -266,6 +286,44 @@
     railEl.setAttribute('aria-label', '文档批注栏');
     railEl.hidden = true;
     shell.appendChild(railEl);
+
+    var railBadgeEl = document.createElement('button');
+    railBadgeEl.type = 'button';
+    railBadgeEl.className = 'fp-md-review-badge';
+    railBadgeEl.setAttribute('aria-label', '展开文档批注');
+    railBadgeEl.setAttribute('aria-expanded', 'false');
+    railBadgeEl.hidden = true;
+    railBadgeEl.addEventListener('click', function () {
+      setMobileRailExpanded(!mobileRailExpanded);
+    });
+    shell.appendChild(railBadgeEl);
+
+    function syncRailBackStack(expanded, fromPopstate) {
+      var bs = win && win.AnymuxBackStack;
+      if (expanded) {
+        if (!railBackStackPushed && bs && typeof bs.push === 'function') {
+          railBackStackPushed = true;
+          bs.push({
+            id: RAIL_BACK_ID,
+            level: 3,
+            close: function (info) {
+              setMobileRailExpanded(false, { fromPopstate: Boolean(info && info.source === 'popstate') });
+            },
+          });
+        }
+      } else if (railBackStackPushed) {
+        railBackStackPushed = false;
+        if (bs && typeof bs.remove === 'function') {
+          bs.remove(RAIL_BACK_ID, { fromPopstate: Boolean(fromPopstate) });
+        }
+      }
+    }
+
+    function setMobileRailExpanded(expanded, opts) {
+      mobileRailExpanded = Boolean(expanded);
+      syncRailBackStack(mobileRailExpanded, opts && opts.fromPopstate);
+      renderRail();
+    }
 
     function flashJumpTarget(target) {
       if (!target || !target.classList) return;
@@ -300,16 +358,39 @@
       if (disposed) return;
       var rn = getReviewNotes();
       var notes = (rn && typeof rn.listNotes === 'function') ? rn.listNotes(scopeKey) : [];
+      var mobile = isMobileViewport();
       railEl.innerHTML = '';
 
       if (!notes.length) {
+        mobileRailExpanded = false;
+        syncRailBackStack(false, false);
         railEl.hidden = true;
-        shell.classList.remove('has-md-review-rail');
+        railEl.classList.remove('is-mobile-expanded');
+        railBadgeEl.hidden = true;
+        railBadgeEl.setAttribute('aria-expanded', 'false');
+        shell.classList.remove('has-md-review-rail', 'is-mobile-rail-open');
         return;
       }
 
-      railEl.hidden = false;
-      shell.classList.add('has-md-review-rail');
+      if (mobile) {
+        railBadgeEl.textContent = '批注 · ' + notes.length;
+        railBadgeEl.setAttribute('aria-label', (mobileRailExpanded ? '收起' : '展开') + '文档批注（' + notes.length + ' 条）');
+        railBadgeEl.setAttribute('aria-expanded', String(mobileRailExpanded));
+        railBadgeEl.hidden = mobileRailExpanded;
+        railEl.hidden = !mobileRailExpanded;
+        railEl.classList.toggle('is-mobile-expanded', mobileRailExpanded);
+        shell.classList.toggle('has-md-review-rail', mobileRailExpanded);
+        shell.classList.toggle('is-mobile-rail-open', mobileRailExpanded);
+        if (!mobileRailExpanded) return;
+      } else {
+        if (railBackStackPushed) syncRailBackStack(false, false);
+        railBadgeEl.hidden = true;
+        railBadgeEl.setAttribute('aria-expanded', 'false');
+        railEl.hidden = false;
+        railEl.classList.remove('is-mobile-expanded');
+        shell.classList.add('has-md-review-rail');
+        shell.classList.remove('is-mobile-rail-open');
+      }
 
       var head = document.createElement('div');
       head.className = 'fp-md-review-rail-head';
@@ -349,6 +430,17 @@
 
       headActions.appendChild(sendAllBtn);
       headActions.appendChild(clearBtn);
+      if (mobile) {
+        var collapseBtn = document.createElement('button');
+        collapseBtn.type = 'button';
+        collapseBtn.className = 'fp-md-cap-btn fp-md-review-collapse';
+        collapseBtn.textContent = '收起';
+        collapseBtn.setAttribute('aria-label', '收起文档批注');
+        collapseBtn.addEventListener('click', function () {
+          setMobileRailExpanded(false);
+        });
+        headActions.appendChild(collapseBtn);
+      }
       head.appendChild(title);
       head.appendChild(headActions);
       railEl.appendChild(head);
@@ -403,6 +495,9 @@
         card.appendChild(commentEl);
 
         function jumpToNote() {
+          if (isMobileViewport() && mobileRailExpanded) {
+            setMobileRailExpanded(false);
+          }
           var target = findTargetBlockForLine(wrap, note.startLine);
           if (target) flashJumpTarget(target);
         }
@@ -430,10 +525,19 @@
       if (capsuleEl.parentNode) capsuleEl.remove();
     }
 
-    function closePopover() {
-      if (!popoverEl) return;
-      if (popoverEl.parentNode) popoverEl.remove();
-      popoverEl = null;
+    function closePopover(opts) {
+      var fromPopstate = Boolean(opts && opts.fromPopstate === true);
+      if (popoverEl) {
+        if (popoverEl.parentNode) popoverEl.remove();
+        popoverEl = null;
+      }
+      if (popoverBackStackPushed) {
+        popoverBackStackPushed = false;
+        var bs = win && win.AnymuxBackStack;
+        if (bs && typeof bs.remove === 'function') {
+          bs.remove(POPOVER_BACK_ID, { fromPopstate: fromPopstate });
+        }
+      }
     }
 
     function clearSelectionAndHideCapsule() {
@@ -555,7 +659,25 @@
 
       shell.appendChild(pop);
       popoverEl = pop;
-      positionFloatingNearRect(pop, ctx.rect, shell, 300);
+      var mobile = isMobileViewport();
+      if (mobile) {
+        pop.classList.add('is-mobile-sheet');
+        pop.style.left = '';
+        pop.style.top = '';
+        var bs = win && win.AnymuxBackStack;
+        if (bs && typeof bs.push === 'function') {
+          popoverBackStackPushed = true;
+          bs.push({
+            id: POPOVER_BACK_ID,
+            level: 3,
+            close: function (info) {
+              closePopover({ fromPopstate: Boolean(info && info.source === 'popstate') });
+            },
+          });
+        }
+      } else {
+        positionFloatingNearRect(pop, ctx.rect, shell, 300);
+      }
       if (typeof ta.focus === 'function') ta.focus();
     }
 
@@ -664,7 +786,14 @@
       if (cap.parentNode !== shell) {
         shell.appendChild(cap);
       }
-      positionFloatingNearRect(cap, rect, shell, 240);
+      if (isMobileViewport()) {
+        cap.classList.add('is-mobile-docked');
+        cap.style.left = '';
+        cap.style.top = '';
+      } else {
+        cap.classList.remove('is-mobile-docked');
+        positionFloatingNearRect(cap, rect, shell, 240);
+      }
     }
 
     function scheduleSelectionCheck() {
@@ -781,9 +910,11 @@
         win.removeEventListener('fp:md-review-changed', onReviewChanged);
       }
       closePopover();
+      syncRailBackStack(false, false);
       hideCapsule();
       if (railEl && railEl.parentNode) railEl.remove();
-      shell.classList.remove('has-md-review-rail');
+      if (railBadgeEl && railBadgeEl.parentNode) railBadgeEl.remove();
+      shell.classList.remove('has-md-review-rail', 'is-mobile-rail-open');
     };
   }
 

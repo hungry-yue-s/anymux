@@ -7058,13 +7058,43 @@ export class SeamWindowSession {
     const previewEntries = sorted.filter(isPreviewPane);
     const terminalEntries = sorted.filter((entry) => !isPreviewPane(entry));
 
+    const renderPreviewIconSvg = (kind) => {
+      const iconMap = {
+        folder: 'folder',
+        dir: 'folder',
+        git: 'git-branch',
+        diff: 'file-diff',
+        changes: 'file-diff',
+        browser: 'globe',
+        web: 'globe',
+        doc: 'file-text',
+        file: 'file-text',
+        markdown: 'file-text',
+      };
+      const iconName = iconMap[kind] || 'file-text';
+      if (this.global?.AnymuxIcons && typeof this.global.AnymuxIcons.svg === 'function') {
+        const markup = this.global.AnymuxIcons.svg(iconName, { size: 'sm', className: 'icon-svg' });
+        if (markup) return { iconName, markup };
+      }
+      const fallbacks = {
+        'folder': '<svg class="anymux-icon icon-svg" data-icon="folder" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>',
+        'git-branch': '<svg class="anymux-icon icon-svg" data-icon="git-branch" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>',
+        'file-diff': '<svg class="anymux-icon icon-svg" data-icon="file-diff" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 11h6"/><path d="M12 8v6"/><path d="M9 17h6"/></svg>',
+        'globe': '<svg class="anymux-icon icon-svg" data-icon="globe" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>',
+        'file-text': '<svg class="anymux-icon icon-svg" data-icon="file-text" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>',
+      };
+      return { iconName, markup: fallbacks[iconName] || fallbacks['file-text'] };
+    };
+
     const formatNum = (entry) => String(Number.isInteger(entry.meta?.index) ? entry.meta.index + 1 : (Number(entry.paneId.slice(1)) || 1));
     const buildIconNode = (entry) => {
       const { isRich, agentInfo, resolvedKind } = this._resolvePaneAgentVisual(entry);
       if (isRich) {
         const icoWrap = doc.createElement('span');
         icoWrap.className = 'seam-mobile-pane-ico is-rich';
-        icoWrap.innerHTML = PANE_ICONS[resolvedKind] || PANE_ICONS.rich;
+        const { iconName, markup } = renderPreviewIconSvg(resolvedKind);
+        icoWrap.dataset.previewIcon = iconName;
+        icoWrap.innerHTML = markup;
         return { icoWrap, agentInfo: null };
       }
       if (agentIcons?.appIcon) {
@@ -7170,7 +7200,7 @@ export class SeamWindowSession {
       }),
       dockTabs: dockTabs.map((tab) => [
         tab.tabId ?? '',
-        tab.richKind || tab.kind || '',
+        tab.tabKind || tab.richKind || tab.kind || '',
         tab.label || tab.path || tab.payload?.url || '',
         tab.unread ? 1 : 0,
       ]),
@@ -7285,7 +7315,6 @@ export class SeamWindowSession {
       }
       termSection.append(tabs);
 
-      const DOCK_BADGE_MAP = { doc: '文档', diff: 'Git', browser: '网页' };
       const previewSection = createSheetSection('文档与预览', dockTabs.length + previewEntries.length, [
         {
           label: '+ 文档',
@@ -7324,13 +7353,17 @@ export class SeamWindowSession {
         btn.type = 'button';
         btn.className = 'seam-mobile-preview-item';
         if (tab.tabId != null) btn.dataset.dockTabId = String(tab.tabId);
-        const badge = doc.createElement('span');
-        badge.className = 'seam-mobile-preview-badge';
-        badge.textContent = DOCK_BADGE_MAP[tab.richKind || tab.kind] || '预览';
+        const iconWrap = doc.createElement('span');
+        iconWrap.className = 'seam-mobile-preview-icon';
+        iconWrap.setAttribute('aria-hidden', 'true');
+        const resolvedTabKind = tab.tabKind || tab.richKind || tab.kind;
+        const { iconName, markup } = renderPreviewIconSvg(resolvedTabKind);
+        iconWrap.dataset.previewIcon = iconName;
+        iconWrap.innerHTML = markup;
         const label = doc.createElement('span');
         label.className = 'seam-mobile-pane-name';
         label.textContent = tab.label || tab.path || tab.payload?.url || '预览';
-        btn.append(badge, label);
+        btn.append(iconWrap, label);
         if (tab.unread) {
           const dot = doc.createElement('span');
           dot.className = 'seam-mobile-pane-dot';
@@ -7345,7 +7378,9 @@ export class SeamWindowSession {
         closeTabBtn.type = 'button';
         closeTabBtn.className = 'seam-mobile-preview-close';
         closeTabBtn.setAttribute('aria-label', '关闭预览');
-        closeTabBtn.textContent = '×';
+        closeTabBtn.innerHTML = (this.global?.AnymuxIcons && typeof this.global.AnymuxIcons.svg === 'function')
+          ? this.global.AnymuxIcons.svg('x', { size: 'sm', className: 'icon-svg' })
+          : PANE_ICONS.close;
         closeTabBtn.addEventListener('click', (event) => {
           event.stopPropagation();
           this.global.FilePreview?.closeDockTab?.(tab.tabId);
@@ -7384,20 +7419,7 @@ export class SeamWindowSession {
       const switcher = this._mobileHeaderSwitcher;
       const currentBtn = createCurrentButton({ compact: true });
       currentBtn.addEventListener('click', toggleDrawer);
-      const children = [currentBtn];
-      if (!activeEntry?.isRich && dockTabs.length === 0 && previewEntries.length > 0) {
-        const jumpBtn = doc.createElement('button');
-        jumpBtn.type = 'button';
-        jumpBtn.className = 'seam-mobile-rich-jump';
-        jumpBtn.setAttribute('aria-label', '打开预览 (' + previewEntries.length + ')');
-        jumpBtn.innerHTML = PANE_ICONS.doc + '<span class="seam-mobile-rich-jump-badge">' + previewEntries.length + '</span>';
-        jumpBtn.addEventListener('click', () => {
-          this._closeMobilePaneDrawer();
-          this.selectPane(previewEntries[0].paneId);
-        });
-        children.push(jumpBtn);
-      }
-      switcher.replaceChildren(...children);
+      switcher.replaceChildren(currentBtn);
       const trigger = headerHost.querySelector('.mobile-workspace-trigger');
       if (trigger && trigger.parentNode === headerHost) {
         if (trigger.nextElementSibling !== switcher) trigger.after(switcher);

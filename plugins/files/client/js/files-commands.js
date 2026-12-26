@@ -34,7 +34,13 @@
   Blocks.fileIndex = fileIndex;
 
   function openFile(path, paneId) {
-    if (window.FilePreview) FilePreview.openFile(path, paneId || ui.currentContext().paneId);
+    if (!window.FilePreview) return;
+    var targetPane = paneId || ui.currentContext().paneId;
+    var isMobile = !!(window.MobileUI && typeof window.MobileUI.isMobile === 'function' && window.MobileUI.isMobile());
+    if (isMobile && (!path || path === '.') && typeof FilePreview.openMobileDirInDock === 'function') {
+      return FilePreview.openMobileDirInDock(path || '.', targetPane);
+    }
+    return FilePreview.openFile(path, targetPane);
   }
 
   // --- `anymux open --dock` and documents agents write (agent-docs) ---------
@@ -104,8 +110,6 @@
           if (!FilePreview.blockDock.available()) return modal();
           var restore = document.querySelector('.fp-dock-restore');
           if (restore) restore.click();
-          var mobileTrigger = document.querySelector('.fp-mobile-dock-trigger');
-          if (mobileTrigger && mobileTrigger.getAttribute('aria-expanded') !== 'true') mobileTrigger.click();
           return FilePreview.openDocked(event.path, current.paneId, {
             source: { serverId: serverId, paneId: current.paneId }, fragment: event.fragment, revealOverlay: true,
           }).then(function (result) {

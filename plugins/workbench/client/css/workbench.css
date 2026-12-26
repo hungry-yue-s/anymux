@@ -878,36 +878,6 @@ html[data-color-scheme="light"] :where(.wb-stage.terminal-view, .wb-history) {
     display: none;
   }
 }
-.seam-mobile-rich-jump {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 4px;
-  min-width: 40px;
-  height: 36px;
-  padding: 0 8px;
-  border: 1px solid var(--workspace-line, var(--border-subtle));
-  border-radius: 999px;
-  background: var(--workspace-panel, var(--bg-card));
-  color: var(--workspace-text, var(--text-primary));
-  font: 600 12px/1 var(--font-ui);
-  flex: none;
-  cursor: pointer;
-  touch-action: manipulation;
-}
-.seam-mobile-rich-jump .icon-svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; }
-.seam-mobile-rich-jump-badge {
-  min-width: 16px;
-  height: 16px;
-  padding: 0 4px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 18%, transparent);
-  color: var(--workspace-accent, var(--accent-blue));
-  font-size: 11px;
-  line-height: 16px;
-  text-align: center;
-}
 .seam-mobile-pane-backdrop {
   position: fixed;
   inset: 0;
@@ -1123,17 +1093,30 @@ html[data-color-scheme="light"] :where(.wb-stage.terminal-view, .wb-history) {
   cursor: pointer;
   touch-action: manipulation;
 }
-.seam-mobile-preview-badge {
+.seam-mobile-preview-icon {
   flex: none;
-  padding: 3px 7px;
-  border-radius: 999px;
-  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 14%, transparent);
-  color: var(--workspace-accent, var(--accent-blue));
-  font-size: 11px;
-  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  color: var(--workspace-muted, var(--text-secondary));
+}
+.seam-mobile-preview-icon .icon-svg,
+.seam-mobile-preview-icon svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 .seam-mobile-preview-close {
   flex: 0 0 44px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   width: 44px;
   height: 44px;
   border: 1px solid var(--workspace-line, var(--border-subtle));
@@ -1143,6 +1126,10 @@ html[data-color-scheme="light"] :where(.wb-stage.terminal-view, .wb-history) {
   font-size: 18px;
   cursor: pointer;
   touch-action: manipulation;
+}
+.seam-mobile-preview-close svg {
+  width: 16px;
+  height: 16px;
 }
 .seam-mobile-preview-empty {
   padding: 10px 4px;

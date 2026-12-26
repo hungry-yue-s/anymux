@@ -2298,7 +2298,11 @@
         if ((route.name !== 'terminal' && !global.PanelSlots?.terminalViews?.get(route.name)) || !server || !paneId) return;
         global.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
         if (global.FilePreview) {
-          global.FilePreview.openFile('.', paneId, { source: { serverId, paneId } });
+          if (typeof global.FilePreview.openMobileDirInDock === 'function') {
+            global.FilePreview.openMobileDirInDock('.', paneId, { source: { serverId, paneId } });
+          } else {
+            global.FilePreview.openFile('.', paneId, { source: { serverId, paneId } });
+          }
         }
         return;
       }

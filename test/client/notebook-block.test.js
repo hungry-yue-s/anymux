@@ -156,4 +156,40 @@ describe('notebook-block ANSI stripping, safe links, and expandable rich outputs
     expect(expandBtn.getAttribute('aria-expanded')).toBe('false');
     expect(expandBtn.textContent).toContain('展开');
   });
+
+  it('applies compact mobile toolbar class and disables iframe resize drag handle on mobile', async () => {
+    const dom = new JSDOM('<!doctype html><html><body><div id="body"></div></body></html>', {
+      url: 'https://panel.test/',
+      runScripts: 'outside-only',
+    });
+    cleanups.push(() => dom.window.close());
+    const { window } = dom;
+    window.MobileUI = { isMobile: () => true };
+    window.Api = { activeServerId: () => 'local', nodeUrl: (_s, p) => p };
+    window.eval(blocksKitSource);
+    window.eval(markdownItSource);
+    window.Blocks.ui.loadScript = vi.fn(() => Promise.resolve());
+    window.Blocks.ui.toast = vi.fn();
+    window.Blocks.ui.client = () => ({ get: vi.fn(), send: vi.fn() });
+    window.eval(notebookSource);
+
+    const renderer = window.Blocks.rendererFor('/repo/mobile.ipynb', true);
+    const body = window.document.getElementById('body');
+    const ipynb = JSON.stringify({
+      metadata: { language_info: { name: 'python' } },
+      cells: [{
+        cell_type: 'code',
+        execution_count: 1,
+        source: ['display(df)'],
+        outputs: [{ output_type: 'display_data', data: { 'text/html': ['<div>chart</div>'] } }],
+      }],
+    });
+
+    await renderer(body, ipynb, { absPath: '/repo/mobile.ipynb' }, {});
+    expect(body.querySelector('.blk-nb').classList.contains('blk-mobile-compact')).toBe(true);
+    expect(body.querySelector('.blk-nb-bar').classList.contains('blk-mobile-compact')).toBe(true);
+    const frame = body.querySelector('.blk-out-frame');
+    expect(frame.style.resize).toBe('none');
+    expect(frame.getAttribute('data-mobile-no-resize')).toBe('1');
+  });
 });

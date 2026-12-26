@@ -82,6 +82,12 @@ var FilePreview = (function () {
   var _dockMotionToken = 0;
   var _dockMotionMode = null;
   var _mobileDockTrigger = null;
+  var _edgeIdleTimer = null;
+  var _edgeSuppressClickUntil = 0;
+  var _edgeYPercent = 56;
+  var _edgeDragCleanup = null;
+  var MOBILE_EDGE_Y_KEY = 'anymux_mobile_edge_y_v1';
+  var MOBILE_EDGE_IDLE_MS = 3000;
   var _lastOverlayViewport = null;
   var _currentOpenPath = null;
   var _refreshButton = null;
@@ -391,7 +397,7 @@ var FilePreview = (function () {
     if (!overlayMode && ratio > 0 && ratio <= 0.7) _dockWidthRatio = ratio;
     var state = {
       version: DOCK_STATE_VERSION,
-      tabs: _fileTabs().slice(0, MAX_PERSISTED_DOCK_TABS).map(function (tab) {
+      tabs: _fileTabs().filter(function (tab) { return !tab.isMobileDirTab; }).slice(0, MAX_PERSISTED_DOCK_TABS).map(function (tab) {
         var saved = { path: tab.path, paneId: tab.paneId || null };
         if (tab.unread) saved.unread = true;
         if (tab.automatic) saved.automatic = true;
@@ -405,7 +411,8 @@ var FilePreview = (function () {
           || tab.source.serverId !== _dockContextKey.split('\u0000')[0])) saved.source = tab.source;
         return saved;
       }).filter(function (tab) { return typeof tab.path === 'string' && tab.path.charAt(0) === '/'; }),
-      activePath: active && !active.block ? active.path : null,
+      activePath: active && !active.block && !active.isMobileDirTab ? active.path
+        : (overlayMode && preservedDesktop && typeof preservedDesktop.activePath === 'string' ? preservedDesktop.activePath : null),
       hidden: hiddenToPersist,
       width: width > 0 ? Math.round(width) : 0,
     };
@@ -415,7 +422,7 @@ var FilePreview = (function () {
     }
     if (active && active.block) state.activeBlock = active.block.persistKey;
     // Files and blocks in the order they are shown, which the user may have dragged.
-    state.order = _dockTabs.map(_tabOrderKey).slice(0, MAX_PERSISTED_TAB_ORDER);
+    state.order = _dockTabs.filter(function (tab) { return !tab.isMobileDirTab; }).map(_tabOrderKey).slice(0, MAX_PERSISTED_TAB_ORDER);
     _savedTabOrder = state.order;
     _mergeDocumentArrivals(state, _queuedDockDocuments[_dockContextKey] || []);
     if (state.tabs.length === 0) {
@@ -1035,8 +1042,15 @@ var FilePreview = (function () {
     titleEl.title = path;
     var back = _overlay.querySelector('.fp-btn-back');
     if (back) {
-      var label = mobile && (!_dirContext || (_currentFile && _currentFile.isDirectory))
-        ? '返回工作区' : '返回上级目录';
+      var inMobileDock = _isDockOverlayMode() && _overlay === _dockOverlay;
+      var activeTab = inMobileDock ? _activeDockTab() : null;
+      var hasDockBack = !!(inMobileDock && activeTab && (
+        (!activeTab.modeDir && (activeTab.fromDirTabId != null || !!activeTab.dirContext || !!_dirContext))
+        || (activeTab.modeDir && Array.isArray(activeTab.dirTrail) && activeTab.dirTrail.length > 0)
+      ));
+      var label = hasDockBack
+        ? '返回上级目录'
+        : (mobile && (!_dirContext || (_currentFile && _currentFile.isDirectory)) ? '返回工作区' : '返回上级目录');
       back.setAttribute('aria-label', label);
       back.title = label;
     }
@@ -1164,9 +1178,59 @@ var FilePreview = (function () {
     return file.isMarkdown ? 'markdown' : 'file';
   }
 
+  var LINEAR_ICON_FALLBACKS = {
+    'file-text': '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
+    'folder': '<path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>',
+    'git-branch': '<line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/>',
+    'file-diff': '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M9 11h6"/><path d="M12 8v6"/><path d="M9 17h6"/>',
+    'globe': '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+    'archive': '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
+    'chevron-left': '<path d="m15 18-6-6 6-6"/>',
+    'upload': '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/>',
+    'x': '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  };
+
+  var DOCK_TAB_ICON_MAP = {
+    folder: 'folder',
+    git: 'git-branch',
+    diff: 'file-diff',
+    changes: 'file-diff',
+    browser: 'globe',
+    web: 'globe',
+    archive: 'archive',
+    doc: 'file-text',
+    document: 'file-text',
+    markdown: 'file-text',
+    code: 'file-text',
+    table: 'file-text',
+    database: 'file-text',
+    notebook: 'file-text',
+    image: 'file-text',
+    video: 'file-text',
+    file: 'file-text',
+  };
+
+  function _iconSvg(name, size) {
+    var icons = typeof window !== 'undefined' ? window.AnymuxIcons : null;
+    if (icons && typeof icons.svg === 'function' && (typeof icons.has !== 'function' || icons.has(name))) {
+      return icons.svg(name, { size: size || 'sm' });
+    }
+    var px = typeof size === 'number' ? size : (size === 'lg' ? 24 : (size === 'md' ? 20 : 16));
+    var body = LINEAR_ICON_FALLBACKS[name] || LINEAR_ICON_FALLBACKS['file-text'];
+    return '<svg class="anymux-icon" data-icon="' + name + '" width="' + px + '" height="' + px
+      + '" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"'
+      + ' stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">' + body + '</svg>';
+  }
+
   function _tabIcon(tab) {
-    if (tab.block) return tab.block.icon || '';
-    return window.Blocks && window.Blocks.icon ? window.Blocks.icon(_tabKind(tab)) : '';
+    if (tab.block) {
+      var bKind = tab.block.kind || '';
+      if (DOCK_TAB_ICON_MAP[bKind]) return _iconSvg(DOCK_TAB_ICON_MAP[bKind], 'sm');
+      if (tab.block.icon) return tab.block.icon;
+      return _iconSvg('file-text', 'sm');
+    }
+    var kind = _tabKind(tab);
+    return _iconSvg(DOCK_TAB_ICON_MAP[kind] || 'file-text', 'sm');
   }
 
   // --- tab order ---------------------------------------------------------------
@@ -1235,6 +1299,7 @@ var FilePreview = (function () {
       tabType: 'file',
       tabId: tab.id,
       richKind: 'doc',
+      tabKind: _tabKind(tab),
       path: tab.path,
       fragment: tab.fragment || null,
       payload: Object.assign({ path: tab.path }, tab.fragment ? { fragment: tab.fragment } : {}),
@@ -1584,50 +1649,240 @@ var FilePreview = (function () {
     }));
   }
 
+  function _resolveActiveMobilePaneId() {
+    var ctx = _terminalContext();
+    if (ctx && ctx.paneId) return ctx.paneId;
+    if (_currentPaneId) return _currentPaneId;
+    for (var i = 0; i < _dockTabs.length; i++) {
+      if (_dockTabs[i].paneId) return _dockTabs[i].paneId;
+    }
+    try {
+      if (window.AppShell && typeof window.AppShell.mobilePaneId === 'function' && window.Router && typeof window.Router.current === 'function') {
+        var routePane = window.AppShell.mobilePaneId(window.Router.current());
+        if (routePane) return routePane;
+      }
+    } catch (_) {}
+    var activeEl = document.querySelector('.seam-pane.is-active[data-pane-id], [data-pane-id].active');
+    return activeEl ? activeEl.getAttribute('data-pane-id') : null;
+  }
+
+  function _clearEdgeIdleTimer() {
+    if (_edgeIdleTimer != null) {
+      window.clearTimeout(_edgeIdleTimer);
+      _edgeIdleTimer = null;
+    }
+  }
+
+  function _scheduleEdgeIdleFade() {
+    _clearEdgeIdleTimer();
+    if (!_mobileDockTrigger) return;
+    _mobileDockTrigger.classList.remove('is-idle');
+    if (_dockTabs.length > 0 || _overlayOpen || _mobileDockTrigger.classList.contains('is-dragging')) return;
+    var el = _mobileDockTrigger;
+    _edgeIdleTimer = window.setTimeout(function () {
+      _edgeIdleTimer = null;
+      if (_mobileDockTrigger === el && _dockTabs.length === 0 && !_overlayOpen && !el.classList.contains('is-dragging')) {
+        el.classList.add('is-idle');
+      }
+    }, MOBILE_EDGE_IDLE_MS);
+  }
+
+  function _clampEdgeYPercent(rawPercent, viewportHeight, handleHeight) {
+    var pct = Number(rawPercent);
+    if (!isFinite(pct)) pct = 56;
+    var vh = Number(viewportHeight) || window.innerHeight || document.documentElement.clientHeight || 800;
+    var h = Number(handleHeight) || (_mobileDockTrigger && _mobileDockTrigger.offsetHeight) || (_dockTabs.length > 0 ? 64 : 48);
+    var minPct = Math.max(18, vh > 0 ? (64 / vh) * 100 : 18);
+    var maxPct = Math.min(72, vh > 0 ? ((vh - 72 - h) / vh) * 100 : 72);
+    if (maxPct < minPct) maxPct = minPct;
+    var clamped = Math.min(maxPct, Math.max(minPct, pct));
+    return Math.round(clamped * 10) / 10;
+  }
+
+  function _loadEdgeYPercent() {
+    try {
+      var raw = window.localStorage.getItem(MOBILE_EDGE_Y_KEY);
+      if (raw != null && raw !== '') {
+        var parsed = Number(raw);
+        if (isFinite(parsed)) return parsed;
+      }
+    } catch (_) {}
+    return 56;
+  }
+
+  function _saveEdgeYPercent(pct) {
+    try { window.localStorage.setItem(MOBILE_EDGE_Y_KEY, String(pct)); } catch (_) {}
+  }
+
+  function _applyEdgeHandlePosition(rawPct) {
+    if (!_mobileDockTrigger) return;
+    _edgeYPercent = _clampEdgeYPercent(rawPct == null ? _loadEdgeYPercent() : rawPct);
+    _mobileDockTrigger.style.top = _edgeYPercent + '%';
+  }
+
+  function _activateMobileEdgeHandle() {
+    if (_overlayOpen) {
+      _closeMobileDockDrawer();
+      return;
+    }
+    if (_dockTabs.length > 0) {
+      _openMobileDockDrawer();
+      return;
+    }
+    openMobileDirInDock('.', _resolveActiveMobilePaneId());
+  }
+
+  function _bindMobileEdgeGestures(el) {
+    var onTouchGuard = function (e) { e.stopPropagation(); };
+    el.addEventListener('touchstart', onTouchGuard, { passive: true });
+    el.addEventListener('touchmove', onTouchGuard, { passive: true });
+    el.addEventListener('focus', function () { _scheduleEdgeIdleFade(); });
+    el.addEventListener('click', function () {
+      if (Date.now() < _edgeSuppressClickUntil) return;
+      _scheduleEdgeIdleFade();
+      _activateMobileEdgeHandle();
+    });
+    el.addEventListener('pointerdown', function (e) {
+      if (e.button && e.button !== 0) return;
+      e.stopPropagation();
+      _clearEdgeIdleTimer();
+      el.classList.remove('is-idle');
+      if (_edgeDragCleanup) {
+        _edgeDragCleanup();
+        _edgeDragCleanup = null;
+      }
+      var startX = Number(e.clientX) || 0;
+      var startY = Number(e.clientY) || 0;
+      var vh = window.innerHeight || document.documentElement.clientHeight || 800;
+      var rect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+      var startTopPx = (rect && rect.height > 0) ? rect.top : ((_edgeYPercent / 100) * vh);
+      var handleH = (rect && rect.height > 0) ? rect.height : (_dockTabs.length > 0 ? 64 : 48);
+      var pointerId = e.pointerId;
+      var mode = 'pending';
+      var latestPct = _edgeYPercent;
+      if (typeof el.setPointerCapture === 'function' && pointerId != null) {
+        try { el.setPointerCapture(pointerId); } catch (_) {}
+      }
+
+      var onMove = function (ev) {
+        if (pointerId != null && ev.pointerId != null && ev.pointerId !== pointerId) return;
+        var dx = (Number(ev.clientX) || 0) - startX;
+        var dy = (Number(ev.clientY) || 0) - startY;
+        if (mode === 'pending') {
+          if (Math.abs(dy) >= 10 && Math.abs(dy) > Math.abs(dx)) {
+            mode = 'drag-y';
+            el.classList.add('is-dragging');
+          } else if (dx <= -10 && Math.abs(dx) >= Math.abs(dy)) {
+            mode = 'pull-left';
+            el.classList.add('is-pulling');
+          }
+        }
+        if (mode === 'drag-y') {
+          if (typeof ev.preventDefault === 'function') ev.preventDefault();
+          ev.stopPropagation();
+          var nextPct = ((startTopPx + dy) / (vh || 800)) * 100;
+          latestPct = _clampEdgeYPercent(nextPct, vh, handleH);
+          _edgeYPercent = latestPct;
+          el.style.top = latestPct + '%';
+        } else if (mode === 'pull-left') {
+          if (typeof ev.preventDefault === 'function') ev.preventDefault();
+          ev.stopPropagation();
+          var offset = Math.max(-36, Math.min(0, dx * 0.55));
+          el.style.transform = 'translate3d(' + Math.round(offset) + 'px, 0, 0)';
+        }
+      };
+
+      var cleanup = function () {
+        window.removeEventListener('pointermove', onMove, true);
+        window.removeEventListener('pointerup', onEnd, true);
+        window.removeEventListener('pointercancel', onEnd, true);
+        el.classList.remove('is-dragging', 'is-pulling');
+        el.style.transform = '';
+        if (typeof el.releasePointerCapture === 'function' && pointerId != null) {
+          try { el.releasePointerCapture(pointerId); } catch (_) {}
+        }
+        if (_edgeDragCleanup === cleanup) _edgeDragCleanup = null;
+      };
+
+      var onEnd = function (ev) {
+        if (pointerId != null && ev.pointerId != null && ev.pointerId !== pointerId) return;
+        var finalMode = mode;
+        var pulledLeft = startX - (Number(ev.clientX) || startX);
+        cleanup();
+        if (finalMode === 'drag-y') {
+          _edgeSuppressClickUntil = Date.now() + 350;
+          _saveEdgeYPercent(latestPct);
+        } else if (finalMode === 'pull-left') {
+          _edgeSuppressClickUntil = Date.now() + 350;
+          if (ev.type === 'pointerup' && pulledLeft >= 28) {
+            _activateMobileEdgeHandle();
+            return;
+          }
+        }
+        _scheduleEdgeIdleFade();
+      };
+
+      _edgeDragCleanup = cleanup;
+      window.addEventListener('pointermove', onMove, true);
+      window.addEventListener('pointerup', onEnd, true);
+      window.addEventListener('pointercancel', onEnd, true);
+    });
+  }
+
   function _removeMobileDockTrigger() {
+    _clearEdgeIdleTimer();
+    if (_edgeDragCleanup) {
+      _edgeDragCleanup();
+      _edgeDragCleanup = null;
+    }
     if (_mobileDockTrigger) _mobileDockTrigger.remove();
     _mobileDockTrigger = null;
   }
 
   function _syncMobileDockTrigger() {
-    if (!_isDockOverlayMode() || _dockTabs.length === 0) {
+    if (!_isDockOverlayMode()) {
       _removeMobileDockTrigger();
       _emitDockTabsChanged();
       return;
     }
-    var header = document.querySelector('.mobile-header');
-    var fallbackHost = header || _dockLayout();
-    if (!fallbackHost) {
+    var host = document.body;
+    if (!host) {
       _removeMobileDockTrigger();
       _emitDockTabsChanged();
       return;
     }
+    var created = false;
     if (!_mobileDockTrigger) {
+      created = true;
       _mobileDockTrigger = document.createElement('button');
       _mobileDockTrigger.type = 'button';
-      _mobileDockTrigger.className = 'fp-mobile-dock-trigger';
+      _mobileDockTrigger.className = 'fp-mobile-edge-handle';
       _mobileDockTrigger.innerHTML =
-        '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H6.5A1.5 1.5 0 0 0 5 4.5v15A1.5 1.5 0 0 0 6.5 21h11a1.5 1.5 0 0 0 1.5-1.5V8z"/><path d="M14 3v5h5M8.5 13.5h7M8.5 17h4.5"/></svg>'
-        + '<span class="fp-mobile-dock-badge"></span>';
-      _mobileDockTrigger.addEventListener('click', function () {
-        if (_overlayOpen) _closeMobileDockDrawer();
-        else _openMobileDockDrawer();
-      });
+        '<span class="fp-edge-icon" aria-hidden="true">' + _iconSvg('file-text', 'sm') + '</span>'
+        + '<span class="fp-edge-count" aria-hidden="true"></span>';
+      _bindMobileEdgeGestures(_mobileDockTrigger);
     }
+    var count = _dockTabs.length;
+    var isEmpty = count === 0;
     var unread = _dockTabs.some(function (t) { return !!t.unread; });
-    _mobileDockTrigger.classList.toggle('has-unread', unread);
+    _mobileDockTrigger.classList.toggle('is-empty', isEmpty);
+    _mobileDockTrigger.classList.toggle('has-unread', !isEmpty && unread);
     _mobileDockTrigger.setAttribute('aria-expanded', _overlayOpen ? 'true' : 'false');
-    _mobileDockTrigger.setAttribute('aria-label', '文档与预览 (' + _dockTabs.length + ')');
-    var badge = _mobileDockTrigger.querySelector('.fp-mobile-dock-badge');
-    if (badge) badge.textContent = String(_dockTabs.length);
-    if (header) {
-      var anchor = header.querySelector('#ms-mobile-tools, .wb-actions-mobile');
-      if (_mobileDockTrigger.parentNode !== header) {
-        if (anchor) header.insertBefore(_mobileDockTrigger, anchor);
-        else header.appendChild(_mobileDockTrigger);
-      }
-    } else if (_mobileDockTrigger.parentNode !== fallbackHost) {
-      fallbackHost.appendChild(_mobileDockTrigger);
+    _mobileDockTrigger.setAttribute('aria-label', isEmpty ? '打开文件与预览' : ('文档与预览 (' + count + ')'));
+    var badge = _mobileDockTrigger.querySelector('.fp-edge-count');
+    if (badge) {
+      badge.textContent = isEmpty ? '' : String(count);
+      badge.hidden = isEmpty;
+    }
+    if (_mobileDockTrigger.parentNode !== host) {
+      host.appendChild(_mobileDockTrigger);
+    }
+    if (created) _applyEdgeHandlePosition();
+    else _applyEdgeHandlePosition(_edgeYPercent);
+    if (isEmpty) _scheduleEdgeIdleFade();
+    else {
+      _clearEdgeIdleTimer();
+      _mobileDockTrigger.classList.remove('is-idle');
     }
     _emitDockTabsChanged();
   }
@@ -1753,15 +2008,48 @@ var FilePreview = (function () {
     }
   }
 
-  function _handleMobileDrawerBack(info) {
-    if (_dirContext && (!_currentFile || !_currentFile.isDirectory)) {
-      var backParent = _dirContext;
+  function _handleMobileDockStepBack(fromPopstate) {
+    var activeTab = _activeDockTab();
+    if (activeTab && !activeTab.block && !activeTab.modeDir && (activeTab.fromDirTabId != null || activeTab.dirContext || _dirContext)) {
+      var targetDirTabId = activeTab.fromDirTabId;
+      var targetDirPath = activeTab.dirContext || _dirContext;
+      activeTab.fromDirTabId = null;
+      activeTab.dirContext = null;
+      activeTab.hasBack = false;
       _dirContext = null;
-      openFile(backParent, _currentPaneId, { source: _currentSource });
-      _pushMobileDrawerBack();
-      return;
+      var dirTab = targetDirTabId != null
+        ? _dockTabs.find(function (t) { return t.id === targetDirTabId; })
+        : _dockTabs.find(function (t) { return !t.block && (t.isMobileDirTab || t.modeDir); });
+      if (dirTab) {
+        _activateDockTab(dirTab.id);
+        var dirBody = dirTab.modal && dirTab.modal.querySelector('.fp-body');
+        var savedScroll = dirTab.dirScrollMap && targetDirPath && typeof dirTab.dirScrollMap[targetDirPath] === 'number'
+          ? dirTab.dirScrollMap[targetDirPath]
+          : null;
+        if (dirBody && savedScroll != null) dirBody.scrollTop = savedScroll;
+      } else if (targetDirPath) {
+        openMobileDirInDock(targetDirPath, _currentPaneId, { source: _currentSource });
+      }
+      if (fromPopstate) _pushMobileDrawerBack();
+      return true;
     }
-    _closeMobileDockDrawer({ fromPopstate: Boolean(info && info.source === 'popstate') });
+    if (activeTab && !activeTab.block && activeTab.modeDir && Array.isArray(activeTab.dirTrail) && activeTab.dirTrail.length > 0) {
+      var prev = activeTab.dirTrail.pop();
+      var prevPath = typeof prev === 'string' ? prev : prev.path;
+      var prevScroll = typeof prev === 'object' && prev ? prev.scrollTop : null;
+      var bodyEl = activeTab.modal && activeTab.modal.querySelector('.fp-body');
+      if (bodyEl && prevPath) {
+        _navDir(bodyEl, prevPath, { fromBack: true, restoreScrollTop: prevScroll });
+        if (fromPopstate) _pushMobileDrawerBack();
+        return true;
+      }
+    }
+    _closeMobileDockDrawer({ fromPopstate: Boolean(fromPopstate) });
+    return false;
+  }
+
+  function _handleMobileDrawerBack(info) {
+    _handleMobileDockStepBack(Boolean(info && info.source === 'popstate'));
   }
 
   function _pushMobileModalBack() {
@@ -1823,8 +2111,7 @@ var FilePreview = (function () {
     close({ fromPopstate: fromPopstate });
   }
 
-  function _openMobileDockDrawer() {
-    if (!_isDockOverlayMode() || _dockTabs.length === 0) return false;
+  function _showMobileDockDrawerOverlay() {
     var wasAlreadyOpen = Boolean(
       _overlayOpen
       && _dockOverlay
@@ -1843,11 +2130,25 @@ var FilePreview = (function () {
     _overlayOpen = true;
     document.body.classList.add('fp-mobile-drawer-open');
     _rebindEditors(_dockOverlay);
+    _pushMobileDrawerBack();
+    if (!wasAlreadyOpen) _animateMobileDrawerIn(_dockOverlay);
+    return wasAlreadyOpen;
+  }
+
+  function _openMobileDockDrawer() {
+    if (!_isDockOverlayMode() || _dockTabs.length === 0) return false;
+    _showMobileDockDrawerOverlay();
     _activateDockTab(_activeDockTabId || _dockTabs[0].id);
     _syncMobileDrawerPromote();
     _syncMobileDockTrigger();
-    _pushMobileDrawerBack();
-    if (!wasAlreadyOpen) _animateMobileDrawerIn(_dockOverlay);
+    return true;
+  }
+
+  function closeMobileDrawer(opts) {
+    if (!(_isDockOverlayMode() && _overlayOpen) && !(_dockOverlay && _dockOverlay.classList.contains('fp-dock-mobile-drawer'))) {
+      return false;
+    }
+    _closeMobileDockDrawer(opts);
     return true;
   }
 
@@ -1956,6 +2257,7 @@ var FilePreview = (function () {
         _overlayOpen = false;
       }
       _syncMobileDockTrigger();
+      _applyEdgeHandlePosition(_edgeYPercent);
     } else if (_lastOverlayViewport && _canDockSideBySide()) {
       _removeMobileDockTrigger();
       var wasOpen = _overlayOpen;
@@ -1995,7 +2297,7 @@ var FilePreview = (function () {
     drawerClose.type = 'button';
     drawerClose.className = 'fp-mobile-drawer-close';
     drawerClose.setAttribute('aria-label', '返回终端');
-    drawerClose.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg><span>终端</span>';
+    drawerClose.innerHTML = _iconSvg('chevron-left', 'sm') + '<span>终端</span>';
     drawerClose.addEventListener('click', function () {
       _closeMobileDockDrawer();
       if (_mobileDockTrigger) _mobileDockTrigger.focus();
@@ -2445,10 +2747,10 @@ var FilePreview = (function () {
     }
     removed.modal.remove();
     _dockTabs.splice(index, 1);
-    if (_isDockOverlayMode() && !_applyingRemote && !_switchingDockContext) {
+    if (_isDockOverlayMode() && !_applyingRemote && !_switchingDockContext && !removed.isMobileDirTab) {
       _overlayDirty = true;
     }
-    if (!removed.block) {
+    if (!removed.block && !removed.isMobileDirTab) {
       _syncWindowOp({ type: 'remove-file', path: removed.path });
     }
     if (_switchingDockContext) return;
@@ -2456,6 +2758,7 @@ var FilePreview = (function () {
     if (_dockTabs.length === 0) {
       var opener = _dockReturnFocus;
       _destroyDock(false, modalOpen);
+      if (_isDockOverlayMode()) _syncMobileDockTrigger();
       if (hadFocus && opener && opener.isConnected) opener.focus();
       return;
     }
@@ -2897,6 +3200,11 @@ var FilePreview = (function () {
         _activeDockTabId = existing.id;
         _openMobileDockDrawer();
       }
+      if (opts.dirContext || opts.fromDirTabId != null) {
+        if (opts.dirContext) existing.dirContext = opts.dirContext;
+        if (opts.fromDirTabId != null) existing.fromDirTabId = opts.fromDirTabId;
+        existing.hasBack = true;
+      }
       if (!overlayMode && _dockHidden) {
         existing.unread = true;
         _syncRestoreButton();
@@ -3013,18 +3321,7 @@ var FilePreview = (function () {
       }
       var tab;
       if (_isDockOverlayMode() && opts.revealOverlay && !_overlayOpen) {
-        _cancelDockMotion(false);
-        _ensureDockOverlay();
-        _dockOverlay.classList.add('fp-dock-mobile-drawer');
-        _dockOverlay.classList.remove('fp-restoring', 'fp-side-maximized');
-        _dockOverlay.style.width = '';
-        _dockOverlay.style.flexBasis = '';
-        _dockOverlay.removeAttribute('data-fp-parked');
-        if (_dockOverlay.parentNode !== document.body) document.body.appendChild(_dockOverlay);
-        _overlayOpen = true;
-        document.body.classList.add('fp-mobile-drawer-open');
-        _pushMobileDrawerBack();
-        _animateMobileDrawerIn(_dockOverlay);
+        _showMobileDockDrawerOverlay();
       }
       if (!_isDockOverlayMode() && _dockOverlay && _dockHidden) {
         tab = _stashInHiddenDock(quietOverlay, modal, path);
@@ -3050,6 +3347,14 @@ var FilePreview = (function () {
       _dockCurrentPreview();
       tab = _activeDockTab();
       tab.fragment = opts.fragment || null;
+      if (opts.dirContext || opts.fromDirTabId != null) {
+        if (opts.dirContext) tab.dirContext = opts.dirContext;
+        if (opts.fromDirTabId != null) tab.fromDirTabId = opts.fromDirTabId;
+        tab.hasBack = true;
+        _dirContext = tab.dirContext || _dirContext;
+        if (_dockOverlay) _dockOverlay.classList.add('fp-has-back');
+        _setPreviewTitle(tab.path);
+      }
       if (opts.automatic) { tab.automatic = true; _highlightDocumentTab(tab); }
       quietOverlay.classList.remove('fp-restoring');
       if (_dockOverlay) _dockOverlay.classList.remove('fp-restoring');
@@ -3771,6 +4076,7 @@ var FilePreview = (function () {
       if (saved && !_canDock()) _dockRestoreDeferred = true;
       _mountBlockTabs();
       if (_dockTabs.length === 0 && _dockOverlay && !_dockHidden) _destroyDock(true);
+      if (_isDockOverlayMode()) _syncMobileDockTrigger();
       return Promise.resolve(false);
     }
 
@@ -4083,13 +4389,7 @@ var FilePreview = (function () {
 
     var btnBack = _btn('', '返回上级目录', function () {
       if (_isDockOverlayMode() && _overlayOpen && _dockOverlay && _overlay === _dockOverlay) {
-        if (_dirContext && (!_currentFile || !_currentFile.isDirectory)) {
-          var backParent = _dirContext;
-          _dirContext = null;
-          openFile(backParent, _currentPaneId, { source: _currentSource });
-          return;
-        }
-        _closeMobileDockDrawer();
+        _handleMobileDockStepBack(false);
         return;
       }
       // On a phone, this is the reader's back affordance. Directories have
@@ -4105,11 +4405,25 @@ var FilePreview = (function () {
       }
     });
     btnBack.className += ' fp-btn-back';
-    _setSvgIcon(btnBack, '<path d="m15 18-6-6 6-6"/><path d="M9 12h10"/>');
+    btnBack.innerHTML = _iconSvg('chevron-left', 'md');
     var backLabel = document.createElement('span');
     backLabel.className = 'fp-back-label';
     backLabel.textContent = '返回';
     btnBack.appendChild(backLabel);
+
+    var headerDirCrumb = document.createElement('nav');
+    headerDirCrumb.className = 'fp-header-dir-crumb';
+    headerDirCrumb.setAttribute('aria-label', '当前路径');
+    headerDirCrumb.hidden = true;
+
+    var btnUpload = _btn('', '上传到此目录', function () {
+      var targetDir = (_currentFile && _currentFile.isDirectory && _currentFile.absPath) || _currentOpenPath || '.';
+      _triggerDirectoryUpload(targetDir, _currentPaneId, _currentSource);
+    });
+    btnUpload.className += ' fp-btn-dir-only fp-btn-upload';
+    btnUpload.innerHTML = _iconSvg('upload', 'md');
+    btnUpload.title = '上传到此目录';
+    btnUpload.hidden = true;
 
     var btnMaximize = _btn('', '最大化预览', function () {
       _maximized = !_maximized;
@@ -4238,6 +4552,8 @@ var FilePreview = (function () {
     actions.appendChild(btnClose);
     header.appendChild(btnBack);
     header.appendChild(titleEl);
+    header.appendChild(headerDirCrumb);
+    header.appendChild(btnUpload);
     header.appendChild(actions);
 
     var body = document.createElement('div');
@@ -6340,13 +6656,17 @@ var FilePreview = (function () {
     _currentPaneId = null;
     _currentOpenPath = null;
     _removeMobileModalBack(Boolean(opts && opts.fromPopstate));
-    if (_dockOverlay && !_dockHidden && _dockTabs.length > 0) {
+    if (_dockOverlay && !_dockHidden && _dockTabs.length > 0 && !_isDockOverlayMode() && _canDockSideBySide()) {
       _activateDockTab(_activeDockTabId || _dockTabs[0].id);
       document.body.classList.add('fp-side-open');
       if (!_dockOverlay.classList.contains('fp-side-maximized')) {
         _syncDockOpenWidth(parseFloat(_dockOverlay.style.width) || 0);
       }
-    } else if (!_dockOverlay) {
+    } else if (_isDockOverlayMode() && _overlayOpen && _dockOverlay && _dockTabs.length > 0) {
+      _activateDockTab(_activeDockTabId || _dockTabs[0].id);
+      document.body.classList.remove('fp-side-open');
+      _syncDockOpenWidth(0);
+    } else {
       document.body.classList.remove('fp-side-open');
       _syncDockOpenWidth(0);
     }
@@ -13111,6 +13431,9 @@ var FilePreview = (function () {
       else _currentFile = next;
       _previewReady = true;
       _applyMode(mode);
+      if (mode !== 'dir') {
+        _syncHeaderDirCrumb(body && body.closest ? body.closest('.fp-modal') : null, null, null);
+      }
       _setPreviewTitle(next.absPath);
       if (scroll) _restorePreviewScroll(body, scroll);
       if (dirFocus) _restoreDirectoryFocus(body, dirFocus);
@@ -13151,6 +13474,7 @@ var FilePreview = (function () {
           if (!commit(current, 'dir')) return false;
           _dirContext = data.parent || null;
           _applyMode('dir');
+          _syncHeaderDirCrumb(body && body.closest ? body.closest('.fp-modal') : null, data, function (target) { _navDir(body, target); });
           _setPreviewTitle(data.absPath);
           return true;
         });
@@ -13375,7 +13699,229 @@ var FilePreview = (function () {
   function _applyMode(mode) {
     if (!_overlay) return;
     _overlay.classList.toggle('fp-mode-dir', mode === 'dir');
-    _overlay.classList.toggle('fp-has-back', !!_dirContext);
+    if (_isDockOverlayMode() && _overlay === _dockOverlay) {
+      var tab = _activeDockTab();
+      var hasDockBack = !!(tab && (
+        (!tab.modeDir && (tab.fromDirTabId != null || !!tab.dirContext || !!_dirContext))
+        || (tab.modeDir && Array.isArray(tab.dirTrail) && tab.dirTrail.length > 0)
+      ));
+      _overlay.classList.toggle('fp-has-back', hasDockBack);
+    } else {
+      _overlay.classList.toggle('fp-has-back', !!_dirContext);
+    }
+  }
+
+  function _syncHeaderDirCrumb(modalEl, data, navigateToDir) {
+    if (!modalEl) return;
+    var header = modalEl.querySelector('.fp-header');
+    var crumbEl = modalEl.querySelector('.fp-header-dir-crumb');
+    var uploadBtn = modalEl.querySelector('.fp-btn-upload');
+    var mobileDir = Boolean(data && data.absPath && (_isMobileReader() || _isDockOverlayMode()));
+    if (uploadBtn) uploadBtn.hidden = !mobileDir;
+    if (!crumbEl) return;
+    if (!mobileDir) {
+      crumbEl.innerHTML = '';
+      crumbEl.hidden = true;
+      if (header) header.classList.remove('fp-has-dir-crumb');
+      return;
+    }
+    crumbEl.innerHTML = '';
+    var segs = String(data.absPath).split('/').filter(Boolean);
+    var rootNode;
+    if (segs.length === 0) {
+      rootNode = document.createElement('span');
+      rootNode.className = 'fp-dir-crumb-seg fp-dir-crumb-current';
+      rootNode.textContent = '/';
+    } else {
+      rootNode = document.createElement('button');
+      rootNode.type = 'button';
+      rootNode.className = 'fp-dir-crumb-seg';
+      rootNode.setAttribute('data-fp-dir-path', '/');
+      rootNode.textContent = '/';
+      rootNode.addEventListener('click', function () {
+        if (typeof navigateToDir === 'function') navigateToDir('/');
+      });
+    }
+    crumbEl.appendChild(rootNode);
+    var accum = '';
+    segs.forEach(function (seg, idx) {
+      accum += '/' + seg;
+      var sep = document.createElement('span');
+      sep.className = 'fp-dir-crumb-sep';
+      sep.setAttribute('aria-hidden', 'true');
+      sep.textContent = '/';
+      var node;
+      if (idx === segs.length - 1) {
+        node = document.createElement('span');
+        node.className = 'fp-dir-crumb-seg fp-dir-crumb-current';
+        node.textContent = seg;
+      } else {
+        node = document.createElement('button');
+        node.type = 'button';
+        node.className = 'fp-dir-crumb-seg';
+        node.setAttribute('data-fp-dir-path', accum);
+        node.textContent = seg;
+        var target = accum;
+        node.addEventListener('click', function () {
+          if (typeof navigateToDir === 'function') navigateToDir(target);
+        });
+      }
+      crumbEl.appendChild(sep);
+      crumbEl.appendChild(node);
+    });
+    crumbEl.hidden = false;
+    if (header) header.classList.add('fp-has-dir-crumb');
+    crumbEl.scrollLeft = crumbEl.scrollWidth || 0;
+  }
+
+  function _uploadFilesForDirectory(files, dirPath, paneId, source) {
+    var list = Array.prototype.slice.call(files || []).filter(Boolean).slice(0, 10);
+    if (!list.length) return Promise.resolve([]);
+    var serverId = _activeServerId(source);
+    var notify = function (msg, ms) {
+      if (typeof window !== 'undefined' && typeof window._showToast === 'function') {
+        window._showToast(msg, ms);
+      }
+    };
+    try {
+      var srv = window.AppShell && typeof window.AppShell.server === 'function' ? window.AppShell.server(serverId) : null;
+      if (srv && Array.isArray(srv.plugins) && srv.plugins.indexOf('upload') < 0) {
+        notify('此服务器未启用上传插件', 3000);
+        return Promise.resolve([]);
+      }
+    } catch (_) {}
+    notify(list.length > 1 ? ('正在上传 ' + list.length + ' 个文件…') : '正在上传文件…', 1500);
+    var headers = typeof Auth !== 'undefined' ? Auth.headers() : {};
+    var machine = _machine(source);
+    var tasks = list.map(function (file, idx) {
+      var name = (window.TerminalUpload && typeof window.TerminalUpload.uploadName === 'function')
+        ? window.TerminalUpload.uploadName(file, idx, list.length)
+        : (file.name || 'upload');
+      if (window.TerminalUpload && typeof window.TerminalUpload.upload === 'function') {
+        return window.TerminalUpload.upload(serverId, file, name);
+      }
+      var form = new window.FormData();
+      form.append('file', file, name);
+      if (dirPath) form.append('dir', dirPath);
+      return fetch(machine + '/api/upload', { method: 'POST', headers: headers, body: form })
+        .then(function (r) {
+          return r.json().catch(function () { return {}; }).then(function (body) {
+            var data = body && body.data;
+            if (!r.ok || !data || typeof data.path !== 'string') {
+              throw new Error((body && body.error) || ('HTTP ' + r.status));
+            }
+            return typeof data.nativePath === 'string' && data.nativePath ? data.nativePath : data.path;
+          });
+        });
+    });
+    return Promise.all(tasks).then(function (paths) {
+      var joined = paths.join(' ');
+      if (joined && typeof window._copyToClipboard === 'function') {
+        try { window._copyToClipboard(joined); } catch (_) {}
+      }
+      notify(paths.length > 1 ? ('已上传 ' + paths.length + ' 个文件') : ('已上传：' + (paths[0] || '')), 2500);
+      _refreshCurrent(true).catch(function () {});
+      return paths;
+    }).catch(function (err) {
+      notify('上传失败：' + ((err && err.message) || err), 3500);
+      return [];
+    });
+  }
+
+  function _triggerDirectoryUpload(dirPath, paneId, source) {
+    var input = document.createElement('input');
+    input.type = 'file';
+    input.multiple = true;
+    input.className = 'fp-dir-upload-input';
+    input.style.display = 'none';
+    document.body.appendChild(input);
+    var cleanup = function () { if (input.parentNode) input.remove(); };
+    input.addEventListener('change', function () {
+      var files = Array.prototype.slice.call(input.files || []);
+      cleanup();
+      if (!files.length) return;
+      _uploadFilesForDirectory(files, dirPath, paneId, source);
+    });
+    input.addEventListener('cancel', cleanup);
+    input.click();
+  }
+
+  function openMobileDirInDock(dirPath, paneId, opts) {
+    opts = opts || {};
+    var targetPath = (typeof dirPath === 'string' && dirPath.trim()) ? dirPath.trim() : '.';
+    var resolvedPaneId = paneId || (opts.source && opts.source.paneId) || _resolveActiveMobilePaneId();
+    var source = opts.source || _sourceForPane(resolvedPaneId);
+    if (!source.paneId && resolvedPaneId) source = { serverId: source.serverId, paneId: resolvedPaneId };
+    if (!_isDockOverlayMode()) {
+      return openFile(targetPath, resolvedPaneId, { source: source });
+    }
+    var existing = _dockTabs.find(function (t) { return !t.block && (t.isMobileDirTab || t.modeDir); });
+    if (existing) {
+      _showMobileDockDrawerOverlay();
+      _activateDockTab(existing.id);
+      _syncMobileDrawerPromote();
+      _syncMobileDockTrigger();
+      var existingBody = existing.modal && existing.modal.querySelector('.fp-body');
+      var needNav = !existing.previewReady
+        || opts.forceReload === true
+        || (targetPath !== '.' && targetPath !== existing.path)
+        || (targetPath === '.' && resolvedPaneId && existing.paneId && existing.paneId !== resolvedPaneId);
+      if (needNav && existingBody) {
+        _currentPaneId = resolvedPaneId || existing.paneId;
+        _currentSource = source;
+        existing.paneId = _currentPaneId;
+        existing.source = source;
+        return _navDir(existingBody, targetPath, {
+          fromBack: Boolean(opts.fromBack),
+          restoreScrollTop: opts.restoreScrollTop,
+        });
+      }
+      if (existingBody && typeof opts.restoreScrollTop === 'number') {
+        existingBody.scrollTop = opts.restoreScrollTop;
+      }
+      return Promise.resolve('activated');
+    }
+
+    var quietOverlay;
+    var body;
+    _quietOpen = true;
+    try {
+      body = _createModal(targetPath);
+      quietOverlay = _overlay;
+    } finally {
+      _quietOpen = false;
+    }
+    var modal = quietOverlay && quietOverlay.querySelector('.fp-modal');
+    if (!modal || !body) {
+      if (quietOverlay && quietOverlay.isConnected) quietOverlay.remove();
+      return Promise.resolve(false);
+    }
+    _currentPaneId = resolvedPaneId;
+    _currentSource = source;
+    _currentOpenPath = targetPath;
+    _dirContext = null;
+    _currentFile = {
+      absPath: targetPath,
+      isDirectory: true,
+      size: null,
+      mtimeMs: null,
+      dirSignature: null,
+    };
+    quietOverlay.classList.add('fp-mode-dir');
+    quietOverlay.classList.remove('fp-has-back');
+    _showMobileDockDrawerOverlay();
+    var tab = _tabFromModal(quietOverlay, modal, targetPath);
+    tab.isMobileDirTab = true;
+    tab.modeDir = true;
+    tab.hasBack = false;
+    tab.dirTrail = [];
+    tab.dirScrollMap = Object.create(null);
+    _dockTabs.push(tab);
+    _activeDockTabId = tab.id;
+    _activateDockTab(tab.id, true);
+    _syncMobileDrawerPromote();
+    _syncMobileDockTrigger();
+    return _navDir(body, targetPath, { initial: true, restoreScrollTop: opts.restoreScrollTop });
   }
 
   // --- Directory browser ---
@@ -13410,10 +13956,27 @@ var FilePreview = (function () {
   }
 
   function _navDir(body, dirPath, navOpts) {
-    // A directory reached from a docked preview is a new modal preview too.
-    // Never replace the retained tab's directory or reading state in place.
-    if (_placement === 'side') return openFile(dirPath, _currentPaneId, { source: _currentSource });
-    if (!(navOpts && navOpts.fromBack) && _currentFile && _currentFile.isDirectory && _currentFile.absPath && _currentFile.absPath !== dirPath) {
+    // A directory reached from a desktop docked preview opens as a modal so the
+    // retained tab stays intact. Inside the mobile dock drawer, stay in-place.
+    var inMobileDock = _placement === 'side' && _isDockOverlayMode() && _overlay === _dockOverlay;
+    if (_placement === 'side' && !inMobileDock) return openFile(dirPath, _currentPaneId, { source: _currentSource });
+    var dockDirTab = inMobileDock ? _activeDockTab() : null;
+    if (inMobileDock && dockDirTab) {
+      if (!Array.isArray(dockDirTab.dirTrail)) dockDirTab.dirTrail = [];
+      if (!dockDirTab.dirScrollMap) dockDirTab.dirScrollMap = Object.create(null);
+      var prevDirPath = _currentFile && _currentFile.isDirectory ? _currentFile.absPath : null;
+      if (!(navOpts && navOpts.fromBack) && !(navOpts && navOpts.initial) && prevDirPath && prevDirPath !== '.' && prevDirPath !== dirPath) {
+        var curScroll = body ? (body.scrollTop || 0) : 0;
+        dockDirTab.dirScrollMap[prevDirPath] = curScroll;
+        var lastTrail = dockDirTab.dirTrail[dockDirTab.dirTrail.length - 1];
+        var lastPath = lastTrail && (typeof lastTrail === 'string' ? lastTrail : lastTrail.path);
+        if (lastPath === dirPath) {
+          dockDirTab.dirTrail.pop();
+        } else {
+          dockDirTab.dirTrail.push({ path: prevDirPath, scrollTop: curScroll });
+        }
+      }
+    } else if (!(navOpts && navOpts.fromBack) && _currentFile && _currentFile.isDirectory && _currentFile.absPath && _currentFile.absPath !== dirPath) {
       if (_modalDirTrail.length > 0 && _modalDirTrail[_modalDirTrail.length - 1] === dirPath) {
         _modalDirTrail.pop();
       } else {
@@ -13434,24 +13997,45 @@ var FilePreview = (function () {
     _saveActiveDockTab();
     body.innerHTML = '<div class="fp-loading" role="status">正在读取目录…</div>';
     var renderedBody = document.createElement('div');
-    _renderDirectory(renderedBody, dirPath, {
+    return _renderDirectory(renderedBody, dirPath, {
       navBody: body, requestId: requestId, expectedFile: fileAtStart, expectedPath: dirPath,
     })
       .then(function (data) {
-        if (!data || !_isPreviewRequestCurrent(requestId, body, fileAtStart, dirPath)) return;
+        if (!data || !_isPreviewRequestCurrent(requestId, body, fileAtStart, dirPath)) return false;
         _replacePreviewBody(body, renderedBody);
         _currentFile.absPath = data.absPath;
         _currentFile.dirSignature = data.dirSignature || _dirEntriesSignature(data);
         _dirContext = data.parent || null;
         _previewReady = true;
-        _applyMode('dir');
-        _setPreviewTitle(data.absPath);
+        if (inMobileDock && dockDirTab) {
+          dockDirTab.path = data.absPath;
+          dockDirTab.currentFile = _currentFile;
+          dockDirTab.modeDir = true;
+          dockDirTab.hasBack = Array.isArray(dockDirTab.dirTrail) && dockDirTab.dirTrail.length > 0;
+          _applyMode('dir');
+          _syncHeaderDirCrumb(dockDirTab.modal, data, function (target) { _navDir(body, target); });
+          _setPreviewTitle(data.absPath);
+          _renderDockTabs();
+          if (navOpts && typeof navOpts.restoreScrollTop === 'number') {
+            body.scrollTop = navOpts.restoreScrollTop;
+          } else if (navOpts && navOpts.fromBack && dockDirTab.dirScrollMap && typeof dockDirTab.dirScrollMap[data.absPath] === 'number') {
+            body.scrollTop = dockDirTab.dirScrollMap[data.absPath];
+          } else {
+            body.scrollTop = 0;
+          }
+        } else {
+          _applyMode('dir');
+          _syncHeaderDirCrumb(body && body.closest ? body.closest('.fp-modal') : null, data, function (target) { _navDir(body, target); });
+          _setPreviewTitle(data.absPath);
+        }
         _saveActiveDockTab();
         _syncAutoRefresh();
+        return true;
       })
       .catch(function (err) {
-        if (!_isPreviewRequestCurrent(requestId, body, fileAtStart, dirPath)) return;
+        if (!_isPreviewRequestCurrent(requestId, body, fileAtStart, dirPath)) return false;
         _showError(body, err.message, dirPath);
+        return false;
       });
   }
 
@@ -13622,6 +14206,23 @@ var FilePreview = (function () {
     var openDirFile = typeof options.onOpenFile === 'function'
       ? options.onOpenFile
       : function (fullPath, parentAbsPath) {
+        if (_isDockOverlayMode() && _overlay === _dockOverlay) {
+          var dirTab = _activeDockTab();
+          var dirBody = dirTab && dirTab.modal ? dirTab.modal.querySelector('.fp-body') : null;
+          if (dirTab) {
+            dirTab.scrollState = _capturePreviewScroll(dirBody);
+            if (!dirTab.dirScrollMap) dirTab.dirScrollMap = Object.create(null);
+            if (parentAbsPath && dirBody) dirTab.dirScrollMap[parentAbsPath] = dirBody.scrollTop || 0;
+          }
+          openDocked(fullPath, _currentPaneId, {
+            activate: true,
+            revealOverlay: true,
+            source: _currentSource,
+            fromDirTabId: dirTab ? dirTab.id : null,
+            dirContext: parentAbsPath,
+          });
+          return;
+        }
         _dirContext = parentAbsPath;
         openFile(fullPath, _currentPaneId, { keepDirContext: true, source: _currentSource });
       };
@@ -14204,6 +14805,7 @@ var FilePreview = (function () {
 
   return {
     registerLinkProvider: registerLinkProvider, openFile: openFile, openDocked: openDocked, queueDocked: queueDocked,
+    openMobileDirInDock: openMobileDirInDock, closeMobileDrawer: closeMobileDrawer,
     registerDecorator: registerDecorator,
     renderInto: renderInto, mountEmbedded: mountEmbedded, disposeRendered: _disposePreview,
     listDockTabs: listDockTabs, consumeDockTab: consumeDockTab,
@@ -14257,6 +14859,8 @@ var FilePreview = (function () {
       findLinks: _findLinks,
       resolvePaneForAction: _resolvePaneForAction,
       tabKind: _tabKind,
+      clampEdgeYPercent: _clampEdgeYPercent,
+      uploadFilesForDirectory: _uploadFilesForDirectory,
       refreshCurrent: _refreshCurrent,
       syncAutoRefresh: _syncAutoRefresh,
       hasAutoRefreshTimer: function () { return _autoRefreshTimer != null; },

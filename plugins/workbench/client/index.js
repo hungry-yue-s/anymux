@@ -600,6 +600,9 @@ export function createWorkbench(global, options = {}) {
     if (kind === 'doc') {
       const rawPath = typeof payload?.path === 'string' ? payload.path.trim() : '';
       if (!rawPath || rawPath === '.') {
+        if (typeof global.FilePreview?.openMobileDirInDock === 'function') {
+          return global.FilePreview.openMobileDirInDock('.', targetPane, { source: { serverId: current.serverId, paneId: targetPane } });
+        }
         if (typeof global.FilePreview?.openFile === 'function') {
           return global.FilePreview.openFile('.', targetPane, { source: { serverId: current.serverId, paneId: targetPane } });
         }
@@ -2065,8 +2068,14 @@ export function createWorkbench(global, options = {}) {
       const quickFiles = quickIconBtn('files', '浏览文件', '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9H3Z"/></svg>', () => {
         const cur = context();
         const paneId = cur.paneId || view?.paneId;
-        if (!paneId || !global.FilePreview?.openFile) return;
-        return global.FilePreview.openFile('.', paneId, { source: cur.source || { serverId, paneId } });
+        if (!paneId || !global.FilePreview) return;
+        const source = cur.source || { serverId, paneId };
+        if (mobile() && typeof global.FilePreview.openMobileDirInDock === 'function') {
+          return global.FilePreview.openMobileDirInDock('.', paneId, { source });
+        }
+        if (typeof global.FilePreview.openFile === 'function') {
+          return global.FilePreview.openFile('.', paneId, { source });
+        }
       });
       more.append(summary, menu); owner.menu = more; owner.actions.append(quickLayout, quickFiles, more); owner.toolbar.append(owner.actions);
       owner.dismissMenu = (event) => {

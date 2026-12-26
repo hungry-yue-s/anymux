@@ -2536,3 +2536,235 @@ describe('GitHub Flavored Markdown & safe HTML preview', () => {
     expect(html).toContain('&lt;script&gt;bad()&lt;/script&gt;');
   });
 });
+
+describe('Slice 3C mobile Markdown preview/review/editor & file-blocks rework', () => {
+  it('suppresses dblclick-to-edit on mobile and coarse-pointer viewports', () => {
+    const env = setupMarkdownEnv({ initialContent: '# Mobile\n\nTap prose.\n', filePath: '/repo/m.md' });
+    const { window } = env;
+    const host = window.document.createElement('div');
+    const shell = window.document.createElement('div');
+    const wrap = window.document.createElement('div');
+    wrap.className = 'fp-md-wrap';
+    const p = window.document.createElement('p');
+    p.textContent = 'Tap prose.';
+    wrap.appendChild(p);
+    shell.appendChild(wrap);
+    host.appendChild(shell);
+    window.document.body.appendChild(host);
+
+    const openSpy = vi.spyOn(window.AnymuxMarkdown, 'openEditor').mockImplementation(() => null);
+    const dispose = window.AnymuxMarkdown.mountShellEnhancements({
+      shell,
+      wrap,
+      body: host,
+      filePath: '/repo/m.md',
+      rawContent: '# Mobile\n\nTap prose.\n',
+      getFile: () => ({ absPath: '/repo/m.md', filename: 'm.md', rawContent: '# Mobile\n\nTap prose.\n' }),
+      refresh: vi.fn(),
+    });
+
+    // MobileUI.isMobile() === true blocks dblclick
+    window.MobileUI = { isMobile: () => true };
+    p.dispatchEvent(new window.MouseEvent('dblclick', { bubbles: true }));
+    expect(openSpy).not.toHaveBeenCalled();
+
+    // Coarse pointer blocks dblclick even when MobileUI.isMobile() === false
+    window.MobileUI = { isMobile: () => false };
+    window.matchMedia = (q) => ({ matches: q.includes('pointer: coarse'), media: q, addListener() {}, removeListener() {} });
+    p.dispatchEvent(new window.MouseEvent('dblclick', { bubbles: true }));
+    expect(openSpy).not.toHaveBeenCalled();
+
+    // Desktop fine pointer allows dblclick
+    window.matchMedia = (q) => ({ matches: false, media: q, addListener() {}, removeListener() {} });
+    p.dispatchEvent(new window.MouseEvent('dblclick', { bubbles: true }));
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    dispose();
+  });
+
+  it('slims mobile editor bar by hiding duplicate filename and Mod+S kbd', () => {
+    const env = setupMarkdownEnv({ initialContent: '# Slim\n\nBody.\n', filePath: '/repo/slim.md', preloadEditorCore: true });
+    const { window } = env;
+    window.MobileUI = { isMobile: () => true };
+    const host = window.document.createElement('div');
+    window.document.body.appendChild(host);
+    const ui = {
+      el: (tag, cls, text) => {
+        const n = window.document.createElement(tag);
+        if (cls) n.className = cls;
+        if (text != null) n.textContent = text;
+        return n;
+      },
+      button: (label, onClick, opts = {}) => {
+        const b = window.document.createElement('button');
+        b.type = 'button';
+        b.className = 'blk-btn ' + (opts.className || '');
+        b.textContent = label;
+        if (opts.kbd) {
+          const k = window.document.createElement('kbd');
+          k.textContent = opts.kbd;
+          b.appendChild(k);
+        }
+        if (onClick) b.addEventListener('click', onClick);
+        return b;
+      },
+      toast: vi.fn(),
+      confirmAction: vi.fn().mockResolvedValue(true),
+      client: () => ({ get: vi.fn(), send: vi.fn().mockResolvedValue({ mtimeMs: 2, size: 10 }) }),
+    };
+
+    const handle = window.AnymuxMarkdown.openEditor(host, {
+      absPath: '/repo/slim.md',
+      filename: 'slim.md',
+      rawContent: '# Slim\n\nBody.\n',
+      mtimeMs: 1,
+      size: 16,
+    }, vi.fn(), { ui });
+
+    const editorEl = host.querySelector('.fp-md-editor');
+    expect(editorEl.classList.contains('is-mobile-compact')).toBe(true);
+    expect(editorEl.querySelector('.fp-md-editor-title').hidden).toBe(true);
+    expect(editorEl.querySelector('.fp-md-editor-actions kbd')).toBeNull();
+    expect(editorialCss).toContain('.fp-md-editor.is-mobile-compact .fp-md-editor-title');
+    expect(editorialCss).toContain('.fp-md-float-capsule.is-mobile-docked');
+    expect(editorialCss).toContain('.fp-md-note-popover.is-mobile-sheet');
+    expect(editorialCss).toContain('.fp-md-review-badge');
+    handle?.dispose?.();
+  });
+
+  it('docks selection capsule & note popover at bottom on mobile, integrates AnymuxBackStack L3, and collapses review rail behind badge', async () => {
+    const env = setupMarkdownEnv({
+      initialContent: '# Mobile Review\n\nFirst reviewable paragraph.\n\nSecond paragraph.\n',
+      filePath: '/repo/m-review.md',
+    });
+    const { window, preview } = env;
+    window.MobileUI = { isMobile: () => true };
+    const backStack = [];
+    const removed = [];
+    window.AnymuxBackStack = {
+      push: vi.fn((entry) => backStack.push(entry)),
+      remove: vi.fn((id, opts) => removed.push({ id, opts })),
+    };
+
+    await preview.openFile('/repo/m-review.md', '%9');
+    const wrap = window.document.querySelector('.fp-md-wrap');
+    const rail = window.document.querySelector('.fp-md-review-rail');
+    const badge = window.document.querySelector('.fp-md-review-badge');
+    expect(rail.hidden).toBe(true);
+    expect(badge.hidden).toBe(true);
+
+    // Selection capsule docks at bottom without inline left/top hover positioning
+    const firstP = wrap.querySelector('p');
+    selectTextInNode(window, firstP, 0, 14);
+    wrap.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true }));
+    const capsule = window.document.querySelector('.fp-md-float-capsule');
+    expect(capsule.classList.contains('is-mobile-docked')).toBe(true);
+    expect(capsule.style.left).toBe('');
+    expect(capsule.style.top).toBe('');
+
+    // Open note popover -> bottom sheet + pushes L3 backstack
+    Array.from(capsule.querySelectorAll('button')).find((b) => b.textContent === '加批注').click();
+    const popover = window.document.querySelector('.fp-md-note-popover');
+    expect(popover.classList.contains('is-mobile-sheet')).toBe(true);
+    expect(popover.style.top).toBe('');
+    expect(window.AnymuxBackStack.push).toHaveBeenCalledWith(expect.objectContaining({ id: 'md-note-popover', level: 3 }));
+
+    // Popping backstack closes popover with fromPopstate: true
+    backStack[backStack.length - 1].close({ source: 'popstate' });
+    expect(window.document.querySelector('.fp-md-note-popover')).toBeNull();
+    expect(removed.at(-1)).toEqual({ id: 'md-note-popover', opts: { fromPopstate: true } });
+
+    // Re-open popover and submit note -> rail stays collapsed behind badge on mobile
+    selectTextInNode(window, firstP, 0, 14);
+    wrap.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true }));
+    Array.from(window.document.querySelectorAll('.fp-md-float-capsule button')).find((b) => b.textContent === '加批注').click();
+    const pop2 = window.document.querySelector('.fp-md-note-popover');
+    pop2.querySelector('textarea').value = 'Mobile inline note';
+    Array.from(pop2.querySelectorAll('button')).find((b) => b.textContent === '加入批注栏').click();
+
+    expect(rail.hidden).toBe(true);
+    expect(badge.hidden).toBe(false);
+    expect(badge.textContent).toBe('批注 · 1');
+
+    // Tapping badge expands rail and pushes L3 backstack
+    badge.click();
+    expect(rail.hidden).toBe(false);
+    expect(rail.classList.contains('is-mobile-expanded')).toBe(true);
+    expect(badge.hidden).toBe(true);
+    expect(window.AnymuxBackStack.push).toHaveBeenCalledWith(expect.objectContaining({ id: 'md-review-rail', level: 3 }));
+
+    // Tapping review card jumps and auto-collapses mobile rail
+    rail.querySelector('.fp-md-review-card').click();
+    expect(rail.hidden).toBe(true);
+    expect(badge.hidden).toBe(false);
+  });
+
+  it('switches Toast UI fallback to tab preview and renders mobile single-column TODO board without Sortable/dblclick', async () => {
+    const blocksKitSrc = readFileSync(resolve('plugins/ui/client/js/blocks-kit.js'), 'utf8');
+    const fileBlocksSrc = readFileSync(resolve('plugins/files/client/js/file-blocks.js'), 'utf8');
+    const dom = new JSDOM('<!doctype html><html><body><div id="host"></div></body></html>', {
+      url: 'https://panel.test/',
+      runScripts: 'outside-only',
+    });
+    const { window } = dom;
+    window.MobileUI = { isMobile: () => true };
+    window.Api = { activeServerId: () => 'local', nodeUrl: (_s, p) => p };
+    window.eval(blocksKitSrc);
+    const loadScriptSpy = vi.fn(() => Promise.resolve());
+    window.Blocks.ui.loadScript = loadScriptSpy;
+    window.Blocks.ui.loadCss = vi.fn(() => Promise.resolve());
+    window.Blocks.ui.toast = vi.fn();
+    window.Blocks.ui.client = () => ({ get: vi.fn(), send: vi.fn(async () => ({ mtimeMs: 2, size: 40 })) });
+    window.Sortable = { create: vi.fn() };
+    const toastOpts = [];
+    window.toastui = {
+      Editor: function MockToastEditor(opts) {
+        toastOpts.push(opts);
+        this.getMarkdown = () => opts.initialValue;
+        this.focus = () => {};
+      },
+    };
+    window.eval(fileBlocksSrc);
+
+    const host = window.document.getElementById('host');
+    const todoMd = 'Intro overview.\n\n## Todo\n\n- [ ] First task\n\n## Doing\n\n- [ ] Second task\n\n## Done\n\n- [x] Finished task\n';
+    const boardRenderer = window.Blocks.rendererFor('/repo/TODO.md', false);
+    boardRenderer(host, todoMd, { absPath: '/repo/TODO.md', mtimeMs: 1, size: todoMd.length });
+
+    const boardEl = host.querySelector('.blk-board');
+    expect(boardEl.classList.contains('blk-mobile-compact')).toBe(true);
+    const tabs = [...host.querySelectorAll('.blk-board-mobile-tabs .blk-board-tab')];
+    expect(tabs).toHaveLength(3);
+    expect(tabs[0].classList.contains('active')).toBe(true);
+    // Only 1 lane rendered on mobile
+    expect(host.querySelectorAll('.blk-lane')).toHaveLength(1);
+    expect(host.textContent).toContain('First task');
+    expect(host.textContent).not.toContain('Second task');
+    // Sortable drag-and-drop skipped on mobile
+    expect(window.Sortable.create).not.toHaveBeenCalled();
+
+    // Switch to second column via tab
+    tabs[1].click();
+    expect(host.querySelectorAll('.blk-board-tab')[1].classList.contains('active')).toBe(true);
+    expect(host.querySelectorAll('.blk-lane')).toHaveLength(1);
+    expect(host.textContent).toContain('Second task');
+    expect(host.textContent).not.toContain('First task');
+
+    // dblclick on card title does not open edit textarea on mobile; explicit edit button does
+    const titleEl = host.querySelector('.blk-card-title');
+    titleEl.dispatchEvent(new window.MouseEvent('dblclick', { bubbles: true }));
+    expect(host.querySelector('.blk-card-input')).toBeNull();
+    host.querySelector('.blk-card-edit-btn').click();
+    expect(host.querySelector('.blk-card-input')).not.toBeNull();
+
+    // Toast UI fallback editor uses previewStyle: 'tab' on mobile and omits Mod+S kbd
+    const file = { absPath: '/repo/note.md', filename: 'note.md', isText: true, isMarkdown: true, rawContent: '# Hi', size: 4, mtimeMs: 1 };
+    const actions = window.Blocks.previewActions(file, { body: host, refresh: vi.fn() });
+    actions.find((a) => a.label === '编辑').run();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(toastOpts[0]?.previewStyle).toBe('tab');
+    expect(host.querySelector('.blk-editor.blk-mobile-compact')).not.toBeNull();
+    expect(host.querySelector('.blk-editor kbd')).toBeNull();
+
+    dom.window.close();
+  });
+});

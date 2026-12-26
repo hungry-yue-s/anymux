@@ -308,4 +308,71 @@ describe('sqlite-block safety, a11y, and UX regressions', () => {
     expect(body.querySelector('textarea.blk-sql')).toBe(textareaBefore);
     expect(body.querySelector('.blk-db-status')?.textContent).toContain('影响 1 行');
   });
+
+  it('uses compact mobile toolbar with table select, hides Mod+Enter kbd, and defaults to read-only safe browse', async () => {
+    const dom = new JSDOM('<!doctype html><html><body><div id="body"></div></body></html>', {
+      url: 'https://panel.test/',
+      runScripts: 'outside-only',
+    });
+    cleanups.push(() => dom.window.close());
+    const { window } = dom;
+    window.MobileUI = { isMobile: () => true };
+    window.Api = { activeServerId: () => 'local', nodeUrl: (_s, p) => p };
+    window.eval(blocksKitSource);
+    window.Blocks.ui.loadScript = vi.fn(() => Promise.resolve());
+    window.Blocks.ui.toast = vi.fn();
+    window.Blocks.ui.confirmAction = vi.fn(async () => true);
+
+    const get = vi.fn(async (path, params) => {
+      if (path === '/api/sqlite/schema') return SAMPLE_SCHEMA;
+      if (path === '/api/sqlite/rows') {
+        if (params.table === 'orders') {
+          return { columns: ['id', 'item'], rows: [{ __rowid__: 1, id: 10, item: 'Keyboard' }], total: 1, offset: 0, limit: 100, editable: true };
+        }
+        return { columns: ['id', 'name'], rows: [{ __rowid__: 1, id: 1, name: 'Alice' }], total: 1, offset: 0, limit: 100, editable: true };
+      }
+      return {};
+    });
+    const send = vi.fn(async () => ({ ok: true }));
+    window.Blocks.ui.client = () => ({ get, send });
+    window.eval(sqliteSource);
+
+    const body = window.document.getElementById('body');
+    await window.Blocks.renderSqlite(body, { absPath: '/tmp/app.db' });
+    await vi.waitFor(() => expect(body.querySelector('.blk-grid')).not.toBeNull());
+
+    expect(body.querySelector('.blk-db').classList.contains('blk-mobile-compact')).toBe(true);
+    expect(body.querySelector('.blk-db > .blk-toolbar > .blk-toolbar-title').hidden).toBe(true);
+    expect(body.querySelector('.blk-db-side').hidden).toBe(true);
+
+    // Table select switches table cleanly
+    const select = body.querySelector('select.blk-db-table-select');
+    expect(select).not.toBeNull();
+    expect(select.value).toBe('users');
+    select.value = 'orders';
+    select.dispatchEvent(new window.Event('change', { bubbles: true }));
+    await vi.waitFor(() => expect(body.querySelector('.blk-grid tbody')?.textContent).toContain('Keyboard'));
+
+    // Read-only by default: dblclick does not open editor & no delete column/new row button
+    const itemCell = body.querySelectorAll('.blk-grid tbody td')[1];
+    itemCell.dispatchEvent(new window.MouseEvent('dblclick', { bubbles: true }));
+    expect(itemCell.querySelector('input')).toBeNull();
+    expect(body.querySelector('.blk-grid-tools')).toBeNull();
+
+    // Explicitly toggling edit mode enables tap editing
+    const editToggle = body.querySelector('.blk-db-edit-toggle');
+    expect(editToggle).not.toBeNull();
+    editToggle.click();
+    await vi.waitFor(() => expect(body.querySelector('.blk-grid-tools')).not.toBeNull());
+    const editableCell = body.querySelectorAll('.blk-grid tbody td')[1];
+    editableCell.dispatchEvent(new window.MouseEvent('dblclick', { bubbles: true }));
+    expect(editableCell.querySelector('input')).toBeNull();
+    editableCell.click();
+    expect(editableCell.querySelector('input')).not.toBeNull();
+
+    // Execute tab omits desktop Mod+Enter kbd hint
+    const execTab = [...body.querySelectorAll('[role="tab"]')].find((t) => t.textContent.includes('执行'));
+    execTab.click();
+    expect(body.querySelector('.blk-db-exec kbd')).toBeNull();
+  });
 });
