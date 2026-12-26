@@ -5686,6 +5686,11 @@ describe('SeamWindowSession multi-pane workbench session', () => {
       return anim;
     };
 
+    let dockTabs = [{ tabId: 41, richKind: 'doc', label: 'DESIGN.md', unread: false }];
+    f.win.FilePreview = {
+      listDockTabs: () => dockTabs,
+    };
+
     const session = new SeamWindowSession(f.win, { container: f.host, target });
     await session.ready;
     const socket = f.sockets[0];
@@ -5722,11 +5727,30 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     expect(drawer.classList.contains('is-opening')).toBe(true);
     expect(backdrop.classList.contains('is-opening')).toBe(true);
 
-    // Live rebuild while already open preserves drawer visibility without re-triggering .is-opening
+    // Simulate open settle and user scrolling down the drawer list
+    drawer.classList.remove('is-opening');
+    backdrop.classList.remove('is-opening');
+    drawer.scrollTop = 260;
+    const initialFirstRow = drawer.querySelector('.seam-mobile-pane-row');
+
+    // Background heartbeat / re-render with unchanged drawer signature reuses node and keeps scrollTop & row identity without replaying .is-opening
     session._renderMobilePaneBar();
     const rebuiltDrawer = session.mobilePaneBar.querySelector('.seam-mobile-pane-drawer');
+    expect(rebuiltDrawer).toBe(drawer);
     expect(rebuiltDrawer.hidden).toBe(false);
     expect(rebuiltDrawer.classList.contains('is-opening')).toBe(false);
+    expect(rebuiltDrawer.scrollTop).toBe(260);
+    expect(rebuiltDrawer.querySelector('.seam-mobile-pane-row')).toBe(initialFirstRow);
+
+    // Genuine drawer content update (new dock tab) updates DOM while still preserving scrollTop
+    dockTabs = [
+      ...dockTabs,
+      { tabId: 42, richKind: 'diff', label: 'repo-diff', unread: true },
+    ];
+    f.win.dispatchEvent(new f.win.CustomEvent('anymux-dock-tabs-changed'));
+    expect(session.mobilePaneBar.querySelector('.seam-mobile-pane-drawer')).toBe(drawer);
+    expect(drawer.querySelector('[data-dock-tab-id="42"]')).not.toBeNull();
+    expect(drawer.scrollTop).toBe(260);
 
     // Tapping close sets live drawer.hidden synchronously and plays WAAPI exit on detached .is-closing clones
     btn().click();

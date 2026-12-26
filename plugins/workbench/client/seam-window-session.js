@@ -980,6 +980,7 @@ export class SeamWindowSession {
     this._mobilePaneDrawerOpen = false;
     this._mobilePaneDrawerClosing = null;
     this._mobilePaneDrawerOpenTimer = null;
+    this._mobilePaneDrawerContentSig = null;
     this.cleanups = [];
     this.panes = new Map();
     this.context = null;
@@ -7007,6 +7008,7 @@ export class SeamWindowSession {
     const activeRich = this.isActivePaneRich();
     if (!this._isMobile() || (!headerHost && this.panes.size <= 1 && !activeRich)) {
       this._mobilePaneDrawerOpen = false;
+      this._mobilePaneDrawerContentSig = null;
       this._removeMobileHeaderSwitcher();
       this.mobilePaneBar.classList.remove('is-header-hosted');
       this.mobilePaneBar.hidden = true;
@@ -7021,6 +7023,7 @@ export class SeamWindowSession {
     const activeEntry = sorted[activeIdx] || sorted[0];
     if (!activeEntry) {
       this._mobilePaneDrawerOpen = false;
+      this._mobilePaneDrawerContentSig = null;
       this._removeMobileHeaderSwitcher();
       this.mobilePaneBar.classList.remove('is-header-hosted');
       this.mobilePaneBar.hidden = true;
@@ -7105,200 +7108,239 @@ export class SeamWindowSession {
       return btn;
     };
 
-    const backdrop = doc.createElement('div');
-    backdrop.className = 'seam-mobile-pane-backdrop';
+    let backdrop = this.mobilePaneBar.querySelector('.seam-mobile-pane-backdrop');
+    if (!backdrop) {
+      backdrop = doc.createElement('div');
+      backdrop.className = 'seam-mobile-pane-backdrop';
+      backdrop.addEventListener('click', () => this._closeMobilePaneDrawer());
+    }
     backdrop.hidden = !this._mobilePaneDrawerOpen;
-    backdrop.addEventListener('click', () => this._closeMobilePaneDrawer());
 
-    const drawer = doc.createElement('div');
-    drawer.className = 'seam-mobile-pane-drawer';
+    let drawer = this.mobilePaneBar.querySelector('.seam-mobile-pane-drawer');
+    if (!drawer) {
+      drawer = doc.createElement('div');
+      drawer.className = 'seam-mobile-pane-drawer';
+      this._mobilePaneDrawerContentSig = null;
+    }
     drawer.hidden = !this._mobilePaneDrawerOpen;
 
-    const createPaneRow = (entry, { isPreviewItem = false } = {}) => {
-      const row = doc.createElement('div');
-      row.className = 'seam-mobile-pane-row';
-      const btn = doc.createElement('button');
-      btn.type = 'button';
-      const isActive = entry.paneId === this.activePaneId;
-      btn.className = 'seam-mobile-pane-tab' + (isActive ? ' is-active' : '');
-      btn.setAttribute('role', 'tab');
-      btn.setAttribute('aria-selected', String(isActive));
-      btn.dataset.paneId = entry.paneId;
-      const num = doc.createElement('span');
-      num.className = 'pane-num';
-      num.textContent = formatNum(entry);
-      const name = doc.createElement('span');
-      name.className = 'seam-mobile-pane-name';
-      name.textContent = entry.titleEl?.textContent || entry.meta?.command || ('窗格 ' + num.textContent);
-      const { icoWrap } = buildIconNode(entry);
-      if (isPreviewItem) {
-        if (icoWrap) btn.append(icoWrap, name);
-        else btn.append(name);
-      } else {
-        if (icoWrap) btn.append(num, icoWrap, name);
-        else btn.append(num, name);
-        btn.append(createMobilePerfPill(entry.paneId));
-      }
-      if (entry.el.classList.contains('is-needs-you')) {
-        const dot = doc.createElement('span');
-        dot.className = 'seam-mobile-pane-dot';
-        dot.setAttribute('aria-hidden', 'true');
-        btn.append(dot);
-      }
-      btn.addEventListener('click', () => {
-        this._closeMobilePaneDrawer();
-        this.selectPane(entry.paneId);
-      });
-
-      const rowMenu = doc.createElement('button');
-      rowMenu.type = 'button';
-      rowMenu.className = 'seam-mobile-pane-row-menu';
-      rowMenu.setAttribute('aria-label', '操作');
-      rowMenu.innerHTML = PANE_ICONS.more;
-      rowMenu.addEventListener('click', (event) => {
-        event.stopPropagation();
-        this._closeMobilePaneDrawer();
-        this._openPaneRailMenu(entry.paneId, { anchor: rowMenu });
-      });
-
-      row.append(btn, rowMenu);
-      return row;
-    };
-
-    const triggerNewTerminal = () => {
-      this._closeMobilePaneDrawer();
-      if (this._parkedStageSupported) {
-        this._requestAddPane({ mode: 'standalone', kind: 'terminal', paneId: activeEntry.paneId, interactive: false });
-      } else {
-        this._emitUiAction('split', { direction: 'horizontal', paneId: activeEntry.paneId, skipPicker: true });
-      }
-    };
-
-    const createSheetSection = (titleText, countValue, quickButtons = []) => {
-      const section = doc.createElement('div');
-      section.className = 'seam-mobile-sheet-section';
-      const head = doc.createElement('div');
-      head.className = 'seam-mobile-sheet-head';
-      const titleWrap = doc.createElement('div');
-      titleWrap.className = 'seam-mobile-sheet-title';
-      const title = doc.createElement('span');
-      title.textContent = titleText;
-      titleWrap.append(title);
-      if (countValue > 0) {
-        const cnt = doc.createElement('span');
-        cnt.className = 'seam-mobile-sheet-count';
-        cnt.textContent = String(countValue);
-        titleWrap.append(cnt);
-      }
-      head.append(titleWrap);
-      if (quickButtons.length) {
-        const actions = doc.createElement('div');
-        actions.className = 'seam-mobile-sheet-quick-actions';
-        for (const qb of quickButtons) {
-          const btn = doc.createElement('button');
-          btn.type = 'button';
-          btn.className = 'seam-mobile-sheet-quick-btn';
-          if (qb.datasetKey) btn.dataset[qb.datasetKey] = qb.datasetVal;
-          btn.textContent = qb.label;
-          btn.addEventListener('click', qb.onClick);
-          actions.append(btn);
+    const drawerContentSig = JSON.stringify({
+      activePaneId: this.activePaneId || '',
+      activeEntryPaneId: activeEntry.paneId,
+      parkedStage: Boolean(this._parkedStageSupported),
+      panes: sorted.map((entry) => {
+        const vis = this._resolvePaneAgentVisual(entry);
+        return [
+          entry.paneId,
+          formatNum(entry),
+          isPreviewPane(entry) ? 1 : 0,
+          entry.titleEl?.textContent || entry.meta?.command || '',
+          entry.el.classList.contains('is-needs-you') ? 1 : 0,
+          vis.isRich ? 1 : 0,
+          vis.resolvedKind || '',
+          vis.agentInfo?.status || '',
+          vis.agentInfo?.unread ? 1 : 0,
+          vis.agentInfo?.interactiveKind || '',
+        ];
+      }),
+      dockTabs: dockTabs.map((tab) => [
+        tab.tabId ?? '',
+        tab.richKind || tab.kind || '',
+        tab.label || tab.path || tab.payload?.url || '',
+        tab.unread ? 1 : 0,
+      ]),
+    });
+    const drawerDirty = drawerContentSig !== this._mobilePaneDrawerContentSig || !drawer.childElementCount;
+    if (drawerDirty) {
+      const prevScrollTop = drawer.scrollTop;
+      const createPaneRow = (entry, { isPreviewItem = false } = {}) => {
+        const row = doc.createElement('div');
+        row.className = 'seam-mobile-pane-row';
+        const btn = doc.createElement('button');
+        btn.type = 'button';
+        const isActive = entry.paneId === this.activePaneId;
+        btn.className = 'seam-mobile-pane-tab' + (isActive ? ' is-active' : '');
+        btn.setAttribute('role', 'tab');
+        btn.setAttribute('aria-selected', String(isActive));
+        btn.dataset.paneId = entry.paneId;
+        const num = doc.createElement('span');
+        num.className = 'pane-num';
+        num.textContent = formatNum(entry);
+        const name = doc.createElement('span');
+        name.className = 'seam-mobile-pane-name';
+        name.textContent = entry.titleEl?.textContent || entry.meta?.command || ('窗格 ' + num.textContent);
+        const { icoWrap } = buildIconNode(entry);
+        if (isPreviewItem) {
+          if (icoWrap) btn.append(icoWrap, name);
+          else btn.append(name);
+        } else {
+          if (icoWrap) btn.append(num, icoWrap, name);
+          else btn.append(num, name);
+          btn.append(createMobilePerfPill(entry.paneId));
         }
-        head.append(actions);
-      }
-      section.append(head);
-      return section;
-    };
+        if (entry.el.classList.contains('is-needs-you')) {
+          const dot = doc.createElement('span');
+          dot.className = 'seam-mobile-pane-dot';
+          dot.setAttribute('aria-hidden', 'true');
+          btn.append(dot);
+        }
+        btn.addEventListener('click', () => {
+          this._closeMobilePaneDrawer();
+          this.selectPane(entry.paneId);
+        });
 
-    const termSection = createSheetSection('终端', terminalEntries.length, [
-      { label: '+ 新建终端', datasetKey: 'mobileAddKind', datasetVal: 'terminal', onClick: triggerNewTerminal },
-    ]);
-    const tabs = doc.createElement('div');
-    tabs.className = 'seam-mobile-pane-tabs';
-    for (const entry of terminalEntries) {
-      tabs.append(createPaneRow(entry));
-    }
-    termSection.append(tabs);
+        const rowMenu = doc.createElement('button');
+        rowMenu.type = 'button';
+        rowMenu.className = 'seam-mobile-pane-row-menu';
+        rowMenu.setAttribute('aria-label', '操作');
+        rowMenu.innerHTML = PANE_ICONS.more;
+        rowMenu.addEventListener('click', (event) => {
+          event.stopPropagation();
+          this._closeMobilePaneDrawer();
+          this._openPaneRailMenu(entry.paneId, { anchor: rowMenu });
+        });
 
-    const DOCK_BADGE_MAP = { doc: '文档', diff: 'Git', browser: '网页' };
-    const previewSection = createSheetSection('文档与预览', dockTabs.length + previewEntries.length, [
-      {
-        label: '+ 文档',
-        datasetKey: 'mobilePreviewKind',
-        datasetVal: 'doc',
-        onClick: () => {
-          this._closeMobilePaneDrawer();
-          this.onAction('mobile-open-preview', { kind: 'doc', paneId: activeEntry.paneId });
-        },
-      },
-      {
-        label: '+ Git',
-        datasetKey: 'mobilePreviewKind',
-        datasetVal: 'diff',
-        onClick: () => {
-          this._closeMobilePaneDrawer();
-          this.onAction('mobile-open-preview', { kind: 'diff', paneId: activeEntry.paneId });
-        },
-      },
-      {
-        label: '+ 网页',
-        datasetKey: 'mobilePreviewKind',
-        datasetVal: 'browser',
-        onClick: () => {
-          this._closeMobilePaneDrawer();
-          this.onAction('mobile-open-preview', { kind: 'browser', paneId: activeEntry.paneId });
-        },
-      },
-    ]);
-    const previewList = doc.createElement('div');
-    previewList.className = 'seam-mobile-pane-tabs is-previews';
-    for (const tab of dockTabs) {
-      const row = doc.createElement('div');
-      row.className = 'seam-mobile-preview-row';
-      const btn = doc.createElement('button');
-      btn.type = 'button';
-      btn.className = 'seam-mobile-preview-item';
-      if (tab.tabId != null) btn.dataset.dockTabId = String(tab.tabId);
-      const badge = doc.createElement('span');
-      badge.className = 'seam-mobile-preview-badge';
-      badge.textContent = DOCK_BADGE_MAP[tab.richKind || tab.kind] || '预览';
-      const label = doc.createElement('span');
-      label.className = 'seam-mobile-pane-name';
-      label.textContent = tab.label || tab.path || tab.payload?.url || '预览';
-      btn.append(badge, label);
-      if (tab.unread) {
-        const dot = doc.createElement('span');
-        dot.className = 'seam-mobile-pane-dot';
-        dot.setAttribute('aria-hidden', 'true');
-        btn.append(dot);
-      }
-      btn.addEventListener('click', () => {
+        row.append(btn, rowMenu);
+        return row;
+      };
+
+      const triggerNewTerminal = () => {
         this._closeMobilePaneDrawer();
-        this.global.FilePreview?.openDockTab?.(tab.tabId);
-      });
-      const closeTabBtn = doc.createElement('button');
-      closeTabBtn.type = 'button';
-      closeTabBtn.className = 'seam-mobile-preview-close';
-      closeTabBtn.setAttribute('aria-label', '关闭预览');
-      closeTabBtn.textContent = '×';
-      closeTabBtn.addEventListener('click', (event) => {
-        event.stopPropagation();
-        this.global.FilePreview?.closeDockTab?.(tab.tabId);
-        this._renderMobilePaneBar();
-      });
-      row.append(btn, closeTabBtn);
-      previewList.append(row);
+        if (this._parkedStageSupported) {
+          this._requestAddPane({ mode: 'standalone', kind: 'terminal', paneId: activeEntry.paneId, interactive: false });
+        } else {
+          this._emitUiAction('split', { direction: 'horizontal', paneId: activeEntry.paneId, skipPicker: true });
+        }
+      };
+
+      const createSheetSection = (titleText, countValue, quickButtons = []) => {
+        const section = doc.createElement('div');
+        section.className = 'seam-mobile-sheet-section';
+        const head = doc.createElement('div');
+        head.className = 'seam-mobile-sheet-head';
+        const titleWrap = doc.createElement('div');
+        titleWrap.className = 'seam-mobile-sheet-title';
+        const title = doc.createElement('span');
+        title.textContent = titleText;
+        titleWrap.append(title);
+        if (countValue > 0) {
+          const cnt = doc.createElement('span');
+          cnt.className = 'seam-mobile-sheet-count';
+          cnt.textContent = String(countValue);
+          titleWrap.append(cnt);
+        }
+        head.append(titleWrap);
+        if (quickButtons.length) {
+          const actions = doc.createElement('div');
+          actions.className = 'seam-mobile-sheet-quick-actions';
+          for (const qb of quickButtons) {
+            const btn = doc.createElement('button');
+            btn.type = 'button';
+            btn.className = 'seam-mobile-sheet-quick-btn';
+            if (qb.datasetKey) btn.dataset[qb.datasetKey] = qb.datasetVal;
+            btn.textContent = qb.label;
+            btn.addEventListener('click', qb.onClick);
+            actions.append(btn);
+          }
+          head.append(actions);
+        }
+        section.append(head);
+        return section;
+      };
+
+      const termSection = createSheetSection('终端', terminalEntries.length, [
+        { label: '+ 新建终端', datasetKey: 'mobileAddKind', datasetVal: 'terminal', onClick: triggerNewTerminal },
+      ]);
+      const tabs = doc.createElement('div');
+      tabs.className = 'seam-mobile-pane-tabs';
+      for (const entry of terminalEntries) {
+        tabs.append(createPaneRow(entry));
+      }
+      termSection.append(tabs);
+
+      const DOCK_BADGE_MAP = { doc: '文档', diff: 'Git', browser: '网页' };
+      const previewSection = createSheetSection('文档与预览', dockTabs.length + previewEntries.length, [
+        {
+          label: '+ 文档',
+          datasetKey: 'mobilePreviewKind',
+          datasetVal: 'doc',
+          onClick: () => {
+            this._closeMobilePaneDrawer();
+            this.onAction('mobile-open-preview', { kind: 'doc', paneId: activeEntry.paneId });
+          },
+        },
+        {
+          label: '+ Git',
+          datasetKey: 'mobilePreviewKind',
+          datasetVal: 'diff',
+          onClick: () => {
+            this._closeMobilePaneDrawer();
+            this.onAction('mobile-open-preview', { kind: 'diff', paneId: activeEntry.paneId });
+          },
+        },
+        {
+          label: '+ 网页',
+          datasetKey: 'mobilePreviewKind',
+          datasetVal: 'browser',
+          onClick: () => {
+            this._closeMobilePaneDrawer();
+            this.onAction('mobile-open-preview', { kind: 'browser', paneId: activeEntry.paneId });
+          },
+        },
+      ]);
+      const previewList = doc.createElement('div');
+      previewList.className = 'seam-mobile-pane-tabs is-previews';
+      for (const tab of dockTabs) {
+        const row = doc.createElement('div');
+        row.className = 'seam-mobile-preview-row';
+        const btn = doc.createElement('button');
+        btn.type = 'button';
+        btn.className = 'seam-mobile-preview-item';
+        if (tab.tabId != null) btn.dataset.dockTabId = String(tab.tabId);
+        const badge = doc.createElement('span');
+        badge.className = 'seam-mobile-preview-badge';
+        badge.textContent = DOCK_BADGE_MAP[tab.richKind || tab.kind] || '预览';
+        const label = doc.createElement('span');
+        label.className = 'seam-mobile-pane-name';
+        label.textContent = tab.label || tab.path || tab.payload?.url || '预览';
+        btn.append(badge, label);
+        if (tab.unread) {
+          const dot = doc.createElement('span');
+          dot.className = 'seam-mobile-pane-dot';
+          dot.setAttribute('aria-hidden', 'true');
+          btn.append(dot);
+        }
+        btn.addEventListener('click', () => {
+          this._closeMobilePaneDrawer();
+          this.global.FilePreview?.openDockTab?.(tab.tabId);
+        });
+        const closeTabBtn = doc.createElement('button');
+        closeTabBtn.type = 'button';
+        closeTabBtn.className = 'seam-mobile-preview-close';
+        closeTabBtn.setAttribute('aria-label', '关闭预览');
+        closeTabBtn.textContent = '×';
+        closeTabBtn.addEventListener('click', (event) => {
+          event.stopPropagation();
+          this.global.FilePreview?.closeDockTab?.(tab.tabId);
+          this._renderMobilePaneBar();
+        });
+        row.append(btn, closeTabBtn);
+        previewList.append(row);
+      }
+      for (const entry of previewEntries) {
+        previewList.append(createPaneRow(entry, { isPreviewItem: true }));
+      }
+      if (!dockTabs.length && !previewEntries.length) {
+        const emptyHint = doc.createElement('div');
+        emptyHint.className = 'seam-mobile-preview-empty';
+        emptyHint.textContent = '暂无打开的文档、Git 或网页，点上方快捷打开';
+        previewList.append(emptyHint);
+      }
+      previewSection.append(previewList);
+      drawer.replaceChildren(termSection, previewSection);
+      drawer.scrollTop = prevScrollTop;
+      this._mobilePaneDrawerContentSig = drawerContentSig;
     }
-    for (const entry of previewEntries) {
-      previewList.append(createPaneRow(entry, { isPreviewItem: true }));
-    }
-    if (!dockTabs.length && !previewEntries.length) {
-      const emptyHint = doc.createElement('div');
-      emptyHint.className = 'seam-mobile-preview-empty';
-      emptyHint.textContent = '暂无打开的文档、Git 或网页，点上方快捷打开';
-      previewList.append(emptyHint);
-    }
-    previewSection.append(previewList);
-    drawer.append(termSection, previewSection);
 
     const toggleDrawer = () => {
       this._setMobilePaneDrawerOpen(!this._mobilePaneDrawerOpen);
@@ -7335,8 +7377,12 @@ export class SeamWindowSession {
       } else if (switcher.parentNode !== headerHost) {
         headerHost.prepend(switcher);
       }
-      this.mobilePaneBar.replaceChildren(backdrop, drawer);
-      this.global?.PerfTelemetry?.schedulePatch?.(this.stage);
+      for (const child of [...this.mobilePaneBar.children]) {
+        if (child !== backdrop && child !== drawer) child.remove();
+      }
+      if (backdrop.parentNode !== this.mobilePaneBar) this.mobilePaneBar.append(backdrop);
+      if (drawer.parentNode !== this.mobilePaneBar) this.mobilePaneBar.append(drawer);
+      if (drawerDirty) this.global?.PerfTelemetry?.schedulePatch?.(this.stage);
       this.global?.PerfTelemetry?.schedulePatch?.(switcher);
       return;
     }
@@ -7402,7 +7448,14 @@ export class SeamWindowSession {
     });
 
     bar.append(pill, countBtn, addBtn);
-    this.mobilePaneBar.replaceChildren(bar, backdrop, drawer);
+    const prevBar = this.mobilePaneBar.querySelector('.seam-mobile-pane-bar');
+    if (prevBar) prevBar.replaceWith(bar);
+    else this.mobilePaneBar.prepend(bar);
+    for (const child of [...this.mobilePaneBar.children]) {
+      if (child !== bar && child !== backdrop && child !== drawer) child.remove();
+    }
+    if (backdrop.parentNode !== this.mobilePaneBar) this.mobilePaneBar.append(backdrop);
+    if (drawer.parentNode !== this.mobilePaneBar) this.mobilePaneBar.append(drawer);
     this.global?.PerfTelemetry?.schedulePatch?.(this.stage);
   }
 
