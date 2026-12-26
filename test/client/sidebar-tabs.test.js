@@ -1701,4 +1701,124 @@ describe('tabs in the order the user puts them', () => {
     preview.close();
     expect(doc.body.classList.contains('fp-side-open')).toBe(false);
   });
+
+  it('keeps the active dock tab scrolled into horizontal view across tab switches, tab closes, drawer reopen, rAF layout settle, and resize', async () => {
+    const { win, doc, preview } = setup({ context: null, width: 390 });
+    win.MobileUI = { isMobile: () => true };
+    win.matchMedia = () => ({ matches: false });
+
+    const rafQueue = [];
+    win.requestAnimationFrame = vi.fn((cb) => {
+      rafQueue.push(cb);
+      return rafQueue.length;
+    });
+    win.cancelAnimationFrame = vi.fn((id) => {
+      if (id > 0 && id <= rafQueue.length) rafQueue[id - 1] = null;
+    });
+    const flushRaf = () => {
+      while (rafQueue.length) {
+        const cb = rafQueue.shift();
+        if (typeof cb === 'function') cb(16);
+      }
+    };
+
+    const files = Array.from({ length: 8 }, (_, i) => ({ path: `/tmp/file-${i}.md`, paneId: '%1' }));
+    win.localStorage.setItem(
+      preview._test.dockStateKey('local', '@0', INSTANCE),
+      JSON.stringify({ version: 1, tabs: files, activePath: '/tmp/file-0.md', hidden: false }),
+    );
+    await preview.switchDockContext('local', '@0', INSTANCE);
+
+    // Open mobile drawer once to mount .fp-dock-tabs, then wire realistic overflow geometry (8 × 140px = 1120px in 280px viewport)
+    doc.querySelector('.fp-mobile-edge-handle').click();
+    const tabsEl = doc.querySelector('.fp-dock-tabs');
+    expect(tabsEl).not.toBeNull();
+
+    let viewWidth = 280;
+    const scrollCalls = [];
+    Object.defineProperty(tabsEl, 'clientWidth', { get: () => viewWidth, configurable: true });
+    Object.defineProperty(tabsEl, 'scrollWidth', {
+      get: () => tabsEl.querySelectorAll('.fp-dock-tab-item').length * 140,
+      configurable: true,
+    });
+    tabsEl.scrollTo = vi.fn(({ left, behavior }) => {
+      scrollCalls.push({ left, behavior });
+      tabsEl.scrollLeft = left;
+    });
+    const scrollIntoViewSpy = vi.fn();
+    win.HTMLElement.prototype.scrollIntoView = scrollIntoViewSpy;
+    const origGetRect = win.HTMLElement.prototype.getBoundingClientRect;
+    win.HTMLElement.prototype.getBoundingClientRect = function () {
+      if (this === tabsEl) {
+        return { left: 80, right: 80 + viewWidth, top: 760, bottom: 812, width: viewWidth, height: 52 };
+      }
+      if (this.classList && this.classList.contains('fp-dock-tab-item') && this.parentElement === tabsEl) {
+        const idx = Array.prototype.indexOf.call(tabsEl.children, this);
+        const left = 80 + idx * 140 - tabsEl.scrollLeft;
+        return { left, right: left + 140, top: 768, bottom: 804, width: 140, height: 36 };
+      }
+      return origGetRect.call(this);
+    };
+
+    const dockTabs = preview.listDockTabs();
+    expect(dockTabs).toHaveLength(8);
+    tabsEl.scrollLeft = 0;
+    scrollCalls.length = 0;
+
+    // 1. Switching to far-right off-screen tab (#7) smoothly scrolls it into horizontal view without calling scrollIntoView
+    expect(preview.openDockTab(dockTabs[7].tabId)).toBe(true);
+    expect(scrollIntoViewSpy).not.toHaveBeenCalled();
+    expect(scrollCalls.at(-1)).toEqual({ left: 840, behavior: 'smooth' });
+    expect(tabsEl.scrollLeft).toBe(840);
+
+    // 2. Switching back to far-left off-screen tab (#0) smoothly scrolls left to bring it back in view
+    scrollCalls.length = 0;
+    expect(preview.openDockTab(dockTabs[0].tabId)).toBe(true);
+    expect(scrollCalls.at(-1)).toEqual({ left: 0, behavior: 'smooth' });
+    expect(tabsEl.scrollLeft).toBe(0);
+
+    // 3. Switching to middle-right tab (#5) centers it cleanly within [0, maxScroll]
+    scrollCalls.length = 0;
+    expect(preview.openDockTab(dockTabs[5].tabId)).toBe(true);
+    // tabLeft = 700, tabWidth = 140, viewW = 280 -> centered target = 700 - (280 - 140)/2 = 630
+    expect(scrollCalls.at(-1)).toEqual({ left: 630, behavior: 'smooth' });
+    expect(tabsEl.scrollLeft).toBe(630);
+
+    // 4. Closing mobile drawer, resetting scrollLeft to 0, and reopening snaps active tab (#5) instantly (including rAF layout settle when frame 0 width is 0)
+    doc.querySelector('.fp-mobile-drawer-close').click();
+    tabsEl.scrollLeft = 0;
+    scrollCalls.length = 0;
+    viewWidth = 0; // simulate pre-layout frame 0
+    doc.querySelector('.fp-mobile-edge-handle').click();
+    expect(scrollCalls).toHaveLength(0);
+    viewWidth = 280; // layout settles before next animation frame
+    flushRaf();
+    expect(scrollCalls.at(-1)).toEqual({ left: 630, behavior: 'auto' });
+    expect(tabsEl.scrollLeft).toBe(630);
+
+    // 5. Closing active tab (#7 at far right while scrolled to 0) activates neighbour (#6) and scrolls it into view
+    expect(preview.openDockTab(dockTabs[7].tabId)).toBe(true);
+    tabsEl.scrollLeft = 0;
+    scrollCalls.length = 0;
+    doc.querySelector('.fp-dock-tab-item.active .fp-dock-tab-close').click();
+    // 7 tabs remain (width 980, maxScroll = 700); active tab is #6 (tabLeft = 840) -> clamped to 700
+    expect(scrollCalls.at(-1)).toEqual({ left: 700, behavior: 'smooth' });
+    expect(tabsEl.scrollLeft).toBe(700);
+
+    // 6. Viewport resize / orientationchange re-checks active tab visibility instantaneously
+    tabsEl.scrollLeft = 0;
+    scrollCalls.length = 0;
+    win.dispatchEvent(new win.Event('orientationchange'));
+    expect(scrollCalls.at(-1)).toEqual({ left: 700, behavior: 'auto' });
+    expect(tabsEl.scrollLeft).toBe(700);
+
+    // 7. CSS guards: horizontal scroll padding, overscroll containment, and non-shrinking mobile tab pills
+    const filesCss = fs.readFileSync('plugins/files/client/css/files.css', 'utf8');
+    const workspaceCss = fs.readFileSync('plugins/files/client/css/file-preview-workspace.css', 'utf8');
+    expect(filesCss).toContain('overscroll-behavior-x: contain;');
+    expect(filesCss).toContain('scroll-padding-inline: 12px;');
+    expect(filesCss).toContain('flex-shrink: 0;');
+    expect(workspaceCss).toContain('overscroll-behavior-x: contain;');
+    expect(workspaceCss).toContain('scroll-padding-inline: 12px;');
+  });
 });

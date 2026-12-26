@@ -80,6 +80,7 @@ var FilePreview = (function () {
   var _dockParallaxAnim = null;
   var _dockHandleAnim = null;
   var _dockMotionTimer = null;
+  var _dockTabScrollRaf = null;
   var _dockMotionToken = 0;
   var _dockMotionMode = null;
   var _mobileDockTrigger = null;
@@ -1463,7 +1464,81 @@ var FilePreview = (function () {
     _persistDockState();
   }
 
-  function _renderDockTabs() {
+  function _cancelDockTabScrollRaf() {
+    if (_dockTabScrollRaf == null) return;
+    if (typeof window !== 'undefined' && typeof window.cancelAnimationFrame === 'function') {
+      try { window.cancelAnimationFrame(_dockTabScrollRaf); } catch (_) {}
+    } else if (typeof window !== 'undefined' && typeof window.clearTimeout === 'function') {
+      window.clearTimeout(_dockTabScrollRaf);
+    }
+    _dockTabScrollRaf = null;
+  }
+
+  function _scrollActiveDockTabNow(instant) {
+    if (!_dockOverlay || !_dockOverlay.isConnected) return false;
+    if (_isDockOverlayMode() ? !_overlayOpen : _dockHidden) return false;
+    var tabsEl = _dockOverlay.querySelector('.fp-dock-tabs');
+    if (!tabsEl) return false;
+    var activeEl = tabsEl.querySelector('.fp-dock-tab-item.active, .fp-dock-tab.active');
+    if (!activeEl) return false;
+
+    var viewW = Number(tabsEl.clientWidth) || 0;
+    var scrollW = Number(tabsEl.scrollWidth) || 0;
+    if (viewW <= 0) return false;
+
+    var curLeft = Number(tabsEl.scrollLeft) || 0;
+    var tabLeft = 0;
+    var tabWidth = 0;
+    var tabsRect = typeof tabsEl.getBoundingClientRect === 'function' ? tabsEl.getBoundingClientRect() : null;
+    var tabRect = typeof activeEl.getBoundingClientRect === 'function' ? activeEl.getBoundingClientRect() : null;
+    if (tabsRect && tabRect && tabsRect.width > 0 && tabRect.width > 0) {
+      tabLeft = (tabRect.left - tabsRect.left) + curLeft;
+      tabWidth = tabRect.width;
+    } else {
+      tabLeft = Number(activeEl.offsetLeft) || 0;
+      tabWidth = Number(activeEl.offsetWidth) || 0;
+    }
+    if (tabWidth <= 0) return false;
+
+    var pad = 12;
+    var tabRight = tabLeft + tabWidth;
+    var maxScroll = Math.max(0, scrollW > viewW ? (scrollW - viewW) : Math.max(0, (tabRight + pad) - viewW));
+    var visibleLeft = curLeft + pad;
+    var visibleRight = curLeft + viewW - pad;
+    if (tabLeft >= visibleLeft && tabRight <= visibleRight) return true;
+
+    var target = (tabWidth + pad * 2 >= viewW)
+      ? (tabLeft - pad)
+      : (tabLeft - Math.round((viewW - tabWidth) / 2));
+    target = Math.max(0, Math.min(maxScroll, Math.round(target)));
+    if (Math.abs(target - curLeft) < 1) return true;
+
+    var behavior = (instant || _prefersReducedMotion()) ? 'auto' : 'smooth';
+    if (typeof tabsEl.scrollTo === 'function') {
+      try {
+        tabsEl.scrollTo({ left: target, behavior: behavior });
+        return true;
+      } catch (_) {}
+    }
+    tabsEl.scrollLeft = target;
+    return true;
+  }
+
+  function _ensureActiveDockTabVisible(opts) {
+    var instant = Boolean(opts && opts.instant === true);
+    _cancelDockTabScrollRaf();
+    var synced = _scrollActiveDockTabNow(instant);
+    if (!instant && synced) return;
+    var schedule = (typeof window !== 'undefined' && typeof window.requestAnimationFrame === 'function')
+      ? window.requestAnimationFrame
+      : function (fn) { return window.setTimeout(fn, 0); };
+    _dockTabScrollRaf = schedule(function () {
+      _dockTabScrollRaf = null;
+      _scrollActiveDockTabNow(instant);
+    });
+  }
+
+  function _renderDockTabs(opts) {
     if (!_dockOverlay) return;
     var bar = _dockOverlay.querySelector('.fp-dock-tabs');
     if (!bar) return;
@@ -1562,9 +1637,12 @@ var FilePreview = (function () {
     });
     if (focusedId) {
       var replacement = bar.querySelector('[data-tab-id="' + focusedId + '"] ' + (focusWasClose ? '.fp-dock-tab-close' : '.fp-dock-tab'));
-      if (replacement) replacement.focus();
+      if (replacement) {
+        try { replacement.focus({ preventScroll: true }); } catch (_) { replacement.focus(); }
+      }
     }
     _emitDockTabsChanged();
+    _ensureActiveDockTabVisible({ instant: !opts || opts.instant !== false });
   }
 
   function _isActiveEditorTarget(target, root) {
@@ -2239,10 +2317,11 @@ var FilePreview = (function () {
 
   function _openMobileDockDrawer() {
     if (!_isDockOverlayMode() || _dockTabs.length === 0) return false;
-    _showMobileDockDrawerOverlay();
-    _activateDockTab(_activeDockTabId || _dockTabs[0].id);
+    var wasAlreadyOpen = _showMobileDockDrawerOverlay();
+    _activateDockTab(_activeDockTabId || _dockTabs[0].id, false, { instant: !wasAlreadyOpen });
     _syncMobileDrawerPromote();
     _syncMobileDockTrigger();
+    _ensureActiveDockTabVisible({ instant: true });
     return true;
   }
 
@@ -2257,6 +2336,7 @@ var FilePreview = (function () {
   function _closeMobileDockDrawer(silentOrOpts) {
     var silent = typeof silentOrOpts === 'boolean' ? silentOrOpts : Boolean(silentOrOpts && silentOrOpts.silent);
     var fromPopstate = Boolean(silentOrOpts && typeof silentOrOpts === 'object' && silentOrOpts.fromPopstate === true);
+    _cancelDockTabScrollRaf();
     _cancelDockMotion(false);
     _overlayOpen = false;
     document.body.classList.remove('fp-mobile-drawer-open');
@@ -2380,6 +2460,9 @@ var FilePreview = (function () {
       }
     }
     _lastOverlayViewport = nowOverlay;
+    if (_dockOverlay && _dockOverlay.isConnected && (_isDockOverlayMode() ? _overlayOpen : !_dockHidden)) {
+      _ensureActiveDockTabVisible({ instant: true });
+    }
   }
 
   function _ensureDockOverlay() {
@@ -2513,9 +2596,10 @@ var FilePreview = (function () {
       document.body.classList.add('fp-side-open');
       if (!_dockOverlay.classList.contains('fp-side-maximized')) _syncDockOpenWidth(dockWidth);
     }
-    _activateDockTab(_activeDockTabId || _dockTabs[0].id, preserveRequest);
+    _activateDockTab(_activeDockTabId || _dockTabs[0].id, preserveRequest, { instant: !wasVisibleDesktop });
     _installSideResize();
     _persistDockState(dockWidth, _dockWidthRatio);
+    if (!wasVisibleDesktop) _ensureActiveDockTabVisible({ instant: true });
     if (!wasVisibleDesktop && !_restoringDock && !_restoringHidden && _dockOverlay && _dockOverlay.isConnected) {
       _runDockEnterAnim(
         _dockOverlay,
@@ -2544,6 +2628,7 @@ var FilePreview = (function () {
 
   function _hideDock(persistHidden) {
     if (!_dockOverlay) return;
+    _cancelDockTabScrollRaf();
     var canAnimateExit = Boolean(
       persistHidden !== false
       && _dockOverlay.isConnected
@@ -2648,7 +2733,7 @@ var FilePreview = (function () {
     if (persistHidden !== false) _persistDockState();
   }
 
-  function _activateDockTab(tabId, preserveRequest) {
+  function _activateDockTab(tabId, preserveRequest, opts) {
     if (!_dockOverlay) return;
     if (typeof document.__fpActiveSvgDialogClose === 'function') document.__fpActiveSvgDialogClose();
     if (typeof document.__fpActiveMermaidDialogClose === 'function') document.__fpActiveMermaidDialogClose();
@@ -2709,7 +2794,7 @@ var FilePreview = (function () {
     _syncMaximizeButton();
     _syncMobileDrawerPromote();
     if (!tab.block) _setPreviewTitle(tab.path);
-    _renderDockTabs();
+    _renderDockTabs({ instant: Boolean(opts && opts.instant === true) });
     _syncAutoRefresh();
     _persistDockState();
     _syncMobileDockTrigger();
@@ -2871,6 +2956,7 @@ var FilePreview = (function () {
       if (hadFocus && opener && opener.isConnected) opener.focus();
       return;
     }
+    var activatedReplacement = false;
     if (wasActive) {
       var next = _dockTabs[Math.min(index, _dockTabs.length - 1)];
       _activeDockTabId = next.id;
@@ -2879,10 +2965,11 @@ var FilePreview = (function () {
         // The old active tab has already been removed; do not save its globals
         // into the replacement tab when activating the neighbour.
         _placement = 'modal';
-        _activateDockTab(next.id);
+        _activateDockTab(next.id, false, { instant: false });
+        activatedReplacement = true;
       }
     }
-    _renderDockTabs();
+    if (!activatedReplacement) _renderDockTabs({ instant: true });
     _syncRestoreButton();
     _syncMobileDockTrigger();
     _syncMobileDrawerPromote();
@@ -2894,6 +2981,7 @@ var FilePreview = (function () {
   }
 
   function _destroyDock(preservePersisted, preserveModal) {
+    _cancelDockTabScrollRaf();
     _cancelDockMotion(true);
     _overlayOpen = false;
     _overlayDirty = false;
@@ -13966,8 +14054,8 @@ var FilePreview = (function () {
     }
     var existing = _dockTabs.find(function (t) { return !t.block && (t.isMobileDirTab || t.modeDir); });
     if (existing) {
-      _showMobileDockDrawerOverlay();
-      _activateDockTab(existing.id);
+      var wasOpenExisting = _showMobileDockDrawerOverlay();
+      _activateDockTab(existing.id, false, { instant: !wasOpenExisting });
       _syncMobileDrawerPromote();
       _syncMobileDockTrigger();
       var existingBody = existing.modal && existing.modal.querySelector('.fp-body');
@@ -14018,7 +14106,7 @@ var FilePreview = (function () {
     };
     quietOverlay.classList.add('fp-mode-dir');
     quietOverlay.classList.remove('fp-has-back');
-    _showMobileDockDrawerOverlay();
+    var wasOpenNew = _showMobileDockDrawerOverlay();
     var tab = _tabFromModal(quietOverlay, modal, targetPath);
     tab.isMobileDirTab = true;
     tab.modeDir = true;
@@ -14027,7 +14115,7 @@ var FilePreview = (function () {
     tab.dirScrollMap = Object.create(null);
     _dockTabs.push(tab);
     _activeDockTabId = tab.id;
-    _activateDockTab(tab.id, true);
+    _activateDockTab(tab.id, true, { instant: !wasOpenNew });
     _syncMobileDrawerPromote();
     _syncMobileDockTrigger();
     return _navDir(body, targetPath, { initial: true, restoreScrollTop: opts.restoreScrollTop });
@@ -14679,6 +14767,7 @@ var FilePreview = (function () {
       document.addEventListener(event, _refreshPresentationTheme);
     });
     window.addEventListener('resize', _handleDockViewportChange);
+    window.addEventListener('orientationchange', _handleDockViewportChange);
     window.addEventListener('anymux:mobile-viewport-changed', _handleDockViewportChange);
   }
 

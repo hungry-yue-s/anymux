@@ -78,10 +78,13 @@
 body.fp-side-resizing .fp-side-resizer::after { width: 2px; left: 5px; background: var(--fp-accent); }
 .fp-side-resizer:focus-visible { outline: 2px solid var(--fp-accent); outline-offset: -3px; }
 .fp-dock-tabs {
+  min-width: 0;
   min-height: var(--workspace-chrome-height, 44px);
   height: var(--workspace-chrome-height, 44px);
   gap: 1px;
   padding: 0 6px;
+  overscroll-behavior-x: contain;
+  scroll-padding-inline: 12px;
   background: color-mix(in srgb, var(--workspace-sidebar, var(--fp-panel)) 55%, var(--fp-bg));
   border-bottom: 1px solid var(--fp-line);
   border-color: var(--fp-line);
@@ -156,16 +159,23 @@ body.fp-side-resizing .fp-side-resizer::after { width: 2px; left: 5px; backgroun
 .fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer-closing .fp-side-resizer { display: none; }
 .fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer-closing:not(.fp-has-back) .fp-header .fp-btn-back { display: none; }
 .fp-dock:is(.fp-dock-mobile-drawer, .fp-dock-mobile-drawer-closing) .fp-dock-tabs {
+  min-width: 0;
+  width: 100%;
   height: auto;
   min-height: 52px;
   gap: 6px;
   padding: 6px max(10px, env(safe-area-inset-right, 0px)) 6px 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+  overscroll-behavior-x: contain;
+  scroll-padding-inline: 12px;
   border-bottom: 0;
   background: var(--fp-panel);
   scrollbar-width: none;
 }
 .fp-overlay.fp-side.fp-dock:is(.fp-dock-mobile-drawer, .fp-dock-mobile-drawer-closing) .fp-dock-tab-item {
   flex: 0 0 auto;
+  flex-shrink: 0;
   min-width: 0;
   max-width: 204px;
   height: 36px;
