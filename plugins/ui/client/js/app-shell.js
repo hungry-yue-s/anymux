@@ -1807,10 +1807,33 @@
       }
     },
 
+    _prefersReducedMotion: function () {
+      return Boolean(global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    },
+
+    _flushClosingMobileWorkspaceSheet: function () {
+      var closing = this._mobileWorkspaceClosing;
+      if (!closing) return;
+      this._mobileWorkspaceClosing = null;
+      if (closing.done) return;
+      closing.done = true;
+      if (closing.timer) {
+        global.clearTimeout(closing.timer);
+        closing.timer = null;
+      }
+      (closing.anims || []).forEach(function (anim) {
+        if (!anim) return;
+        try { anim.onfinish = null; anim.oncancel = null; anim.cancel(); } catch (_) {}
+      });
+      closing.anims = [];
+      if (closing.sheet && closing.sheet.isConnected) closing.sheet.remove();
+      if (closing.overlay && closing.overlay.isConnected) closing.overlay.remove();
+    },
+
     _syncMobileWorkspaceSheet: function (route) {
       if (!this.isMobileWorkspaceOpen()) return;
       if (!route || !mobileLayout()) {
-        this.closeMobileWorkspaceSheet({ restoreFocus: false });
+        this.closeMobileWorkspaceSheet({ restoreFocus: false, instant: true });
         return;
       }
       this._renderMobileWorkspaceTree();
@@ -1825,6 +1848,7 @@
     openMobileWorkspaceSheet: function () {
       var route = global.Store.getState().route || {};
       if (!mobileLayout() || this.isMobileWorkspaceOpen()) return;
+      this._flushClosingMobileWorkspaceSheet();
       this.hideServerPicker();
       if (global.NotificationPanel && global.NotificationPanel.close) global.NotificationPanel.close();
       var focused = global.document.activeElement;
@@ -1915,11 +1939,26 @@
       this._moveMobileToolsToStaging();
       var app = global.document.querySelector('.ms-app');
       if (app) app.inert = !!this._mobileAppWasInert;
-      if (sheet) sheet.remove();
-      if (overlay) overlay.remove();
       if (this._mobileWorkspaceKeydown) {
         global.document.removeEventListener('keydown', this._mobileWorkspaceKeydown);
         this._mobileWorkspaceKeydown = null;
+      }
+      var shouldAnimate = Boolean(
+        sheet
+        && (!options || !options.instant)
+        && !this._prefersReducedMotion()
+        && typeof sheet.animate === 'function'
+      );
+      if (shouldAnimate) {
+        this._flushClosingMobileWorkspaceSheet();
+        sheet.removeAttribute('id');
+        Array.prototype.forEach.call(sheet.querySelectorAll('[id]'), function (node) {
+          node.removeAttribute('id');
+        });
+        if (overlay) overlay.removeAttribute('id');
+      } else {
+        if (sheet) sheet.remove();
+        if (overlay) overlay.remove();
       }
       var trigger = this._mobileWorkspaceTrigger();
       if (trigger) {
@@ -1931,6 +1970,56 @@
       }
       this._mobileWorkspaceOrigin = null;
       this._syncMobileTriggers();
+      if (!shouldAnimate) return;
+      sheet.classList.add('is-closing');
+      sheet.inert = true;
+      sheet.setAttribute('aria-hidden', 'true');
+      if (overlay) {
+        overlay.classList.add('is-closing');
+        overlay.setAttribute('aria-hidden', 'true');
+      }
+      var self = this;
+      var closing = {
+        sheet: sheet,
+        overlay: overlay,
+        anims: [],
+        timer: null,
+        done: false,
+      };
+      var cleanup = function () {
+        if (closing.done) return;
+        closing.done = true;
+        if (closing.timer) {
+          global.clearTimeout(closing.timer);
+          closing.timer = null;
+        }
+        closing.anims.forEach(function (anim) {
+          if (!anim) return;
+          try { anim.onfinish = null; anim.oncancel = null; anim.cancel(); } catch (_) {}
+        });
+        closing.anims = [];
+        if (closing.sheet && closing.sheet.isConnected) closing.sheet.remove();
+        if (closing.overlay && closing.overlay.isConnected) closing.overlay.remove();
+        if (self._mobileWorkspaceClosing === closing) self._mobileWorkspaceClosing = null;
+      };
+      this._mobileWorkspaceClosing = closing;
+      var sheetAnim = sheet.animate(
+        [{ transform: 'translate3d(0, 0, 0)', opacity: 1 }, { transform: 'translate3d(0, 100%, 0)', opacity: 0.72 }],
+        { duration: 200, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' }
+      );
+      if (sheetAnim) {
+        closing.anims.push(sheetAnim);
+        sheetAnim.onfinish = cleanup;
+        sheetAnim.oncancel = cleanup;
+      }
+      if (overlay && typeof overlay.animate === 'function') {
+        var overlayAnim = overlay.animate(
+          [{ opacity: 1 }, { opacity: 0 }],
+          { duration: 180, easing: 'ease-out', fill: 'forwards' }
+        );
+        if (overlayAnim) closing.anims.push(overlayAnim);
+      }
+      closing.timer = global.setTimeout(cleanup, 280);
     },
 
     toggleMobileWorkspaceSheet: function () {
@@ -2916,6 +3005,18 @@
         }
       }
       if (wasCollapsed !== next) {
+        var sidebar = global.document.querySelector('.ms-sidebar');
+        if (sidebar) {
+          global.clearTimeout(sidebar._sbAnimTimer);
+          sidebar.classList.remove('is-sb-expanding', 'is-sb-collapsing');
+          if (app.classList.contains('mode-terminal')) {
+            sidebar.classList.add(next ? 'is-sb-collapsing' : 'is-sb-expanding');
+            sidebar._sbAnimTimer = global.setTimeout(function () {
+              sidebar.classList.remove('is-sb-expanding', 'is-sb-collapsing');
+              sidebar._sbAnimTimer = null;
+            }, 240);
+          }
+        }
         var target = next
           ? global.document.querySelector('.ms-sidebar .rail-radar')
           : global.document.querySelector('.ms-sidebar .subnav');

@@ -2688,4 +2688,106 @@ describe('native titlebar drag regions', () => {
     expect(msgs.length).toBe(countBefore);
     dom2.window.close();
   });
+
+  it('animates mobile workspace sheet appear/disappear without leaving stale IDs and animates desktop sidebar toggle in terminal mode', () => {
+    const mobileCss = readFileSync('plugins/ui/client/css/mobile.css', 'utf8');
+    const workspaceCss = readFileSync('plugins/ui/client/css/workspace.css', 'utf8');
+    expect(mobileCss).toContain('@keyframes ms-mobile-sheet-in');
+    expect(mobileCss).toContain('@keyframes ms-mobile-overlay-in');
+    expect(mobileCss).toContain('.ms-mobile-workspace-overlay.is-closing');
+    expect(mobileCss).toContain('.ms-mobile-workspace-sheet.is-closing');
+    expect(workspaceCss).toContain('@keyframes ms-sidebar-expand');
+    expect(workspaceCss).toContain('@keyframes ms-sidebar-rail-in');
+    expect(workspaceCss).toContain('.ms-app.mode-terminal .ms-sidebar.is-sb-expanding');
+    expect(workspaceCss).toContain('.ms-app.mode-terminal .ms-sidebar.is-sb-collapsing');
+
+    vi.useFakeTimers();
+    try {
+      const ctx = loadShell();
+      const { win, Shell, Store, document: doc } = ctx;
+      Object.defineProperty(win, 'innerWidth', { value: 375, writable: true, configurable: true });
+      let reducedMotion = false;
+      win.matchMedia = (q) => ({ matches: q.includes('prefers-reduced-motion') ? reducedMotion : false });
+      const anims = [];
+      win.HTMLElement.prototype.animate = function (keyframes, options) {
+        const anim = { el: this, keyframes, options, onfinish: null, oncancel: null, cancel: vi.fn() };
+        anims.push(anim);
+        return anim;
+      };
+
+      seedLocalTmux(Store);
+      Shell.render();
+
+      const tool = doc.createElement('button');
+      tool.className = 'terminal-refresh-btn';
+      doc.getElementById('ms-mobile-tools').appendChild(tool);
+
+      const trigger = doc.querySelector('.mobile-workspace-trigger');
+      trigger.focus();
+      Shell.openMobileWorkspaceSheet();
+      expect(doc.getElementById('ms-mobile-workspace-sheet')).not.toBeNull();
+      expect(doc.querySelector('#ms-mobile-workspace-tools .terminal-refresh-btn')).toBe(tool);
+
+      Shell.closeMobileWorkspaceSheet();
+      // Synchronously detaches IDs, restores focus/inert/tools while animating exit node
+      expect(doc.getElementById('ms-mobile-workspace-sheet')).toBeNull();
+      expect(doc.getElementById('ms-mobile-workspace-overlay')).toBeNull();
+      expect(doc.querySelector('.ms-app').inert).toBe(false);
+      expect(trigger.getAttribute('aria-expanded')).toBe('false');
+      expect(doc.activeElement).toBe(trigger);
+      expect(doc.querySelector('#ms-mobile-tools .terminal-refresh-btn')).toBe(tool);
+
+      const closingSheet = doc.querySelector('.ms-mobile-workspace-sheet.is-closing');
+      const closingOverlay = doc.querySelector('.ms-mobile-workspace-overlay.is-closing');
+      expect(closingSheet).not.toBeNull();
+      expect(closingOverlay).not.toBeNull();
+      expect(closingSheet.querySelector('#ms-mobile-workspace-tree')).toBeNull();
+      expect(closingSheet.inert).toBe(true);
+      expect(anims).toHaveLength(2);
+      expect(anims[0].keyframes[1].transform).toBe('translate3d(0, 100%, 0)');
+
+      anims[0].onfinish();
+      expect(doc.querySelector('.ms-mobile-workspace-sheet.is-closing')).toBeNull();
+      expect(doc.querySelector('.ms-mobile-workspace-overlay.is-closing')).toBeNull();
+
+      // Rapid reopen cancels in-flight close animation immediately
+      Shell.openMobileWorkspaceSheet();
+      Shell.closeMobileWorkspaceSheet();
+      expect(doc.querySelectorAll('.ms-mobile-workspace-sheet.is-closing')).toHaveLength(1);
+      const cancelSpy = anims[2].cancel;
+      Shell.openMobileWorkspaceSheet();
+      expect(cancelSpy).toHaveBeenCalledTimes(1);
+      expect(doc.querySelector('.ms-mobile-workspace-sheet.is-closing')).toBeNull();
+      expect(doc.getElementById('ms-mobile-workspace-sheet')).not.toBeNull();
+
+      // { instant: true } and prefers-reduced-motion bypass exit WAAPI animations
+      const countBeforeInstant = anims.length;
+      Shell.closeMobileWorkspaceSheet({ instant: true });
+      expect(anims).toHaveLength(countBeforeInstant);
+      expect(doc.querySelector('.ms-mobile-workspace-sheet.is-closing')).toBeNull();
+
+      reducedMotion = true;
+      Shell.openMobileWorkspaceSheet();
+      Shell.closeMobileWorkspaceSheet();
+      expect(anims).toHaveLength(countBeforeInstant);
+      expect(doc.querySelector('.ms-mobile-workspace-sheet.is-closing')).toBeNull();
+
+      // Desktop left sidebar collapse/expand applies & clears motion classes in mode-terminal
+      win.innerWidth = 1280;
+      const sidebar = doc.querySelector('.ms-sidebar');
+      Shell.render();
+      Shell.setSidebarCollapsed(true);
+      expect(sidebar.classList.contains('is-sb-collapsing')).toBe(true);
+      expect(sidebar.classList.contains('is-sb-expanding')).toBe(false);
+      Shell.setSidebarCollapsed(false);
+      expect(sidebar.classList.contains('is-sb-expanding')).toBe(true);
+      expect(sidebar.classList.contains('is-sb-collapsing')).toBe(false);
+      vi.advanceTimersByTime(250);
+      expect(sidebar.classList.contains('is-sb-expanding')).toBe(false);
+
+      win.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

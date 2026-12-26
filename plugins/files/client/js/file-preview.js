@@ -76,6 +76,10 @@ var FilePreview = (function () {
   var _dockRestoreButton = null;
   var _overlayOpen = false;
   var _overlayDirty = false;
+  var _dockMotionAnim = null;
+  var _dockMotionTimer = null;
+  var _dockMotionToken = 0;
+  var _dockMotionMode = null;
   var _mobileDockTrigger = null;
   var _lastOverlayViewport = null;
   var _currentOpenPath = null;
@@ -1634,8 +1638,86 @@ var FilePreview = (function () {
     btn.hidden = true;
   }
 
+  function _prefersReducedMotion() {
+    return Boolean(typeof window !== 'undefined' && window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  }
+
+  function _clearDockClosingStyles(el) {
+    if (!el) return;
+    el.classList.remove('fp-dock-mobile-drawer-closing', 'fp-dock-desktop-closing');
+    if (el.style) {
+      el.style.position = '';
+      el.style.top = '';
+      el.style.left = '';
+      el.style.right = '';
+      el.style.bottom = '';
+      el.style.height = '';
+      el.style.zIndex = '';
+      el.style.pointerEvents = '';
+    }
+  }
+
+  function _cancelDockMotion(parkIfClosing) {
+    var wasClosing = _dockMotionMode === 'closing';
+    _dockMotionToken++;
+    _dockMotionMode = null;
+    if (_dockMotionTimer != null) {
+      window.clearTimeout(_dockMotionTimer);
+      _dockMotionTimer = null;
+    }
+    var anim = _dockMotionAnim;
+    _dockMotionAnim = null;
+    if (anim) {
+      try { anim.onfinish = null; anim.oncancel = null; anim.cancel(); } catch (_) {}
+    }
+    if (_dockOverlay) {
+      _clearDockClosingStyles(_dockOverlay);
+      if (parkIfClosing && wasClosing && _dockOverlay.isConnected) {
+        _dockOverlay.setAttribute('data-fp-parked', '1');
+        _dockOverlay.remove();
+      }
+    }
+  }
+
+  function _runDockEnterAnim(el, keyframes, duration, easing) {
+    if (!el || _prefersReducedMotion() || typeof el.animate !== 'function') return;
+    _cancelDockMotion(false);
+    var token = ++_dockMotionToken;
+    _dockMotionMode = 'entering';
+    var finishEnter = function () {
+      if (_dockMotionToken !== token) return;
+      _dockMotionMode = null;
+      _dockMotionAnim = null;
+    };
+    var anim = el.animate(keyframes, { duration: duration, easing: easing });
+    if (anim) {
+      _dockMotionAnim = anim;
+      anim.onfinish = finishEnter;
+      anim.oncancel = finishEnter;
+    } else {
+      _dockMotionMode = null;
+    }
+  }
+
+  function _animateMobileDrawerIn(el) {
+    _runDockEnterAnim(
+      el,
+      [{ transform: 'translate3d(100%, 0, 0)' }, { transform: 'translate3d(0, 0, 0)' }],
+      260,
+      'cubic-bezier(0.22, 1, 0.36, 1)'
+    );
+  }
+
   function _openMobileDockDrawer() {
     if (!_isDockOverlayMode() || _dockTabs.length === 0) return false;
+    var wasAlreadyOpen = Boolean(
+      _overlayOpen
+      && _dockOverlay
+      && _dockOverlay.isConnected
+      && _dockOverlay.classList.contains('fp-dock-mobile-drawer')
+      && !_dockOverlay.classList.contains('fp-dock-mobile-drawer-closing')
+    );
+    if (!wasAlreadyOpen || _dockMotionMode === 'closing') _cancelDockMotion(false);
     _ensureDockOverlay();
     _dockOverlay.classList.add('fp-dock-mobile-drawer');
     _dockOverlay.classList.remove('fp-restoring', 'fp-side-maximized');
@@ -1649,18 +1731,61 @@ var FilePreview = (function () {
     _activateDockTab(_activeDockTabId || _dockTabs[0].id);
     _syncMobileDrawerPromote();
     _syncMobileDockTrigger();
+    if (!wasAlreadyOpen) _animateMobileDrawerIn(_dockOverlay);
     return true;
   }
 
   function _closeMobileDockDrawer(silent) {
+    _cancelDockMotion(false);
     _overlayOpen = false;
     document.body.classList.remove('fp-mobile-drawer-open');
+    var canAnimateExit = Boolean(
+      !silent
+      && _dockOverlay
+      && _dockOverlay.isConnected
+      && !_prefersReducedMotion()
+      && typeof _dockOverlay.animate === 'function'
+    );
     if (_dockOverlay) {
       _pauseVideos(_dockOverlay);
       _pauseEditors(_dockOverlay);
       _disposeXlsxPopovers(_dockOverlay);
       _dockOverlay.classList.remove('fp-dock-mobile-drawer');
-      if (_dockOverlay.isConnected) {
+      if (canAnimateExit) {
+        var drawerEl = _dockOverlay;
+        drawerEl.classList.add('fp-dock-mobile-drawer-closing');
+        var token = ++_dockMotionToken;
+        _dockMotionMode = 'closing';
+        var finishClose = function () {
+          if (_dockMotionToken !== token) return;
+          _dockMotionToken++;
+          _dockMotionMode = null;
+          if (_dockMotionTimer != null) {
+            window.clearTimeout(_dockMotionTimer);
+            _dockMotionTimer = null;
+          }
+          var anim = _dockMotionAnim;
+          _dockMotionAnim = null;
+          if (anim) {
+            try { anim.onfinish = null; anim.oncancel = null; anim.cancel(); } catch (_) {}
+          }
+          _clearDockClosingStyles(drawerEl);
+          if (_dockOverlay === drawerEl && drawerEl.isConnected) {
+            drawerEl.setAttribute('data-fp-parked', '1');
+            drawerEl.remove();
+          }
+        };
+        var closeAnim = drawerEl.animate(
+          [{ transform: 'translate3d(0, 0, 0)' }, { transform: 'translate3d(100%, 0, 0)' }],
+          { duration: 220, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' }
+        );
+        if (closeAnim) {
+          _dockMotionAnim = closeAnim;
+          closeAnim.onfinish = finishClose;
+          closeAnim.oncancel = finishClose;
+        }
+        _dockMotionTimer = window.setTimeout(finishClose, 300);
+      } else if (_dockOverlay.isConnected) {
         _dockOverlay.setAttribute('data-fp-parked', '1');
         _dockOverlay.remove();
       }
@@ -1784,6 +1909,13 @@ var FilePreview = (function () {
       return;
     }
     if (!_dockOverlay || !_canDockSideBySide()) return;
+    var wasVisibleDesktop = Boolean(
+      _dockOverlay.isConnected
+      && !_dockHidden
+      && !_dockOverlay.classList.contains('fp-dock-desktop-closing')
+      && !_dockOverlay.classList.contains('fp-dock-mobile-drawer-closing')
+    );
+    if (!wasVisibleDesktop || _dockMotionMode === 'closing') _cancelDockMotion(false);
     _dockHidden = false;
     _removeDockRestoreButton();
     var layout = _dockLayout();
@@ -1834,12 +1966,21 @@ var FilePreview = (function () {
     _activateDockTab(_activeDockTabId || _dockTabs[0].id, preserveRequest);
     _installSideResize();
     _persistDockState(dockWidth, _dockWidthRatio);
+    if (!wasVisibleDesktop && !_restoringDock && !_restoringHidden && _dockOverlay && _dockOverlay.isConnected) {
+      _runDockEnterAnim(
+        _dockOverlay,
+        [{ transform: 'translate3d(28px, 0, 0)', opacity: 0 }, { transform: 'translate3d(0, 0, 0)', opacity: 1 }],
+        200,
+        'cubic-bezier(0.22, 1, 0.36, 1)'
+      );
+    }
   }
 
   /** The dock's place in the layout, empty and invisible until _showDock fills it. */
   function _reserveDockSpace(savedWidth, savedRatio, ratioForWidth) {
     var layout = _dockLayout();
     if (!layout) return;
+    _cancelDockMotion(true);
     _ensureDockOverlay();
     var bounds = _sideWidthBounds();
     var dockWidth = _resolveTargetDockWidth(savedWidth, savedRatio, ratioForWidth, bounds);
@@ -1853,6 +1994,21 @@ var FilePreview = (function () {
 
   function _hideDock(persistHidden) {
     if (!_dockOverlay) return;
+    var canAnimateExit = Boolean(
+      persistHidden !== false
+      && _dockOverlay.isConnected
+      && !_dockHidden
+      && !_dockOverlay.classList.contains('fp-dock-mobile-drawer')
+      && !_dockOverlay.classList.contains('fp-dock-mobile-drawer-closing')
+      && !_dockOverlay.classList.contains('fp-dock-desktop-closing')
+      && !_prefersReducedMotion()
+      && typeof _dockOverlay.animate === 'function'
+    );
+    var rect = canAnimateExit ? _dockOverlay.getBoundingClientRect() : null;
+    if (canAnimateExit && (!rect || !(rect.width > 0 && rect.height > 0))) {
+      canAnimateExit = false;
+    }
+    _cancelDockMotion(false);
     var modalOpen = _overlay && _overlay !== _dockOverlay && _placement !== 'side';
     if (!modalOpen && _shareDialogClose) _shareDialogClose(false);
     _pauseVideos(_dockOverlay);
@@ -1867,10 +2023,55 @@ var FilePreview = (function () {
     }
     _dockHidden = true;
     _cleanupSideResize();
-    _dockOverlay.setAttribute('data-fp-parked', '1');
-    _dockOverlay.remove();
-    document.body.classList.remove('fp-side-open');
-    _syncDockOpenWidth(0);
+    if (canAnimateExit) {
+      document.body.classList.remove('fp-side-open');
+      _syncDockOpenWidth(0);
+      var dockEl = _dockOverlay;
+      dockEl.classList.add('fp-dock-desktop-closing');
+      dockEl.style.position = 'fixed';
+      dockEl.style.top = rect.top + 'px';
+      dockEl.style.left = rect.left + 'px';
+      dockEl.style.width = rect.width + 'px';
+      dockEl.style.height = rect.height + 'px';
+      dockEl.style.zIndex = '40';
+      dockEl.style.pointerEvents = 'none';
+      var token = ++_dockMotionToken;
+      _dockMotionMode = 'closing';
+      var finishClose = function () {
+        if (_dockMotionToken !== token) return;
+        _dockMotionToken++;
+        _dockMotionMode = null;
+        if (_dockMotionTimer != null) {
+          window.clearTimeout(_dockMotionTimer);
+          _dockMotionTimer = null;
+        }
+        var anim = _dockMotionAnim;
+        _dockMotionAnim = null;
+        if (anim) {
+          try { anim.onfinish = null; anim.oncancel = null; anim.cancel(); } catch (_) {}
+        }
+        _clearDockClosingStyles(dockEl);
+        if (_dockOverlay === dockEl && dockEl.isConnected) {
+          dockEl.setAttribute('data-fp-parked', '1');
+          dockEl.remove();
+        }
+      };
+      var closeAnim = dockEl.animate(
+        [{ transform: 'translate3d(0, 0, 0)', opacity: 1 }, { transform: 'translate3d(28px, 0, 0)', opacity: 0 }],
+        { duration: 170, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' }
+      );
+      if (closeAnim) {
+        _dockMotionAnim = closeAnim;
+        closeAnim.onfinish = finishClose;
+        closeAnim.oncancel = finishClose;
+      }
+      _dockMotionTimer = window.setTimeout(finishClose, 250);
+    } else {
+      _dockOverlay.setAttribute('data-fp-parked', '1');
+      _dockOverlay.remove();
+      document.body.classList.remove('fp-side-open');
+      _syncDockOpenWidth(0);
+    }
     if (!modalOpen) {
       _placement = 'modal';
       _overlay = null;
@@ -2142,6 +2343,7 @@ var FilePreview = (function () {
   }
 
   function _destroyDock(preservePersisted, preserveModal) {
+    _cancelDockMotion(true);
     _overlayOpen = false;
     _overlayDirty = false;
     document.body.classList.remove('fp-mobile-drawer-open');
@@ -2667,6 +2869,7 @@ var FilePreview = (function () {
       }
       var tab;
       if (_isDockOverlayMode() && opts.revealOverlay && !_overlayOpen) {
+        _cancelDockMotion(false);
         _ensureDockOverlay();
         _dockOverlay.classList.add('fp-dock-mobile-drawer');
         _dockOverlay.classList.remove('fp-restoring', 'fp-side-maximized');
@@ -2676,6 +2879,7 @@ var FilePreview = (function () {
         if (_dockOverlay.parentNode !== document.body) document.body.appendChild(_dockOverlay);
         _overlayOpen = true;
         document.body.classList.add('fp-mobile-drawer-open');
+        _animateMobileDrawerIn(_dockOverlay);
       }
       if (!_isDockOverlayMode() && _dockOverlay && _dockHidden) {
         tab = _stashInHiddenDock(quietOverlay, modal, path);
@@ -3048,6 +3252,7 @@ var FilePreview = (function () {
     }
 
     var oldContextKey = _dockContextKey;
+    _cancelDockMotion(true);
     _dockRestoreCheckedKey = null;
     _dockContextGeneration++;
     if (oldContextKey) {
@@ -3466,6 +3671,7 @@ var FilePreview = (function () {
     // the space now means it attaches at the final size, not once more when they arrive.
     if (saved.hidden) {
       if (_dockOverlay && _dockOverlay.isConnected) {
+        _cancelDockMotion(true);
         _dockOverlay.remove();
         document.body.classList.remove('fp-side-open');
         _syncDockOpenWidth(0);

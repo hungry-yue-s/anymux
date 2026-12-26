@@ -174,14 +174,28 @@
   .mobile-keyboard-open .mobile-title small { display:none; }
 
   /* Sessions arrive from the thumb edge, with their existing actions intact. */
-  .ms-mobile-workspace-overlay { background:var(--ui-scrim,var(--ui-backdrop-scrim)); backdrop-filter:blur(5px); -webkit-backdrop-filter:blur(5px); }
+  @keyframes ms-mobile-overlay-in {
+    from { opacity:0; }
+    to { opacity:1; }
+  }
+  @keyframes ms-mobile-sheet-in {
+    from { opacity:.72; transform:translate3d(0,100%,0); }
+    to { opacity:1; transform:translate3d(0,0,0); }
+  }
+  .ms-mobile-workspace-overlay {
+    background:var(--ui-scrim,var(--ui-backdrop-scrim)); backdrop-filter:blur(5px); -webkit-backdrop-filter:blur(5px);
+    animation:ms-mobile-overlay-in 220ms ease-out both;
+  }
   .ms-mobile-workspace-sheet {
     display:flex; top:auto; bottom:0; left:0; right:0; width:100%;
     max-height:min(88dvh,760px); max-height:min(calc(var(--mobile-viewport-height,100dvh) - 24px),760px);
     padding:12px max(16px,env(safe-area-inset-right,0px)) calc(12px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));
     border:1px solid var(--workspace-line-strong); border-bottom:0; border-radius:24px 24px 0 0;
     color:var(--workspace-text); background:var(--workspace-sidebar); box-shadow:var(--ui-shadow-sheet,var(--ui-shadow-md));
+    animation:ms-mobile-sheet-in 260ms cubic-bezier(.22,1,.36,1) both; will-change:transform;
   }
+  .ms-mobile-workspace-overlay.is-closing,
+  .ms-mobile-workspace-sheet.is-closing { pointer-events:none; animation:none; }
   .ms-mobile-workspace-sheet::before { content:""; align-self:center; width:32px; height:4px; margin:0 0 8px; border-radius:4px; background:var(--workspace-line-strong); }
   .ms-mobile-workspace-head { padding:0 0 10px; min-height:48px; }
   .ms-mobile-workspace-head strong { font-size:20px; letter-spacing:-.03em; }

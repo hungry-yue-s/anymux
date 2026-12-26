@@ -73,6 +73,31 @@
     display:inline-flex; flex:0 0 auto; width:auto; min-width:44px; height:44px;
     padding:0 6px 0 2px; gap:3px; white-space:nowrap;
   }
+  .fp-dock.fp-dock-mobile-drawer-closing .fp-header .fp-btn-promote,
+  .fp-dock.fp-dock-mobile-drawer-closing .fp-header .fp-btn-close { display:none; }
+  .fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer-closing {
+    background:var(--fp-panel);
+  }
+  .fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer-closing .fp-header {
+    min-height:52px; gap:6px;
+    padding:4px max(10px,env(safe-area-inset-right, 0px)) 4px max(12px,env(safe-area-inset-left, 0px));
+    padding-top:max(4px,env(safe-area-inset-top, 0px));
+    background:var(--fp-panel);
+  }
+  .fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer-closing .fp-title {
+    font-size:15px; font-weight:600; color:var(--fp-text); direction:ltr;
+  }
+  .fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer-closing .fp-header .fp-btn,
+  .fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer-closing .fp-actions .fp-btn-more {
+    flex:0 0 44px; width:44px; min-width:44px; height:44px; border-radius:12px;
+  }
+  .fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer-closing:not(.fp-has-back) .fp-header .fp-btn-back {
+    display:none;
+  }
+  .fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer-closing.fp-has-back .fp-header .fp-btn-back {
+    display:inline-flex; flex:0 0 auto; width:auto; min-width:44px; height:44px;
+    padding:0 6px 0 2px; gap:3px; white-space:nowrap;
+  }
   .fp-header .fp-btn-more { flex:0 0 44px; min-width:44px; width:44px; }
   .fp-body { width:100%; max-width:100%; min-width:0; overflow-x:hidden; }
 

@@ -978,6 +978,8 @@ export class SeamWindowSession {
     this._resizeHistoryEnv = null;
     this._settledViewportEnv = null;
     this._mobilePaneDrawerOpen = false;
+    this._mobilePaneDrawerClosing = null;
+    this._mobilePaneDrawerOpenTimer = null;
     this.cleanups = [];
     this.panes = new Map();
     this.context = null;
@@ -6852,12 +6854,133 @@ export class SeamWindowSession {
     }
   }
 
+  _flushClosingMobilePaneDrawer() {
+    const closing = this._mobilePaneDrawerClosing;
+    if (!closing) return;
+    this._mobilePaneDrawerClosing = null;
+    if (closing.done) return;
+    closing.done = true;
+    if (closing.timer != null) {
+      this.global.clearTimeout(closing.timer);
+      closing.timer = null;
+    }
+    for (const anim of closing.anims || []) {
+      if (!anim) continue;
+      try { anim.onfinish = null; anim.oncancel = null; anim.cancel(); } catch {}
+    }
+    closing.anims = [];
+    for (const node of closing.nodes || []) {
+      if (node && node.isConnected) node.remove();
+    }
+    closing.nodes = [];
+  }
+
   _setMobilePaneDrawerOpen(open) {
-    this._mobilePaneDrawerOpen = Boolean(open);
+    const wasOpen = Boolean(this._mobilePaneDrawerOpen);
+    const nextOpen = Boolean(open);
+    this._mobilePaneDrawerOpen = nextOpen;
     const drawer = this.mobilePaneBar?.querySelector?.('.seam-mobile-pane-drawer');
     const backdrop = this.mobilePaneBar?.querySelector?.('.seam-mobile-pane-backdrop');
-    if (drawer) drawer.hidden = !this._mobilePaneDrawerOpen;
-    if (backdrop) backdrop.hidden = !this._mobilePaneDrawerOpen;
+    const doc = this.global.document;
+    const reducedMotion = Boolean(this.global.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
+
+    if (!wasOpen && nextOpen) {
+      this._flushClosingMobilePaneDrawer();
+      if (drawer) drawer.hidden = false;
+      if (backdrop) backdrop.hidden = false;
+      if (!reducedMotion && (drawer || backdrop)) {
+        if (this._mobilePaneDrawerOpenTimer != null) {
+          this.global.clearTimeout(this._mobilePaneDrawerOpenTimer);
+          this._mobilePaneDrawerOpenTimer = null;
+        }
+        drawer?.classList.add('is-opening');
+        backdrop?.classList.add('is-opening');
+        this._mobilePaneDrawerOpenTimer = this.global.setTimeout(() => {
+          this._mobilePaneDrawerOpenTimer = null;
+          drawer?.classList.remove('is-opening');
+          backdrop?.classList.remove('is-opening');
+        }, 280);
+      }
+      this._syncMobileDrawerAria();
+      return;
+    }
+
+    if (wasOpen && !nextOpen) {
+      if (this._mobilePaneDrawerOpenTimer != null) {
+        this.global.clearTimeout(this._mobilePaneDrawerOpenTimer);
+        this._mobilePaneDrawerOpenTimer = null;
+      }
+      drawer?.classList.remove('is-opening');
+      backdrop?.classList.remove('is-opening');
+      if (!reducedMotion && drawer && typeof drawer.animate === 'function' && doc?.body) {
+        this._flushClosingMobilePaneDrawer();
+        const nodes = [];
+        const closing = { nodes, anims: [], timer: null, done: false };
+        const cleanup = () => {
+          if (closing.done) return;
+          closing.done = true;
+          if (closing.timer != null) {
+            this.global.clearTimeout(closing.timer);
+            closing.timer = null;
+          }
+          for (const anim of closing.anims) {
+            if (!anim) continue;
+            try { anim.onfinish = null; anim.oncancel = null; anim.cancel(); } catch {}
+          }
+          closing.anims = [];
+          for (const node of closing.nodes) {
+            if (node && node.isConnected) node.remove();
+          }
+          closing.nodes = [];
+          if (this._mobilePaneDrawerClosing === closing) this._mobilePaneDrawerClosing = null;
+        };
+        let backdropClone = null;
+        if (backdrop) {
+          backdropClone = backdrop.cloneNode(false);
+          if (backdropClone.id) backdropClone.removeAttribute('id');
+          backdropClone.hidden = false;
+          backdropClone.classList.add('is-closing');
+          backdropClone.setAttribute('aria-hidden', 'true');
+          doc.body.appendChild(backdropClone);
+          nodes.push(backdropClone);
+        }
+        const drawerClone = drawer.cloneNode(true);
+        if (drawerClone.id) drawerClone.removeAttribute('id');
+        for (const el of drawerClone.querySelectorAll('[id]')) el.removeAttribute('id');
+        drawerClone.hidden = false;
+        drawerClone.classList.add('is-closing');
+        drawerClone.setAttribute('aria-hidden', 'true');
+        drawerClone.inert = true;
+        doc.body.appendChild(drawerClone);
+        nodes.push(drawerClone);
+        this._mobilePaneDrawerClosing = closing;
+        drawer.hidden = true;
+        if (backdrop) backdrop.hidden = true;
+        this._syncMobileDrawerAria();
+
+        const drawerAnim = drawerClone.animate(
+          [{ transform: 'translate3d(0, 0, 0)', opacity: 1 }, { transform: 'translate3d(0, 100%, 0)', opacity: 0.72 }],
+          { duration: 190, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' }
+        );
+        if (drawerAnim) {
+          closing.anims.push(drawerAnim);
+          drawerAnim.onfinish = cleanup;
+          drawerAnim.oncancel = cleanup;
+        }
+        if (backdropClone && typeof backdropClone.animate === 'function') {
+          const backdropAnim = backdropClone.animate(
+            [{ opacity: 1 }, { opacity: 0 }],
+            { duration: 170, easing: 'ease-out', fill: 'forwards' }
+          );
+          if (backdropAnim) closing.anims.push(backdropAnim);
+        }
+        closing.timer = this.global.setTimeout(cleanup, 260);
+        return;
+      }
+    }
+
+    if (drawer) drawer.hidden = !nextOpen;
+    if (backdrop) backdrop.hidden = !nextOpen;
     this._syncMobileDrawerAria();
   }
 
@@ -11609,6 +11732,11 @@ export class SeamWindowSession {
     this._locateFlashTimers.clear();
     this._pendingParkedRevealSync = null;
     this._cancelWindowSlideAnimation({ clearRestBoxes: true });
+    if (this._mobilePaneDrawerOpenTimer != null) {
+      this.global.clearTimeout(this._mobilePaneDrawerOpenTimer);
+      this._mobilePaneDrawerOpenTimer = null;
+    }
+    this._flushClosingMobilePaneDrawer();
     flushStageGhosts(this.treeHost);
     this.resizeObserver?.disconnect();
     this.nativeGeometryObserver?.disconnect();

@@ -5670,4 +5670,86 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     expect(header.querySelector('.seam-mobile-header-switcher')).toBeNull();
     f.close();
   });
+
+  it('animates mobile pane drawer enter via .is-opening and detached .is-closing clones without breaking drawer.hidden contract', async () => {
+    const f = fixture();
+    const doc = f.win.document;
+    const header = doc.createElement('header');
+    header.className = 'mobile-header';
+    doc.body.prepend(header);
+    f.win.MobileUI = { isMobile: () => true };
+    f.win.matchMedia = () => ({ matches: false });
+    const anims = [];
+    f.win.HTMLElement.prototype.animate = function (keyframes, options) {
+      const anim = { el: this, keyframes, options, onfinish: null, oncancel: null, cancel: vi.fn() };
+      anims.push(anim);
+      return anim;
+    };
+
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    await session.ready;
+    const socket = f.sockets[0];
+    socket.readyState = 1;
+    socket.onopen?.();
+    socket.onmessage({ data: JSON.stringify({
+      type: 'ready',
+      protocol: 1,
+      instanceId: '42:123',
+      sessionId: '$1',
+      windowId: '@1',
+      windowCols: 48,
+      windowRows: 30,
+      sizeLease: 'owner',
+      inputAllowed: true,
+      parkedStage: true,
+    }) });
+    sendLayout(socket, {
+      windowCols: 48,
+      windowRows: 30,
+      activePaneId: '%1',
+      panes: [
+        { id: '%1', index: 0, active: true, width: 48, height: 30, command: 'codex' },
+        { id: '%2', index: 1, active: false, width: 48, height: 30, command: 'fish', parked: true },
+      ],
+      tree: { type: 'pane', paneId: '%1', width: 48, height: 30 },
+    });
+
+    const btn = () => header.querySelector('.seam-mobile-pane-current');
+    btn().click();
+    const drawer = session.mobilePaneBar.querySelector('.seam-mobile-pane-drawer');
+    const backdrop = session.mobilePaneBar.querySelector('.seam-mobile-pane-backdrop');
+    expect(drawer.hidden).toBe(false);
+    expect(drawer.classList.contains('is-opening')).toBe(true);
+    expect(backdrop.classList.contains('is-opening')).toBe(true);
+
+    // Live rebuild while already open preserves drawer visibility without re-triggering .is-opening
+    session._renderMobilePaneBar();
+    const rebuiltDrawer = session.mobilePaneBar.querySelector('.seam-mobile-pane-drawer');
+    expect(rebuiltDrawer.hidden).toBe(false);
+    expect(rebuiltDrawer.classList.contains('is-opening')).toBe(false);
+
+    // Tapping close sets live drawer.hidden synchronously and plays WAAPI exit on detached .is-closing clones
+    btn().click();
+    expect(rebuiltDrawer.hidden).toBe(true);
+    const closingDrawer = doc.body.querySelector('.seam-mobile-pane-drawer.is-closing');
+    const closingBackdrop = doc.body.querySelector('.seam-mobile-pane-backdrop.is-closing');
+    expect(closingDrawer).not.toBeNull();
+    expect(closingBackdrop).not.toBeNull();
+    expect(closingDrawer.hidden).toBe(false);
+    expect(anims).toHaveLength(2);
+    expect(anims[0].keyframes[1].transform).toBe('translate3d(0, 100%, 0)');
+
+    anims[0].onfinish();
+    expect(doc.body.querySelector('.seam-mobile-pane-drawer.is-closing')).toBeNull();
+    expect(doc.body.querySelector('.seam-mobile-pane-backdrop.is-closing')).toBeNull();
+
+    // dispose() flushes any in-flight closing clones
+    btn().click();
+    btn().click();
+    expect(doc.body.querySelector('.seam-mobile-pane-drawer.is-closing')).not.toBeNull();
+    session.dispose();
+    expect(doc.body.querySelector('.seam-mobile-pane-drawer.is-closing')).toBeNull();
+    expect(doc.body.querySelector('.seam-mobile-pane-backdrop.is-closing')).toBeNull();
+    f.close();
+  });
 });

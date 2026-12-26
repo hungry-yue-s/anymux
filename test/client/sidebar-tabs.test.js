@@ -1248,5 +1248,106 @@ describe('tabs in the order the user puts them', () => {
     expect(mobileFilesCss).toMatch(/\.fp-overlay\.fp-side\.fp-dock\.fp-dock-mobile-drawer:not\(\.fp-has-back\)\s+\.fp-header\s+\.fp-btn-back\s*\{\s*display:\s*none;\s*\}/);
     expect(mobileFilesCss).toMatch(/\.fp-overlay\.fp-side\.fp-dock\.fp-dock-mobile-drawer\.fp-has-back\s+\.fp-header\s+\.fp-btn-back\s*\{[^}]*white-space:\s*nowrap/);
     expect(mobileFilesCss).toMatch(/\.fp-header\s+\.fp-btn-back\s*\{[^}]*white-space:\s*nowrap/);
+
+    const filesCss = fs.readFileSync('plugins/files/client/css/files.css', 'utf8');
+    expect(filesCss).toContain('.fp-dock.fp-dock-mobile-drawer-closing');
+    expect(filesCss).toContain('.fp-dock.fp-dock-desktop-closing');
+    expect(filesCss).toContain('@keyframes fp-restore-in');
+    expect(workspaceFilesCss).toContain('.fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer-closing');
+    expect(mobileFilesCss).toContain('.fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer-closing');
+  });
+
+  it('animates mobile dock drawer and desktop right dock appear/disappear while preserving synchronous state and canceling cleanly on reopen', async () => {
+    const mobileCtx = setup({ context: null, width: 390 });
+    const { win: mWin, doc: mDoc, preview: mPreview } = mobileCtx;
+    let mReduced = false;
+    mWin.matchMedia = (q) => ({ matches: q.includes('prefers-reduced-motion') ? mReduced : false });
+    const mAnims = [];
+    mWin.HTMLElement.prototype.animate = function (keyframes, options) {
+      const anim = { el: this, keyframes, options, onfinish: null, oncancel: null, cancel: vi.fn() };
+      mAnims.push(anim);
+      return anim;
+    };
+
+    const mSaved = JSON.stringify({
+      version: 1,
+      tabs: [{ path: '/tmp/one.md', paneId: '%1' }, { path: '/tmp/two.md', paneId: '%1' }],
+      activePath: '/tmp/one.md',
+      hidden: false,
+    });
+    mWin.localStorage.setItem(mPreview._test.dockStateKey('local', '@0', INSTANCE), mSaved);
+    await mPreview.switchDockContext('local', '@0', INSTANCE);
+
+    const trigger = mDoc.querySelector('.fp-mobile-dock-trigger');
+    expect(trigger).not.toBeNull();
+    trigger.click();
+    expect(mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer')).not.toBeNull();
+    expect(mAnims).toHaveLength(1);
+    expect(mAnims[0].keyframes[0].transform).toBe('translate3d(100%, 0, 0)');
+    expect(mAnims[0].keyframes[1].transform).toBe('translate3d(0, 0, 0)');
+
+    // Switching dock tab while drawer is already open must not replay slide-in
+    const tabs = mPreview.listDockTabs();
+    expect(mPreview.openDockTab(tabs[1].tabId)).toBe(true);
+    expect(mAnims).toHaveLength(1);
+
+    // Closing drawer synchronously clears .fp-dock-mobile-drawer and animates .fp-dock-mobile-drawer-closing
+    mDoc.querySelector('.fp-mobile-drawer-close').click();
+    expect(mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer')).toBeNull();
+    const closingDrawer = mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer-closing');
+    expect(closingDrawer).not.toBeNull();
+    expect(mAnims).toHaveLength(2);
+    expect(mAnims[1].keyframes[1].transform).toBe('translate3d(100%, 0, 0)');
+    mAnims[1].onfinish();
+    expect(mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer-closing')).toBeNull();
+    expect(closingDrawer.isConnected).toBe(false);
+
+    // Reopening mid-close cancels exit animation cleanly without detaching reopened drawer
+    trigger.click();
+    expect(mAnims).toHaveLength(3);
+    mDoc.querySelector('.fp-mobile-drawer-close').click();
+    expect(mAnims).toHaveLength(4);
+    const exitCancel = mAnims[3].cancel;
+    trigger.click();
+    expect(exitCancel).toHaveBeenCalledTimes(1);
+    expect(mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer')).not.toBeNull();
+    expect(mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer-closing')).toBeNull();
+
+    // Reduced motion skips close animation synchronously
+    mReduced = true;
+    const beforeReduced = mAnims.length;
+    mDoc.querySelector('.fp-mobile-drawer-close').click();
+    expect(mAnims).toHaveLength(beforeReduced);
+    expect(mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer-closing')).toBeNull();
+
+    // Desktop right dock animates enter and floated exit with synchronously visible restore pill
+    const desktopCtx = setup({ width: 1440 });
+    const { win: dWin, doc: dDoc, preview: dPreview } = desktopCtx;
+    dWin.matchMedia = () => ({ matches: false });
+    const dAnims = [];
+    dWin.HTMLElement.prototype.animate = function (keyframes, options) {
+      const anim = { el: this, keyframes, options, onfinish: null, oncancel: null, cancel: vi.fn() };
+      dAnims.push(anim);
+      return anim;
+    };
+    await dockFile(dPreview, '/tmp/desktop-doc.md');
+    const desktopDock = dDoc.querySelector('.fp-dock');
+    expect(desktopDock).not.toBeNull();
+    expect(dAnims).toHaveLength(1);
+    expect(dAnims[0].keyframes[0].transform).toBe('translate3d(28px, 0, 0)');
+
+    desktopDock.getBoundingClientRect = () => ({ top: 44, left: 960, width: 480, height: 700, right: 1440, bottom: 744 });
+    dDoc.querySelector('.fp-btn-placement').click();
+    expect(dDoc.body.classList.contains('fp-side-open')).toBe(false);
+    expect(dDoc.querySelector('.fp-dock-restore')).not.toBeNull();
+    expect(desktopDock.classList.contains('fp-dock-desktop-closing')).toBe(true);
+    expect(desktopDock.style.position).toBe('fixed');
+    expect(dAnims).toHaveLength(2);
+    expect(dAnims[1].keyframes[1].transform).toBe('translate3d(28px, 0, 0)');
+
+    dAnims[1].onfinish();
+    expect(desktopDock.classList.contains('fp-dock-desktop-closing')).toBe(false);
+    expect(desktopDock.style.position).toBe('');
+    expect(desktopDock.isConnected).toBe(false);
   });
 });

@@ -55,6 +55,16 @@
   border-radius: 8px 0 0 8px; background: var(--bg-card); color: var(--accent-blue);
   box-shadow: var(--ui-shadow-sm); cursor: pointer;
   writing-mode: vertical-rl; font-size: 0.78rem;
+  animation: fp-restore-in 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+@keyframes fp-restore-in {
+  from { opacity: 0; transform: translate3d(10px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fp-dock-restore { animation: none; }
 }
 
 .fp-overlay.fp-side.fp-side-maximized .fp-side-resizer { display: none; }
@@ -1335,4 +1345,63 @@ html[data-wallpaper-active] .fp-dock .fp-modal, html[data-wallpaper-active] .fp-
   grid-row: 1;
   min-width: 0;
   min-height: 0;
+}
+
+.fp-dock.fp-dock-mobile-drawer-closing {
+  position: fixed;
+  inset: var(--mobile-viewport-top, 0px) 0 auto 0;
+  width: 100% !important;
+  min-width: 0;
+  max-width: 100vw;
+  height: var(--mobile-viewport-height, 100dvh);
+  z-index: 10000;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
+  background: var(--fp-panel, var(--bg-primary));
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.fp-dock.fp-dock-mobile-drawer-closing .fp-mobile-drawer-bar {
+  grid-column: 1;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  padding: 6px 6px 6px max(10px, env(safe-area-inset-left, 0px));
+  border-top: 1px solid var(--fp-line, var(--border-subtle));
+  background: var(--fp-panel, var(--bg-card));
+}
+
+.fp-dock.fp-dock-mobile-drawer-closing .fp-dock-tabs {
+  grid-column: 2;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  min-height: 52px;
+  padding: 6px max(10px, env(safe-area-inset-right, 0px)) 6px 4px;
+  border-top: 1px solid var(--fp-line, var(--border-subtle));
+  border-bottom: 0;
+  background: var(--fp-panel, var(--bg-card));
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.fp-dock.fp-dock-mobile-drawer-closing .fp-dock-tab-item {
+  min-height: 40px;
+}
+
+.fp-dock.fp-dock-mobile-drawer-closing .fp-dock-panels {
+  grid-column: 1 / -1;
+  grid-row: 1;
+  min-width: 0;
+  min-height: 0;
+}
+
+.fp-dock.fp-dock-desktop-closing {
+  pointer-events: none;
+  will-change: transform, opacity;
 }

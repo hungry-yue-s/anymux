@@ -1031,8 +1031,16 @@ html[data-backdrop-active] :is(.ms-app .subnav,.ms-app .ms-content,.ms-app .ms-s
   to { opacity:1; transform:translateY(0); }
 }
 @keyframes ms-sidebar-content-in {
-  from { opacity:0; transform:translateX(-4px); }
-  to { opacity:1; transform:translateX(0); }
+  from { opacity:0; transform:translate3d(-12px,0,0); }
+  to { opacity:1; transform:translate3d(0,0,0); }
+}
+@keyframes ms-sidebar-expand {
+  from { clip-path:inset(0 calc(100% - 54px) 0 0); }
+  to { clip-path:inset(0 0 0 0); }
+}
+@keyframes ms-sidebar-rail-in {
+  from { opacity:0; transform:translate3d(10px,0,0); }
+  to { opacity:1; transform:translate3d(0,0,0); }
 }
 #ms-server-popover:not([hidden]),
 #ms-sidebar-context-menu:not([hidden]),
@@ -1050,6 +1058,15 @@ html[data-backdrop-active] :is(.ms-app .subnav,.ms-app .ms-content,.ms-app .ms-s
 }
 .workspace-chrome .page-title.is-crumb-rolling {
   animation:ms-crumb-roll 160ms var(--ease-out,cubic-bezier(0.22,1,0.36,1));
+}
+.ms-app.mode-terminal .ms-sidebar.is-sb-expanding {
+  animation:ms-sidebar-expand 220ms var(--ease-out,cubic-bezier(0.22,1,0.36,1));
+}
+.ms-app.mode-terminal .ms-sidebar.is-sb-expanding :is(.server-context,.subnav,.sidebar-footer) {
+  animation:ms-sidebar-content-in 220ms var(--ease-out,cubic-bezier(0.22,1,0.36,1));
+}
+.ms-app.mode-terminal .ms-sidebar.is-sb-collapsing :is(.rail-radar,.sidebar-footer) {
+  animation:ms-sidebar-rail-in 190ms var(--ease-out,cubic-bezier(0.22,1,0.36,1));
 }
 .ms-sidebar .subnav.is-sb-fading,
 .ms-sidebar .rail-radar.is-sb-fading {
