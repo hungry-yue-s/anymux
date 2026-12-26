@@ -99,10 +99,10 @@ describe('AnymuxBackStack', () => {
     stack.push({ id: 'drawer', level: 1, onBack: onBase });
     stack.push({ id: 'sheet', level: 2, onBack: onTop });
 
-    // Close top overlay via UI button -> calls history.back() once, ignores its popstate.
+    // Close top overlay via UI button -> deferred history.back() runs on next tick, ignores its popstate.
     expect(stack.remove('sheet')).toBe(true);
-    expect(backSpy).toHaveBeenCalledTimes(1);
     await waitTick();
+    expect(backSpy).toHaveBeenCalledTimes(1);
     expect(onTop).not.toHaveBeenCalled();
     expect(onBase).not.toHaveBeenCalled();
     expect(stack.list().map(item => item.id)).toEqual(['drawer']);
@@ -141,8 +141,8 @@ describe('AnymuxBackStack', () => {
 
     const removed = stack.removeMatching(item => item.level === 2);
     expect(removed).toBe(2);
-    expect(goSpy).toHaveBeenCalledWith(-2);
     await waitTick();
+    expect(goSpy).toHaveBeenCalledWith(-2);
 
     // The suppressed popstate from history.go(-2) must not close the remaining L1 drawer.
     expect(onDrawer).not.toHaveBeenCalled();
@@ -196,6 +196,73 @@ describe('AnymuxBackStack', () => {
     expect(goSpy).not.toHaveBeenCalled();
     expect(onA).not.toHaveBeenCalled();
     expect(onB).not.toHaveBeenCalled();
+  });
+
+  it('cancels deferred history.back() when Router.go, push(), raw hashchange, or async suspended navigation follows remove()', async () => {
+    const { stack } = setup({ mobile: true, hash: '#/terminal/local' });
+    const routerSource = readFileSync('plugins/ui/client/js/router.js', 'utf8');
+    win.eval(routerSource);
+    const backSpy = vi.spyOn(win.history, 'back');
+    const goSpy = vi.spyOn(win.history, 'go');
+    const replaceStateSpy = vi.spyOn(win.history, 'replaceState');
+    const pushStateSpy = vi.spyOn(win.history, 'pushState');
+
+    // 1. remove() + sync Router.go() consumes pending sentinel via location.replace and never fires history.back()
+    stack.push({ id: 'workspace-sheet', level: 2, onBack: vi.fn() });
+    expect(stack.remove('workspace-sheet')).toBe(true);
+    win.Router.go({ name: 'settings', params: {} });
+    await waitTick();
+    expect(win.location.hash).toBe('#/settings');
+    expect(backSpy).not.toHaveBeenCalled();
+    expect(goSpy).not.toHaveBeenCalled();
+
+    // 2. remove() + sync push(B) reuses pending sentinel via replaceState instead of history.back() + pushState()
+    const onPalette = vi.fn();
+    stack.push({ id: 'workspace-sheet', level: 2, onBack: vi.fn() });
+    const pushCountBefore = pushStateSpy.mock.calls.length;
+    stack.remove('workspace-sheet');
+    stack.push({ id: 'command-palette', level: 2, onBack: onPalette });
+    await waitTick();
+    expect(backSpy).not.toHaveBeenCalled();
+    expect(pushStateSpy).toHaveBeenCalledTimes(pushCountBefore);
+    expect(replaceStateSpy).toHaveBeenCalled();
+    expect(stack.has('command-palette')).toBe(true);
+    expect(onPalette).not.toHaveBeenCalled();
+
+    // 3. remove() + raw location.hash mutation cancels pending recycle via hashchange / href guard
+    stack.remove('command-palette');
+    win.location.hash = '#/servers/local/performance';
+    await waitTick();
+    expect(win.location.hash).toBe('#/servers/local/performance');
+    expect(backSpy).not.toHaveBeenCalled();
+
+    // 4. suspendRecycle() protects async navigation (e.g. async workbench create / Quick SSH)
+    stack.push({ id: 'workspace-sheet', level: 2, onBack: vi.fn() });
+    stack.suspendRecycle();
+    stack.remove('workspace-sheet');
+    await waitTick();
+    expect(backSpy).not.toHaveBeenCalled();
+    win.Router.go({ name: 'workbench', params: { serverId: 'local', viewId: 'v-new' } });
+    stack.resumeRecycle();
+    await waitTick();
+    expect(win.location.hash).toBe('#/workbench/local/v-new');
+    expect(backSpy).not.toHaveBeenCalled();
+
+    // 5. Aborted async navigation (URL unchanged) recycles sentinel once resumeRecycle() runs
+    stack.push({ id: 'workspace-sheet', level: 2, onBack: vi.fn() });
+    stack.suspendRecycle();
+    stack.remove('workspace-sheet');
+    await waitTick();
+    expect(backSpy).not.toHaveBeenCalled();
+    stack.resumeRecycle();
+    await waitTick();
+    expect(backSpy).toHaveBeenCalledTimes(1);
+
+    // 6. push() defensively accepts opts.close alias when opts.onBack is omitted
+    const closeAlias = vi.fn();
+    stack.push({ id: 'md-review', level: 2, close: closeAlias });
+    expect(stack.handleBack()).toBe(true);
+    expect(closeAlias).toHaveBeenCalledWith({ source: 'back', id: 'md-review' });
   });
 });
 

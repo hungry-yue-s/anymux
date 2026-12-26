@@ -168,7 +168,12 @@
     if (!loc) return;
     var target = serialize(route);
     if ((loc.hash || '') === target) return;
-    if (opts && opts.replace && typeof loc.replace === 'function') {
+    var consumedSentinel = Boolean(
+      global.AnymuxBackStack
+      && typeof global.AnymuxBackStack.consumePendingSentinel === 'function'
+      && global.AnymuxBackStack.consumePendingSentinel()
+    );
+    if (((opts && opts.replace) || consumedSentinel) && typeof loc.replace === 'function') {
       loc.replace(target);
       return;
     }

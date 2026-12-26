@@ -89,8 +89,8 @@
     modal.className = 'ms-modal sv-modal' + (mobile ? ' is-mobile-master-detail' : '');
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
-    modal.setAttribute('aria-label', '会话档案');
-    modal.innerHTML = '<div class="sv-head"><div class="sv-head-title"><strong>会话档案</strong><span class="sv-host-pill" data-sv-host></span></div><button type="button" class="ms-btn" data-sv-close>关闭</button></div>'
+    modal.setAttribute('aria-label', '对话档案');
+    modal.innerHTML = '<div class="sv-head"><div class="sv-head-title"><strong>对话档案</strong><span class="sv-host-pill" data-sv-host></span></div><button type="button" class="ms-btn" data-sv-close>关闭</button></div>'
       + '<div class="sv-summary" data-sv-summary>正在汇总用量…</div>'
       + '<div class="sv-controls">'
       + '<select class="ms-btn" data-sv-provider aria-label="筛选 Agent"><option value="">全部 Agent</option><option value="claude">Claude</option><option value="codex">Codex</option><option value="gemini">Gemini</option><option value="opencode">OpenCode</option></select>'
@@ -190,9 +190,18 @@
       searchSeq += 1;
       detailSeq += 1;
       var fromPopstate = Boolean(opts && opts.fromPopstate);
-      closeMobileDetail({ fromPopstate: fromPopstate });
-      if (mobile && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
-        window.AnymuxBackStack.remove(MODAL_BACK_ID, { fromPopstate: fromPopstate });
+      var hadDetail = mobileDetailOpen || modal.classList.contains('is-mobile-detail-open');
+      mobileDetailOpen = false;
+      modal.classList.remove('is-mobile-detail-open');
+      if (mobile && window.AnymuxBackStack) {
+        if (hadDetail && typeof window.AnymuxBackStack.removeMatching === 'function') {
+          window.AnymuxBackStack.removeMatching(function (entry) {
+            return entry && (entry.id === DETAIL_BACK_ID || entry.id === MODAL_BACK_ID);
+          }, { fromPopstate: fromPopstate });
+        } else if (typeof window.AnymuxBackStack.remove === 'function') {
+          if (hadDetail) window.AnymuxBackStack.remove(DETAIL_BACK_ID, { fromPopstate: fromPopstate });
+          window.AnymuxBackStack.remove(MODAL_BACK_ID, { fromPopstate: fromPopstate });
+        }
       }
       document.removeEventListener('keydown', onKeyDown, true);
       if (activeClose === close) activeClose = null;
@@ -204,7 +213,7 @@
       window.AnymuxBackStack.push({
         id: MODAL_BACK_ID,
         level: 3,
-        label: '会话档案',
+        label: '对话档案',
         onBack: function () { close(false, { fromPopstate: true }); },
       });
     }

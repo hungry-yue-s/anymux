@@ -6,6 +6,10 @@
   var _seq = 0;
   var _suppressPopCount = 0;
   var _suppressTimer = null;
+  var _pendingRecycle = 0;
+  var _recycleTimer = null;
+  var _recycleFromHref = '';
+  var _suspendRecycleDepth = 0;
   var _enabledOverride = null;
 
   function isEnabled() {
@@ -17,11 +21,32 @@
     return Boolean(global.__anymuxAndroidBackBridge);
   }
 
+  function currentHref() {
+    try {
+      return global.location ? String(global.location.href || '') : '';
+    } catch (_err) {
+      return '';
+    }
+  }
+
   function clearSuppressTimer() {
     if (_suppressTimer !== null) {
       clearTimeout(_suppressTimer);
       _suppressTimer = null;
     }
+  }
+
+  function clearRecycleTimer() {
+    if (_recycleTimer !== null) {
+      clearTimeout(_recycleTimer);
+      _recycleTimer = null;
+    }
+  }
+
+  function cancelPendingRecycle() {
+    clearRecycleTimer();
+    _pendingRecycle = 0;
+    _recycleFromHref = '';
   }
 
   function bumpSuppress(count) {
@@ -78,6 +103,52 @@
     }
   }
 
+  function flushPendingRecycle() {
+    _recycleTimer = null;
+    if (_pendingRecycle <= 0 || _suspendRecycleDepth > 0) return;
+    if (_recycleFromHref && currentHref() !== _recycleFromHref) {
+      cancelPendingRecycle();
+      return;
+    }
+    var count = _pendingRecycle;
+    cancelPendingRecycle();
+    recycleSentinel(count);
+  }
+
+  function scheduleRecycle(count) {
+    if (count <= 0 || isAndroidBridge() || !global.history) return;
+    if (_pendingRecycle === 0) {
+      _recycleFromHref = currentHref();
+    }
+    _pendingRecycle += count;
+    if (_suspendRecycleDepth === 0 && _recycleTimer === null) {
+      _recycleTimer = setTimeout(flushPendingRecycle, 0);
+    }
+  }
+
+  function consumePendingSentinel() {
+    if (_pendingRecycle <= 0) return false;
+    cancelPendingRecycle();
+    return true;
+  }
+
+  function suspendRecycle() {
+    _suspendRecycleDepth += 1;
+    clearRecycleTimer();
+  }
+
+  function resumeRecycle() {
+    _suspendRecycleDepth = Math.max(0, _suspendRecycleDepth - 1);
+    if (_suspendRecycleDepth > 0 || _pendingRecycle <= 0) return;
+    if (_recycleFromHref && currentHref() !== _recycleFromHref) {
+      cancelPendingRecycle();
+      return;
+    }
+    if (_recycleTimer === null) {
+      _recycleTimer = setTimeout(flushPendingRecycle, 0);
+    }
+  }
+
   function push(opts) {
     if (!isEnabled() || !opts || typeof opts.id !== 'string' || !opts.id) {
       return false;
@@ -85,7 +156,9 @@
     var id = opts.id;
     var level = typeof opts.level === 'number' ? opts.level : 2;
     var label = typeof opts.label === 'string' ? opts.label : '';
-    var onBack = typeof opts.onBack === 'function' ? opts.onBack : null;
+    var onBack = typeof opts.onBack === 'function'
+      ? opts.onBack
+      : (typeof opts.close === 'function' ? opts.close : null);
 
     for (var i = 0; i < _stack.length; i++) {
       if (_stack[i].id === id) {
@@ -107,12 +180,24 @@
       seq: ++_seq,
     };
 
-    if (!isAndroidBridge() && global.history && typeof global.history.pushState === 'function') {
-      try {
-        global.history.pushState({ __anymuxBack: id, __anymuxSeq: entry.seq }, '');
-        entry.hasSentinel = true;
-      } catch (_err) {
-        entry.hasSentinel = false;
+    if (!isAndroidBridge() && global.history) {
+      if (_pendingRecycle > 0 && typeof global.history.replaceState === 'function') {
+        // Reuse the pending sentinel slot instead of firing async history.back()
+        // followed by pushState, which would race and pop the new overlay.
+        cancelPendingRecycle();
+        try {
+          global.history.replaceState({ __anymuxBack: id, __anymuxSeq: entry.seq }, '');
+          entry.hasSentinel = true;
+        } catch (_err) {
+          entry.hasSentinel = false;
+        }
+      } else if (typeof global.history.pushState === 'function') {
+        try {
+          global.history.pushState({ __anymuxBack: id, __anymuxSeq: entry.seq }, '');
+          entry.hasSentinel = true;
+        } catch (_err) {
+          entry.hasSentinel = false;
+        }
       }
     }
 
@@ -139,7 +224,7 @@
     var entry = _stack.splice(idx, 1)[0];
 
     if (!fromPopstate && syncHistory && entry.hasSentinel) {
-      recycleSentinel(1);
+      scheduleRecycle(1);
     }
     return true;
   }
@@ -175,16 +260,7 @@
     _stack = kept;
 
     if (!fromPopstate && syncHistory && sentinelCount > 0) {
-      if (!isAndroidBridge() && global.history && typeof global.history.go === 'function') {
-        bumpSuppress(1);
-        try {
-          global.history.go(-sentinelCount);
-        } catch (_err) {
-          decrementSuppress(1);
-        }
-      } else if (sentinelCount === 1) {
-        recycleSentinel(1);
-      }
+      scheduleRecycle(sentinelCount);
     }
 
     return removedCount;
@@ -198,10 +274,16 @@
     var syncHistory = options.syncHistory !== false;
     var entry = _stack.pop();
     if (syncHistory && entry.hasSentinel) {
-      recycleSentinel(1);
+      scheduleRecycle(1);
     }
     invokeOnBack(entry, 'back');
     return true;
+  }
+
+  function onHashChange() {
+    if (_pendingRecycle > 0) {
+      cancelPendingRecycle();
+    }
   }
 
   function onPopstate(event) {
@@ -225,6 +307,7 @@
 
   if (typeof global.addEventListener === 'function') {
     global.addEventListener('popstate', onPopstate);
+    global.addEventListener('hashchange', onHashChange);
   }
 
   var AnymuxBackStack = {
@@ -232,6 +315,9 @@
     remove: remove,
     removeMatching: removeMatching,
     handleBack: handleBack,
+    consumePendingSentinel: consumePendingSentinel,
+    suspendRecycle: suspendRecycle,
+    resumeRecycle: resumeRecycle,
     depth: function () {
       return _stack.length;
     },
@@ -253,6 +339,8 @@
       _stack = [];
       _suppressPopCount = 0;
       clearSuppressTimer();
+      cancelPendingRecycle();
+      _suspendRecycleDepth = 0;
     },
     _setEnabledForTest: function (value) {
       _enabledOverride = (value === null || value === undefined) ? null : Boolean(value);

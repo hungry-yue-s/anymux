@@ -186,7 +186,7 @@
           left.className = 'wt-card-left';
           var branch = document.createElement('span');
           branch.className = 'wt-branch';
-          branch.textContent = (wt.branch || (wt.detached ? 'detached' : 'worktree')) + (wt.isMain ? ' (主仓库)' : '');
+          branch.textContent = (wt.branch || (wt.detached ? '分离 HEAD' : '工作树')) + (wt.isMain ? ' (主仓库)' : '');
           left.appendChild(branch);
           if (wt.dirtyCount > 0) {
             var dirty = document.createElement('span');

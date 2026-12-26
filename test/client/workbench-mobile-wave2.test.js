@@ -1245,6 +1245,31 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
       expect(openMobileDirInDock).toHaveBeenCalledWith('.', '%1', { source: { serverId: 'dev', paneId: '%1' } });
     }
 
+    // Mobile header "..." menu (.wb-workbench-menu) wires AnymuxBackStack (L3) and falls back to inline paste sheet
+    const wbMenu = win.document.querySelector('.wb-workbench-menu');
+    expect(wbMenu).not.toBeNull();
+    wbMenu.open = true;
+    wbMenu.dispatchEvent(new win.Event('toggle'));
+    expect(win.AnymuxBackStack.has('wb-workbench-menu')).toBe(true);
+    expect(win.AnymuxBackStack.top().level).toBe(3);
+    expect(win.AnymuxBackStack.handleBack()).toBe(true);
+    expect(wbMenu.open).toBe(false);
+    expect(win.AnymuxBackStack.has('wb-workbench-menu')).toBe(false);
+
+    // Clicking "粘贴" when navigator.clipboard.readText() fails opens fallback .wb-paste-sheet instead of throwing
+    Object.defineProperty(win.navigator, 'clipboard', {
+      value: { readText: vi.fn().mockRejectedValue(new Error('NotAllowedError')) },
+      configurable: true,
+    });
+    wbMenu.open = true;
+    wbMenu.dispatchEvent(new win.Event('toggle'));
+    const pasteItem = [...wbMenu.querySelectorAll('.wb-menu-item')].find((b) => b.textContent.trim() === '粘贴');
+    expect(pasteItem).not.toBeUndefined();
+    pasteItem.click();
+    await new Promise((r) => setTimeout(r, 15));
+    expect(wbMenu.open).toBe(false);
+    expect(host.querySelector('.wb-paste-sheet')).not.toBeNull();
+
     api.unmount();
     dom.window.close();
   });

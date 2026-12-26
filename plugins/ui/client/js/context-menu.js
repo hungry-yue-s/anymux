@@ -297,8 +297,11 @@
           event.stopPropagation();
           if (btn.disabled) return;
           close({ restoreFocus: false });
-          if (typeof entry.action === 'function') {
-            Promise.resolve(entry.action(entry)).catch(function () {});
+          var handler = typeof entry.action === 'function'
+            ? entry.action
+            : (typeof entry.onSelect === 'function' ? entry.onSelect : null);
+          if (handler) {
+            Promise.resolve(handler(entry)).catch(function () {});
           }
         });
       }
@@ -315,10 +318,13 @@
     var prevFocus = opts.returnFocus !== undefined ? opts.returnFocus : doc.activeElement;
     close({ restoreFocus: false });
 
+    var menuLabel = (typeof opts.label === 'string' && opts.label)
+      ? opts.label
+      : ((typeof opts.title === 'string' && opts.title) ? opts.title : '');
     var mobileSheet = isMobileSheet();
     var menu = ensureMenuElement(MENU_ID, 'seam-context-menu');
     menu.className = 'seam-context-menu' + (mobileSheet ? ' is-mobile-sheet' : '') + (opts.className ? ' ' + opts.className : '');
-    menu.setAttribute('aria-label', opts.label || '上下文菜单');
+    menu.setAttribute('aria-label', menuLabel || '上下文菜单');
     menu.replaceChildren();
 
     if (mobileSheet) {
@@ -393,7 +399,7 @@
           if (nextTarget) nextTarget.focus({ preventScroll: true });
         }
       };
-      renderSheetLevel(normalized, opts.label || '操作', null, false);
+      renderSheetLevel(normalized, menuLabel || '操作', null, false);
       menu.hidden = false;
       activeMobileSheet = true;
       activeMobileSubmenuOpen = false;
@@ -401,7 +407,7 @@
         global.AnymuxBackStack.push({
           id: BACK_ID,
           level: 3,
-          label: opts.label || '操作',
+          label: menuLabel || '操作',
           onBack: function (ctx) {
             close({ restoreFocus: false, fromPopstate: Boolean(ctx && ctx.source === 'popstate') });
           },

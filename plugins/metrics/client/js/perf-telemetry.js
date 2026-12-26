@@ -752,14 +752,18 @@
       bar.type = 'button';
       bar.className = 'mobile-perf-bar';
       bar.setAttribute('data-perf-mobile-bar', '1');
-      bar.setAttribute('aria-haspopup', 'dialog');
-      bar.setAttribute('aria-label', '主机性能详情');
+      bar.setAttribute('aria-label', '查看主机性能');
       bar.addEventListener('click', function () {
         var activeSid = getActiveServerId();
+        if (_mode === 'off') setMode('standard');
         if (global.AppShell && typeof global.AppShell.closeMobileWorkspaceSheet === 'function') {
           global.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
         }
-        openHostPopover(null, activeSid);
+        if (global.Router && typeof global.Router.go === 'function') {
+          navigateToRoute({ name: 'server', params: { serverId: activeSid, section: 'performance' } });
+        } else {
+          openHostPopover(null, activeSid);
+        }
       });
       var quotaBar = sheet.querySelector('.mobile-quota-bar[data-quota-mobile-bar]');
       var head = sheet.querySelector('.ms-mobile-workspace-head');
@@ -822,7 +826,11 @@
     var chev = doc.createElement('span');
     chev.className = 'mobile-perf-chev';
     chev.setAttribute('aria-hidden', 'true');
-    chev.textContent = '›';
+    chev.style.display = 'inline-flex';
+    chev.style.alignItems = 'center';
+    chev.innerHTML = (global.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function')
+      ? global.AnymuxIcons.svg('chevron-right', { size: 16 })
+      : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
 
     replaceElementChildren(bar, [ico, cpuItem, sep, memItem, chev]);
   }
@@ -1180,7 +1188,9 @@
     closeBtn.className = 'blk-btn-small perf-pop-close';
     closeBtn.setAttribute('data-perf-close', '1');
     closeBtn.setAttribute('aria-label', '关闭');
-    closeBtn.textContent = '×';
+    closeBtn.innerHTML = (global.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function')
+      ? global.AnymuxIcons.svg('x', { size: 16 })
+      : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
     closeBtn.addEventListener('click', function (e) {
       e.stopPropagation();
       closePopover({ restoreFocus: true });
@@ -1400,7 +1410,7 @@
       children.push(list);
     }
 
-    children.push(buildPopoverFooter(doc, sid, { showDisable: !isOff }));
+    children.push(buildPopoverFooter(doc, sid, { showDisable: !isOff && !isMobileViewport(doc && doc.defaultView) }));
     replaceElementChildren(pop, children);
 
     var nextList = pop.querySelector('.perf-pop-list');

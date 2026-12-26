@@ -678,6 +678,93 @@ var NotificationPanel = (function () {
   var _closeTimer = null;
   var _anchor = null;
   var _overlayRegistered = false;
+  var _closingSheet = null;
+
+  function _prefersReducedMotion() {
+    return Boolean(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  }
+
+  function _flushClosingSheet() {
+    var closing = _closingSheet;
+    if (!closing) return;
+    _closingSheet = null;
+    if (closing.done) return;
+    closing.done = true;
+    if (closing.timer != null) {
+      clearTimeout(closing.timer);
+      closing.timer = null;
+    }
+    (closing.anims || []).forEach(function (anim) {
+      if (!anim) return;
+      try { anim.onfinish = null; anim.oncancel = null; anim.cancel(); } catch (_) {}
+    });
+    closing.anims = [];
+    (closing.nodes || []).forEach(function (node) {
+      if (node && node.isConnected) node.remove();
+    });
+    closing.nodes = [];
+  }
+
+  function _animateCloseMobileSheet(panel, overlay) {
+    if (!panel || !panel.classList.contains('notification-mobile-sheet')) return;
+    if (_prefersReducedMotion() || typeof panel.animate !== 'function' || !document.body) return;
+    _flushClosingSheet();
+    var nodes = [];
+    var closing = { nodes: nodes, anims: [], timer: null, done: false };
+    var cleanup = function () {
+      if (closing.done) return;
+      closing.done = true;
+      if (closing.timer != null) {
+        clearTimeout(closing.timer);
+        closing.timer = null;
+      }
+      closing.anims.forEach(function (anim) {
+        if (!anim) return;
+        try { anim.onfinish = null; anim.oncancel = null; anim.cancel(); } catch (_) {}
+      });
+      closing.anims = [];
+      closing.nodes.forEach(function (node) {
+        if (node && node.isConnected) node.remove();
+      });
+      closing.nodes = [];
+      if (_closingSheet === closing) _closingSheet = null;
+    };
+    if (overlay) {
+      var overlayClone = overlay.cloneNode(false);
+      overlayClone.removeAttribute('id');
+      overlayClone.classList.add('is-closing');
+      overlayClone.setAttribute('aria-hidden', 'true');
+      document.body.appendChild(overlayClone);
+      nodes.push(overlayClone);
+      if (typeof overlayClone.animate === 'function') {
+        var oAnim = overlayClone.animate([{ opacity: 1 }, { opacity: 0 }], { duration: 180, easing: 'ease-out', fill: 'forwards' });
+        if (oAnim) closing.anims.push(oAnim);
+      }
+    }
+    var panelClone = panel.cloneNode(true);
+    panelClone.removeAttribute('id');
+    panelClone.querySelectorAll('[id]').forEach(function (el) { el.removeAttribute('id'); });
+    panelClone.classList.add('is-closing');
+    panelClone.setAttribute('aria-hidden', 'true');
+    panelClone.inert = true;
+    document.body.appendChild(panelClone);
+    nodes.push(panelClone);
+    _closingSheet = closing;
+    var pAnim = panelClone.animate(
+      [{ transform: 'translate3d(0, 0, 0)' }, { transform: 'translate3d(0, -100%, 0)' }],
+      { duration: 200, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' }
+    );
+    if (pAnim) {
+      closing.anims.push(pAnim);
+      pAnim.onfinish = cleanup;
+      pAnim.oncancel = cleanup;
+    }
+    closing.timer = setTimeout(cleanup, 260);
+  }
+
+  function _onHashChange() {
+    _closePanel({ syncHistory: false, instant: true });
+  }
 
   function _ensureOverlayRegistered() {
     if (_overlayRegistered) return;
@@ -693,8 +780,15 @@ var NotificationPanel = (function () {
 
   function _closePanel(opts) {
     var fromPopstate = Boolean(opts && typeof opts === 'object' && opts.fromPopstate === true);
+    var syncHistory = !(opts && typeof opts === 'object' && opts.syncHistory === false);
+    var instant = Boolean(opts && typeof opts === 'object' && opts.instant === true);
     var panel = document.getElementById('notification-panel');
     var overlay = document.getElementById('notification-sheet-overlay');
+    if (panel && !instant) {
+      _animateCloseMobileSheet(panel, overlay);
+    } else if (instant) {
+      _flushClosingSheet();
+    }
     if (panel) panel.remove();
     if (overlay) overlay.remove();
     if (_anchor) _anchor.setAttribute('aria-expanded', 'false');
@@ -707,9 +801,12 @@ var NotificationPanel = (function () {
     _closeHandler = null;
     document.removeEventListener('keydown', _onKeydown, true);
     window.removeEventListener('resize', _closePanel);
-    window.removeEventListener('hashchange', _closePanel);
+    window.removeEventListener('hashchange', _onHashChange);
     if (window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
-      window.AnymuxBackStack.remove('notifications', { fromPopstate: fromPopstate });
+      var removeOpts = syncHistory
+        ? { fromPopstate: fromPopstate }
+        : { fromPopstate: fromPopstate, syncHistory: false };
+      window.AnymuxBackStack.remove('notifications', removeOpts);
     }
   }
 
@@ -821,13 +918,14 @@ var NotificationPanel = (function () {
 
     var isMobile = window.MobileUI ? window.MobileUI.isMobile() : window.innerWidth < 768;
     if (isMobile) {
-      // Mobile: bottom sheet with overlay
+      // Mobile: top dropdown sheet with overlay
       var existing = document.getElementById('notification-panel');
       if (existing) {
         _closePanel();
         return;
       }
 
+      _flushClosingSheet();
       _ensureOverlayRegistered();
       if (window.AnymuxMobileOverlay && typeof window.AnymuxMobileOverlay.willOpen === 'function') {
         window.AnymuxMobileOverlay.willOpen('notifications', { level: 2 });
@@ -854,9 +952,9 @@ var NotificationPanel = (function () {
       }
       _isOpen = true;
 
-      overlay.addEventListener('click', _closePanel);
+      overlay.addEventListener('click', function () { _closePanel(); });
       document.addEventListener('keydown', _onKeydown, true);
-      window.addEventListener('hashchange', _closePanel);
+      window.addEventListener('hashchange', _onHashChange);
       if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
         window.AnymuxBackStack.push({
           id: 'notifications',
@@ -935,7 +1033,7 @@ var NotificationPanel = (function () {
       }, 10);
       document.addEventListener('keydown', _onKeydown, true);
       window.addEventListener('resize', _closePanel);
-      window.addEventListener('hashchange', _closePanel);
+      window.addEventListener('hashchange', _onHashChange);
     }
   }
 
@@ -1094,8 +1192,8 @@ var NotificationPanel = (function () {
         var id = btn.getAttribute('data-jump-id');
         var notice = findNoticeById(id);
         if (!notice) return;
+        _closePanel({ instant: true });
         _jumpToNotice(notice);
-        _closePanel();
       });
     });
 
@@ -1144,8 +1242,8 @@ var NotificationPanel = (function () {
           showFreeform: true,
           draftState: draft,
           onJump: function () {
+            _closePanel({ instant: true });
             _jumpToNotice(notice);
-            _closePanel();
           },
           onSuccess: function () {
             delete _interactiveDrafts[id];
@@ -1230,6 +1328,7 @@ var NotificationPanel = (function () {
         var winIdx = el.getAttribute('data-window-index');
         var paneId = el.getAttribute('data-pane-id') || '';
         var notice = _notifications.find(function (n) { return n.id === id; });
+        _closePanel({ instant: true });
         if (notice && isPreview(notice)) {
           _openPreview(notice);
         } else if (notice && _isStaleAgentNotice(notice)) {
@@ -1243,7 +1342,6 @@ var NotificationPanel = (function () {
         } else {
           markRead(id);
         }
-        _closePanel();
       });
       el.addEventListener('keydown', function (event) {
         if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); el.click(); }
@@ -1323,7 +1421,7 @@ var NotificationPanel = (function () {
     var id = payload.id ? String(payload.id) : '';
     var existing = id ? _notifications.find(function (n) { return n.id === id; }) : null;
     if (existing && isPreview(existing)) {
-      _closePanel();
+      _closePanel({ instant: true });
       return Promise.resolve(_openPreview(existing)).then(function () { return true; });
     }
     if (existing && _isStaleAgentNotice(existing)) {
@@ -1394,7 +1492,7 @@ var NotificationPanel = (function () {
     function finishRoute() {
       if (window.Router && typeof window.Router.go === 'function' && sessionId && windowId) {
         acknowledgeNotice();
-        _closePanel();
+        _closePanel({ instant: true });
         if (window.AppShell && typeof AppShell.closeMobileWorkspaceSheet === 'function') {
           AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
         }
@@ -1408,7 +1506,7 @@ var NotificationPanel = (function () {
       }
       if (typeof navigate === 'function' && sessionName && windowIndex !== '') {
         acknowledgeNotice();
-        _closePanel();
+        _closePanel({ instant: true });
         navigate('terminal', { currentSession: sessionName, currentWindow: windowIndex, currentPane: paneId || null });
         return true;
       }

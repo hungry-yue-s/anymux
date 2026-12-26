@@ -378,9 +378,9 @@
   function navigateToPermissionsSettings() {
     if (global.ServersPage) global.ServersPage.settingsSection = 'macos-permissions';
     if (global.Router && typeof global.Router.go === 'function') {
-      global.Router.go({ name: 'settings', params: {} });
+      global.Router.go({ name: 'settings', params: { section: 'macos-permissions' } });
     } else {
-      global.location.hash = '#settings';
+      global.location.hash = '#/settings/macos-permissions';
     }
   }
 

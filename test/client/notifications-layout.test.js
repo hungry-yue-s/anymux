@@ -1009,6 +1009,11 @@ describe('notification real-time auto-clear & multi-server sync', () => {
     const css = readFileSync('plugins/notifications/client/css/notifications.css', 'utf8');
     expect(css).toContain('.notification-close-btn');
     expect(css).toContain('var(--z-mobile-sheet, var(--z-sheet, 12500))');
+    expect(css).toContain('@keyframes notificationSheetDropIn');
+    expect(css).toContain('top: var(--mobile-viewport-top, 0px);');
+    expect(css).toContain('border-radius: 0 0 24px 24px;');
+    expect(css).toContain('.notification-panel.notification-mobile-sheet::after');
+    expect(css).toContain('min(76dvh, calc(var(--mobile-viewport-height, 100dvh) - 64px))');
 
     dom = new JSDOM('<button id="bell" class="workspace-notification">通知</button>', {
       url: 'https://panel.example/', runScripts: 'outside-only',
@@ -1016,6 +1021,12 @@ describe('notification real-time auto-clear & multi-server sync', () => {
     const win = dom.window;
     win.innerWidth = 390;
     win.MobileUI = { isMobile: () => true };
+    const anims = [];
+    win.HTMLElement.prototype.animate = function (keyframes, options) {
+      const anim = { el: this, keyframes, options, onfinish: null, oncancel: null, cancel: vi.fn() };
+      anims.push(anim);
+      return anim;
+    };
     win.AnymuxIcons = {
       svg: vi.fn((name) => `<svg data-icon="${name}" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"></svg>`),
     };
@@ -1038,6 +1049,9 @@ describe('notification real-time auto-clear & multi-server sync', () => {
         }
       }),
     };
+
+    const callOrder = [];
+    win.navigate = vi.fn(() => { callOrder.push('navigate'); });
 
     win.eval(source);
     const bell = win.document.getElementById('bell');
@@ -1062,10 +1076,35 @@ describe('notification real-time auto-clear & multi-server sync', () => {
     ]);
     expect(panel.querySelector('.notification-close-btn')).not.toBeNull();
 
-    // Clicking explicit close button closes sheet and removes back-stack entry with fromPopstate: false
+    // Clicking explicit close button synchronously removes panel and slides ghost clone upward (opacity untouched)
     panel.querySelector('.notification-close-btn').click();
     expect(win.document.getElementById('notification-panel')).toBeNull();
     expect(backRemove).toHaveBeenCalledWith('notifications', { fromPopstate: false });
+    const panelExit = anims.find((a) => a.el.classList.contains('notification-mobile-sheet'));
+    expect(panelExit).toBeTruthy();
+    expect(panelExit.keyframes[0]).toEqual({ transform: 'translate3d(0, 0, 0)' });
+    expect(panelExit.keyframes[1]).toEqual({ transform: 'translate3d(0, -100%, 0)' });
+    panelExit.onfinish();
+    expect(win.document.querySelector('.notification-mobile-sheet.is-closing')).toBeNull();
+
+    // External hashchange closes mobile sheet with syncHistory: false so route navigation is never reverted
+    backRemove.mockClear();
+    win.NotificationPanel.render({ stopPropagation() {} }, bell);
+    expect(win.document.getElementById('notification-panel')).not.toBeNull();
+    win.dispatchEvent(new win.HashChangeEvent('hashchange'));
+    expect(win.document.getElementById('notification-panel')).toBeNull();
+    expect(backRemove).toHaveBeenCalledWith('notifications', { fromPopstate: false, syncHistory: false });
+
+    // Clicking notification item closes panel (removing backstack sentinel) BEFORE invoking navigate
+    backRemove.mockImplementation((id, opts) => {
+      callOrder.push('backRemove:' + id);
+      const idx = backStack.findIndex((e) => e.id === id);
+      if (idx >= 0) backStack.splice(idx, 1);
+      return opts;
+    });
+    win.NotificationPanel.render({ stopPropagation() {} }, bell);
+    win.document.querySelector('.notification-item').click();
+    expect(callOrder).toEqual(['backRemove:notifications', 'navigate']);
 
     // Reopen and simulate popstate back -> closes with fromPopstate: true
     backRemove.mockClear();

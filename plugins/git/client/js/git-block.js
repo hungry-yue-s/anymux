@@ -414,7 +414,9 @@
       mobileDetailOpen = false;
       root.classList.remove('is-mobile-detail-open');
       if (wasOpen && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
-        window.AnymuxBackStack.remove(MOBILE_DETAIL_BACK_ID, { fromPopstate: Boolean(opts && opts.fromPopstate) });
+        var removeOpts = { fromPopstate: Boolean(opts && opts.fromPopstate) };
+        if (opts && opts.syncHistory === false) removeOpts.syncHistory = false;
+        window.AnymuxBackStack.remove(MOBILE_DETAIL_BACK_ID, removeOpts);
       }
     }
 
@@ -1264,6 +1266,7 @@
       }
       actions.appendChild(iconButton('file', '打开文件', function (e) {
         e.stopPropagation();
+        closeMobileDetail({ syncHistory: false });
         if (window.FilePreview) FilePreview.openFile(rootPath(file.path), null);
       }));
       row.append(badge, name, actions);
@@ -1432,6 +1435,7 @@
         cTitle.appendChild(el('strong', '', cParts.name));
         if (cParts.dir) cTitle.appendChild(el('span', 'blk-muted', cParts.dir.replace(/\/$/, '')));
         cHead.append(makeMobileBackButton('返回列表'), cTitle, el('span', 'blk-pill is-conflict', '合并冲突'), iconButton('file', '打开文件', function () {
+          closeMobileDetail({ syncHistory: false });
           if (window.FilePreview) FilePreview.openFile(rootPath(file.path), null);
         }));
         showConflictResolver(file, cHead);
@@ -1467,6 +1471,7 @@
         var stats = el('span', 'blk-diff-stats');
         var scope = el('span', 'blk-pill', staged ? '已暂存' : (file.untracked ? '新文件' : '工作区'));
         head.append(makeMobileBackButton('返回列表'), title, stats, scope, viewSwitch(versions, mode, side, fileKey, function () { showDiff(true); }), iconButton('file', '打开文件', function () {
+          closeMobileDetail({ syncHistory: false });
           if (window.FilePreview) FilePreview.openFile(rootPath(file.path), null);
         }));
         disposePreviews(main);
@@ -2247,14 +2252,14 @@
       if (isMobileMode() && window.ContextMenu && typeof window.ContextMenu.open === 'function') {
         closeAllMenus();
         window.ContextMenu.open({
-          title: 'Git 操作',
+          label: 'Git 操作',
           anchor: moreBtn,
           items: gitMoreEntries().map(function (item) {
             return {
               label: item.label,
-              icon: item.icon,
+              icon: icon(item.icon),
               disabled: typeof item.isDisabled === 'function' ? !!item.isDisabled() : !!item.disabled,
-              onSelect: function () { item.run(); },
+              action: function () { item.run(); },
             };
           }),
         });
@@ -3250,6 +3255,7 @@
             title,
             viewSwitch(versions, mode, side, fileKey, function () { showFile(file); }),
             iconButton('file', '打开磁盘上的这个文件', function () {
+              closeMobileDetail({ syncHistory: false });
               if (window.FilePreview) FilePreview.openFile(rootPath(file.path), null);
             })
           );

@@ -197,6 +197,11 @@
   cursor: pointer;
 }
 
+@keyframes notificationSheetDropIn {
+  from { transform: translate3d(0, -100%, 0); }
+  to { transform: translate3d(0, 0, 0); }
+}
+
 @media (max-width: 767px) {
   .notification-sheet-overlay {
     position: fixed;
@@ -206,33 +211,55 @@
     animation: modal-fade-in 0.2s ease;
   }
 
+  .notification-sheet-overlay.is-closing,
+  .notification-panel.notification-mobile-sheet.is-closing {
+    pointer-events: none;
+    animation: none;
+  }
+
   .notification-panel.notification-mobile-sheet {
     position: fixed;
-    bottom: 0;
+    top: var(--mobile-viewport-top, 0px);
+    bottom: auto;
     left: 0;
     right: 0;
-    top: auto;
     z-index: var(--z-mobile-sheet, var(--z-sheet, 12500));
     width: 100%;
     max-width: 100%;
-    max-height: 75vh;
-    max-height: 75dvh;
-    border-radius: 16px 16px 0 0;
-    box-shadow: var(--ui-shadow-sheet, var(--ui-shadow-md));
-    animation: sheetSlideUp 0.3s cubic-bezier(0.32, 0.72, 0, 1);
-    padding-bottom: max(8px, env(safe-area-inset-bottom, 0px));
+    max-height: 76vh;
+    max-height: min(76dvh, calc(var(--mobile-viewport-height, 100dvh) - 64px));
+    border-top: 0;
+    border-bottom: 1px solid var(--workspace-line-strong, var(--border));
+    border-radius: 0 0 24px 24px;
+    box-shadow: var(--ui-shadow-sheet, 0 16px 40px rgba(0, 0, 0, 0.28));
+    animation: notificationSheetDropIn 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    will-change: transform;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: 0;
   }
 
   .notification-panel.notification-mobile-sheet::before {
+    content: none;
+  }
+
+  .notification-panel.notification-mobile-sheet::after {
     content: '';
     display: block;
     align-self: center;
     flex: none;
+    order: 99;
     width: 36px;
     height: 4px;
     border-radius: 999px;
     background: var(--workspace-line-strong, var(--border));
-    margin: 8px auto 2px;
+    margin: 6px auto 10px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .notification-sheet-overlay,
+    .notification-panel.notification-mobile-sheet {
+      animation: none;
+    }
   }
 
   .notification-mobile-sheet .notification-panel-header {

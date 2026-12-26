@@ -27,11 +27,14 @@
     'key-round': '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12 20 3M17 6l2 2M15 8l2 2"/></svg>',
     ellipsis: '<svg class="ms-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>',
     check: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>',
+    menu: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" x2="20" y1="6" y2="6"/><line x1="4" x2="20" y1="12" y2="12"/><line x1="4" x2="20" y1="18" y2="18"/></svg>',
+    globe: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/></svg>',
   };
 
   var MOBILE_QUICK_TOOLS = [
     { id: 'search', title: '全局搜索', desc: '窗口、文件与命令', icon: 'search' },
     { id: 'worktrees', title: 'Git Worktrees', desc: '分支与工作树', icon: 'git-branch' },
+    { id: 'ports', title: '监听端口', desc: '查看并预览服务端口', icon: 'globe' },
     { id: 'session-vault', title: '对话档案', desc: '历史会话回溯', icon: 'history' },
     { id: 'automations', title: '定时任务', desc: '巡检与自动调度', icon: 'clock' },
     { id: 'orchestration', title: 'Agent 编排', desc: '多代理协同团队', icon: 'bot' },
@@ -39,11 +42,35 @@
     { id: 'ssh', title: '快捷 SSH 书签', desc: '本机一键连接常用主机', icon: 'key-round' },
   ];
 
-  var MOBILE_FILTER_THRESHOLD = 6;
+  var MOBILE_SETTINGS_TITLES = {
+    appearance: '外观与主题',
+    terminal: '终端与输入',
+    workspace: '工作区与提醒',
+    security: '账户与安全',
+    about: '关于 Anymux',
+  };
 
-  var TREE_BRANCH_SVG = '<svg class="tree-act-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.5" cy="6" r="2.2"/><circle cx="6.5" cy="18" r="2.2"/><circle cx="17.5" cy="9" r="2.2"/><path d="M6.5 8.2v7.6M8.7 16c4.5 0 8.8-1.4 8.8-4.8"/></svg>';
-  var TREE_PLUS_SVG = '<svg class="tree-act-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
-  var TREE_DOTS_SVG = '<svg class="tree-dots-svg" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.25"/><circle cx="8" cy="8" r="1.25"/><circle cx="12.5" cy="8" r="1.25"/></svg>';
+  var FALLBACK_TREE_BRANCH_SVG = '<svg class="tree-act-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="6" y1="3" x2="6" y2="15"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M18 9a9 9 0 0 1-9 9"/></svg>';
+  var FALLBACK_TREE_PLUS_SVG = '<svg class="tree-act-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M12 5v14"/></svg>';
+  var FALLBACK_TREE_DOTS_SVG = '<svg class="tree-dots-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>';
+  function treeBranchSvg() {
+    if (global.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function' && (!global.AnymuxIcons.has || global.AnymuxIcons.has('git-branch'))) {
+      return global.AnymuxIcons.svg('git-branch', { size: 16, className: 'tree-act-svg' });
+    }
+    return FALLBACK_TREE_BRANCH_SVG;
+  }
+  function treePlusSvg() {
+    if (global.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function' && (!global.AnymuxIcons.has || global.AnymuxIcons.has('plus'))) {
+      return global.AnymuxIcons.svg('plus', { size: 16, className: 'tree-act-svg' });
+    }
+    return FALLBACK_TREE_PLUS_SVG;
+  }
+  function treeDotsSvg() {
+    if (global.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function' && (!global.AnymuxIcons.has || global.AnymuxIcons.has('ellipsis'))) {
+      return global.AnymuxIcons.svg('ellipsis', { size: 16, className: 'tree-dots-svg' });
+    }
+    return FALLBACK_TREE_DOTS_SVG;
+  }
   var COLLAPSE_TRI_SVG = '<svg class="sb-collapse-tri" viewBox="0 0 8 8" aria-hidden="true"><path d="M2 1.2 6 4 2 6.8Z"/></svg>';
   var CHILD_TIMER_SVG = '<svg class="agent-child-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8.5" r="5"/><path d="M8 5.8v2.9l2 1.2M6.2 2h3.6"/></svg>';
   var CHILD_CMD_SVG = '<svg class="agent-child-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m4.5 5.5 3 2.5-3 2.5M9 10.5h3"/></svg>';
@@ -598,10 +625,11 @@
       var head = activityHtml + localViews + '<div class="tree-section-head"><span>会话</span>'
         + providerBadge(workspace)
         + (actions.createSession
-          ? '<button type="button" class="tree-view-toggle" data-action="toggle-worktree-grouping"'
-            + ' title="按工作区/Worktree 分组" aria-label="按工作区/Worktree 分组" aria-pressed="' + (this._worktreeGrouping ? 'true' : 'false') + '">' + TREE_BRANCH_SVG + '</button>'
+          ? '<button type="button" class="tree-view-toggle' + (mobile ? ' is-mobile-pill' : '') + '" data-action="toggle-worktree-grouping"'
+            + ' title="按工作区/Worktree 分组" aria-label="按工作区/Worktree 分组" aria-pressed="' + (this._worktreeGrouping ? 'true' : 'false') + '">'
+            + treeBranchSvg() + (mobile ? '<span class="tree-view-toggle-label">按目录</span>' : '') + '</button>'
             + '<button type="button" class="tree-add-button" data-action="new-session" title="在当前服务器新建会话"'
-            + ' aria-label="新建会话">' + TREE_PLUS_SVG + '</button>'
+            + ' aria-label="新建会话">' + treePlusSvg() + '</button>'
           : '')
         + '</div>';
 
@@ -651,12 +679,12 @@
         var rowActions = terminalViews().map(function (entry) { return entry.renderSessionActions ? entry.renderSessionActions(serverId, session) : ''; }).join('')
           + (actions.createWindow
             ? '<button type="button" class="tree-add-button tree-create-window" data-action="new-window"'
-              + ' data-session="' + esc(session.id) + '" title="新建窗口" aria-label="在 ' + esc(session.sshGroup || session.name) + ' 中新建窗口">' + TREE_PLUS_SVG + '</button>'
+              + ' data-session="' + esc(session.id) + '" title="新建窗口" aria-label="在 ' + esc(session.sshGroup || session.name) + ' 中新建窗口">' + treePlusSvg() + '</button>'
             : '')
           + ((actions.createWindow || actions.renameSession || actions.closeSession)
             ? '<button type="button" class="tree-add-button tree-menu-button" data-action="workspace-entity-menu"'
               + ' aria-label="' + esc(session.sshGroup || session.name) + ' 的会话操作" aria-haspopup="menu" aria-expanded="false"'
-              + ' aria-controls="ms-sidebar-context-menu">' + TREE_DOTS_SVG + '</button>'
+              + ' aria-controls="ms-sidebar-context-menu">' + treeDotsSvg() + '</button>'
             : '');
         return '<div class="tree-session-group ' + (isActive ? 'active' : '') + '">'
           + '<div class="tree-session-row ' + (isActive ? 'active' : '') + '"'
@@ -1589,7 +1617,7 @@
       var menuHtml = (windowAction || actions.renameWindow || actions.closeWindow)
         ? '<span class="tree-row-actions"><button type="button" class="tree-add-button tree-menu-button" data-action="workspace-entity-menu"'
           + ' aria-label="' + esc(win.name) + ' 的窗口操作" aria-haspopup="menu" aria-expanded="false"'
-          + ' aria-controls="ms-sidebar-context-menu">' + TREE_DOTS_SVG + '</button></span>'
+          + ' aria-controls="ms-sidebar-context-menu">' + treeDotsSvg() + '</button></span>'
         : '';
 
       return '<div class="tree-window-row"'
@@ -1653,8 +1681,8 @@
       trigger.disabled = false;
       trigger.setAttribute('aria-expanded', String(this.isMobileWorkspaceOpen()));
       var workspaceMark = trigger.querySelector('.mobile-workspace-mark');
-      if (workspaceMark && global.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function') {
-        workspaceMark.innerHTML = mobileIcon('layers', { size: 20, className: 'ms-icon' });
+      if (workspaceMark) {
+        workspaceMark.innerHTML = mobileIcon('menu', { size: 20, className: 'ms-icon' });
       }
 
       if (isTerminal) {
@@ -1681,8 +1709,9 @@
       } else {
         var pageTitleText = this._titleFor(route);
         if (mode === 'settings' && route && route.params && route.params.section) {
-          var secEntry = this.settingsSection(route.params.section);
-          if (secEntry && secEntry.label) pageTitleText = secEntry.label;
+          var secId = route.params.section;
+          var secEntry = this.settingsSection(secId);
+          pageTitleText = MOBILE_SETTINGS_TITLES[secId] || (secEntry && secEntry.label) || pageTitleText;
         }
         title.textContent = pageTitleText;
         subtitle.textContent = server ? server.name : serverId;
@@ -1735,7 +1764,7 @@
       }
 
       trigger.title = subtitle.textContent + ' / ' + title.textContent;
-      trigger.setAttribute('aria-label', trigger.title + ' · 会话与窗口菜单');
+      trigger.setAttribute('aria-label', '导航与工作台 · ' + trigger.title);
 
       var filesDisabled = !isTerminal || !this.mobilePaneId(route);
       var filesTitle = filesDisabled ? '进入终端后浏览文件' : '浏览当前窗格目录';
@@ -1773,7 +1802,7 @@
       coord.register('mobile-tools-sheet', {
         level: 2,
         isOpen: function () { return self.isMobileToolsSheetOpen(); },
-        close: function () { self.closeMobileToolsSheet({ restoreFocus: false }); },
+        close: function () { self.closeMobileToolsSheet({ restoreFocus: false, closeParkedWorkspace: true }); },
       });
       coord.register('mobile-host-sheet', {
         level: 2,
@@ -1795,7 +1824,8 @@
     },
 
     isMobileWorkspaceOpen: function () {
-      return !!el('ms-mobile-workspace-sheet');
+      var sheet = el('ms-mobile-workspace-sheet');
+      return Boolean(sheet && !sheet.hidden);
     },
 
     isMobileToolsSheetOpen: function () {
@@ -1808,16 +1838,6 @@
 
     _mobileWorkspaceTrigger: function () {
       return global.document.querySelector('.mobile-workspace-trigger');
-    },
-
-    _countMobileWorkspaceItems: function (serverId) {
-      var workspace = this.workspace(serverId);
-      var sessions = this._visibleSessions(workspace);
-      var count = sessions.length;
-      for (var i = 0; i < sessions.length; i += 1) {
-        count += ((sessions[i] && sessions[i].windows) || []).length;
-      }
-      return count;
     },
 
     _ensureMobileQuickSshLoaded: function () {
@@ -1896,15 +1916,18 @@
             ? self._mobileQuickSshConnections.find(function (item) { return item.id === sshId; })
             : null;
           sshBtn.disabled = true;
-          Promise.resolve(mgr.connectQuick(sshId, hint))
-            .then(function () {
-              self.closeMobileWorkspaceSheet({ restoreFocus: false });
-              self.closeMobileHostSheet({ restoreFocus: false });
-            })
+          var backStack = global.AnymuxBackStack;
+          var suspended = Boolean(backStack && typeof backStack.suspendRecycle === 'function');
+          if (suspended) backStack.suspendRecycle();
+          self.closeMobileWorkspaceSheet({ restoreFocus: false });
+          self.closeMobileHostSheet({ restoreFocus: false });
+          Promise.resolve()
+            .then(function () { return mgr.connectQuick(sshId, hint); })
             .catch(function (err) {
               self.toast('SSH 连接失败：' + ((err && err.message) || '未知错误'));
             })
             .finally(function () {
+              if (suspended && typeof backStack.resumeRecycle === 'function') backStack.resumeRecycle();
               if (sshBtn.isConnected) sshBtn.disabled = false;
             });
         }
@@ -2053,9 +2076,6 @@
       var hostToggle = el('ms-mobile-workspace-host-toggle');
       var tree = el('ms-mobile-workspace-tree');
       var hosts = el('ms-mobile-workspace-hosts');
-      var searchWrap = sheet.querySelector('.ms-mobile-workspace-search');
-      var filter = el('ms-mobile-workspace-filter');
-      var tools = el('ms-mobile-workspace-tools');
       var activeId = this.activeServerId();
       var server = this.server(activeId);
       var health = this.health(activeId);
@@ -2078,12 +2098,6 @@
         }
       }
       if (tree) tree.hidden = hostMode;
-      if (tools) tools.hidden = hostMode;
-      if (searchWrap) {
-        var totalItems = this._countMobileWorkspaceItems(activeId);
-        var hasQuery = Boolean(filter && filter.value && String(filter.value).trim());
-        searchWrap.hidden = hostMode || (totalItems <= MOBILE_FILTER_THRESHOLD && !hasQuery);
-      }
     },
 
     setMobileWorkspaceHostMode: function (open, options) {
@@ -2140,8 +2154,6 @@
         if (global.PerfTelemetry && typeof global.PerfTelemetry.schedulePatch === 'function') {
           global.PerfTelemetry.schedulePatch(tree);
         }
-        var filter = el('ms-mobile-workspace-filter');
-        if (filter && filter.value) this._applyMobileWorkspaceFilter(filter.value);
       }
       var sheet = el('ms-mobile-workspace-sheet');
       var mode = this.mode(route);
@@ -2166,13 +2178,6 @@
             + '<button type="button" data-route="#/settings" data-nav-key="settings">'
             + mobileIcon('settings', { size: 18 }) + '<span>设置</span></button>';
           sheet.appendChild(nav);
-          var self = this;
-          var sheetFilesBtn = nav.querySelector('[data-action="mobile-files"]');
-          if (sheetFilesBtn) {
-            sheetFilesBtn.addEventListener('click', function () {
-              if (!sheetFilesBtn.disabled) self.closeMobileWorkspaceSheet({ restoreFocus: false });
-            });
-          }
         } else {
           var hostBtn = nav.querySelector('[data-nav-key="host"]');
           if (hostBtn) hostBtn.dataset.route = hostTargetRoute;
@@ -2188,123 +2193,6 @@
         if (navSettings) navSettings.classList.toggle('active', mode === 'settings');
       }
       this._syncMobileWorkspaceHostView();
-    },
-
-    _applyMobileWorkspaceFilter: function (rawQuery) {
-      var tree = el('ms-mobile-workspace-tree');
-      if (!tree) return;
-      var q = String(rawQuery || '').trim().toLowerCase();
-      var serverId = this.activeServerId();
-      var workspace = this.workspace(serverId);
-      var route = (global.Store && global.Store.getState && global.Store.getState().route) || {};
-      var params = (route && route.params) || {};
-      var groups = tree.querySelectorAll('.tree-session-group');
-      var visibleGroups = 0;
-
-      for (var i = 0; i < groups.length; i += 1) {
-        var group = groups[i];
-        var sessRow = group.querySelector('.tree-session-row');
-        var toggleBtn = sessRow && sessRow.querySelector('[data-session-toggle], [data-worktree-toggle]');
-        var injectedList = group.querySelector('.tree-window-list[data-filter-expanded="1"]');
-        if (!q) {
-          if (injectedList) {
-            injectedList.remove();
-            if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'false');
-          }
-          group.hidden = false;
-          var allRows = group.querySelectorAll('.tree-window-row');
-          for (var r = 0; r < allRows.length; r += 1) {
-            allRows[r].hidden = false;
-            var al = allRows[r].nextElementSibling;
-            if (al && al.classList && (al.classList.contains('tree-pane-list') || al.classList.contains('tree-agent-list'))) al.hidden = false;
-          }
-          visibleGroups += 1;
-          continue;
-        }
-
-        var sessName = ((sessRow && sessRow.getAttribute('data-entity-name')) || '').toLowerCase();
-        var sessMatch = sessName.indexOf(q) >= 0;
-
-        // Auto-expand collapsed session/worktree groups so windows inside them are searchable.
-        if (!group.querySelector('.tree-window-list') && sessRow && workspace) {
-          var collapsedHtml = '';
-          var sid = sessRow.getAttribute('data-session');
-          var wtKey = sessRow.getAttribute('data-worktree-key');
-          if (sid) {
-            var sessObj = this._findSession(workspace, sid);
-            if (sessObj && (sessObj.windows || []).length) {
-              collapsedHtml = this._renderWindows(serverId, sessObj, params, true);
-            }
-          } else if (wtKey) {
-            var visibleSessions = this._visibleSessions(workspace);
-            var matchedRows = [];
-            for (var si = 0; si < visibleSessions.length; si += 1) {
-              var sItem = visibleSessions[si];
-              var sWins = sItem.windows || [];
-              for (var wi = 0; wi < sWins.length; wi += 1) {
-                var wItem = sWins[wi];
-                var wPanes = wItem.panes || [];
-                var ap = wPanes.find(function (p) { return p.active; }) || wPanes[0];
-                var cwd = (ap && (ap.cwd || ap.path)) || '';
-                var wKey = cwd || ('session:' + sItem.id);
-                if (wKey === wtKey) matchedRows.push(this._renderWindowRow(serverId, sItem, wItem, params));
-              }
-            }
-            if (matchedRows.length) collapsedHtml = '<div class="tree-window-list">' + matchedRows.join('') + '</div>';
-          }
-          if (collapsedHtml) {
-            var holder = global.document.createElement('div');
-            holder.innerHTML = collapsedHtml;
-            var nextList = holder.firstElementChild;
-            if (nextList) {
-              nextList.setAttribute('data-filter-expanded', '1');
-              group.appendChild(nextList);
-              injectedList = nextList;
-              if (global.PerfTelemetry && typeof global.PerfTelemetry.schedulePatch === 'function') {
-                global.PerfTelemetry.schedulePatch(nextList);
-              }
-            }
-          }
-        }
-
-        var winRows = group.querySelectorAll('.tree-window-row');
-        var anyWinMatch = false;
-        for (var j = 0; j < winRows.length; j += 1) {
-          var row = winRows[j];
-          var winName = (row.getAttribute('data-entity-name') || row.textContent || '').toLowerCase();
-          var hit = sessMatch || winName.indexOf(q) >= 0;
-          row.hidden = !hit;
-          var agentList = row.nextElementSibling;
-          if (agentList && agentList.classList && (agentList.classList.contains('tree-pane-list') || agentList.classList.contains('tree-agent-list'))) {
-            agentList.hidden = !hit;
-          }
-          if (hit) anyWinMatch = true;
-        }
-        var groupVisible = sessMatch || anyWinMatch;
-        group.hidden = !groupVisible;
-        if (injectedList) {
-          if (groupVisible) {
-            if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'true');
-          } else {
-            injectedList.remove();
-            if (toggleBtn) toggleBtn.setAttribute('aria-expanded', 'false');
-          }
-        }
-        if (groupVisible) visibleGroups += 1;
-      }
-
-      var emptyEl = tree.querySelector('.ms-mobile-filter-empty');
-      if (q && groups.length > 0 && visibleGroups === 0) {
-        if (!emptyEl) {
-          emptyEl = global.document.createElement('div');
-          emptyEl.className = 'workspace-missing ms-mobile-filter-empty';
-          emptyEl.setAttribute('role', 'status');
-          emptyEl.textContent = '没有匹配的会话或窗口';
-          tree.appendChild(emptyEl);
-        }
-      } else if (emptyEl) {
-        emptyEl.remove();
-      }
     },
 
     _prefersReducedMotion: function () {
@@ -2353,6 +2241,9 @@
       if (global.AnymuxMobileOverlay && typeof global.AnymuxMobileOverlay.willOpen === 'function') {
         global.AnymuxMobileOverlay.willOpen('mobile-workspace-sheet', { level: 2 });
       }
+      if (this.isMobileToolsSheetOpen() && this._mobileToolsParkedWorkspace) {
+        this.closeMobileToolsSheet({ restoreFocus: false, closeParkedWorkspace: true, instant: true });
+      }
       this.closeMobileToolsSheet({ restoreFocus: false, instant: true });
       this.closeMobileHostSheet({ restoreFocus: false, instant: true });
       this.hideServerPicker();
@@ -2361,6 +2252,7 @@
       if (focused && focused.matches('.xterm-helper-textarea')) focused.blur();
       this._mobileWorkspaceOrigin = focused;
       this._mobileWorkspaceHostMode = false;
+      this._mobileToolsParkedWorkspace = false;
 
       var overlay = global.document.createElement('div');
       overlay.id = 'ms-mobile-workspace-overlay';
@@ -2368,7 +2260,7 @@
 
       var sheet = global.document.createElement('section');
       sheet.id = 'ms-mobile-workspace-sheet';
-      sheet.className = 'ms-mobile-workspace-sheet';
+      sheet.className = 'ms-mobile-workspace-sheet ms-mobile-sheet-top';
       sheet.setAttribute('role', 'dialog');
       sheet.setAttribute('aria-modal', 'true');
       sheet.setAttribute('aria-label', '会话与窗口');
@@ -2395,15 +2287,10 @@
         + '</div>'
         + '</div>'
         + '<div id="ms-mobile-workspace-tree" class="ms-mobile-workspace-tree"></div>'
-        + '<div id="ms-mobile-workspace-hosts" class="ms-mobile-workspace-hosts" hidden></div>'
-        + '<div class="ms-mobile-workspace-search">'
-        + '<input type="search" id="ms-mobile-workspace-filter" class="ms-mobile-workspace-filter" placeholder="筛选会话或窗口…" aria-label="筛选会话或窗口">'
-        + '</div><div id="ms-mobile-workspace-tools" class="ms-mobile-workspace-tools"></div>';
+        + '<div id="ms-mobile-workspace-hosts" class="ms-mobile-workspace-hosts" hidden></div>';
 
       global.document.body.appendChild(overlay);
       global.document.body.appendChild(sheet);
-      var hostSheetBody = el('ms-mobile-host-sheet-body');
-      if (hostSheetBody) this._bindMobileHostListEvents(hostSheetBody);
       var app = global.document.querySelector('.ms-app');
       if (app) { this._mobileAppWasInert = app.inert; app.inert = true; }
       this._renderMobileWorkspaceTree();
@@ -2415,13 +2302,6 @@
       }
       if (global.NotificationPanel && global.NotificationPanel.syncAttention) global.NotificationPanel.syncAttention();
       this._syncNav(route);
-      this._moveMobileToolsToSheet();
-      var filterInput = el('ms-mobile-workspace-filter');
-      if (filterInput) {
-        filterInput.addEventListener('input', function () {
-          self._applyMobileWorkspaceFilter(filterInput.value);
-        });
-      }
       var trigger = this._mobileWorkspaceTrigger();
       if (trigger) trigger.setAttribute('aria-expanded', 'true');
       this._syncMobileTriggers();
@@ -2470,11 +2350,17 @@
     closeMobileWorkspaceSheet: function (options) {
       var sheet = el('ms-mobile-workspace-sheet');
       var overlay = el('ms-mobile-workspace-overlay');
-      if (!sheet && !overlay) return;
+      if (!sheet && !overlay) {
+        this._mobileToolsParkedWorkspace = false;
+        return;
+      }
       var wasHostMode = Boolean(this._mobileWorkspaceHostMode);
+      var wasParked = Boolean(this._mobileToolsParkedWorkspace);
       this._mobileWorkspaceHostMode = false;
+      this._mobileToolsParkedWorkspace = false;
       var fromPopstate = Boolean(options && options.fromPopstate);
-      if (global.AnymuxBackStack) {
+      var skipBackStack = Boolean(options && options.skipBackStack);
+      if (!skipBackStack && global.AnymuxBackStack) {
         if (wasHostMode && typeof global.AnymuxBackStack.removeMatching === 'function') {
           global.AnymuxBackStack.removeMatching(function (entry) {
             return entry && (entry.id === 'mobile-workspace-host-view' || entry.id === 'mobile-workspace-sheet');
@@ -2485,15 +2371,20 @@
         }
       }
       if (global.MsApp) global.MsApp._hideSidebarContextMenu();
-      this._moveMobileToolsToStaging();
       var app = global.document.querySelector('.ms-app');
       if (app) app.inert = !!this._mobileAppWasInert;
       if (this._mobileWorkspaceKeydown) {
         global.document.removeEventListener('keydown', this._mobileWorkspaceKeydown);
         this._mobileWorkspaceKeydown = null;
       }
+      if (sheet) {
+        sheet.hidden = false;
+        delete sheet.dataset.parked;
+      }
+      if (overlay) overlay.hidden = false;
       var shouldAnimate = Boolean(
         sheet
+        && !wasParked
         && (!options || !options.instant)
         && !this._prefersReducedMotion()
         && typeof sheet.animate === 'function'
@@ -2552,8 +2443,9 @@
         if (self._mobileWorkspaceClosing === closing) self._mobileWorkspaceClosing = null;
       };
       this._mobileWorkspaceClosing = closing;
+      var exitY = sheet.classList.contains('ms-mobile-sheet-top') ? '-100%' : '100%';
       var sheetAnim = sheet.animate(
-        [{ transform: 'translate3d(0, 0, 0)', opacity: 1 }, { transform: 'translate3d(0, 100%, 0)', opacity: 0.72 }],
+        [{ transform: 'translate3d(0, 0, 0)', opacity: 1 }, { transform: 'translate3d(0, ' + exitY + ', 0)', opacity: 1 }],
         { duration: 200, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' }
       );
       if (sheetAnim) {
@@ -2631,8 +2523,9 @@
         if (self[key] === closing) self[key] = null;
       };
       this[key] = closing;
+      var exitY = sheet.classList.contains('ms-mobile-sheet-top') ? '-100%' : '100%';
       var sheetAnim = sheet.animate(
-        [{ transform: 'translate3d(0, 0, 0)', opacity: 1 }, { transform: 'translate3d(0, 100%, 0)', opacity: 0.72 }],
+        [{ transform: 'translate3d(0, 0, 0)', opacity: 1 }, { transform: 'translate3d(0, ' + exitY + ', 0)', opacity: 1 }],
         { duration: 200, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' }
       );
       if (sheetAnim) {
@@ -2650,14 +2543,35 @@
       closing.timer = global.setTimeout(cleanup, 280);
     },
 
-    openMobileToolsSheet: function () {
+    openMobileToolsSheet: function (options) {
       if (!mobileLayout() || this.isMobileToolsSheetOpen()) return;
       this._flushClosingSimpleSheet('_mobileToolsClosing');
       this._ensureMobileOverlayRegistration();
+      var fromWorkspace = Boolean(this.isMobileWorkspaceOpen() && !(options && options.fromWorkspace === false));
+      if (fromWorkspace) {
+        var wsSheet = el('ms-mobile-workspace-sheet');
+        var wsOverlay = el('ms-mobile-workspace-overlay');
+        var wsTree = el('ms-mobile-workspace-tree');
+        this._mobileWorkspaceParkedScrollTop = wsTree ? wsTree.scrollTop : 0;
+        if (wsSheet) {
+          wsSheet.hidden = true;
+          wsSheet.dataset.parked = '1';
+        }
+        if (wsOverlay) wsOverlay.hidden = true;
+        if (this._mobileWorkspaceKeydown) {
+          global.document.removeEventListener('keydown', this._mobileWorkspaceKeydown);
+        }
+        this._mobileToolsParkedWorkspace = true;
+        this._syncMobileTriggers();
+      } else {
+        this._mobileToolsParkedWorkspace = false;
+      }
       if (global.AnymuxMobileOverlay && typeof global.AnymuxMobileOverlay.willOpen === 'function') {
         global.AnymuxMobileOverlay.willOpen('mobile-tools-sheet', { level: 2 });
       }
-      this.closeMobileWorkspaceSheet({ restoreFocus: false, instant: true });
+      if (!fromWorkspace) {
+        this.closeMobileWorkspaceSheet({ restoreFocus: false, instant: true });
+      }
       this.closeMobileHostSheet({ restoreFocus: false, instant: true });
       this.hideServerPicker();
       if (global.NotificationPanel && global.NotificationPanel.close) global.NotificationPanel.close();
@@ -2671,7 +2585,7 @@
 
       var sheet = global.document.createElement('section');
       sheet.id = 'ms-mobile-tools-sheet';
-      sheet.className = 'ms-mobile-workspace-sheet ms-mobile-tools-sheet';
+      sheet.className = 'ms-mobile-workspace-sheet ms-mobile-tools-sheet' + (fromWorkspace ? ' ms-mobile-sheet-top' : '');
       sheet.setAttribute('role', 'dialog');
       sheet.setAttribute('aria-modal', 'true');
       sheet.setAttribute('aria-label', '快捷工具');
@@ -2705,15 +2619,27 @@
           + '</button>';
       }).join('');
 
-      sheet.innerHTML = '<div class="ms-mobile-workspace-head">'
-        + '<div><strong>快捷工具</strong><small>开发与运维快捷入口</small></div>'
-        + '<div class="ms-mobile-workspace-head-actions">'
-        + '<button type="button" class="icon-btn" data-action="mobile-tools-close" aria-label="关闭快捷工具">'
-        + mobileIcon('x', { size: 20 })
-        + '</button>'
-        + '</div>'
-        + '</div>'
-        + '<div class="ms-mobile-tools-grid">' + cardsHtml + '</div>';
+      var headHtml = fromWorkspace
+        ? '<div class="ms-mobile-workspace-head ms-mobile-tools-head-nested">'
+          + '<button type="button" class="ms-mobile-tools-back" data-action="mobile-tools-back" aria-label="返回工作台">'
+          + mobileIcon('chevron-left', { size: 18 }) + '<span>工作台</span></button>'
+          + '<strong class="ms-mobile-tools-title">快捷工具</strong>'
+          + '<div class="ms-mobile-workspace-head-actions">'
+          + '<button type="button" class="icon-btn" data-action="mobile-tools-close" aria-label="关闭快捷工具">'
+          + mobileIcon('x', { size: 20 })
+          + '</button>'
+          + '</div>'
+          + '</div>'
+        : '<div class="ms-mobile-workspace-head">'
+          + '<div><strong>快捷工具</strong><small>开发与运维快捷入口</small></div>'
+          + '<div class="ms-mobile-workspace-head-actions">'
+          + '<button type="button" class="icon-btn" data-action="mobile-tools-close" aria-label="关闭快捷工具">'
+          + mobileIcon('x', { size: 20 })
+          + '</button>'
+          + '</div>'
+          + '</div>';
+
+      sheet.innerHTML = headHtml + '<div class="ms-mobile-tools-grid">' + cardsHtml + '</div>';
 
       global.document.body.appendChild(overlay);
       global.document.body.appendChild(sheet);
@@ -2729,31 +2655,34 @@
           if (liveHasActive && liveTeamApi && typeof liveTeamApi.openMobileSheet === 'function') {
             event.preventDefault();
             event.stopPropagation();
-            self.closeMobileToolsSheet({ restoreFocus: false });
+            self.closeMobileToolsSheet({ restoreFocus: false, closeParkedWorkspace: true });
             liveTeamApi.openMobileSheet();
           } else if (global.OrchestrationUI && typeof global.OrchestrationUI.open === 'function') {
             event.preventDefault();
             event.stopPropagation();
-            self.closeMobileToolsSheet({ restoreFocus: false });
+            self.closeMobileToolsSheet({ restoreFocus: false, closeParkedWorkspace: true });
             global.OrchestrationUI.open();
           }
         });
       }
-      var hostSheetBody = el('ms-mobile-host-sheet-body');
-      if (hostSheetBody) this._bindMobileHostListEvents(hostSheetBody);
       var app = global.document.querySelector('.ms-app');
-      if (app) { this._mobileToolsAppWasInert = app.inert; app.inert = true; }
+      if (!fromWorkspace && app) { this._mobileToolsAppWasInert = app.inert; app.inert = true; }
       if (global.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
         global.AnymuxBackStack.push({
           id: 'mobile-tools-sheet',
           level: 2,
           label: '快捷工具',
           onBack: function (ctx) {
-            self.closeMobileToolsSheet({ fromPopstate: Boolean(ctx && ctx.source === 'popstate') });
+            self.closeMobileToolsSheet({
+              fromPopstate: Boolean(ctx && ctx.source === 'popstate'),
+              returnToWorkspace: fromWorkspace,
+            });
           },
         });
       }
-      overlay.addEventListener('click', function () { self.closeMobileToolsSheet(); });
+      overlay.addEventListener('click', function () {
+        self.closeMobileToolsSheet({ returnToWorkspace: fromWorkspace });
+      });
       this._mobileToolsKeydown = function (event) {
         if (event.key === 'Tab') {
           var targets = Array.from(sheet.querySelectorAll('button:not(:disabled),[tabindex="0"]'));
@@ -2769,24 +2698,43 @@
         }
         if (event.key !== 'Escape' || event.defaultPrevented) return;
         event.preventDefault();
-        self.closeMobileToolsSheet();
+        self.closeMobileToolsSheet({ returnToWorkspace: fromWorkspace });
       };
       global.document.addEventListener('keydown', this._mobileToolsKeydown);
-      var closeBtn = sheet.querySelector('[data-action="mobile-tools-close"]');
-      if (closeBtn) closeBtn.focus();
+      var focusInit = sheet.querySelector('[data-action="mobile-tools-back"], [data-action="mobile-tools-close"]');
+      if (focusInit) focusInit.focus();
     },
 
     closeMobileToolsSheet: function (options) {
       var sheet = el('ms-mobile-tools-sheet');
       var overlay = el('ms-mobile-tools-overlay');
-      if (!sheet && !overlay) return;
-      if (global.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
+      var hadParked = Boolean(this._mobileToolsParkedWorkspace);
+      var closeParked = Boolean(options && options.closeParkedWorkspace);
+      var fromPopstate = Boolean(options && options.fromPopstate);
+      if (!sheet && !overlay) {
+        if (hadParked && closeParked) {
+          this.closeMobileWorkspaceSheet({ restoreFocus: false, instant: true, fromPopstate: fromPopstate });
+        }
+        return;
+      }
+      var shouldReturnToWorkspace = Boolean(
+        hadParked
+        && !closeParked
+        && (!options || options.returnToWorkspace !== false)
+      );
+      if (hadParked && closeParked && global.AnymuxBackStack && typeof global.AnymuxBackStack.removeMatching === 'function') {
+        global.AnymuxBackStack.removeMatching(function (entry) {
+          return entry && (
+            entry.id === 'mobile-tools-sheet'
+            || entry.id === 'mobile-workspace-host-view'
+            || entry.id === 'mobile-workspace-sheet'
+          );
+        }, { fromPopstate: fromPopstate });
+      } else if (global.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
         global.AnymuxBackStack.remove('mobile-tools-sheet', {
-          fromPopstate: Boolean(options && options.fromPopstate),
+          fromPopstate: fromPopstate,
         });
       }
-      var app = global.document.querySelector('.ms-app');
-      if (app) app.inert = !!this._mobileToolsAppWasInert;
       if (this._mobileToolsKeydown) {
         global.document.removeEventListener('keydown', this._mobileToolsKeydown);
         this._mobileToolsKeydown = null;
@@ -2794,6 +2742,41 @@
       this._animateCloseSimpleSheet('_mobileToolsClosing', sheet, overlay, options);
       var origin = this._mobileToolsOrigin;
       this._mobileToolsOrigin = null;
+
+      if (shouldReturnToWorkspace) {
+        this._mobileToolsParkedWorkspace = false;
+        var wsSheet = el('ms-mobile-workspace-sheet');
+        var wsOverlay = el('ms-mobile-workspace-overlay');
+        if (wsOverlay) wsOverlay.hidden = false;
+        if (wsSheet) {
+          wsSheet.hidden = false;
+          delete wsSheet.dataset.parked;
+          var wsTree = el('ms-mobile-workspace-tree');
+          if (wsTree && typeof this._mobileWorkspaceParkedScrollTop === 'number') {
+            wsTree.scrollTop = this._mobileWorkspaceParkedScrollTop;
+          }
+          if (this._mobileWorkspaceKeydown) {
+            global.document.addEventListener('keydown', this._mobileWorkspaceKeydown);
+          }
+          this._syncMobileTriggers();
+          if (!options || options.restoreFocus !== false) {
+            var returnTarget = wsSheet.querySelector('[data-action="mobile-tools-sheet"]')
+              || wsSheet.querySelector('[data-action="mobile-workspace-close"]');
+            if (returnTarget && typeof returnTarget.focus === 'function') {
+              try { returnTarget.focus(); } catch (_) {}
+            }
+          }
+        }
+        return;
+      }
+
+      if (hadParked) {
+        this.closeMobileWorkspaceSheet({ restoreFocus: false, instant: true, skipBackStack: true });
+        return;
+      }
+
+      var app = global.document.querySelector('.ms-app');
+      if (app) app.inert = !!this._mobileToolsAppWasInert;
       if ((!options || options.restoreFocus !== false) && origin && origin.isConnected && typeof origin.focus === 'function') {
         try { origin.focus(); } catch (_) {}
       }
@@ -2840,7 +2823,7 @@
 
       var sheet = global.document.createElement('section');
       sheet.id = 'ms-mobile-host-sheet';
-      sheet.className = 'ms-mobile-workspace-sheet ms-mobile-host-sheet';
+      sheet.className = 'ms-mobile-workspace-sheet ms-mobile-host-sheet' + (isStatus ? ' ms-mobile-sheet-top' : '');
       sheet.setAttribute('role', 'dialog');
       sheet.setAttribute('aria-modal', 'true');
       sheet.setAttribute('aria-label', '切换主机');
@@ -2919,20 +2902,6 @@
       if ((!options || options.restoreFocus !== false) && origin && origin.isConnected && typeof origin.focus === 'function') {
         try { origin.focus(); } catch (_) {}
       }
-    },
-
-    _moveMobileToolsToSheet: function () {
-      var staging = el('ms-mobile-tools');
-      var target = el('ms-mobile-workspace-tools');
-      if (!staging || !target) return;
-      while (staging.firstChild) target.appendChild(staging.firstChild);
-    },
-
-    _moveMobileToolsToStaging: function () {
-      var staging = el('ms-mobile-tools');
-      var source = el('ms-mobile-workspace-tools');
-      if (!staging || !source) return;
-      while (source.firstChild) staging.appendChild(source.firstChild);
     },
 
     _titleFor: function (route) {

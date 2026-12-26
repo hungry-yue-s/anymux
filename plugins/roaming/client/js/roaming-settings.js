@@ -3,6 +3,15 @@
 (function (global) {
   'use strict';
 
+  function isIosDevice() {
+    try {
+      var ua = (global.navigator && global.navigator.userAgent) || '';
+      return /iPhone|iPad|iPod/i.test(ua);
+    } catch (_e) {
+      return false;
+    }
+  }
+
   var state = {
     status: null,
     checks: null,
@@ -10,8 +19,9 @@
     busyAction: '',
     expandedStep: null,
     hostWizardOpen: false,
+    mobileCaGuideOpen: false,
     latencyMs: null,
-    caPlatform: 'android',
+    caPlatform: isIosDevice() ? 'ios' : 'android',
     accessMode: 'android',
     qrMode: 'android',
     exportResult: null,
@@ -393,6 +403,26 @@
         + '</div>';
     }
 
+    var mobileGuidePlatform = state.caPlatform === 'ios' ? 'ios' : 'android';
+    var iosHintHtml = isIosDevice()
+      ? '<p class="roam-inline-note" data-roam-ios-hint="1">iOS 提示：请用 Safari 打开本页并下载证书描述文件，再前往「设置 → 已下载描述文件」安装并在「设置 → 通用 → 关于本机 → 证书信任设置」开启完全信任。</p>'
+      : '<p class="roam-inline-note" data-roam-ios-hint="1">iOS 需使用 Safari 下载描述文件并在「设置 → 通用 → 关于本机 → 证书信任设置」开启完全信任。</p>';
+    var mobileCaGuideHtml = status.ca.exists
+      ? '<details class="appearance-disclosure roam-mobile-ca-guide" data-roam-mobile-ca-guide="1"' + (state.mobileCaGuideOpen ? ' open' : '') + '>'
+        + '<summary>安装证书步骤（Android / iOS）</summary>'
+        + '<div class="appearance-disclosure-body">'
+        + '<div class="appearance-segmented" role="tablist" aria-label="手机证书安装平台">'
+        + ['android', 'ios'].map(function (p) {
+          var labels = { android: 'Android', ios: 'iOS' };
+          var active = mobileGuidePlatform === p;
+          return '<button type="button" class="appearance-seg-btn' + (active ? ' active' : '') + '" data-roam-platform="' + p + '" aria-pressed="' + (active ? 'true' : 'false') + '">' + labels[p] + '</button>';
+        }).join('')
+        + '</div>'
+        + caInstallGuide(mobileGuidePlatform)
+        + iosHintHtml
+        + '</div></details>'
+      : '';
+
     return '<section class="ms-card roam-mobile-card" data-roam-mobile-hero="1">'
       + '<div class="roam-mobile-card-head">'
       + '<div><span class="roam-kpi-label">当前连接</span><strong class="roam-mobile-url">' + esc(accessUrl || status.listen.host) + '</strong></div>'
@@ -410,6 +440,7 @@
       + (state.busyAction === 'run-check' ? '正在自检…' : '一键连通性自检') + '</button>'
       + '<button type="button" class="ms-btn" data-roam-action="copy-current-url"' + (accessUrl ? '' : ' disabled') + '>复制当前访问链接</button>'
       + '</div>'
+      + mobileCaGuideHtml
       + checkSummaryHtml
       + '</section>';
   }
@@ -459,6 +490,12 @@
       if (fold) {
         fold.addEventListener('toggle', function () {
           state.hostWizardOpen = Boolean(fold.open);
+        });
+      }
+      var caGuideFold = host.querySelector('[data-roam-mobile-ca-guide]');
+      if (caGuideFold) {
+        caGuideFold.addEventListener('toggle', function () {
+          state.mobileCaGuideOpen = Boolean(caGuideFold.open);
         });
       }
       return;

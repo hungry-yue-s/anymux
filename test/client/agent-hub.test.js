@@ -947,6 +947,16 @@ describe('AgentHub', () => {
     expect(ahCss).toMatch(/@media \(max-width: 767px\)[\s\S]*?\.ah-activity-row\s+\.ah-activity-time[\s\S]*?display:\s*block/);
     expect(ahCss).toMatch(/@media \(max-width: 767px\)[\s\S]*?\.ah-activity-row\s+\.ah-activity-detail[\s\S]*?display:\s*block/);
 
+    // Manual key modal registers with AnymuxBackStack (L3) and closes cleanly on Back
+    win.eval(readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
+    win.document.querySelector('[data-ah-action="open-key-modal"]').click();
+    expect(win.document.querySelector('.ah-key-panel')).not.toBeNull();
+    expect(win.AnymuxBackStack.has('agent-hub-key-modal')).toBe(true);
+    expect(win.AnymuxBackStack.top().level).toBe(3);
+    expect(win.AnymuxBackStack.handleBack()).toBe(true);
+    expect(win.document.querySelector('.ah-key-panel')).toBeNull();
+    expect(win.AnymuxBackStack.has('agent-hub-key-modal')).toBe(false);
+
     hub.stop();
   });
 });

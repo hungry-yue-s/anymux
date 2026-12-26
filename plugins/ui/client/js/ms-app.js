@@ -648,10 +648,9 @@
 
     /** The visible bar for this viewport; the other one is display:none. */
     _chromeTarget() {
-      const sheetTools = global.document.getElementById('ms-mobile-workspace-tools');
-      const mobile = sheetTools || global.document.getElementById('ms-mobile-tools');
+      const mobile = global.document.getElementById('ms-mobile-tools');
       const desktop = global.document.getElementById('ms-top-actions');
-      if (this._isMobileLayout() && mobile) return { target: mobile, other: desktop };
+      if (this._isMobileLayout()) return { target: mobile, other: desktop };
       return { target: desktop, other: mobile };
     },
 
@@ -728,8 +727,9 @@
       const root = view || global.document.querySelector('#ms-terminal-host .terminal-view');
       if (!root) return;
       const header = root.querySelector('.terminal-header');
+      const isMobile = this._isMobileLayout();
       const { target: actions, other } = this._chromeTarget();
-      if (!header || !actions) return;
+      if (!header || (!isMobile && !actions)) return;
       if (this._panePickerObserver) {
         this._panePickerObserver.disconnect();
         this._panePickerObserver = null;
@@ -744,7 +744,7 @@
       if (title) title.remove();
 
       const toolbar = header.querySelector('.terminal-header-actions');
-      if (toolbar) {
+      if (toolbar && !isMobile) {
         if (remote) {
           const popout = toolbar.querySelector('.terminal-popout-btn');
           if (popout) popout.remove();
@@ -759,7 +759,7 @@
         }
       }
 
-      actions.innerHTML = '';
+      if (actions) actions.innerHTML = '';
       // Crossing the breakpoint re-renders; without this the previous viewport's
       // bar would keep a stale copy of the toolbar.
       if (other && other !== actions) other.innerHTML = '';
@@ -771,7 +771,7 @@
       const pills = header.querySelector('.terminal-header-pills');
       if (pills) {
         pills.classList.add('ms-hoisted-pills');
-        if (this._isMobileLayout()) {
+        if (isMobile) {
           pills.classList.add('mobile-pane-strip');
           const mobileHeader = global.document.querySelector('.mobile-header');
           (mobileHeader || root).appendChild(pills);
@@ -779,8 +779,8 @@
           (toolbar || actions).appendChild(this._createPanePicker(pills));
         }
       }
-      if (toolbar) {
-        if (this._isMobileLayout()) {
+      if (isMobile) {
+        if (toolbar) {
           const refresh = toolbar.querySelector('.terminal-refresh-btn');
           const mobileHeader = global.document.querySelector('.mobile-header');
           if (refresh && mobileHeader) {
@@ -788,9 +788,8 @@
             mobileHeader.appendChild(refresh);
           }
         }
-        const secondary = (this._isMobileLayout()
-          ? ['.terminal-label-btn', '.terminal-popout-btn', '.terminal-fullscreen-btn']
-          : ['.terminal-refresh-btn', '.terminal-font-toggle', '.terminal-label-btn', '.terminal-popout-btn', '.terminal-fullscreen-btn'])
+      } else if (toolbar) {
+        const secondary = ['.terminal-refresh-btn', '.terminal-font-toggle', '.terminal-label-btn', '.terminal-popout-btn', '.terminal-fullscreen-btn']
           .map((selector) => toolbar.querySelector(selector)).filter(Boolean);
         if (secondary.length) {
           const more = global.document.createElement('details');
@@ -798,7 +797,9 @@
           const summary = global.document.createElement('summary');
           summary.setAttribute('aria-label', '更多终端操作');
           summary.title = '更多终端操作';
-          summary.innerHTML = '<svg class="ms-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></svg>';
+          summary.innerHTML = (global.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function')
+            ? global.AnymuxIcons.svg('ellipsis', { size: 18, className: 'ms-icon' })
+            : '<svg class="ms-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>';
           const panel = global.document.createElement('div');
           panel.className = 'workspace-terminal-menu';
           for (const button of secondary) {
@@ -1473,7 +1474,11 @@
               return;
             }
           }
-          global.location.hash = routeTarget.dataset.route;
+          if (global.Router && typeof global.Router.go === 'function' && typeof global.Router.parse === 'function') {
+            global.Router.go(global.Router.parse(routeTarget.dataset.route));
+          } else {
+            global.location.hash = routeTarget.dataset.route;
+          }
           return;
         }
 
@@ -1576,9 +1581,9 @@
         global.AppShell?.hideRailRadarPopover?.();
         global.AppShell.hideServerPicker();
         if (!this._isMobileLayout()) {
-          global.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
-          global.AppShell.closeMobileToolsSheet?.({ restoreFocus: false });
-          global.AppShell.closeMobileHostSheet?.({ restoreFocus: false });
+          global.AppShell.closeMobileToolsSheet?.({ restoreFocus: false, closeParkedWorkspace: true, instant: true });
+          global.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false, instant: true });
+          global.AppShell.closeMobileHostSheet?.({ restoreFocus: false, instant: true });
         }
       });
 
@@ -2051,12 +2056,25 @@
         return true;
       });
       if (owner) {
-        if (global.AppShell.isMobileWorkspaceOpen?.()) {
-          global.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
+        const backStack = global.AnymuxBackStack;
+        const shouldSuspend = Boolean(
+          global.AppShell.isMobileWorkspaceOpen?.()
+          && backStack
+          && typeof backStack.suspendRecycle === 'function'
+        );
+        if (shouldSuspend) backStack.suspendRecycle();
+        try {
+          if (global.AppShell.isMobileWorkspaceOpen?.()) {
+            global.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
+          }
+          const generation = this._routeGeneration, route = global.Router.current();
+          await owner.actions[action]({ serverId, node, row,
+            isCurrent: () => generation === this._routeGeneration && global.Router.isSame(global.Router.current(), route) });
+        } finally {
+          if (shouldSuspend && typeof backStack.resumeRecycle === 'function') {
+            backStack.resumeRecycle();
+          }
         }
-        const generation = this._routeGeneration, route = global.Router.current();
-        await owner.actions[action]({ serverId, node, row,
-          isCurrent: () => generation === this._routeGeneration && global.Router.isSame(global.Router.current(), route) });
         return;
       }
 
@@ -2114,18 +2132,18 @@
         return;
       }
       if (action === 'mobile-back') {
+        global.AppShell.closeMobileToolsSheet?.({ restoreFocus: false, closeParkedWorkspace: true });
         global.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
-        global.AppShell.closeMobileToolsSheet?.({ restoreFocus: false });
         global.AppShell.closeMobileHostSheet?.({ restoreFocus: false });
         const currentRoute = global.Router.current();
         if (currentRoute && currentRoute.name === 'settings' && currentRoute.params && currentRoute.params.section) {
-          global.Router.go({ name: 'settings', params: {} });
+          global.Router.go({ name: 'settings', params: {} }, { replace: true });
           return;
         }
         const target = typeof global.AppShell.lastTerminalRoute === 'function'
           ? global.AppShell.lastTerminalRoute(currentRoute)
           : { name: 'terminal', params: { serverId: global.AppShell.terminalHomeServerId(currentRoute) } };
-        global.Router.go(target);
+        global.Router.go(target, { replace: true });
         return;
       }
       if (action === 'mobile-status-host-picker') {
@@ -2199,13 +2217,17 @@
         global.AppShell.openMobileToolsSheet?.();
         return;
       }
+      if (action === 'mobile-tools-back') {
+        global.AppShell.closeMobileToolsSheet?.({ returnToWorkspace: true });
+        return;
+      }
       if (action === 'mobile-tools-close') {
-        global.AppShell.closeMobileToolsSheet?.();
+        global.AppShell.closeMobileToolsSheet?.({ closeParkedWorkspace: true });
         return;
       }
       if (action === 'mobile-tool-launch') {
         const toolId = node.dataset.toolId;
-        global.AppShell.closeMobileToolsSheet?.({ restoreFocus: false });
+        global.AppShell.closeMobileToolsSheet?.({ restoreFocus: false, closeParkedWorkspace: true });
         if (toolId === 'search') {
           if (global.CommandPalette && typeof global.CommandPalette.open === 'function') {
             global.CommandPalette.open(node);
@@ -2214,6 +2236,19 @@
         }
         if (toolId === 'ssh') {
           global.Router.go({ name: 'ssh', params: {} });
+          return;
+        }
+        if (toolId === 'ports') {
+          if (global.PortsUI && typeof global.PortsUI.open === 'function') {
+            global.PortsUI.open();
+            return;
+          }
+          const portsCmd = global.PanelSlots?.commands?.get?.('ports');
+          if (portsCmd && typeof portsCmd.run === 'function') {
+            portsCmd.run();
+            return;
+          }
+          global.AppShell.toast('端口监测暂不可用');
           return;
         }
         if (toolId === 'scratch-drawer') {
@@ -2342,9 +2377,9 @@
         return;
       }
       if (action === 'add-server') {
+        global.AppShell.closeMobileToolsSheet?.({ restoreFocus: false, closeParkedWorkspace: true });
         global.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
         global.AppShell.closeMobileHostSheet?.({ restoreFocus: false });
-        global.AppShell.closeMobileToolsSheet?.({ restoreFocus: false });
         this.openAddServer();
         return;
       }

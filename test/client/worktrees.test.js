@@ -140,7 +140,10 @@ describe('worktrees-ui modal browse-dir close & Tab focus trap', () => {
     win.Blocks.ui.currentContext = () => ({ serverId: 'gpu-1' });
     const getSpy = vi.fn(async () => ({
       repoRoot: '/srv/project',
-      worktrees: [{ path: '/srv/project', branch: 'main', isMain: true }],
+      worktrees: [
+        { path: '/srv/project', branch: 'main', isMain: true },
+        { path: '/srv/project-detached', branch: '', detached: true, isMain: false },
+      ],
     }));
     win.Blocks.ui.client = () => ({ get: getSpy, post: vi.fn(async () => ({})) });
     win.eval(worktreesSrc);
@@ -153,6 +156,9 @@ describe('worktrees-ui modal browse-dir close & Tab focus trap', () => {
     expect(getSpy).toHaveBeenCalledWith('/api/worktrees', { path: '/srv/project', paneId: '%77' });
     expect(doc.querySelector('[data-wt-host]').textContent).toContain('GPU 节点');
     expect(doc.querySelector('[data-wt-repo-path]').textContent).toBe('/srv/project');
+    const branches = [...doc.querySelectorAll('.wt-branch')].map((el) => el.textContent);
+    expect(branches).toContain('分离 HEAD');
+    expect(branches.join(' ')).not.toContain('detached');
     expect(win.AnymuxBackStack.handleBack()).toBe(true);
     expect(doc.getElementById('wt-modal-backdrop')).toBeNull();
   });

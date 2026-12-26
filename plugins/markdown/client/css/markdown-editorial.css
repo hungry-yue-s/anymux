@@ -1141,8 +1141,8 @@ mark.fp-md-find-hit.is-current {
   font-variant-numeric: tabular-nums;
   box-shadow: var(--md-float-shadow);
   cursor: pointer;
-  -webkit-backdrop-filter: blur(18px) saturate(150%);
-  backdrop-filter: blur(18px) saturate(150%);
+  -webkit-backdrop-filter: blur(var(--glass-chrome-blur, 14px)) saturate(150%);
+  backdrop-filter: blur(var(--glass-chrome-blur, 14px)) saturate(150%);
 }
 .fp-md-review-badge[hidden] { display: none !important; }
 .fp-md-float-capsule.is-mobile-docked {
@@ -1159,8 +1159,8 @@ mark.fp-md-find-hit.is-current {
   gap: 4px;
   padding: 4px 6px;
   border-radius: 12px;
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--glass-chrome-blur, 14px)) saturate(160%);
+  backdrop-filter: blur(var(--glass-chrome-blur, 14px)) saturate(160%);
 }
 .fp-md-float-capsule.is-mobile-docked .fp-md-cap-btn {
   flex: 1 1 auto;
@@ -1181,8 +1181,11 @@ mark.fp-md-find-hit.is-current {
   border-bottom: 0;
   border-radius: 14px 14px 0 0;
   padding: 12px 12px calc(12px + env(safe-area-inset-bottom, 0px));
-  -webkit-backdrop-filter: blur(22px) saturate(160%);
-  backdrop-filter: blur(22px) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--glass-chrome-blur, 14px)) saturate(160%);
+  backdrop-filter: blur(var(--glass-chrome-blur, 14px)) saturate(160%);
+}
+.fp-md-note-popover.is-mobile-sheet textarea {
+  font-size: 16px;
 }
 .fp-md-review-rail.is-mobile-expanded {
   position: fixed;
@@ -1195,8 +1198,8 @@ mark.fp-md-find-hit.is-current {
   border-radius: 14px 14px 0 0;
   background: var(--md-float-bg);
   box-shadow: 0 -10px 32px rgba(0, 0, 0, 0.34);
-  -webkit-backdrop-filter: blur(20px) saturate(160%);
-  backdrop-filter: blur(20px) saturate(160%);
+  -webkit-backdrop-filter: blur(var(--glass-chrome-blur, 14px)) saturate(160%);
+  backdrop-filter: blur(var(--glass-chrome-blur, 14px)) saturate(160%);
 }
 .fp-md-editor.is-mobile-compact .fp-md-editor-title,
 .fp-md-editor.is-mobile-compact .fp-md-editor-actions kbd {
@@ -2247,7 +2250,9 @@ html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="
   .fp-md-find-bar,
   .fp-md-minimap-flyout,
   .fp-md-float-capsule,
+  .fp-md-float-capsule.is-mobile-docked,
   .fp-md-note-popover,
+  .fp-md-note-popover.is-mobile-sheet,
   .fp-md-review-badge,
   .fp-md-review-rail.is-mobile-expanded,
   .fp-md-slash-menu,

@@ -5,6 +5,7 @@ import { JSDOM } from 'jsdom';
 const source = readFileSync('plugins/ui/client/js/icon-registry.js', 'utf8');
 
 const REQUIRED_ICONS = [
+  'menu',
   'layers',
   'file-text',
   'folder',
@@ -61,7 +62,7 @@ function setup() {
 }
 
 describe('AnymuxIcons registry', () => {
-  it('exposes frozen SPEC and registers all 42 required semantic icons', () => {
+  it('exposes frozen SPEC and registers all 43 required semantic icons', () => {
     const icons = setup();
     expect(icons.SPEC).toEqual({
       viewBox: '0 0 24 24',

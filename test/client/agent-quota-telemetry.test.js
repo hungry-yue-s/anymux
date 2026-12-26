@@ -238,6 +238,9 @@ describe('AgentQuotaTelemetry frontend twin telemetry layer', () => {
 
   it('mounts mobile normal-state bar in sheet and yields perf chip in mobile-header when quota alerts >= 80%', () => {
     const w = createDom({ innerWidth: 390 });
+    w.eval(readFileSync('plugins/ui/client/js/icon-registry.js', 'utf8'));
+    const closeSheetSpy = vi.fn();
+    w.AppShell.closeMobileWorkspaceSheet = closeSheetSpy;
     const mobileHeader = w.document.querySelector('.mobile-header');
     const mobileQuota = mobileHeader.querySelector('.topbar-quota-chip.is-mobile');
     expect(mobileQuota).not.toBeNull();
@@ -254,8 +257,17 @@ describe('AgentQuotaTelemetry frontend twin telemetry layer', () => {
     });
     expect(mobileQuota.hidden).toBe(true);
     expect(mobileHeader.classList.contains('has-quota-alert')).toBe(false);
-    expect(sheet.querySelector('.mobile-quota-bar')).not.toBeNull();
-    expect(sheet.querySelector('.mobile-quota-bar').textContent).toContain('55%');
+    const bar = sheet.querySelector('.mobile-quota-bar');
+    expect(bar).not.toBeNull();
+    expect(bar.textContent).toContain('55%');
+    expect(bar.getAttribute('aria-label')).toBe('查看 Agent 控制台');
+    expect(bar.querySelector('.mobile-quota-chev svg[data-icon="chevron-right"]')).not.toBeNull();
+
+    // Tapping .mobile-quota-bar closes sheet and navigates directly to Agent console without redundant popover
+    bar.click();
+    expect(closeSheetSpy).toHaveBeenCalledWith({ restoreFocus: false });
+    expect(w.Router.go).toHaveBeenCalledWith({ name: 'server', params: { serverId: 'local', section: 'agents' } });
+    expect(w.document.querySelector('.quota-popover')).toBeNull();
 
     // Warning >= 80% activates mobile header chip & alert yield class
     w.AgentQuotaTelemetry.setSnapshot('local', {

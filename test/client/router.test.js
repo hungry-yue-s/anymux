@@ -272,6 +272,30 @@ describe('Router lifecycle', () => {
     expect(calls[calls.length - 1][0]).toEqual({ name: 'settings', params: {} });
   });
 
+  it('consumes a pending AnymuxBackStack sentinel via location.replace without consuming on no-op target', async () => {
+    let consumed = 0;
+    dom.window.AnymuxBackStack = {
+      consumePendingSentinel: () => {
+        consumed += 1;
+        return true;
+      },
+    };
+    try {
+      // Navigating to already-current hash must not consume the sentinel.
+      Router.go(DEFAULT);
+      expect(consumed).toBe(0);
+
+      // Navigating to a new route consumes the sentinel and lands cleanly.
+      Router.go({ name: 'settings', params: {} });
+      expect(consumed).toBe(1);
+      await tick();
+      expect(dom.window.location.hash).toBe('#/settings');
+      expect(calls[calls.length - 1][0]).toEqual({ name: 'settings', params: {} });
+    } finally {
+      delete dom.window.AnymuxBackStack;
+    }
+  });
+
   it('stops notifying after unsubscribe', async () => {
     unsubscribe();
     unsubscribe = null;

@@ -1112,7 +1112,7 @@
     _settingsAppearance: function () {
       var mobile = isMobileViewport();
       var html = '<div class="intro appearance-page-head">'
-        + '<div><h2>外观</h2></div>'
+        + '<div><h2>' + (mobile ? '外观与主题' : '外观') + '</h2></div>'
         + '<button type="button" class="ms-btn" data-action="reset-appearance">恢复默认</button></div>'
         + this._renderAppearancePreview()
         + '<div class="section" data-appearance-card="theme">' + this._renderThemeCardInner() + '</div>'
@@ -1125,7 +1125,8 @@
     },
 
     _settingsWorkspace: function () {
-      return '<div class="intro"><h2>工作区</h2></div>'
+      var mobile = isMobileViewport();
+      return '<div class="intro"><h2>' + (mobile ? '工作区与提醒' : '工作区') + '</h2></div>'
         + this._monitorPageSettings()
         + this._agentQuotaSettings();
     },
@@ -1211,22 +1212,24 @@
           + '</details>';
       }
 
-      return '<div class="section"><div class="section-head"><h3>Agent 余量</h3></div>'
-        + '<div class="ms-card monitor-page-settings agent-quota-settings">'
-        + '<div class="quota-setting-row">' + topbarLabelHtml + '<div class="quota-setting-pills" role="group" aria-label="顶栏展示模式">'
+      var topbarRowHtml = '<div class="quota-setting-row">' + topbarLabelHtml + '<div class="quota-setting-pills" role="group" aria-label="顶栏展示模式">'
         + modes.map(function (m) {
           var active = mode === m[0];
           return '<button type="button" class="ms-btn compact' + (active ? ' primary' : ' ghost') + '"'
             + ' aria-pressed="' + (active ? 'true' : 'false') + '"'
             + ' data-action="set-agent-quota-mode" data-mode="' + m[0] + '">' + esc(m[1]) + '</button>';
-        }).join('') + '</div></div>'
-        + '<div class="quota-setting-row"><span><strong>显示口径</strong></span><div class="quota-setting-pills" role="group" aria-label="百分比显示口径">'
+        }).join('') + '</div></div>';
+      var metricRowHtml = '<div class="quota-setting-row"><span><strong>显示口径</strong></span><div class="quota-setting-pills" role="group" aria-label="百分比显示口径">'
         + metrics.map(function (m) {
           var active = metric === m[0];
           return '<button type="button" class="ms-btn compact' + (active ? ' primary' : ' ghost') + '"'
             + ' aria-pressed="' + (active ? 'true' : 'false') + '"'
             + ' data-action="set-agent-quota-metric" data-metric="' + m[0] + '">' + esc(m[1]) + '</button>';
-        }).join('') + '</div></div>'
+        }).join('') + '</div></div>';
+
+      return '<div class="section"><div class="section-head"><h3>Agent 余量</h3></div>'
+        + '<div class="ms-card monitor-page-settings agent-quota-settings">'
+        + (mobile ? (metricRowHtml + topbarRowHtml) : (topbarRowHtml + metricRowHtml))
         + providersBlock + '</div></div>';
     },
 
@@ -1332,7 +1335,7 @@
           + '<div class="workspace-missing-actions">'
           + actionButton('退出登录', 'logout', false, '') + '</div></div></div>'
         : '';
-      return '<div class="intro"><h2>关于</h2></div>'
+      return '<div class="intro"><h2>' + (mobile ? '关于 Anymux' : '关于') + '</h2></div>'
         + '<div class="ms-card detail-list">'
         + detail('名称', 'Anymux')
         + detail('版本', versionText)

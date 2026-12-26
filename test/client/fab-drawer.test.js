@@ -701,6 +701,18 @@ describe('templates and wide chip layouts', () => {
     expect(win.document.querySelector('.fab-drawer-kbd-btn').innerHTML).toContain('data-icon="keyboard"');
     expect(win.document.querySelector('.fab-drawer-close').innerHTML).toContain('data-icon="x"');
 
+    // Pin and template cue SVGs use unified 24x24 / 1.75px stroke (no legacy 16x16 / 1.6px icons)
+    win.document.querySelector('.scene-inline').click();
+    const pinSvg = win.document.querySelector('.mitem-icon svg');
+    expect(pinSvg).not.toBeNull();
+    expect(pinSvg.getAttribute('viewBox')).toBe('0 0 24 24');
+    expect(pinSvg.getAttribute('stroke-width')).toBe('1.75');
+    button(win, '模板', '.fab-drawer-tab').click();
+    const tplSvg = win.document.querySelector('.fab-tpl-cue svg');
+    expect(tplSvg).not.toBeNull();
+    expect(tplSvg.getAttribute('viewBox')).toBe('0 0 24 24');
+    expect(tplSvg.getAttribute('stroke-width')).toBe('1.75');
+
     // Opening add-item modal registers on AnymuxBackStack (level 3) and closes cleanly on handleBack
     api.setEditMode(true);
     win.document.querySelector('.fab-edit-add-btn').click();

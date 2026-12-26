@@ -6977,7 +6977,7 @@ export class SeamWindowSession {
         this._syncMobileDrawerAria();
 
         const drawerAnim = drawerClone.animate(
-          [{ transform: 'translate3d(0, 0, 0)', opacity: 1 }, { transform: 'translate3d(0, 100%, 0)', opacity: 0.72 }],
+          [{ transform: 'translate3d(0, 0, 0)' }, { transform: 'translate3d(0, -100%, 0)' }],
           { duration: 190, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' }
         );
         if (drawerAnim) {
@@ -7447,7 +7447,9 @@ export class SeamWindowSession {
     prevBtn.type = 'button';
     prevBtn.className = 'seam-mobile-pane-step is-prev';
     prevBtn.setAttribute('aria-label', '上一个窗格');
-    prevBtn.innerHTML = '<svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
+    prevBtn.innerHTML = (this.global?.AnymuxIcons && typeof this.global.AnymuxIcons.svg === 'function')
+      ? this.global.AnymuxIcons.svg('chevron-left', { size: 18, className: 'icon-svg' })
+      : '<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
     prevBtn.hidden = singlePane;
     prevBtn.addEventListener('click', () => {
       this._closeMobilePaneDrawer();
@@ -7462,7 +7464,9 @@ export class SeamWindowSession {
     nextBtn.type = 'button';
     nextBtn.className = 'seam-mobile-pane-step is-next';
     nextBtn.setAttribute('aria-label', '下一个窗格');
-    nextBtn.innerHTML = '<svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
+    nextBtn.innerHTML = (this.global?.AnymuxIcons && typeof this.global.AnymuxIcons.svg === 'function')
+      ? this.global.AnymuxIcons.svg('chevron-right', { size: 18, className: 'icon-svg' })
+      : '<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
     nextBtn.hidden = singlePane;
     nextBtn.addEventListener('click', () => {
       this._closeMobilePaneDrawer();
@@ -7486,7 +7490,9 @@ export class SeamWindowSession {
     addBtn.type = 'button';
     addBtn.className = 'seam-mobile-pane-add';
     addBtn.setAttribute('aria-label', this._parkedStageSupported ? '新建窗格' : '横向分割新窗格');
-    addBtn.innerHTML = '<svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+    addBtn.innerHTML = (this.global?.AnymuxIcons && typeof this.global.AnymuxIcons.svg === 'function')
+      ? this.global.AnymuxIcons.svg('plus', { size: 18, className: 'icon-svg' })
+      : '<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
     addBtn.addEventListener('click', () => {
       this._closeMobilePaneDrawer();
       if (this._parkedStageSupported) {

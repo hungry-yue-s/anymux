@@ -306,7 +306,8 @@
           bs.push({
             id: RAIL_BACK_ID,
             level: 3,
-            close: function (info) {
+            label: '文档批注',
+            onBack: function (info) {
               setMobileRailExpanded(false, { fromPopstate: Boolean(info && info.source === 'popstate') });
             },
           });
@@ -317,6 +318,19 @@
           bs.remove(RAIL_BACK_ID, { fromPopstate: Boolean(fromPopstate) });
         }
       }
+    }
+
+    function syncMobileBadgeVisibility() {
+      if (disposed) return;
+      var rn = getReviewNotes();
+      var notes = (rn && typeof rn.listNotes === 'function') ? rn.listNotes(scopeKey) : [];
+      var mobile = isMobileViewport();
+      if (!mobile || !notes.length) {
+        railBadgeEl.hidden = true;
+        return;
+      }
+      var hasDockedBar = Boolean(popoverEl) || Boolean(capsuleEl && !capsuleEl.hidden && capsuleEl.parentNode && capsuleEl.classList.contains('is-mobile-docked'));
+      railBadgeEl.hidden = mobileRailExpanded || hasDockedBar;
     }
 
     function setMobileRailExpanded(expanded, opts) {
@@ -376,7 +390,7 @@
         railBadgeEl.textContent = '批注 · ' + notes.length;
         railBadgeEl.setAttribute('aria-label', (mobileRailExpanded ? '收起' : '展开') + '文档批注（' + notes.length + ' 条）');
         railBadgeEl.setAttribute('aria-expanded', String(mobileRailExpanded));
-        railBadgeEl.hidden = mobileRailExpanded;
+        syncMobileBadgeVisibility();
         railEl.hidden = !mobileRailExpanded;
         railEl.classList.toggle('is-mobile-expanded', mobileRailExpanded);
         shell.classList.toggle('has-md-review-rail', mobileRailExpanded);
@@ -523,6 +537,7 @@
       capsuleEl.hidden = true;
       capsuleEl.style.display = 'none';
       if (capsuleEl.parentNode) capsuleEl.remove();
+      syncMobileBadgeVisibility();
     }
 
     function closePopover(opts) {
@@ -538,6 +553,7 @@
           bs.remove(POPOVER_BACK_ID, { fromPopstate: fromPopstate });
         }
       }
+      syncMobileBadgeVisibility();
     }
 
     function clearSelectionAndHideCapsule() {
@@ -664,13 +680,15 @@
         pop.classList.add('is-mobile-sheet');
         pop.style.left = '';
         pop.style.top = '';
+        syncMobileBadgeVisibility();
         var bs = win && win.AnymuxBackStack;
         if (bs && typeof bs.push === 'function') {
           popoverBackStackPushed = true;
           bs.push({
             id: POPOVER_BACK_ID,
             level: 3,
-            close: function (info) {
+            label: '添加批注',
+            onBack: function (info) {
               closePopover({ fromPopstate: Boolean(info && info.source === 'popstate') });
             },
           });
@@ -790,6 +808,7 @@
         cap.classList.add('is-mobile-docked');
         cap.style.left = '';
         cap.style.top = '';
+        syncMobileBadgeVisibility();
       } else {
         cap.classList.remove('is-mobile-docked');
         positionFloatingNearRect(cap, rect, shell, 240);

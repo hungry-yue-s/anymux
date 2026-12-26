@@ -5754,7 +5754,7 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     expect(drawer.querySelector('[data-dock-tab-id="42"]')).not.toBeNull();
     expect(drawer.scrollTop).toBe(260);
 
-    // Tapping close sets live drawer.hidden synchronously and plays WAAPI exit on detached .is-closing clones
+    // Tapping close sets live drawer.hidden synchronously and plays top-anchored upward WAAPI exit (opacity kept constant at 1)
     btn().click();
     expect(rebuiltDrawer.hidden).toBe(true);
     const closingDrawer = doc.body.querySelector('.seam-mobile-pane-drawer.is-closing');
@@ -5763,7 +5763,14 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     expect(closingBackdrop).not.toBeNull();
     expect(closingDrawer.hidden).toBe(false);
     expect(anims).toHaveLength(2);
-    expect(anims[0].keyframes[1].transform).toBe('translate3d(0, 100%, 0)');
+    expect(anims[0].keyframes[1].transform).toBe('translate3d(0, -100%, 0)');
+    expect(anims[0].keyframes[1].opacity).toBeUndefined();
+
+    const wbCss = readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
+    expect(wbCss).toContain('top: var(--mobile-viewport-top, 0px);');
+    expect(wbCss).toContain('border-radius: 0 0 20px 20px;');
+    expect(wbCss).toContain('.seam-mobile-pane-drawer::after {');
+    expect(wbCss).toMatch(/@keyframes seam-mobile-drawer-in\s*\{\s*from\s*\{\s*transform:\s*translate3d\(0,\s*-100%,\s*0\);/);
 
     anims[0].onfinish();
     expect(doc.body.querySelector('.seam-mobile-pane-drawer.is-closing')).toBeNull();

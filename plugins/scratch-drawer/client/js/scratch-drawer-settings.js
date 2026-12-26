@@ -556,20 +556,20 @@
     if (global.ServersPage) {
       global.ServersPage.settingsSection = 'scratch-drawer';
     }
-    var alreadySettings = global.Router
-      && typeof global.Router.current === 'function'
-      && global.Router.current().name === 'settings';
-    if (alreadySettings && global.MsApp && typeof global.MsApp._onRoute === 'function') {
+    var current = global.Router && typeof global.Router.current === 'function' ? global.Router.current() : null;
+    var alreadySettings = Boolean(current && current.name === 'settings');
+    var isMobile = Boolean(global.MobileUI && typeof global.MobileUI.isMobile === 'function' && global.MobileUI.isMobile());
+    if (alreadySettings && !isMobile && global.MsApp && typeof global.MsApp._onRoute === 'function') {
       if (global.AppShell && typeof global.AppShell.render === 'function') {
         global.AppShell.render();
       }
-      Promise.resolve(global.MsApp._onRoute(global.Router.current())).catch(function () {});
+      Promise.resolve(global.MsApp._onRoute(current)).catch(function () {});
       return;
     }
     if (global.Router && typeof global.Router.go === 'function') {
-      global.Router.go({ name: 'settings', params: {} });
+      global.Router.go({ name: 'settings', params: { section: 'scratch-drawer' } });
     } else if (global.location) {
-      global.location.hash = '#/settings';
+      global.location.hash = '#/settings/scratch-drawer';
     }
   }
 

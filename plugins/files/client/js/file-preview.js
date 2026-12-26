@@ -78,6 +78,7 @@ var FilePreview = (function () {
   var _overlayDirty = false;
   var _dockMotionAnim = null;
   var _dockParallaxAnim = null;
+  var _dockHandleAnim = null;
   var _dockMotionTimer = null;
   var _dockMotionToken = 0;
   var _dockMotionMode = null;
@@ -1858,13 +1859,19 @@ var FilePreview = (function () {
       _mobileDockTrigger.type = 'button';
       _mobileDockTrigger.className = 'fp-mobile-edge-handle';
       _mobileDockTrigger.innerHTML =
-        '<span class="fp-edge-icon" aria-hidden="true">' + _iconSvg('file-text', 'sm') + '</span>'
+        '<span class="fp-edge-icon" aria-hidden="true"></span>'
         + '<span class="fp-edge-count" aria-hidden="true"></span>';
       _bindMobileEdgeGestures(_mobileDockTrigger);
     }
     var count = _dockTabs.length;
     var isEmpty = count === 0;
     var unread = _dockTabs.some(function (t) { return !!t.unread; });
+    var desiredIcon = isEmpty ? 'folder' : 'file-text';
+    var iconHost = _mobileDockTrigger.querySelector('.fp-edge-icon');
+    if (iconHost && iconHost.getAttribute('data-edge-icon') !== desiredIcon) {
+      iconHost.setAttribute('data-edge-icon', desiredIcon);
+      iconHost.innerHTML = _iconSvg(desiredIcon, 'sm');
+    }
     _mobileDockTrigger.classList.toggle('is-empty', isEmpty);
     _mobileDockTrigger.classList.toggle('has-unread', !isEmpty && unread);
     _mobileDockTrigger.setAttribute('aria-expanded', _overlayOpen ? 'true' : 'false');
@@ -1910,6 +1917,8 @@ var FilePreview = (function () {
       el.style.height = '';
       el.style.zIndex = '';
       el.style.pointerEvents = '';
+      el.style.transformOrigin = '';
+      el.style.clipPath = '';
     }
   }
 
@@ -1917,10 +1926,80 @@ var FilePreview = (function () {
     return document.querySelector('.ms-app');
   }
 
+  function _parsePxVar(name, fallback) {
+    try {
+      var raw = window.getComputedStyle(document.documentElement).getPropertyValue(name);
+      var parsed = parseFloat(raw);
+      if (isFinite(parsed) && parsed > 0) return parsed;
+    } catch (_) {}
+    return fallback;
+  }
+
+  function _resolveMobileEdgeAnchor() {
+    var vw = window.innerWidth || document.documentElement.clientWidth || 390;
+    var winH = window.innerHeight || document.documentElement.clientHeight || 800;
+    var vpTop = 0;
+    try {
+      var rawTop = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue('--mobile-viewport-top'));
+      if (isFinite(rawTop) && rawTop >= 0) vpTop = rawTop;
+    } catch (_) {}
+    var vpH = _parsePxVar('--mobile-viewport-height', winH);
+    var rect = (_mobileDockTrigger && typeof _mobileDockTrigger.getBoundingClientRect === 'function')
+      ? _mobileDockTrigger.getBoundingClientRect()
+      : null;
+    var hasBox = Boolean(rect && rect.width > 0 && rect.height > 0);
+    var handleW = hasBox ? Math.round(rect.width) : (_dockTabs.length > 0 ? 32 : 24);
+    var handleH = hasBox ? Math.round(rect.height) : (_dockTabs.length > 0 ? 58 : 48);
+    var rawTopPx = hasBox ? rect.top : ((_edgeYPercent / 100) * vpH + vpTop);
+    var topPx = Math.max(0, Math.min(Math.max(0, Math.round(vpH - handleH)), Math.round(rawTopPx - vpTop)));
+    var bottomPx = Math.max(0, Math.round(vpH - (topPx + handleH)));
+    var leftPx = Math.max(0, Math.round(vw - handleW));
+    var originY = Math.round(topPx + handleH / 2);
+    return {
+      topPx: topPx,
+      bottomPx: bottomPx,
+      leftPx: leftPx,
+      originY: originY,
+      collapsedClip: 'inset(' + topPx + 'px 0px ' + bottomPx + 'px ' + leftPx + 'px round 16px 0px 0px 16px)',
+      expandedClip: 'inset(0px 0px 0px 0px round 0px 0px 0px 0px)',
+    };
+  }
+
+  function _animateMobileEdgeSpringBack() {
+    if (
+      !_mobileDockTrigger
+      || !_mobileDockTrigger.isConnected
+      || _overlayOpen
+      || _prefersReducedMotion()
+      || typeof _mobileDockTrigger.animate !== 'function'
+    ) return;
+    if (_dockHandleAnim) {
+      try { _dockHandleAnim.onfinish = null; _dockHandleAnim.oncancel = null; _dockHandleAnim.cancel(); } catch (_) {}
+      _dockHandleAnim = null;
+    }
+    var hAnim = _mobileDockTrigger.animate(
+      [
+        { transform: 'translate3d(10px, 0, 0) scale(0.9)', opacity: 0.55 },
+        { transform: 'translate3d(-3px, 0, 0) scale(1.04)', opacity: 1, offset: 0.65 },
+        { transform: 'translate3d(0, 0, 0) scale(1)', opacity: 1 },
+      ],
+      { duration: 200, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+    );
+    if (hAnim) {
+      _dockHandleAnim = hAnim;
+      var done = function () {
+        if (_dockHandleAnim === hAnim) _dockHandleAnim = null;
+      };
+      hAnim.onfinish = done;
+      hAnim.oncancel = done;
+    }
+  }
+
   function _cancelDockMotion(parkIfClosing) {
     var wasClosing = _dockMotionMode === 'closing';
     _dockMotionToken++;
     _dockMotionMode = null;
+    if (document.body) document.body.classList.remove('fp-mobile-drawer-closing');
     if (_dockMotionTimer != null) {
       window.clearTimeout(_dockMotionTimer);
       _dockMotionTimer = null;
@@ -1935,6 +2014,11 @@ var FilePreview = (function () {
     if (pAnim) {
       try { pAnim.onfinish = null; pAnim.oncancel = null; pAnim.cancel(); } catch (_) {}
     }
+    var hAnim = _dockHandleAnim;
+    _dockHandleAnim = null;
+    if (hAnim) {
+      try { hAnim.onfinish = null; hAnim.oncancel = null; hAnim.cancel(); } catch (_) {}
+    }
     if (_dockOverlay) {
       _clearDockClosingStyles(_dockOverlay);
       if (parkIfClosing && wasClosing && _dockOverlay.isConnected) {
@@ -1944,15 +2028,22 @@ var FilePreview = (function () {
     }
   }
 
-  function _runDockEnterAnim(el, keyframes, duration, easing) {
+  function _runDockEnterAnim(el, keyframes, duration, easing, opts) {
     if (!el || _prefersReducedMotion() || typeof el.animate !== 'function') return;
     _cancelDockMotion(false);
+    if (opts && opts.transformOrigin && el.style) {
+      el.style.transformOrigin = opts.transformOrigin;
+    }
     var token = ++_dockMotionToken;
     _dockMotionMode = 'entering';
     var finishEnter = function () {
       if (_dockMotionToken !== token) return;
       _dockMotionMode = null;
       _dockMotionAnim = null;
+      if (el.style) {
+        el.style.transformOrigin = '';
+        el.style.clipPath = '';
+      }
     };
     var anim = el.animate(keyframes, { duration: duration, easing: easing });
     if (anim) {
@@ -1961,23 +2052,34 @@ var FilePreview = (function () {
       anim.oncancel = finishEnter;
     } else {
       _dockMotionMode = null;
+      if (el.style) {
+        el.style.transformOrigin = '';
+        el.style.clipPath = '';
+      }
     }
   }
 
   function _animateMobileDrawerIn(el) {
-    _runDockEnterAnim(
-      el,
-      [{ transform: 'translate3d(100%, 0, 0)' }, { transform: 'translate3d(0, 0, 0)' }],
-      260,
-      'cubic-bezier(0.22, 1, 0.36, 1)'
-    );
-    if (_prefersReducedMotion()) return;
+    if (!el || _prefersReducedMotion()) return;
+    var anchor = _resolveMobileEdgeAnchor();
+    if (typeof el.animate === 'function') {
+      _runDockEnterAnim(
+        el,
+        [
+          { clipPath: anchor.collapsedClip, transform: 'translate3d(18px, 0, 0) scale(0.97)' },
+          { clipPath: anchor.expandedClip, transform: 'translate3d(0, 0, 0) scale(1)' },
+        ],
+        280,
+        'cubic-bezier(0.22, 1, 0.36, 1)',
+        { transformOrigin: '100% ' + anchor.originY + 'px' }
+      );
+    }
     var appEl = _mobileParallaxHost();
     if (!appEl || typeof appEl.animate !== 'function') return;
     var pToken = _dockMotionToken;
     var pAnim = appEl.animate(
       [{ transform: 'translate3d(0, 0, 0)', opacity: 1 }, { transform: 'translate3d(-18%, 0, 0)', opacity: 0.82 }],
-      { duration: 260, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+      { duration: 280, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
     );
     if (pAnim) {
       _dockParallaxAnim = pAnim;
@@ -2173,13 +2275,17 @@ var FilePreview = (function () {
       _dockOverlay.classList.remove('fp-dock-mobile-drawer');
       if (canAnimateExit) {
         var drawerEl = _dockOverlay;
+        var anchor = _resolveMobileEdgeAnchor();
+        document.body.classList.add('fp-mobile-drawer-closing');
         drawerEl.classList.add('fp-dock-mobile-drawer-closing');
+        if (drawerEl.style) drawerEl.style.transformOrigin = '100% ' + anchor.originY + 'px';
         var token = ++_dockMotionToken;
         _dockMotionMode = 'closing';
         var finishClose = function () {
           if (_dockMotionToken !== token) return;
           _dockMotionToken++;
           _dockMotionMode = null;
+          if (document.body) document.body.classList.remove('fp-mobile-drawer-closing');
           if (_dockMotionTimer != null) {
             window.clearTimeout(_dockMotionTimer);
             _dockMotionTimer = null;
@@ -2199,10 +2305,14 @@ var FilePreview = (function () {
             drawerEl.setAttribute('data-fp-parked', '1');
             drawerEl.remove();
           }
+          _animateMobileEdgeSpringBack();
         };
         var closeAnim = drawerEl.animate(
-          [{ transform: 'translate3d(0, 0, 0)' }, { transform: 'translate3d(100%, 0, 0)' }],
-          { duration: 220, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' }
+          [
+            { clipPath: anchor.expandedClip, transform: 'translate3d(0, 0, 0) scale(1)' },
+            { clipPath: anchor.collapsedClip, transform: 'translate3d(18px, 0, 0) scale(0.97)' },
+          ],
+          { duration: 230, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' }
         );
         if (closeAnim) {
           _dockMotionAnim = closeAnim;
@@ -2213,7 +2323,7 @@ var FilePreview = (function () {
         if (appEl && typeof appEl.animate === 'function') {
           var pCloseAnim = appEl.animate(
             [{ transform: 'translate3d(-18%, 0, 0)', opacity: 0.82 }, { transform: 'translate3d(0, 0, 0)', opacity: 1 }],
-            { duration: 220, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' }
+            { duration: 230, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' }
           );
           if (pCloseAnim) {
             _dockParallaxAnim = pCloseAnim;
@@ -2300,7 +2410,6 @@ var FilePreview = (function () {
     drawerClose.innerHTML = _iconSvg('chevron-left', 'sm') + '<span>终端</span>';
     drawerClose.addEventListener('click', function () {
       _closeMobileDockDrawer();
-      if (_mobileDockTrigger) _mobileDockTrigger.focus();
     });
     drawerBar.appendChild(drawerClose);
     var tabs = document.createElement('div');
@@ -2696,7 +2805,7 @@ var FilePreview = (function () {
     } else {
       items.push(
         { separator: true },
-        { id: 'return-terminal', label: '返回终端', action: function () { _closeMobileDockDrawer(); if (_mobileDockTrigger) _mobileDockTrigger.focus(); } }
+        { id: 'return-terminal', label: '返回终端', action: function () { _closeMobileDockDrawer(); } }
       );
     }
     window.ContextMenu.open({
@@ -14830,7 +14939,6 @@ var FilePreview = (function () {
       hide: function () {
         if (_isDockOverlayMode()) {
           _closeMobileDockDrawer();
-          if (_mobileDockTrigger) _mobileDockTrigger.focus();
           return;
         }
         _hideDock();

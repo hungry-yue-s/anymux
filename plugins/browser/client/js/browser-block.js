@@ -267,7 +267,7 @@
     input.setAttribute('aria-label', '网址');
     input.spellcheck = false;
     input.autocomplete = 'off';
-    input.setAttribute('data-autofocus', '');
+    if (!mobile) input.setAttribute('data-autofocus', '');
     field.appendChild(input);
 
     var initialViewportId = api.params && api.params.viewport;
@@ -453,11 +453,14 @@
       var rewriteHost = meta && meta.rewrittenHost;
       if (isMixedContentBlocked(target)) {
         var mixedMsg = rewriteHost
-          ? ('当前面板为 HTTPS，已将本机地址替换为 ' + rewriteHost + '（内嵌被拦截，请在新标签页打开）。')
-          : '当前面板为 HTTPS，浏览器会拦截非本机 HTTP 内嵌。';
+          ? ('当前面板为 HTTPS，已将本机地址替换为 ' + rewriteHost + '，浏览器会拦截 HTTP 内嵌页面，请在新标签页打开。')
+          : '当前面板为 HTTPS，浏览器会拦截非本机 HTTP 内嵌页面，请在新标签页打开。';
         showBanner(mixedMsg, '在新标签页打开', function () {
           window.open(target, '_blank', 'noopener');
         });
+        setLoading(false);
+        frame.src = target;
+        return;
       } else if (rewriteHost) {
         var hint = '已将本机地址替换为 ' + rewriteHost
           + (meta && meta.loopbackOnly ? '（若无法打开请确认服务监听 0.0.0.0）' : '');

@@ -1955,9 +1955,10 @@ describe('ScratchDrawer Option B UI, triggers, keyboard, and page manifest', () 
     // Never injects .sd-mobile-trigger into .mobile-header
     expect(doc.querySelector('.mobile-header .sd-mobile-trigger')).toBeNull();
 
-    // Opening 'shell' on mobile falls back to 'scratchpad' without calling /api/scratch-drawer/shell
+    // Opening 'shell' on mobile falls back to 'scratchpad' without calling /api/scratch-drawer/shell or auto-focusing textarea
     await drawer.open('shell');
     expect(ctx.apiCalls.post.some((c) => c.path.endsWith('/api/scratch-drawer/shell'))).toBe(false);
+    expect(doc.activeElement).not.toBe(doc.querySelector('.sd-note-textarea'));
     expect(siblingClose).toHaveBeenCalledOnce();
     expect(win.AnymuxMobileOverlay.willOpen).toHaveBeenCalledWith('scratch-drawer', { level: 2 });
     expect(win.AnymuxBackStack.push).toHaveBeenCalledWith(expect.objectContaining({ id: 'scratch-drawer', level: 2 }));

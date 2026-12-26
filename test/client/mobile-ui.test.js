@@ -134,8 +134,14 @@ describe('mobile workspace viewport', () => {
     expect(mobileCss).toContain('html[data-wallpaper-active] .ms-mobile-workspace-sheet');
     expect(mobileCss).toContain('.ms-mobile-tools-grid');
     expect(mobileCss).toContain('.mobile-host-pill');
+    expect(mobileCss).toContain('@keyframes ms-mobile-sheet-top-in');
+    expect(mobileCss).toContain('.ms-mobile-workspace-sheet.ms-mobile-sheet-top');
+    expect(mobileCss).toContain('.ms-mobile-tools-back');
+    expect(mobileCss).toContain('.ms-mobile-workspace-tree .tree-view-toggle.is-mobile-pill');
+    expect(mobileCss).toContain('inset:var(--mobile-viewport-top,0px) 0 auto 0!important;');
+    expect(mobileCss).not.toContain('.mobile-workspace-mark::after');
+    expect(mobileCss).not.toContain('.ms-mobile-workspace-tools');
     expect(mobileCss).toMatch(/@media \(max-width:480px\)[\s\S]*\.ms-app \.ah-source-grid\s*\{\s*grid-template-columns:1fr;/);
-    expect(mobileCss).toContain('.ms-mobile-workspace-filter:focus-visible');
     expect(mobileCss).toContain('@media (prefers-reduced-transparency:reduce)');
     expect(mobileCss).not.toContain('.ms-app .pp-wt-spark,.ms-app .pp-wt-arrow { display:none; }');
     expect(mobileCss).not.toContain('.ms-app .ah-activity-row time { display:none; }');

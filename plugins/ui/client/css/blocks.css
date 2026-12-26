@@ -152,7 +152,7 @@ html[data-color-scheme="light"] .blk-switch-track::after { background: #ffffff; 
 /* Every tab says what it is: a block by its own icon, a file by its kind. */
 .fp-dock-tab { display: flex; align-items: center; gap: 6px; }
 .fp-dock-tab-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.fp-dock-tab .blk-svg { flex: none; width: 14px; height: 14px; opacity: .8; color: var(--tab-kind, currentColor); }
+.fp-dock-tab .blk-svg { flex: none; width: 16px; height: 16px; opacity: .8; color: var(--tab-kind, currentColor); }
 .fp-dock-tab-item.active .blk-svg { opacity: 1; }
 .fp-dock-tab-item[data-kind="git"], .fp-dock-tab-item[data-kind="notebook"] { --tab-kind: var(--accent-orange); }
 .fp-dock-tab-item[data-kind="markdown"], .fp-dock-tab-item[data-kind="browser"] { --tab-kind: var(--accent-blue); }

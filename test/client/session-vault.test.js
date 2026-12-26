@@ -226,7 +226,12 @@ describe('session-vault-ui debounce, out-of-order seq guard & Tab focus trap', (
     expect(modal.classList.contains('is-mobile-detail-open')).toBe(false);
     expect(doc.getElementById('sv-modal-backdrop')).not.toBeNull();
 
-    // Re-enter detail and click "在新终端窗格恢复"
+    // Modal heading matches mobile quick-tools terminology ("对话档案")
+    expect(modal.getAttribute('aria-label')).toBe('对话档案');
+    expect(modal.querySelector('.sv-head-title strong').textContent).toBe('对话档案');
+
+    // Re-enter detail and click "在新终端窗格恢复" -> clears detail + modal via single removeMatching call
+    const removeMatchingSpy = vi.spyOn(win.AnymuxBackStack, 'removeMatching');
     doc.querySelector('.sv-item').click();
     await new Promise((r) => setTimeout(r, 15));
     const resumeBtn = doc.querySelector('[data-sv-resume]');
@@ -235,6 +240,8 @@ describe('session-vault-ui debounce, out-of-order seq guard & Tab focus trap', (
     resumeBtn.click();
     await new Promise((r) => setTimeout(r, 15));
 
+    expect(removeMatchingSpy).toHaveBeenCalledTimes(1);
+    expect(win.AnymuxBackStack.depth()).toBe(0);
     expect(posts).toEqual([
       { path: '/api/workspace/sessions/%241/windows', body: { name: 'claude' } },
       { path: '/api/agent-docs/prefill', body: { paneId: '%99', text: "cd '/Users/dev/app' && claude --resume cl-42" } },

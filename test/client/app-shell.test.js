@@ -20,7 +20,7 @@ const SHELL_DOM = `<!DOCTYPE html><html><body>
     <main class="ms-main">
       <header class="mobile-header">
         <button type="button" class="mobile-back-btn" id="ms-mobile-back" data-action="mobile-back" hidden><span id="ms-mobile-back-label">终端</span></button>
-        <button class="mobile-workspace-trigger" data-action="mobile-workspace" aria-expanded="false"><span id="ms-mobile-title"></span><small id="ms-mobile-subtitle"></small></button>
+        <button class="mobile-workspace-trigger" data-action="mobile-workspace" aria-expanded="false"><span class="mobile-workspace-mark" aria-hidden="true"></span><span id="ms-mobile-title"></span><small id="ms-mobile-subtitle"></small></button>
         <div class="mobile-push-center" id="ms-mobile-push-center" hidden>
           <strong class="mobile-push-title" id="ms-mobile-push-title"></strong>
           <button type="button" class="mobile-host-pill" id="ms-mobile-status-host" data-action="mobile-status-host-picker" aria-expanded="false" hidden></button>
@@ -1632,20 +1632,31 @@ describe('AppShell mobile workspace sheet', () => {
     expect(ctx.document.activeElement).toBe(trigger);
   });
 
-  it('moves live terminal controls between staging and the visible sheet', () => {
+  it('keeps Workspace Sheet free of legacy desktop toolbar and duplicate inline filter, and renders menu icon + 按目录 pill on mobile', () => {
     const ctx = loadShell();
+    ctx.win.eval(readFileSync('plugins/ui/client/js/icon-registry.js', 'utf8'));
     Object.defineProperty(ctx.win, 'innerWidth', { value: 375, configurable: true });
+    ctx.win.MobileUI = { isMobile: () => true };
     seedLocalTmux(ctx.Store);
     ctx.Shell.render();
-    const tool = ctx.document.createElement('button');
-    tool.className = 'terminal-refresh-btn';
-    ctx.document.getElementById('ms-mobile-tools').appendChild(tool);
+
+    const trigger = ctx.document.querySelector('.mobile-workspace-trigger');
+    expect(trigger.querySelector('.mobile-workspace-mark svg[data-icon="menu"]')).not.toBeNull();
+    expect(trigger.getAttribute('aria-label')).toContain('导航与工作台');
 
     ctx.Shell.openMobileWorkspaceSheet();
-    expect(ctx.document.querySelector('#ms-mobile-workspace-tools .terminal-refresh-btn')).toBe(tool);
+    const sheet = ctx.document.getElementById('ms-mobile-workspace-sheet');
+    expect(sheet.classList.contains('ms-mobile-sheet-top')).toBe(true);
+    expect(ctx.document.getElementById('ms-mobile-workspace-tools')).toBeNull();
+    expect(ctx.document.getElementById('ms-mobile-workspace-filter')).toBeNull();
+    expect(sheet.querySelector('[data-action="mobile-search"]')).not.toBeNull();
+
+    const wtPill = sheet.querySelector('#ms-mobile-workspace-tree .tree-view-toggle.is-mobile-pill');
+    expect(wtPill).not.toBeNull();
+    expect(wtPill.textContent).toContain('按目录');
 
     ctx.Shell.closeMobileWorkspaceSheet({ restoreFocus: false });
-    expect(ctx.document.querySelector('#ms-mobile-tools .terminal-refresh-btn')).toBe(tool);
+    ctx.win.close();
   });
 
   it('keeps 4-key bottom nav and Push header across settings, status, and ssh routes without legacy dock', () => {
@@ -1701,7 +1712,7 @@ describe('AppShell mobile workspace sheet', () => {
     ctx.win.close();
   });
 
-  it('highlights workbench session, gates filter bar at >6 items, and exposes L2 Quick Tools & Host sheets with BackStack coordination', () => {
+  it('highlights workbench session, parks Workspace Sheet for nested Quick Tools (< 工作台), and exposes top-anchored Host Sheet with BackStack coordination', () => {
     const ctx = loadShell();
     ctx.win.eval(readFileSync('plugins/ui/client/js/icon-registry.js', 'utf8'));
     ctx.win.eval(readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
@@ -1725,55 +1736,59 @@ describe('AppShell mobile workspace sheet', () => {
     const sheet = ctx.document.getElementById('ms-mobile-workspace-sheet');
     expect(ctx.Shell.mode({ name: 'workbench', params: { serverId: 'local', viewId: 'v1' } })).toBe('terminal');
     expect(sheet.classList.contains('has-terminal')).toBe(true);
+    expect(sheet.classList.contains('ms-mobile-sheet-top')).toBe(true);
     expect(sheet.querySelectorAll('.ms-mobile-sheet-nav button')).toHaveLength(4);
+    expect(sheet.querySelector('#ms-mobile-workspace-filter')).toBeNull();
+    expect(sheet.querySelector('#ms-mobile-workspace-tools')).toBeNull();
     expect(ctx.win.AnymuxBackStack.has('mobile-workspace-sheet')).toBe(true);
 
-    // 2 sessions + 2 windows = 4 items <= 6 -> filter box stays hidden to avoid clutter
-    expect(sheet.querySelector('.ms-mobile-workspace-search').hidden).toBe(true);
+    // Preserve scroll position across nested Workspace -> Quick Tools -> Back round-trip
+    const wsTree = ctx.document.getElementById('ms-mobile-workspace-tree');
+    wsTree.scrollTop = 128;
 
-    // Growing workspace to >6 items reveals the filter input and filters sessions cleanly
-    seedLocalTmux(ctx.Store, {
-      sessions: [
-        {
-          id: '$0', name: 'DataAnt', active: true, windows: [
-            { id: '@0', index: 1, name: 'main-win', active: true, panes: [{ id: '%1', command: 'fish' }] },
-            { id: '@10', index: 2, name: 'api-win', active: false, panes: [{ id: '%10', command: 'node' }] },
-            { id: '@11', index: 3, name: 'web-win', active: false, panes: [{ id: '%11', command: 'vite' }] },
-          ],
-        },
-        {
-          id: '$1', name: 'Infra', active: false, windows: [
-            { id: '@1', index: 1, name: 'logs-win', active: false, panes: [{ id: '%2', command: 'zsh' }] },
-            { id: '@12', index: 2, name: 'ops-win', active: false, panes: [{ id: '%12', command: 'ssh' }] },
-          ],
-        },
-      ],
-    });
-    ctx.Store.setRoute({ name: 'terminal', params: { serverId: 'local', sessionId: '$0', windowId: '@0' } });
-    ctx.Shell.render();
-    expect(sheet.querySelector('.ms-mobile-workspace-search').hidden).toBe(false);
-
-    const filter = sheet.querySelector('#ms-mobile-workspace-filter');
-    filter.value = 'infra';
-    filter.dispatchEvent(new ctx.win.Event('input', { bubbles: true }));
-    const groups = [...sheet.querySelectorAll('#ms-mobile-workspace-tree .tree-session-group')];
-    expect(groups[0].hidden).toBe(true);
-    expect(groups[1].hidden).toBe(false);
-
-    // Opening L2 Quick Tools Sheet closes Workspace Sheet via Overlay Coordinator and joins BackStack
+    // Opening Quick Tools from Workspace Sheet parks Workspace Sheet, stays top-anchored, renders < 工作台, and includes ports
     ctx.Shell.openMobileToolsSheet();
     expect(ctx.Shell.isMobileWorkspaceOpen()).toBe(false);
+    expect(sheet.hidden).toBe(true);
+    expect(sheet.dataset.parked).toBe('1');
     expect(ctx.Shell.isMobileToolsSheetOpen()).toBe(true);
-    const toolIds = [...ctx.document.querySelectorAll('#ms-mobile-tools-sheet [data-tool-id]')].map((b) => b.dataset.toolId);
-    expect(toolIds).toEqual(['search', 'worktrees', 'session-vault', 'automations', 'orchestration', 'scratch-drawer', 'ssh']);
+    const toolsSheet = ctx.document.getElementById('ms-mobile-tools-sheet');
+    expect(toolsSheet.classList.contains('ms-mobile-sheet-top')).toBe(true);
+    expect(toolsSheet.querySelector('[data-action="mobile-tools-back"]').textContent).toContain('工作台');
+    const toolIds = [...toolsSheet.querySelectorAll('[data-tool-id]')].map((b) => b.dataset.toolId);
+    expect(toolIds).toEqual(['search', 'worktrees', 'ports', 'session-vault', 'automations', 'orchestration', 'scratch-drawer', 'ssh']);
     expect(ctx.win.AnymuxBackStack.has('mobile-tools-sheet')).toBe(true);
+    expect(ctx.win.AnymuxBackStack.has('mobile-workspace-sheet')).toBe(true);
+
+    // First Back restores parked Workspace Sheet with preserved scrollTop
+    expect(ctx.win.AnymuxBackStack.handleBack()).toBe(true);
+    expect(ctx.Shell.isMobileToolsSheetOpen()).toBe(false);
+    expect(ctx.Shell.isMobileWorkspaceOpen()).toBe(true);
+    expect(sheet.hidden).toBe(false);
+    expect(wsTree.scrollTop).toBe(128);
+    expect(ctx.document.querySelector('.ms-app').inert).toBe(true);
+
+    // Re-open Quick Tools and close both with closeParkedWorkspace: true -> restores app.inert = false
+    ctx.Shell.openMobileToolsSheet();
+    ctx.Shell.closeMobileToolsSheet({ closeParkedWorkspace: true });
+    expect(ctx.Shell.isMobileToolsSheetOpen()).toBe(false);
+    expect(ctx.Shell.isMobileWorkspaceOpen()).toBe(false);
+    expect(ctx.document.getElementById('ms-mobile-workspace-sheet')).toBeNull();
+    expect(ctx.document.querySelector('.ms-app').inert).toBe(false);
+
+    // Standalone Quick Tools (when Workspace Sheet is not open) stays bottom-anchored without < 工作台
+    ctx.Shell.openMobileToolsSheet();
+    const standaloneTools = ctx.document.getElementById('ms-mobile-tools-sheet');
+    expect(standaloneTools.classList.contains('ms-mobile-sheet-top')).toBe(false);
+    expect(standaloneTools.querySelector('[data-action="mobile-tools-back"]')).toBeNull();
     expect(ctx.win.AnymuxBackStack.handleBack()).toBe(true);
     expect(ctx.Shell.isMobileToolsSheetOpen()).toBe(false);
 
-    // Opening L2 Host Sheet on status page lists managed hosts + add-server and closes via BackStack
+    // Opening L2 Host Sheet on status page is top-anchored, lists managed hosts + add-server, and closes via BackStack
     ctx.Store.setRoute({ name: 'server', params: { serverId: 'local', section: 'performance' } });
     ctx.Shell.openMobileHostSheet({ mode: 'status' });
     expect(ctx.Shell.isMobileHostSheetOpen()).toBe(true);
+    expect(ctx.document.getElementById('ms-mobile-host-sheet').classList.contains('ms-mobile-sheet-top')).toBe(true);
     expect(ctx.document.querySelector('#ms-mobile-host-sheet [data-action="mobile-status-select-host"][data-server-id="local"]')).not.toBeNull();
     expect(ctx.document.querySelector('#ms-mobile-host-sheet [data-action="add-server"]')).not.toBeNull();
     expect(ctx.win.AnymuxBackStack.handleBack()).toBe(true);
@@ -1824,11 +1839,15 @@ describe('AppShell mobile workspace sheet', () => {
     expect(sshItem.textContent).toContain('ops@10.20.8.11:2222');
     expect(sshItem.querySelector('.ms-mobile-host-kind-icon')).not.toBeNull();
 
-    // Clicking quick SSH bookmark triggers SshManager.connectQuick and closes sheet
+    // Clicking quick SSH bookmark closes sheet BEFORE connectQuick resolves (preventing async back-kick)
+    let resolveQuick;
+    connectQuick.mockImplementationOnce(() => new Promise((r) => { resolveQuick = r; }));
     sshItem.click();
+    expect(ctx.Shell.isMobileHostSheetOpen()).toBe(false);
     await new Promise((r) => setTimeout(r, 0));
     expect(connectQuick).toHaveBeenCalledWith('b1', quickList[0]);
-    expect(ctx.Shell.isMobileHostSheetOpen()).toBe(false);
+    resolveQuick({ session: 'ssh-ops', window: 0, pane: '%1' });
+    await new Promise((r) => setTimeout(r, 0));
 
     // Workspace Sheet inline host mode also exposes quick SSH + "管理书签" button routing to #/ssh
     ctx.Shell.openMobileWorkspaceSheet();
@@ -2276,16 +2295,17 @@ describe('native titlebar drag regions', () => {
     expect(sidebar.querySelectorAll('.tree-window-row[data-sidebar-entity="window"]')).toHaveLength(2);
     sidebar.querySelector('[data-worktree-toggle]').click();
 
-    // Mobile filter works identically on worktree-grouped markup
+    // Mobile worktree-grouped tree renders labeled 按目录 pill and preserves grouped window rows
     const mobileTree = ctx.document.createElement('div');
     mobileTree.id = 'ms-mobile-workspace-tree';
     mobileTree.innerHTML = ctx.Shell._renderTree('local', { name: 'terminal', params: { serverId: 'local', sessionId: '$0', windowId: '@0' } }, true);
     ctx.document.body.appendChild(mobileTree);
-    ctx.Shell._applyMobileWorkspaceFilter('docs');
-    const groups = mobileTree.querySelectorAll('.tree-session-group');
-    expect(groups[0].hidden).toBe(true);
-    expect(groups[1].hidden).toBe(false);
-    expect(groups[2].hidden).toBe(true);
+    const mobileWtBtn = mobileTree.querySelector('.tree-view-toggle.is-mobile-pill');
+    expect(mobileWtBtn).not.toBeNull();
+    expect(mobileWtBtn.textContent).toContain('按目录');
+    expect(mobileWtBtn.getAttribute('aria-pressed')).toBe('true');
+    expect(mobileTree.querySelectorAll('.tree-session-group')).toHaveLength(3);
+    expect(mobileTree.querySelectorAll('.tree-window-row')).toHaveLength(3);
     ctx.win.close();
   });
 
@@ -2746,33 +2766,15 @@ describe('native titlebar drag regions', () => {
     expect(JSON.parse(win.localStorage.getItem('anymux_worktree_collapsed_v1'))[groupKey]).toBe(true);
     win.AppShell.setWorktreeGrouping(false);
 
-    // 4. Mobile workspace filter auto-expands collapsed sessions and shows empty state on 0 matches
+    // 4. Mobile workspace sheet uses unified CommandPalette trigger without duplicate inline filter input
     Object.defineProperty(win, 'innerWidth', { value: 375, configurable: true });
     win.AppShell.openMobileWorkspaceSheet();
     const collapsedToggle = win.document.querySelector('#ms-mobile-workspace-tree [data-session-toggle="$1"]');
     const collapsedGroup = collapsedToggle.closest('.tree-session-group');
     expect(collapsedToggle.getAttribute('aria-expanded')).toBe('false');
     expect(collapsedGroup.querySelector('.tree-window-list')).toBeNull();
-    const filterInput = win.document.getElementById('ms-mobile-workspace-filter');
-    filterInput.value = 'deploy-prod';
-    filterInput.dispatchEvent(new win.Event('input', { bubbles: true }));
-    expect(collapsedToggle.getAttribute('aria-expanded')).toBe('true');
-    expect(collapsedGroup.querySelector('.tree-window-list[data-filter-expanded="1"]')).not.toBeNull();
-    expect(collapsedGroup.querySelector('.tree-window-row[data-window="@9"]').hidden).toBe(false);
-
-    // Zero matches renders clean empty state
-    filterInput.value = 'zzz-no-such-window';
-    filterInput.dispatchEvent(new win.Event('input', { bubbles: true }));
-    const emptyEl = win.document.querySelector('#ms-mobile-workspace-tree .ms-mobile-filter-empty');
-    expect(emptyEl).not.toBeNull();
-    expect(emptyEl.hidden).toBe(false);
-
-    // Clearing query restores collapsed state and removes empty state
-    filterInput.value = '';
-    filterInput.dispatchEvent(new win.Event('input', { bubbles: true }));
-    expect(collapsedToggle.getAttribute('aria-expanded')).toBe('false');
-    expect(collapsedGroup.querySelector('.tree-window-list[data-filter-expanded="1"]')).toBeNull();
-    expect(win.document.querySelector('#ms-mobile-workspace-tree .ms-mobile-filter-empty')).toBeNull();
+    expect(win.document.getElementById('ms-mobile-workspace-filter')).toBeNull();
+    expect(win.document.querySelector('#ms-mobile-workspace-sheet [data-action="mobile-search"]')).not.toBeNull();
     win.AppShell.closeMobileWorkspaceSheet();
     win.close();
   });
@@ -2899,6 +2901,7 @@ describe('native titlebar drag regions', () => {
     const mobileCss = readFileSync('plugins/ui/client/css/mobile.css', 'utf8');
     const workspaceCss = readFileSync('plugins/ui/client/css/workspace.css', 'utf8');
     expect(mobileCss).toContain('@keyframes ms-mobile-sheet-in');
+    expect(mobileCss).toContain('@keyframes ms-mobile-sheet-top-in');
     expect(mobileCss).toContain('@keyframes ms-mobile-overlay-in');
     expect(mobileCss).toContain('.ms-mobile-workspace-overlay.is-closing');
     expect(mobileCss).toContain('.ms-mobile-workspace-sheet.is-closing');
@@ -2924,24 +2927,19 @@ describe('native titlebar drag regions', () => {
       seedLocalTmux(Store);
       Shell.render();
 
-      const tool = doc.createElement('button');
-      tool.className = 'terminal-refresh-btn';
-      doc.getElementById('ms-mobile-tools').appendChild(tool);
-
       const trigger = doc.querySelector('.mobile-workspace-trigger');
       trigger.focus();
       Shell.openMobileWorkspaceSheet();
       expect(doc.getElementById('ms-mobile-workspace-sheet')).not.toBeNull();
-      expect(doc.querySelector('#ms-mobile-workspace-tools .terminal-refresh-btn')).toBe(tool);
+      expect(doc.getElementById('ms-mobile-workspace-sheet').classList.contains('ms-mobile-sheet-top')).toBe(true);
 
       Shell.closeMobileWorkspaceSheet();
-      // Synchronously detaches IDs, restores focus/inert/tools while animating exit node
+      // Synchronously detaches IDs, restores focus/inert while animating top-anchored sheet upward
       expect(doc.getElementById('ms-mobile-workspace-sheet')).toBeNull();
       expect(doc.getElementById('ms-mobile-workspace-overlay')).toBeNull();
       expect(doc.querySelector('.ms-app').inert).toBe(false);
       expect(trigger.getAttribute('aria-expanded')).toBe('false');
       expect(doc.activeElement).toBe(trigger);
-      expect(doc.querySelector('#ms-mobile-tools .terminal-refresh-btn')).toBe(tool);
 
       const closingSheet = doc.querySelector('.ms-mobile-workspace-sheet.is-closing');
       const closingOverlay = doc.querySelector('.ms-mobile-workspace-overlay.is-closing');
@@ -2950,17 +2948,23 @@ describe('native titlebar drag regions', () => {
       expect(closingSheet.querySelector('#ms-mobile-workspace-tree')).toBeNull();
       expect(closingSheet.inert).toBe(true);
       expect(anims).toHaveLength(2);
-      expect(anims[0].keyframes[1].transform).toBe('translate3d(0, 100%, 0)');
+      expect(anims[0].keyframes[1]).toEqual({ transform: 'translate3d(0, -100%, 0)', opacity: 1 });
 
       anims[0].onfinish();
       expect(doc.querySelector('.ms-mobile-workspace-sheet.is-closing')).toBeNull();
       expect(doc.querySelector('.ms-mobile-workspace-overlay.is-closing')).toBeNull();
 
+      // Standalone bottom-anchored Tools Sheet still retracts downward (translate3d(0, 100%, 0))
+      Shell.openMobileToolsSheet();
+      Shell.closeMobileToolsSheet();
+      expect(anims.at(-2).keyframes[1]).toEqual({ transform: 'translate3d(0, 100%, 0)', opacity: 1 });
+      anims.at(-2).onfinish();
+
       // Rapid reopen cancels in-flight close animation immediately
       Shell.openMobileWorkspaceSheet();
       Shell.closeMobileWorkspaceSheet();
       expect(doc.querySelectorAll('.ms-mobile-workspace-sheet.is-closing')).toHaveLength(1);
-      const cancelSpy = anims[2].cancel;
+      const cancelSpy = anims.at(-2).cancel;
       Shell.openMobileWorkspaceSheet();
       expect(cancelSpy).toHaveBeenCalledTimes(1);
       expect(doc.querySelector('.ms-mobile-workspace-sheet.is-closing')).toBeNull();

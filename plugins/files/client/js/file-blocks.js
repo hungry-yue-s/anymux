@@ -169,7 +169,7 @@
       });
       host.replaceChildren(area);
       getValue = function () { return area.value; };
-      area.focus();
+      if (!mobile) area.focus();
     }
 
     if (!markdown) { plain(); return; }
@@ -189,7 +189,7 @@
         events: { change: markDirty },
       });
       getValue = function () { return editor.getMarkdown(); };
-      editor.focus();
+      if (!mobile) editor.focus();
     }).catch(function () {
       toast('文档编辑器加载失败，改用纯文本编辑', { error: true });
       plain();

@@ -5,13 +5,37 @@
   var doc = typeof document !== 'undefined' ? document : null;
   var Model = global.AnymuxTeamModel || null;
 
+  var ICON_FALLBACKS = {
+    team: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+    chevDown: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+    splitRight: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>',
+    splitBottom: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 12h18"/></svg>',
+    collapse: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m14 10 7-7M14 10h6M14 10V4M10 14l-7 7M10 14H4M10 14v6"/></svg>',
+    stop: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+  };
+
+  var ANYMUX_ICON_NAMES = {
+    team: 'users',
+    chevDown: 'chevron-down',
+    stop: 'x',
+  };
+
+  function iconSvg(key, size) {
+    var mapped = ANYMUX_ICON_NAMES[key];
+    if (mapped && global.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function'
+      && (!global.AnymuxIcons.has || global.AnymuxIcons.has(mapped))) {
+      return global.AnymuxIcons.svg(mapped, { size: size || 16 });
+    }
+    return ICON_FALLBACKS[key] || '';
+  }
+
   var ICONS = {
-    team: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="9" cy="7" r="3"/><path d="M3 20c0-3.2 2.7-5 6-5s6 1.8 6 5"/><circle cx="17.5" cy="9" r="2.2"/><path d="M16 15.3c2.3.4 4.5 1.8 4.5 4.7"/></svg>',
-    chevDown: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
-    splitRight: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>',
-    splitBottom: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 12h18"/></svg>',
-    collapse: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m14 10 7-7M14 10h6M14 10V4M10 14l-7 7M10 14H4M10 14v6"/></svg>',
-    stop: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+    get team() { return iconSvg('team', 16); },
+    get chevDown() { return iconSvg('chevDown', 14); },
+    get splitRight() { return iconSvg('splitRight', 16); },
+    get splitBottom() { return iconSvg('splitBottom', 16); },
+    get collapse() { return iconSvg('collapse', 16); },
+    get stop() { return iconSvg('stop', 16); },
   };
 
   var state = {
@@ -241,9 +265,9 @@
   }
 
   function worktreeLabel(wtPath) {
-    if (!wtPath) return 'current';
+    if (!wtPath) return '当前目录';
     var parts = String(wtPath).replace(/\/+$/, '').split('/').filter(Boolean);
-    return parts.length ? parts[parts.length - 1] : 'worktree';
+    return parts.length ? parts[parts.length - 1] : '工作树';
   }
 
   function workersForPane(paneId) {

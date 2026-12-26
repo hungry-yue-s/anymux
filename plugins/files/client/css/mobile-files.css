@@ -91,6 +91,10 @@
     display:inline-flex; flex:0 0 auto; width:auto; min-width:44px; height:44px;
     padding:0 6px 0 2px; gap:3px; white-space:nowrap;
   }
+  .fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer.fp-mode-dir .fp-actions .fp-btn-more,
+  .fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer-closing.fp-mode-dir .fp-actions .fp-btn-more {
+    display:none;
+  }
   .fp-dock.fp-dock-mobile-drawer-closing .fp-header .fp-btn-promote,
   .fp-dock.fp-dock-mobile-drawer-closing .fp-header .fp-btn-close { display:none; }
   .fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer-closing {

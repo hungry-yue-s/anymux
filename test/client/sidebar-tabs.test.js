@@ -1269,10 +1269,21 @@ describe('tabs in the order the user puts them', () => {
     expect(filesCss).toMatch(/body\.fp-mobile-drawer-open\s+\.ms-app\s*\{[^}]*translate3d\(-18%,\s*0,\s*0\)/);
     expect(filesCss).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*body\.fp-mobile-drawer-open\s+\.ms-app\s*\{\s*transform:\s*none;\s*opacity:\s*1;\s*\}/);
     expect(workspaceFilesCss).toContain('.fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer-closing');
+    expect(workspaceFilesCss).toContain('.fp-overlay.fp-side.fp-dock:is(.fp-dock-mobile-drawer, .fp-dock-mobile-drawer-closing) .fp-dock-tab-item.active');
+    expect(workspaceFilesCss).toContain('border-radius: 999px;');
+    expect(workspaceFilesCss).toContain('var(--glass-chrome-blur, 14px)');
     expect(mobileFilesCss).toContain('.fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer-closing');
+    expect(mobileFilesCss).toContain('.fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer.fp-mode-dir .fp-actions .fp-btn-more');
+    expect(filesCss).toContain('right: env(safe-area-inset-right, 0px);');
+    expect(filesCss).toContain('.fp-mobile-edge-handle::before');
+    expect(filesCss).toContain('opacity: 0.56;');
+    expect(filesCss).toContain('body.fp-mobile-drawer-closing .fp-mobile-edge-handle');
+    expect(filesCss).toContain('body:has(#ms-mobile-workspace-sheet:not([hidden])) .fp-mobile-edge-handle');
+    expect(filesCss).toContain('body:has(.notification-mobile-sheet) .fp-mobile-edge-handle');
+    expect(filesCss).toContain('body:has(.seam-mobile-pane-drawer:not([hidden])) .fp-mobile-edge-handle');
   });
 
-  it('animates mobile dock drawer with synchronized terminal push-pull parallax and desktop right dock while canceling cleanly on reopen', async () => {
+  it('animates mobile dock drawer from live edge handle Y with clip-path release/collapse, handle spring-back, and clean cancel on reopen', async () => {
     const mobileCtx = setup({ context: null, width: 390 });
     const { win: mWin, doc: mDoc, preview: mPreview } = mobileCtx;
     let mReduced = false;
@@ -1296,53 +1307,77 @@ describe('tabs in the order the user puts them', () => {
     const msApp = mDoc.querySelector('.ms-app');
     const trigger = mDoc.querySelector('.fp-mobile-edge-handle');
     expect(trigger).not.toBeNull();
+    expect(trigger.querySelector('.fp-edge-icon svg')?.getAttribute('data-icon')).toBe('file-text');
+    trigger.getBoundingClientRect = () => ({ top: 240, bottom: 298, left: 358, right: 390, width: 32, height: 58 });
+
     trigger.click();
     const drawer = mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer');
     expect(drawer).not.toBeNull();
     expect(mDoc.body.classList.contains('fp-mobile-drawer-open')).toBe(true);
     expect(mAnims).toHaveLength(2);
     expect(mAnims[0].el).toBe(drawer);
-    expect(mAnims[0].keyframes[0].transform).toBe('translate3d(100%, 0, 0)');
-    expect(mAnims[0].keyframes[1].transform).toBe('translate3d(0, 0, 0)');
+    expect(mAnims[0].keyframes[0].clipPath).toBe('inset(240px 0px 470px 358px round 16px 0px 0px 16px)');
+    expect(mAnims[0].keyframes[1].clipPath).toBe('inset(0px 0px 0px 0px round 0px 0px 0px 0px)');
+    expect(mAnims[0].keyframes[0].transform).toBe('translate3d(18px, 0, 0) scale(0.97)');
+    expect(mAnims[0].keyframes[1].transform).toBe('translate3d(0, 0, 0) scale(1)');
+    expect(mAnims[0].keyframes[0].opacity).toBeUndefined();
+    expect(mAnims[0].keyframes[1].opacity).toBeUndefined();
+    expect(drawer.style.transformOrigin).toBe('100% 269px');
     expect(mAnims[1].el).toBe(msApp);
     expect(mAnims[1].keyframes[0]).toEqual({ transform: 'translate3d(0, 0, 0)', opacity: 1 });
     expect(mAnims[1].keyframes[1]).toEqual({ transform: 'translate3d(-18%, 0, 0)', opacity: 0.82 });
 
-    // Switching dock tab while drawer is already open must not replay slide-in or parallax
+    // Switching dock tab while drawer is already open must not replay release or parallax
     const tabs = mPreview.listDockTabs();
     expect(mPreview.openDockTab(tabs[1].tabId)).toBe(true);
     expect(mAnims).toHaveLength(2);
 
-    // Closing drawer synchronously clears .fp-dock-mobile-drawer and fp-mobile-drawer-open while running push-pull exit
+    // Closing drawer via touch < 终端 synchronously clears .fp-dock-mobile-drawer and fp-mobile-drawer-open without focusing handle
     mDoc.querySelector('.fp-mobile-drawer-close').click();
+    expect(mDoc.activeElement).not.toBe(trigger);
     expect(mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer')).toBeNull();
     expect(mDoc.body.classList.contains('fp-mobile-drawer-open')).toBe(false);
+    expect(mDoc.body.classList.contains('fp-mobile-drawer-closing')).toBe(true);
     const closingDrawer = mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer-closing');
     expect(closingDrawer).not.toBeNull();
     expect(mAnims).toHaveLength(4);
     expect(mAnims[2].el).toBe(closingDrawer);
-    expect(mAnims[2].keyframes[1].transform).toBe('translate3d(100%, 0, 0)');
+    expect(mAnims[2].keyframes[0].clipPath).toBe('inset(0px 0px 0px 0px round 0px 0px 0px 0px)');
+    expect(mAnims[2].keyframes[1].clipPath).toBe('inset(240px 0px 470px 358px round 16px 0px 0px 16px)');
+    expect(mAnims[2].keyframes[1].opacity).toBeUndefined();
     expect(mAnims[3].el).toBe(msApp);
     expect(mAnims[3].keyframes[0]).toEqual({ transform: 'translate3d(-18%, 0, 0)', opacity: 0.82 });
     expect(mAnims[3].keyframes[1]).toEqual({ transform: 'translate3d(0, 0, 0)', opacity: 1 });
     mAnims[2].onfinish();
+    expect(mDoc.body.classList.contains('fp-mobile-drawer-closing')).toBe(false);
     expect(mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer-closing')).toBeNull();
     expect(closingDrawer.isConnected).toBe(false);
+    // Handle springs back onto right edge after collapse finishes
+    expect(mAnims).toHaveLength(5);
+    expect(mAnims[4].el).toBe(trigger);
 
     // Reopening mid-close cancels BOTH drawer exit and .ms-app parallax animations cleanly
     trigger.click();
-    expect(mAnims).toHaveLength(6);
+    expect(mAnims).toHaveLength(7);
     mDoc.querySelector('.fp-mobile-drawer-close').click();
-    expect(mAnims).toHaveLength(8);
-    const exitDrawerCancel = mAnims[6].cancel;
-    const exitParallaxCancel = mAnims[7].cancel;
+    expect(mAnims).toHaveLength(9);
+    const exitDrawerCancel = mAnims[7].cancel;
+    const exitParallaxCancel = mAnims[8].cancel;
     trigger.click();
     expect(exitDrawerCancel).toHaveBeenCalledTimes(1);
     expect(exitParallaxCancel).toHaveBeenCalledTimes(1);
+    expect(mDoc.body.classList.contains('fp-mobile-drawer-closing')).toBe(false);
     expect(mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer')).not.toBeNull();
     expect(mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer-closing')).toBeNull();
 
-    // Reduced motion skips both close animations synchronously
+    // Keyboard Escape close DOES restore focus to handle for keyboard accessibility
+    mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer').dispatchEvent(
+      new mWin.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+    );
+    expect(mDoc.activeElement).toBe(trigger);
+
+    // Reduced motion skips close animations synchronously
+    trigger.click();
     mReduced = true;
     const beforeReduced = mAnims.length;
     mDoc.querySelector('.fp-mobile-drawer-close').click();
@@ -1462,6 +1497,9 @@ describe('tabs in the order the user puts them', () => {
       // Fades to idle after 3 seconds without interaction
       vi.advanceTimersByTime(3000);
       expect(handle.classList.contains('is-idle')).toBe(true);
+
+      // Empty-state handle uses folder icon (non-empty switches to file-text)
+      expect(handle.querySelector('.fp-edge-icon svg')?.getAttribute('data-icon')).toBe('folder');
 
       // Clamping honors both 18%-72% range and top>=64px / bottom>=72px bounds
       expect(preview._test.clampEdgeYPercent(5, 844, 48)).toBe(18);

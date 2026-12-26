@@ -2666,10 +2666,15 @@ describe('Slice 3C mobile Markdown preview/review/editor & file-blocks rework', 
     const popover = window.document.querySelector('.fp-md-note-popover');
     expect(popover.classList.contains('is-mobile-sheet')).toBe(true);
     expect(popover.style.top).toBe('');
-    expect(window.AnymuxBackStack.push).toHaveBeenCalledWith(expect.objectContaining({ id: 'md-note-popover', level: 3 }));
+    expect(window.AnymuxBackStack.push).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'md-note-popover',
+      level: 3,
+      label: '添加批注',
+      onBack: expect.any(Function),
+    }));
 
-    // Popping backstack closes popover with fromPopstate: true
-    backStack[backStack.length - 1].close({ source: 'popstate' });
+    // Popping backstack via onBack closes popover with fromPopstate: true
+    backStack[backStack.length - 1].onBack({ source: 'popstate' });
     expect(window.document.querySelector('.fp-md-note-popover')).toBeNull();
     expect(removed.at(-1)).toEqual({ id: 'md-note-popover', opts: { fromPopstate: true } });
 
@@ -2685,17 +2690,42 @@ describe('Slice 3C mobile Markdown preview/review/editor & file-blocks rework', 
     expect(badge.hidden).toBe(false);
     expect(badge.textContent).toBe('批注 · 1');
 
-    // Tapping badge expands rail and pushes L3 backstack
+    // Selecting text while badge exists hides badge so bottom selection capsule never overlaps it
+    selectTextInNode(window, firstP, 0, 14);
+    wrap.dispatchEvent(new window.MouseEvent('mouseup', { bubbles: true }));
+    expect(badge.hidden).toBe(true);
+    window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(badge.hidden).toBe(false);
+
+    // Tapping badge expands rail and pushes L3 backstack with onBack handler
     badge.click();
     expect(rail.hidden).toBe(false);
     expect(rail.classList.contains('is-mobile-expanded')).toBe(true);
     expect(badge.hidden).toBe(true);
-    expect(window.AnymuxBackStack.push).toHaveBeenCalledWith(expect.objectContaining({ id: 'md-review-rail', level: 3 }));
+    expect(window.AnymuxBackStack.push).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'md-review-rail',
+      level: 3,
+      label: '文档批注',
+      onBack: expect.any(Function),
+    }));
 
-    // Tapping review card jumps and auto-collapses mobile rail
+    // Popping backstack via onBack collapses review rail with fromPopstate: true
+    backStack[backStack.length - 1].onBack({ source: 'popstate' });
+    expect(rail.hidden).toBe(true);
+    expect(badge.hidden).toBe(false);
+    expect(removed.at(-1)).toEqual({ id: 'md-review-rail', opts: { fromPopstate: true } });
+
+    // Re-open rail and tap review card -> jumps and auto-collapses mobile rail
+    badge.click();
     rail.querySelector('.fp-md-review-card').click();
     expect(rail.hidden).toBe(true);
     expect(badge.hidden).toBe(false);
+
+    // Editorial mobile CSS guards: 16px anti-zoom textarea & <=14px blur with reduced-transparency fallback
+    const editorialCss = readFileSync(resolve('plugins/markdown/client/css/markdown-editorial.css'), 'utf8');
+    expect(editorialCss).toMatch(/\.fp-md-note-popover\.is-mobile-sheet\s+textarea\s*\{\s*font-size:\s*16px;/);
+    expect(editorialCss).not.toMatch(/\.fp-md-note-popover\.is-mobile-sheet\s*\{[^}]*blur\(22px\)/);
+    expect(editorialCss).toMatch(/@media\s*\(prefers-reduced-transparency:\s*reduce\)[\s\S]*\.fp-md-note-popover\.is-mobile-sheet/);
   });
 
   it('switches Toast UI fallback to tab preview and renders mobile single-column TODO board without Sortable/dblclick', async () => {
@@ -2716,11 +2746,12 @@ describe('Slice 3C mobile Markdown preview/review/editor & file-blocks rework', 
     window.Blocks.ui.client = () => ({ get: vi.fn(), send: vi.fn(async () => ({ mtimeMs: 2, size: 40 })) });
     window.Sortable = { create: vi.fn() };
     const toastOpts = [];
+    const toastFocusSpy = vi.fn();
     window.toastui = {
       Editor: function MockToastEditor(opts) {
         toastOpts.push(opts);
         this.getMarkdown = () => opts.initialValue;
-        this.focus = () => {};
+        this.focus = toastFocusSpy;
       },
     };
     window.eval(fileBlocksSrc);
@@ -2762,8 +2793,17 @@ describe('Slice 3C mobile Markdown preview/review/editor & file-blocks rework', 
     actions.find((a) => a.label === '编辑').run();
     await new Promise((r) => setTimeout(r, 0));
     expect(toastOpts[0]?.previewStyle).toBe('tab');
+    expect(toastFocusSpy).not.toHaveBeenCalled();
     expect(host.querySelector('.blk-editor.blk-mobile-compact')).not.toBeNull();
     expect(host.querySelector('.blk-editor kbd')).toBeNull();
+
+    // Plain-text editor on mobile also skips auto-focus to avoid popping soft keyboard
+    const txtFile = { absPath: '/repo/note.txt', filename: 'note.txt', isText: true, isMarkdown: false, rawContent: 'hello', size: 5, mtimeMs: 1 };
+    const txtActions = window.Blocks.previewActions(txtFile, { body: host, refresh: vi.fn() });
+    txtActions.find((a) => a.label === '编辑').run();
+    const plainArea = host.querySelector('.blk-editor-text');
+    expect(plainArea).not.toBeNull();
+    expect(window.document.activeElement).not.toBe(plainArea);
 
     dom.window.close();
   });

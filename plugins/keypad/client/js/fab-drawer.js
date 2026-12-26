@@ -11,10 +11,6 @@
   var REPEAT_INTERVAL_MS = 70;
   var LONG_PRESS_MS = 600;
 
-  var PIN_ICON_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.8 2.4 13.6 6.2l-1.3 1.3-1-.3-2.6 2.6.5 2-.9.9-2.8-2.8L3 12.4 2.3 13l.6-.7 2.5-2.5-2.8-2.8.9-.9 2 .5 2.6-2.6-.3-1z"/></svg>';
-  var TPL_SEND_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 8 3 11 6 14"/><path d="M13 3v5a3 3 0 0 1-3 3H3"/></svg>';
-  var TPL_INSERT_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 11.5 11.5 4.5"/><polyline points="6 4.5 11.5 4.5 11.5 10"/></svg>';
-
   var DRAWER_ICON_FALLBACKS = {
     upload: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>',
     keyboard: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 16h8"/></svg>',
@@ -22,6 +18,9 @@
     'chevron-down': '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
     plus: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>',
     edit: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+    pin: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 17v5"/><path d="M9 10.76a2 2 0 0 1-1.11 1.79l-1.78.9A2 2 0 0 0 5 15.24V16a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-.76a2 2 0 0 0-1.11-1.79l-1.78-.9A2 2 0 0 1 15 10.76V7a1 1 0 0 1 1-1 2 2 0 0 0 0-4H8a2 2 0 0 0 0 4 1 1 0 0 1 1 1z"/></svg>',
+    'corner-down-left': '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 10 4 15 9 20"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/></svg>',
+    'arrow-up-right': '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M7 7h10v10"/><path d="M7 17 17 7"/></svg>',
   };
 
   function drawerIcon(name, size) {
@@ -305,7 +304,7 @@
           class: 'scene-pin-icon',
           title: '已固定到当前窗格',
           'aria-hidden': 'true',
-          html: PIN_ICON_SVG,
+          html: drawerIcon('pin', 14),
         }));
       }
       children.push(h('span', {
@@ -547,7 +546,7 @@
           rerender();
         },
       }, [
-        h('span', { class: 'mitem-icon', 'aria-hidden': 'true', html: PIN_ICON_SVG }),
+        h('span', { class: 'mitem-icon', 'aria-hidden': 'true', html: drawerIcon('pin', 16) }),
         h('span', { class: 'mitem-label' }, [pinnedNow ? '已固定当前窗格（点击恢复自动）' : '固定当前窗格']),
       ]));
 
@@ -1040,7 +1039,7 @@
         children.push(h('span', {
           class: 'fab-tpl-cue',
           'aria-hidden': 'true',
-          html: isSubmit ? TPL_SEND_SVG : TPL_INSERT_SVG,
+          html: drawerIcon(isSubmit ? 'corner-down-left' : 'arrow-up-right', 14),
         }));
       }
       if (item.popup && item.popup.label) {

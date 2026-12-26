@@ -239,6 +239,18 @@ describe('roaming-settings.js progressive 4-step wizard', () => {
     const copyCurrentBtn = hero.querySelector('[data-roam-action="copy-current-url"]');
     expect(copyCurrentBtn).not.toBeNull();
 
+    // Expandable Android / iOS CA install guide lives directly inside the mobile hero card with Safari hint
+    const caGuide = hero.querySelector('details[data-roam-mobile-ca-guide]');
+    expect(caGuide).not.toBeNull();
+    expect(caGuide.querySelector('summary').textContent).toContain('安装证书步骤（Android / iOS）');
+    expect(caGuide.querySelector('[data-roam-ios-hint]').textContent).toContain('Safari');
+    caGuide.open = true;
+    caGuide.dispatchEvent(new win.Event('toggle'));
+    caGuide.querySelector('[data-roam-platform="ios"]').click();
+    const reopenedCaGuide = view.querySelector('[data-roam-mobile-hero] details[data-roam-mobile-ca-guide]');
+    expect(reopenedCaGuide.open).toBe(true);
+    expect(reopenedCaGuide.textContent).toContain('证书信任设置');
+
     // Host 4-step wizard is collapsed inside <details class="roaming-host-wizard-fold"> by default
     const fold = view.querySelector('details.roaming-host-wizard-fold');
     expect(fold).not.toBeNull();
@@ -247,11 +259,11 @@ describe('roaming-settings.js progressive 4-step wizard', () => {
     expect(fold.querySelectorAll('.roam-step')).toHaveLength(4);
 
     // Copy current URL strips hash and copies cleanly
-    copyCurrentBtn.click();
+    view.querySelector('[data-roam-mobile-hero] [data-roam-action="copy-current-url"]').click();
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('https://192.168.1.20:7681/'));
 
     // One-click connectivity check renders results inside the mobile card
-    hero.querySelector('[data-roam-action="run-check"]').click();
+    view.querySelector('[data-roam-mobile-hero] [data-roam-action="run-check"]').click();
     await vi.waitFor(() => expect(view.querySelectorAll('[data-roam-mobile-hero] .roam-check-item')).toHaveLength(2));
     expect(api.post).toHaveBeenCalledWith('/api/roaming/check', {});
 

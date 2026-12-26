@@ -449,7 +449,7 @@ describe('BlockHost & inline diff review note regressions', () => {
     }
   });
 
-  it('aligns Blocks.icon() to AnymuxIcons (24x24 / 1.75px, 3-dot ellipsis, linear markdown) and supports mobile tap-line-number review notes with AnymuxBackStack', () => {
+  it('aligns Blocks.icon() to AnymuxIcons (24x24 / 1.75px, 3-dot ellipsis, linear markdown) and supports mobile tap-line-number review notes with AnymuxBackStack', async () => {
     const dom = new JSDOM('<!doctype html><body><div id="box"></div></body>', {
       url: 'https://panel.test/',
       runScripts: 'outside-only',
@@ -488,6 +488,18 @@ describe('BlockHost & inline diff review note regressions', () => {
       expect(editor.classList.contains('is-mobile-note-bar')).toBe(true);
       expect(win.AnymuxBackStack.handleBack()).toBe(true);
       expect(box.querySelector('.blk-diff-note-editor')).toBeNull();
+
+      // Blocks.ui.confirmAction wires to AnymuxBackStack (L4) and resolves false on Back
+      let confirmed = 'pending';
+      const pendingConfirm = win.Blocks.ui.confirmAction({ title: '确认删除', message: '操作不可撤销', danger: true })
+        .then((res) => { confirmed = res; });
+      expect(win.document.querySelector('.blk-dialog-overlay')).not.toBeNull();
+      expect(win.AnymuxBackStack.top().level).toBe(4);
+      expect(win.AnymuxBackStack.handleBack()).toBe(true);
+      expect(win.document.querySelector('.blk-dialog-overlay')).toBeNull();
+      expect(win.AnymuxBackStack.depth()).toBe(0);
+      await pendingConfirm;
+      expect(confirmed).toBe(false);
     } finally {
       dom.window.close();
     }
@@ -495,6 +507,7 @@ describe('BlockHost & inline diff review note regressions', () => {
 
   it('exports Slice 3B & coordinated Slice 3C mobile classes in blocks.css', () => {
     const css = fs.readFileSync('plugins/ui/client/css/blocks.css', 'utf8');
+    expect(css).toContain('.fp-dock-tab .blk-svg { flex: none; width: 16px; height: 16px;');
     for (const selector of [
       '.git-mobile-back-btn',
       '.git-mobile-detail-bar',

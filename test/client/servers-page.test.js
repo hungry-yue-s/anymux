@@ -96,9 +96,10 @@ describe('ServersPage real connection facts and actions', () => {
     expect([...hostFold.querySelectorAll('[data-settings-section]')].map((b) => b.dataset.settingsSection))
       .toEqual(['management', 'scratch-drawer', 'macos-permissions']);
 
-    // Mobile #/settings/appearance hides sidebar preview, sidebarTint, inactivePaneDim, JSON import/export, and folds advanced optics
+    // Mobile #/settings/appearance hides sidebar preview, sidebarTint, inactivePaneDim, JSON import/export, folds advanced optics, and aligns title
     ctx.win.Theme.setSurface({ mode: 'wallpaper' });
     ctx.doc.getElementById('view').innerHTML = ctx.Page.renderSettings({ name: 'settings', params: { section: 'appearance' } });
+    expect(ctx.doc.querySelector('#view .intro h2').textContent).toBe('外观与主题');
     expect(ctx.doc.querySelector('.mobile-settings-nav')).toBeNull();
     expect(ctx.doc.querySelector('#appearance-live-preview .apv-sidebar')).toBeNull();
     expect(ctx.doc.querySelector('#appearance-live-preview .apv-pane.is-inactive')).toBeNull();
@@ -113,28 +114,37 @@ describe('ServersPage real connection facts and actions', () => {
 
     // Mobile #/settings/terminal renders independent mobile terminal typography controls with device-scope note
     ctx.doc.getElementById('view').innerHTML = ctx.Page.renderSettings({ name: 'settings', params: { section: 'terminal' } });
+    expect(ctx.doc.querySelector('#view .intro h2').textContent).toBe('终端与输入');
     expect(ctx.doc.getElementById('view').textContent).toContain('仅作用于本移动设备，不影响桌面端');
     expect(ctx.doc.querySelector('#typo-fontSize').value).toBe('13');
     expect(ctx.doc.querySelector('#typo-lineHeight').value).toBe('1.24');
     expect(ctx.doc.querySelector('#typo-inactivePaneDim')).toBeNull();
     expect(ctx.doc.querySelector('[data-action="reset-terminal-typography"]')).not.toBeNull();
 
-    // Mobile #/settings/workspace clarifies desktop topbar copy and folds 15 providers into a disclosure
+    // Mobile #/settings/workspace aligns title, places 显示口径 before 桌面顶栏展示, and folds 15 providers into a disclosure
     ctx.doc.getElementById('view').innerHTML = ctx.Page.renderSettings({ name: 'settings', params: { section: 'workspace' } });
-    expect(ctx.doc.getElementById('view').textContent).toContain('桌面顶栏展示');
-    expect(ctx.doc.getElementById('view').textContent).toContain('仅影响桌面端顶栏');
+    expect(ctx.doc.querySelector('#view .intro h2').textContent).toBe('工作区与提醒');
+    const quotaRows = [...ctx.doc.querySelectorAll('.agent-quota-settings .quota-setting-row')];
+    expect(quotaRows[0].textContent).toContain('显示口径');
+    expect(quotaRows[1].textContent).toContain('桌面顶栏展示');
+    expect(quotaRows[1].textContent).toContain('仅影响桌面端顶栏');
     const providerFold = ctx.doc.querySelector('details.quota-providers-fold');
     expect(providerFold).not.toBeNull();
     expect(providerFold.open).toBe(false);
     expect(providerFold.querySelectorAll('[data-action="toggle-agent-quota-provider"]')).toHaveLength(15);
 
-    // Mobile #/settings/security pins Logout at top and folds 6 read-only SSH policy rows
+    // Mobile #/settings/security aligns title, pins Logout at top, and folds 6 read-only SSH policy rows
     ctx.doc.getElementById('view').innerHTML = ctx.Page.renderSettings({ name: 'settings', params: { section: 'security' } });
+    expect(ctx.doc.querySelector('#view .intro h2').textContent).toBe('账户与安全');
     expect(ctx.doc.querySelector('.ms-mobile-account-card [data-action="logout"]')).not.toBeNull();
     const policyFold = ctx.doc.querySelector('details.security-policy-fold');
     expect(policyFold).not.toBeNull();
     expect(policyFold.open).toBe(false);
     expect(policyFold.textContent).toContain('SSH Agent');
+
+    // Mobile #/settings/about aligns subpage title with Settings Home
+    ctx.doc.getElementById('view').innerHTML = ctx.Page.renderSettings({ name: 'settings', params: { section: 'about' } });
+    expect(ctx.doc.querySelector('#view .intro h2').textContent).toBe('关于 Anymux');
 
     // Mobile server hero is compact without giant workspace CTA or server-operations <details>
     const view = render(ctx, 'local', { state: 'online', checkedAt, facts: { platform: 'darwin', arch: 'arm64' }, capabilities: {} }, 'performance');

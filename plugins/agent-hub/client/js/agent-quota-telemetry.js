@@ -610,12 +610,17 @@
       bar.type = 'button';
       bar.className = 'mobile-quota-bar';
       bar.setAttribute('data-quota-mobile-bar', '1');
+      bar.setAttribute('aria-label', '查看 Agent 控制台');
       bar.addEventListener('click', function () {
         var sid = getActiveServerId();
         if (global.AppShell && typeof global.AppShell.closeMobileWorkspaceSheet === 'function') {
           global.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
         }
-        openPopover(bar, sid);
+        if (global.Router && typeof global.Router.go === 'function') {
+          global.Router.go({ name: 'server', params: { serverId: sid, section: 'agents' } });
+        } else {
+          openPopover(bar, sid);
+        }
       });
       var head = sheet.querySelector('.ms-mobile-workspace-head');
       if (head && head.parentNode === sheet) {
@@ -627,12 +632,17 @@
 
     var shown = ranked.slice(0, 2);
     var extra = Math.max(0, ranked.length - shown.length);
+    var chevSvg = (global.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function')
+      ? global.AnymuxIcons.svg('chevron-right', { size: 16 })
+      : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
     bar.innerHTML = shown.map(function (item) {
       var tone = toneClassForPct(item.usedPercent);
       return '<span class="mobile-quota-item' + (tone ? ' ' + tone : '') + '">'
         + renderIconHtml(item.entry.provider, !item.alerting)
         + '<span>' + esc(formatChipText(item, ui.metric, now)) + '</span></span>';
-    }).join('') + (extra > 0 ? '<span class="quota-more">+' + extra + '</span>' : '');
+    }).join('')
+      + (extra > 0 ? '<span class="quota-more">+' + extra + '</span>' : '')
+      + '<span class="mobile-quota-chev mobile-perf-chev" style="margin-left:auto;display:inline-flex;align-items:center;opacity:0.6" aria-hidden="true">' + chevSvg + '</span>';
   }
 
   function patchAll(targetDoc) {

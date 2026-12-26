@@ -978,6 +978,7 @@ export function createWorkbench(global, options = {}) {
       onUpload: triggerUpload,
       onNotify: notify,
     });
+    owner.pasteFromClipboardOrSheet = pasteFromClipboardOrSheet;
 
     const applyModVisual = (name, mode) => {
       modStates[name] = mode;
@@ -1092,7 +1093,8 @@ export function createWorkbench(global, options = {}) {
         }
       }
       drawerOpen = next;
-      if (open && owner.menu) owner.menu.open = false;
+      if (open && owner.closeMenu) owner.closeMenu();
+      else if (open && owner.menu) owner.menu.open = false;
       if (open) doc.activeElement?.blur?.();
       if (open && !drawerApi && global.FabDrawer) {
         global.FabMigrate?.runOnce();
@@ -1703,7 +1705,8 @@ export function createWorkbench(global, options = {}) {
   function parkOwner(owner, { exitTransition = null } = {}) {
     if (!owner) return;
     owner.closeDrawer?.();
-    if (owner.menu) owner.menu.open = false;
+    if (owner.closeMenu) owner.closeMenu({ syncHistory: false });
+    else if (owner.menu) owner.menu.open = false;
     global.clearTimeout(owner.fitTimer); owner.fitTimer = null;
     global.clearTimeout(owner.hideTimer); owner.hideTimer = null;
     if (owner.noticeTimer != null) { global.clearTimeout(owner.noticeTimer); owner.noticeTimer = null; }
@@ -1948,8 +1951,24 @@ export function createWorkbench(global, options = {}) {
       const menu = element('div', 'wb-command-menu');
       menu.setAttribute('role', 'menu');
       menu.setAttribute('aria-label', '更多终端操作');
+      const MENU_BACK_ID = 'wb-workbench-menu';
+      let menuPopClosing = false;
+      const closeMenu = ({ fromPopstate = false, syncHistory = true, restoreFocus = false } = {}) => {
+        const wasOpen = Boolean(more.open);
+        menuPopClosing = fromPopstate;
+        more.open = false;
+        summary.setAttribute('aria-expanded', 'false');
+        if (global.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
+          const removeOpts = { fromPopstate: Boolean(fromPopstate) };
+          if (!syncHistory) removeOpts.syncHistory = false;
+          global.AnymuxBackStack.remove(MENU_BACK_ID, removeOpts);
+        }
+        menuPopClosing = false;
+        if (wasOpen && restoreFocus && summary.isConnected) summary.focus({ preventScroll: true });
+      };
+      owner.closeMenu = closeMenu;
       const command = (label, run, { desktopOnly = false, terminalOnly = false, roleKey = '' } = {}) => {
-        const item = button(label, label, () => { more.open = false; return run(); }, 'wb-menu-item');
+        const item = button(label, label, () => { closeMenu(); return run(); }, 'wb-menu-item');
         item.setAttribute('role', 'menuitem');
         if (desktopOnly) item.dataset.wbDesktopOnly = '1';
         if (terminalOnly) item.dataset.wbTerminalOnly = '1';
@@ -1991,6 +2010,9 @@ export function createWorkbench(global, options = {}) {
         command('重新连接', () => owner.session?.refresh()),
         ...(hasPlugin('upload', serverId) ? [command('上传图片 / 文件', () => owner.triggerUpload?.())] : []),
         command('粘贴', async () => {
+          if (mobile() && typeof owner.pasteFromClipboardOrSheet === 'function') {
+            return owner.pasteFromClipboardOrSheet();
+          }
           const selected = context(); const text = await global.navigator.clipboard.readText();
           if (context().key !== selected.key) throw new Error('原生焦点已变化，请重新粘贴');
           if (!owner.session?.paste(text)) throw new Error('终端尚未连接，内容未发送');
@@ -2010,17 +2032,28 @@ export function createWorkbench(global, options = {}) {
         summary.setAttribute('aria-expanded', String(more.open));
         if (more.open) {
           syncMobileMenuItems(owner);
+          if (mobile() && global.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
+            global.AnymuxBackStack.push({
+              id: MENU_BACK_ID,
+              level: 3,
+              label: '更多终端操作',
+              onBack: (ctx) => {
+                closeMenu({ fromPopstate: Boolean(ctx && ctx.source === 'popstate') });
+              },
+            });
+          }
           if (doc.activeElement === summary) {
             getMenuItems()[0]?.focus({ preventScroll: true });
           }
+        } else if (global.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
+          global.AnymuxBackStack.remove(MENU_BACK_ID, { fromPopstate: menuPopClosing });
         }
       });
       more.addEventListener('keydown', (event) => {
         if (event.key === 'Escape' && more.open) {
           event.preventDefault();
           event.stopPropagation();
-          more.open = false;
-          summary.focus({ preventScroll: true });
+          closeMenu({ restoreFocus: true });
           return;
         }
         if (!more.open) {
@@ -2083,12 +2116,11 @@ export function createWorkbench(global, options = {}) {
         if (event.key === 'Escape') {
           event.preventDefault();
           event.stopPropagation();
-          more.open = false;
-          summary.focus({ preventScroll: true });
+          closeMenu({ restoreFocus: true });
           return;
         }
         if (event.type === 'pointerdown' && !more.contains(event.target)) {
-          more.open = false;
+          closeMenu();
         }
       };
       owner.notice = element('p', 'wb-notice'); owner.notice.hidden = true; owner.notice.setAttribute('role', 'status');

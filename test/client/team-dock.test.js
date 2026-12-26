@@ -899,6 +899,19 @@ describe('orchestration-ui listener cleanup, Tab focus trap, Escape yield & loca
     expect(win.AnymuxBackStack.handleBack()).toBe(true);
     expect(doc.getElementById('am-mobile-team-sheet')).toBeNull();
 
+    // Verify AnymuxIcons delegation and localized worktree fallback label (no raw "current")
+    win.eval(readFileSync(resolve('plugins/ui/client/js/icon-registry.js'), 'utf8'));
+    win.AnymuxTeamDock.setSnapshot({
+      workers: [{ id: 'w-loc', name: 'local-worker', parent_pane_id: '%1', pane_id: '%2', state: 'working', worktree_path: '' }],
+      gates: [],
+    });
+    win.AnymuxTeamDock.openMobileSheet('%1');
+    const locSheet = doc.getElementById('am-mobile-team-sheet');
+    expect(locSheet.textContent).toContain('当前目录');
+    expect(locSheet.textContent).not.toContain('current');
+    expect(locSheet.querySelector('.am-mobile-sheet-close svg[data-icon="x"]')).not.toBeNull();
+    win.AnymuxTeamDock.closeMobileSheet();
+
     // CSS hides .am-slot-split-pair and sets 44px footer height on mobile
     expect(orchCss).toContain('.am-slot-split-pair { display: none !important; }');
     expect(orchCss).toContain('min-height: 44px;');

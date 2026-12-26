@@ -2336,4 +2336,61 @@ describe('mobile Git Master-Detail, narrow-screen actions, icon alignment & fall
     expect(context.doc.querySelector('.blk-mode-sheet')).toBeNull();
     expect(context.doc.body.classList.contains('blk-sheet-open')).toBe(false);
   });
+
+  it('executes mobile Git More ContextMenu actions with real SVG icons/label and clears git-mobile-detail on openFile', async () => {
+    const context = setup();
+    Object.defineProperty(context.win, 'innerWidth', { value: 375, configurable: true });
+    context.win.eval(ICONS_JS);
+    context.win.eval(MOBILE_UI_JS);
+    context.win.eval(BACK_STACK_JS);
+    context.win.eval(fs.readFileSync('plugins/ui/client/js/context-menu.js', 'utf8'));
+
+    const openFileSpy = vi.fn();
+    context.win.FilePreview.openFile = openFileSpy;
+    context.win.BlockHost.open('git', { path: '/repo-mobile-menu' });
+    await settled();
+
+    const instances = context.win.BlockHost._test.instances();
+    const frame = instances[instances.length - 1].frame;
+    const moreBtn = frame.querySelector('.git-more-btn');
+    expect(moreBtn).not.toBeNull();
+
+    // Open mobile ContextMenu sheet via .git-more-btn: label, SVG icons (not raw English keys), and live action callbacks
+    moreBtn.click();
+    const sheet = context.doc.getElementById('seam-context-menu');
+    expect(sheet).not.toBeNull();
+    expect(sheet.hidden).toBe(false);
+    expect(sheet.classList.contains('is-mobile-sheet')).toBe(true);
+    expect(sheet.querySelector('.seam-ctx-sheet-title').textContent).toBe('Git 操作');
+
+    const pullItem = [...sheet.querySelectorAll('[role="menuitem"]')].find((b) => b.textContent.includes('拉取（Pull）'));
+    expect(pullItem).not.toBeUndefined();
+    expect(pullItem.querySelector('.seam-ctx-icon svg')).not.toBeNull();
+    expect(pullItem.querySelector('.seam-ctx-icon').textContent.trim()).toBe('');
+    pullItem.click();
+    await settled();
+    expect(context.send).toHaveBeenCalledWith('POST', '/api/git/sync', expect.objectContaining({ action: 'pull' }));
+
+    moreBtn.click();
+    const pushItem = [...context.doc.querySelectorAll('#seam-context-menu [role="menuitem"]')].find((b) => b.textContent.includes('推送（Push）'));
+    expect(pushItem).not.toBeUndefined();
+    expect(pushItem.querySelector('.seam-ctx-icon svg')).not.toBeNull();
+    expect(pushItem.querySelector('.seam-ctx-icon').textContent.trim()).toBe('');
+    pushItem.click();
+    await settled();
+    expect(context.send).toHaveBeenCalledWith('POST', '/api/git/sync', expect.objectContaining({ action: 'push' }));
+
+    // Enter mobile file detail, then click "打开文件" -> clears git-mobile-detail from AnymuxBackStack (no ghost stack item)
+    frame.querySelector('.git-file[data-path="notes.md"]').click();
+    await settled();
+    expect(frame.querySelector('.git-block').classList.contains('is-mobile-detail-open')).toBe(true);
+    expect(context.win.AnymuxBackStack.list().some((e) => e.id.startsWith('git-mobile-detail:'))).toBe(true);
+
+    const openFileBtn = frame.querySelector('.git-diff-head button[aria-label="打开文件"]');
+    expect(openFileBtn).not.toBeNull();
+    openFileBtn.click();
+    expect(openFileSpy).toHaveBeenCalledWith('/repo/notes.md', null);
+    expect(frame.querySelector('.git-block').classList.contains('is-mobile-detail-open')).toBe(false);
+    expect(context.win.AnymuxBackStack.list().some((e) => e.id.startsWith('git-mobile-detail:'))).toBe(false);
+  });
 });

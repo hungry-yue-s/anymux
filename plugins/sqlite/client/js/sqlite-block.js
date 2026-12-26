@@ -70,10 +70,16 @@
     if (mobile) {
       tableSelect = el('select', 'blk-input blk-db-mobile-select blk-db-table-select');
       tableSelect.setAttribute('aria-label', '选择数据表');
+      tableSelect.style.minWidth = '0';
+      tableSelect.style.maxWidth = '100%';
+      tableSelect.style.flex = '1 1 110px';
+      tableSelect.style.overflow = 'hidden';
+      tableSelect.style.textOverflow = 'ellipsis';
       tableSelect.addEventListener('change', function () {
         if (!schema || !schema.tables) return;
         var next = schema.tables.find(function (t) { return t.name === tableSelect.value; });
         if (!next) return;
+        tableSelect.title = next.name;
         current = { table: next, offset: 0, order: null, dir: 'asc' };
         if (active === 'browse') showBrowse();
         else show('browse');
@@ -141,6 +147,7 @@
       });
       if (current && current.table) {
         tableSelect.value = current.table.name;
+        tableSelect.title = current.table.name;
       }
     }
 

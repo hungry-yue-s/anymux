@@ -261,4 +261,30 @@ describe('Unified 5-zone ContextMenu', () => {
     expect(w.ContextMenu.isOpen()).toBe(false);
     expect(w.AnymuxBackStack.depth()).toBe(0);
   });
+
+  it('defensively supports opts.title and entry.onSelect aliases on both desktop and mobile action sheets', () => {
+    const w = setupDom();
+    const onDesktopSelect = vi.fn();
+    const desktopMenu = w.ContextMenu.open({
+      x: 80,
+      y: 80,
+      title: '桌面兼容标题',
+      items: [{ id: 'copy-path', label: '复制路径', onSelect: onDesktopSelect }],
+    });
+    expect(desktopMenu.getAttribute('aria-label')).toBe('桌面兼容标题');
+    desktopMenu.querySelector('[data-ctx-action="copy-path"]').click();
+    expect(onDesktopSelect).toHaveBeenCalledTimes(1);
+
+    Object.defineProperty(w, 'innerWidth', { value: 390, configurable: true });
+    w.MobileUI = { isMobile: () => true };
+    const onMobileSelect = vi.fn();
+    const mobileMenu = w.ContextMenu.open({
+      title: 'Git 操作',
+      items: [{ id: 'stage', label: '暂存改动', onSelect: onMobileSelect }],
+    });
+    expect(mobileMenu.querySelector('.seam-ctx-sheet-title').textContent).toBe('Git 操作');
+    mobileMenu.querySelector('[data-ctx-action="stage"]').click();
+    expect(onMobileSelect).toHaveBeenCalledTimes(1);
+    expect(w.ContextMenu.isOpen()).toBe(false);
+  });
 });

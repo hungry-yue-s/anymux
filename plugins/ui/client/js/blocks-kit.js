@@ -374,9 +374,12 @@ var Blocks = (function () {
 
   // Small modal used for confirmations and one-line inputs. Replaces the
   // browser's confirm()/prompt(), which block the page and ignore the theme.
+  var _dialogBackSeq = 0;
   function dialog(options) {
     return new Promise(function (resolve) {
       var previous = document.activeElement;
+      var backId = 'blk-dialog-' + (++_dialogBackSeq);
+      var finished = false;
       var overlay = el('div', 'blk-dialog-overlay');
       var box = el('div', 'blk-dialog' + (options.danger ? ' is-danger' : ''));
       box.setAttribute('role', 'alertdialog');
@@ -417,10 +420,25 @@ var Blocks = (function () {
         if (!validate()) return;
         finish(input ? input.value : true);
       }
-      function finish(value) {
+      function finish(value, finishOpts) {
+        if (finished) return;
+        finished = true;
+        if (typeof window !== 'undefined' && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+          window.AnymuxBackStack.remove(backId, { fromPopstate: Boolean(finishOpts && finishOpts.fromPopstate) });
+        }
         overlay.remove();
         if (previous && previous.focus && previous.isConnected) previous.focus({ preventScroll: true });
         resolve(value === null ? (input ? null : false) : value);
+      }
+      if (typeof window !== 'undefined' && window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+        window.AnymuxBackStack.push({
+          id: backId,
+          level: 4,
+          label: options.title || '确认',
+          onBack: function (ctx) {
+            finish(null, { fromPopstate: Boolean(ctx && ctx.source === 'popstate') });
+          },
+        });
       }
       if (input) input.addEventListener('input', validate);
       overlay.addEventListener('mousedown', function (e) { if (e.target === overlay) finish(null); });

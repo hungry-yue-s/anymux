@@ -318,6 +318,7 @@ describe('browser-block & browser tile local dev preview', () => {
     // Compact mobile bar hides viewport switcher, pick button, and back/forward/home while exposing overflow menu
     expect(instance.el.classList.contains('blk-mobile-compact')).toBe(true);
     expect(instance.toolbar.classList.contains('blk-mobile-compact')).toBe(true);
+    expect(instance.toolbar.querySelector('.browser-input').hasAttribute('data-autofocus')).toBe(false);
     expect(instance.toolbar.querySelector('.browser-viewport-group').hidden).toBe(true);
     expect(instance.toolbar.querySelector('.browser-pick-btn').hidden).toBe(true);
     const moreBtn = instance.toolbar.querySelector('.browser-more-btn');
@@ -340,6 +341,19 @@ describe('browser-block & browser tile local dev preview', () => {
     expect(banner.hidden).toBe(false);
     expect(banner.textContent).toContain('192.168.1.20');
 
+    // HTTPS mobile roaming + http:// target shows Mixed Content banner + one-tap open button without infinite loading spinner
+    const httpsMobile = setupBrowserBlock({ url: 'https://192.168.1.20:7681/' });
+    httpsMobile.window.MobileUI = { isMobile: () => true };
+    const httpsInput = httpsMobile.instance.toolbar.querySelector('.browser-input');
+    const httpsBanner = httpsMobile.instance.el.querySelector('.browser-banner');
+    const httpsStage = httpsMobile.instance.el.querySelector('.browser-stage');
+    httpsInput.value = 'http://192.168.1.20:3000/mobile';
+    httpsMobile.instance.toolbar.dispatchEvent(new httpsMobile.window.Event('submit', { cancelable: true }));
+    expect(httpsBanner.hidden).toBe(false);
+    expect(httpsBanner.textContent).toContain('HTTPS');
+    expect(httpsBanner.querySelector('.browser-banner-btn')?.textContent).toBe('在新标签页打开');
+    expect(httpsStage.classList.contains('is-loading')).toBe(false);
+
     // Rewritten panel self-port is still blocked from self-embedding
     input.value = ':7681';
     instance.toolbar.dispatchEvent(new window.Event('submit', { cancelable: true }));
@@ -351,10 +365,11 @@ describe('browser-block & browser tile local dev preview', () => {
     expect(openedMenus).toHaveLength(1);
     expect(openedMenus[0].items.map((i) => i.label)).toContain('本机服务与首页');
 
-    // Local desktop loopback panel keeps localhost untouched
+    // Local desktop loopback panel keeps localhost untouched and preserves data-autofocus
     const localDesktop = setupBrowserBlock({ url: 'http://localhost:7681/' });
     await vi.waitFor(() => expect(localDesktop.instance.el.textContent).toContain('localhost:5173'));
     expect(localDesktop.instance.el.classList.contains('blk-mobile-compact')).toBe(false);
+    expect(localDesktop.instance.toolbar.querySelector('.browser-input').hasAttribute('data-autofocus')).toBe(true);
     expect(localDesktop.instance.toolbar.querySelector('.browser-more-btn').hidden).toBe(true);
   });
 });

@@ -2669,7 +2669,8 @@
         autoGlobalFromNonTerminal = false;
       }
     }
-    pendingFocusShell = opts.focusInput !== false;
+    var shouldAutoFocus = opts.focusInput !== false && !isMobileViewport(global.document);
+    pendingFocusShell = shouldAutoFocus;
     isOpenFlag = true;
     renderFromState();
     syncOpenClasses();
@@ -2699,7 +2700,7 @@
       return null;
     });
 
-    if (opts.focusInput !== false) {
+    if (shouldAutoFocus) {
       focusActiveTabControl();
     }
     return p;

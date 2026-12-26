@@ -232,26 +232,31 @@ describe('single Window Bar', () => {
     refresh.click();
     expect(switched).toHaveBeenCalledOnce();
     expect(refreshed).toHaveBeenCalledOnce();
-    if (width >= 768) expect(pills.closest('details').open).toBe(false);
-    const more = actions.querySelector('details.workspace-terminal-more');
-    expect(more.querySelector('summary').getAttribute('aria-label')).toBe('更多终端操作');
-    expect(more.querySelector('.terminal-label-btn')).toBe(label);
-    expect(more.querySelector('.terminal-popout-btn')).toBeTruthy();
-    expect(more.querySelector('.terminal-fullscreen-btn')).toBeTruthy();
-    const fontGroup = actions.querySelector('.terminal-font-toggle');
-    expect(fontGroup.getAttribute('aria-label')).toBe('终端字号');
     if (width >= 768) {
+      expect(pills.closest('details').open).toBe(false);
+      const more = actions.querySelector('details.workspace-terminal-more');
+      expect(more.querySelector('summary').getAttribute('aria-label')).toBe('更多终端操作');
+      expect(more.querySelector('summary svg circle')?.getAttribute('fill')).toBe('currentColor');
+      expect(more.querySelector('.terminal-label-btn')).toBe(label);
+      expect(more.querySelector('.terminal-popout-btn')).toBeTruthy();
+      expect(more.querySelector('.terminal-fullscreen-btn')).toBeTruthy();
+      const fontGroup = actions.querySelector('.terminal-font-toggle');
+      expect(fontGroup.getAttribute('aria-label')).toBe('终端字号');
       expect(more.querySelector('.terminal-refresh-btn')).toBe(refresh);
       expect(more.contains(fontGroup)).toBe(true);
-    } else expect(more.contains(fontGroup)).toBe(false);
-    more.open = true;
-    label.click();
-    expect(labelled).toHaveBeenCalledOnce();
-    expect(more.open).toBe(false);
-    more.open = true;
-    more.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
-    expect(more.open).toBe(false);
-    expect(doc.activeElement).toBe(more.querySelector('summary'));
+      more.open = true;
+      label.click();
+      expect(labelled).toHaveBeenCalledOnce();
+      expect(more.open).toBe(false);
+      more.open = true;
+      more.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      expect(more.open).toBe(false);
+      expect(doc.activeElement).toBe(more.querySelector('summary'));
+    } else {
+      // Mobile never dumps legacy desktop .terminal-header-actions into #ms-mobile-tools
+      expect(actions.querySelector('.terminal-header-actions')).toBeNull();
+      expect(actions.querySelector('details.workspace-terminal-more')).toBeNull();
+    }
     win.close();
   });
 
@@ -371,23 +376,20 @@ describe('single Window Bar', () => {
     expect(actions.querySelector('.provider-badge')).toBeNull();
   });
 
-  it('hoists into the mobile header on a phone, where the desktop bar is hidden', () => {
-    // .ms-topbar is display:none below 768px, so putting the toolbar there
-    // would make pane switching and every tool unreachable on mobile.
+  it('hoists only pane pills and refresh into the mobile header on a phone without leaking desktop toolbar', () => {
     const doc = embedFixture({ width: 360 }).document;
 
-    expect(doc.querySelector('#ms-mobile-tools .terminal-header-actions')).toBeTruthy();
+    expect(doc.querySelector('#ms-mobile-tools .terminal-header-actions')).toBeNull();
     expect(doc.querySelector('.mobile-header > .terminal-refresh-btn').classList.contains('mobile-header-action')).toBe(true);
     expect(doc.querySelector('.mobile-header > .mobile-pane-strip')).toBeTruthy();
     expect(doc.querySelector('#ms-top-actions').children).toHaveLength(0);
   });
 
-  it('keeps pane tabs in the header while tools go into the workspace sheet', () => {
+  it('keeps pane tabs and refresh in the mobile header without dumping desktop toolbar into workspace sheet', () => {
     const doc = embedFixture({ width: 360, mobileSheet: true }).document;
 
-    expect(doc.querySelector('#ms-mobile-workspace-tools .terminal-header-actions')).toBeTruthy();
+    expect(doc.querySelector('#ms-mobile-workspace-tools .terminal-header-actions')).toBeNull();
     expect(doc.querySelector('.mobile-header > .terminal-refresh-btn')).toBeTruthy();
-    expect(doc.querySelector('#ms-mobile-workspace-tools .terminal-refresh-btn')).toBeNull();
     expect(doc.querySelector('.mobile-header > .mobile-pane-strip')).toBeTruthy();
     expect(doc.querySelector('#ms-mobile-tools').children).toHaveLength(0);
   });
@@ -437,9 +439,10 @@ describe('single Window Bar', () => {
     </div>`);
     win.MsApp.embedTerminalChrome(view);
 
-    expect(win.document.querySelector('#ms-mobile-tools .terminal-header-actions')).toBeTruthy();
+    expect(win.document.querySelector('.mobile-header > .terminal-refresh-btn')).toBeTruthy();
+    expect(win.document.querySelector('#ms-mobile-tools .terminal-header-actions')).toBeNull();
     expect(win.document.querySelector('#ms-top-actions').children).toHaveLength(0);
-    expect(win.document.querySelectorAll('.terminal-header-actions')).toHaveLength(1);
+    expect(win.document.querySelectorAll('.terminal-header-actions')).toHaveLength(0);
   });
 });
 
@@ -3189,19 +3192,38 @@ describe('MsApp Phase 1 mobile shell navigation, in-place host switching, settin
       await ctx.MsApp._handleAction('mobile-back', ctx.document.createElement('button'));
       expect(goes.at(-1)).toEqual({ name: 'settings', params: {} });
 
-      // Quick Tools Sheet launches search, ssh, scratch-drawer, and registered plugin commands
+      // Quick Tools Sheet launches search, ports, ssh, scratch-drawer, and registered plugin commands, and supports < 工作台 return
       const openPalette = vi.fn();
       const openScratch = vi.fn();
+      const openPorts = vi.fn();
       const runWorktrees = vi.fn();
       ctx.win.CommandPalette = { open: openPalette };
       ctx.win.ScratchDrawer = { open: openScratch };
+      ctx.win.PortsUI = { open: openPorts };
       ctx.win.PanelSlots.commands.register({ id: 'worktrees', title: 'Git Worktrees', run: runWorktrees });
+
+      // Nested Tools Sheet opened from Workspace Sheet supports < 工作台 return and ✕ close-all
+      ctx.win.AppShell.openMobileWorkspaceSheet();
+      await ctx.MsApp._handleAction('mobile-tools-sheet', ctx.document.createElement('button'));
+      expect(ctx.win.AppShell.isMobileToolsSheetOpen()).toBe(true);
+      expect(ctx.win.AppShell.isMobileWorkspaceOpen()).toBe(false);
+      await ctx.MsApp._handleAction('mobile-tools-back', ctx.document.createElement('button'));
+      expect(ctx.win.AppShell.isMobileToolsSheetOpen()).toBe(false);
+      expect(ctx.win.AppShell.isMobileWorkspaceOpen()).toBe(true);
+      await ctx.MsApp._handleAction('mobile-tools-sheet', ctx.document.createElement('button'));
+      await ctx.MsApp._handleAction('mobile-tools-close', ctx.document.createElement('button'));
+      expect(ctx.win.AppShell.isMobileToolsSheetOpen()).toBe(false);
+      expect(ctx.win.AppShell.isMobileWorkspaceOpen()).toBe(false);
 
       await ctx.MsApp._handleAction('mobile-tools-sheet', ctx.document.createElement('button'));
       expect(ctx.win.AppShell.isMobileToolsSheetOpen()).toBe(true);
       await ctx.MsApp._handleAction('mobile-tool-launch', ctx.document.querySelector('[data-tool-id="search"]'));
       expect(openPalette).toHaveBeenCalledOnce();
       expect(ctx.win.AppShell.isMobileToolsSheetOpen()).toBe(false);
+
+      await ctx.MsApp._handleAction('mobile-tools-sheet', ctx.document.createElement('button'));
+      await ctx.MsApp._handleAction('mobile-tool-launch', ctx.document.querySelector('[data-tool-id="ports"]'));
+      expect(openPorts).toHaveBeenCalledOnce();
 
       await ctx.MsApp._handleAction('mobile-tools-sheet', ctx.document.createElement('button'));
       await ctx.MsApp._handleAction('mobile-tool-launch', ctx.document.querySelector('[data-tool-id="scratch-drawer"]'));
@@ -3222,6 +3244,150 @@ describe('MsApp Phase 1 mobile shell navigation, in-place host switching, settin
       expect(ctx.win.AnymuxBackStack.handleBack()).toBe(true);
       expect(ctx.document.getElementById('ms-modal').hidden).toBe(true);
       expect(ctx.win.AnymuxBackStack.has('ms-modal')).toBe(false);
+    } finally {
+      ctx.win.close();
+    }
+  });
+
+  it('navigates all 3 Workspace Sheet session/window paths & bottom nav reliably under real-browser async history.back()', async () => {
+    const ctx = loadStatusShell();
+    try {
+      Object.defineProperty(ctx.win, 'innerWidth', { value: 390, configurable: true });
+      ctx.win.MobileUI = { isMobile: () => true };
+      ctx.win.eval(readFileSync('plugins/ui/client/js/icon-registry.js', 'utf8'));
+      ctx.win.eval(readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
+      ctx.MsApp._bindEvents();
+
+      // Simulate real Chromium/Safari async history.back() / history.go(-n) traversal on a 5ms delay
+      const backCalls = [];
+      const origBack = ctx.win.history.back.bind(ctx.win.history);
+      const origGo = ctx.win.history.go.bind(ctx.win.history);
+      ctx.win.history.back = () => {
+        backCalls.push('back');
+        ctx.win.setTimeout(() => origBack(), 5);
+      };
+      ctx.win.history.go = (delta) => {
+        backCalls.push(delta);
+        ctx.win.setTimeout(() => origGo(delta), 5);
+      };
+      const waitBrowser = () => new Promise((r) => ctx.win.setTimeout(r, 35));
+
+      ctx.Store.setWorkspace('local', {
+        serverId: 'local',
+        provider: 'tmux',
+        instanceId: 'inst-1',
+        actions: { createSession: true, createWindow: true },
+        sessions: [
+          {
+            id: '$0',
+            name: 'Dev',
+            active: true,
+            windows: [
+              { id: '@0', index: 0, name: 'shell', active: true, panes: [{ id: '%0', active: true, command: 'zsh', cwd: '/repo/a' }] },
+              { id: '@1', index: 1, name: 'agent', active: false, panes: [{ id: '%1', active: true, command: 'claude', cwd: '/repo/b' }] },
+            ],
+          },
+          {
+            id: '$1',
+            name: 'Ops',
+            active: false,
+            windows: [
+              { id: '@2', index: 0, name: 'logs', active: true, panes: [{ id: '%2', active: true, command: 'tail', cwd: '/repo/c' }] },
+            ],
+          },
+        ],
+      });
+      ctx.Store.setSessionExpanded('local', '$0', true);
+      ctx.Store.setSessionExpanded('local', '$1', true);
+      ctx.win.AgentIcons = {
+        resolveKind: () => 'claude',
+        appIcon: () => '<svg></svg>',
+        statusIcon: () => '<svg></svg>',
+        formatRelativeTime: () => '1m',
+        isAgentKind: () => true,
+        formatChildRows: () => null,
+      };
+      ctx.win.AgentStatus = {
+        getWindow: (_sid, winObj) => (winObj.id === '@1' ? { status: 'working', appKind: 'claude', prompt: '修 bug' } : null),
+        getWindowAgentPanes: (_sid, winObj) => (winObj.id === '@1'
+          ? [{ pane: winObj.panes[0], info: { status: 'working', appKind: 'claude', prompt: '修 bug', updatedAt: Date.now() } }]
+          : []),
+      };
+
+      // Start at window @0
+      ctx.win.location.hash = '#/terminal/local/%240/%400/%250';
+      ctx.Store.setRoute(ctx.Router.current());
+      ctx.win.AppShell.render();
+
+      // Path 1A: Session tree window row (legacy data-route)
+      ctx.win.AppShell.openMobileWorkspaceSheet();
+      expect(ctx.win.AppShell.isMobileWorkspaceOpen()).toBe(true);
+      const winRowBtn = ctx.document.querySelector('#ms-mobile-workspace-tree .tree-window-row[data-window="@2"] > .tree-item');
+      expect(winRowBtn).not.toBeNull();
+      winRowBtn.click();
+      await waitBrowser();
+      expect(ctx.win.AppShell.isMobileWorkspaceOpen()).toBe(false);
+      expect(ctx.win.location.hash).toBe('#/terminal/local/%241/%402/%252');
+      expect(backCalls).toHaveLength(0);
+
+      // Path 2: Top live activity card (.sb-live-item)
+      ctx.win.AppShell.openMobileWorkspaceSheet();
+      const liveCard = ctx.document.querySelector('#ms-mobile-workspace-tree .sb-live-item');
+      expect(liveCard).not.toBeNull();
+      liveCard.click();
+      await waitBrowser();
+      expect(ctx.win.location.hash).toBe('#/terminal/local/%240/%401/%251');
+      expect(backCalls).toHaveLength(0);
+
+      // Path 3: Worktree-grouped window row
+      ctx.win.AppShell.setWorktreeGrouping(true);
+      ctx.win.AppShell.openMobileWorkspaceSheet();
+      const wtWinBtn = ctx.document.querySelector('#ms-mobile-workspace-tree [data-worktree-group="/repo/a"] .tree-window-row[data-window="@0"] > .tree-item');
+      expect(wtWinBtn).not.toBeNull();
+      wtWinBtn.click();
+      await waitBrowser();
+      expect(ctx.win.location.hash).toBe('#/terminal/local/%240/%400/%250');
+      expect(backCalls).toHaveLength(0);
+      ctx.win.AppShell.setWorktreeGrouping(false);
+
+      // Path 1B: Workbench windowAction (async 15ms create -> Router.go) must survive suspendRecycle/resumeRecycle
+      const unregisterWb = ctx.win.PanelSlots.terminalViews.register({
+        id: 'workbench',
+        available: () => true,
+        windowAction: () => 'open-workbench',
+        title: () => '工作台',
+        currentContext: () => ({ onTerminal: true, serverId: 'local', sessionId: '$0', windowId: '@0', paneId: '%0' }),
+        actions: {
+          'open-workbench': async ({ node }) => {
+            await new Promise((r) => ctx.win.setTimeout(r, 15));
+            ctx.Router.go({ name: 'workbench', params: { serverId: 'local', viewId: 'wb-' + node.dataset.window } });
+          },
+        },
+      });
+      try {
+        ctx.win.AppShell.openMobileWorkspaceSheet();
+        const wbWinBtn = ctx.document.querySelector('#ms-mobile-workspace-tree .tree-window-row[data-window="@1"] > .tree-item[data-action="open-workbench"]');
+        expect(wbWinBtn).not.toBeNull();
+        wbWinBtn.click();
+        await new Promise((r) => ctx.win.setTimeout(r, 50));
+        expect(ctx.win.location.hash).toBe('#/workbench/local/wb-%401');
+        expect(backCalls).toHaveLength(0);
+      } finally {
+        unregisterWb();
+      }
+
+      // Bottom 4-key nav: Settings & Host routes survive async history.back()
+      ctx.win.AppShell.openMobileWorkspaceSheet();
+      ctx.document.querySelector('#ms-mobile-workspace-sheet .ms-mobile-sheet-nav [data-nav-key="settings"]').click();
+      await waitBrowser();
+      expect(ctx.win.location.hash).toBe('#/settings');
+      expect(backCalls).toHaveLength(0);
+
+      ctx.win.AppShell.openMobileWorkspaceSheet();
+      ctx.document.querySelector('#ms-mobile-workspace-sheet .ms-mobile-sheet-nav [data-nav-key="host"]').click();
+      await waitBrowser();
+      expect(ctx.win.location.hash).toBe('#/servers/local/performance');
+      expect(backCalls).toHaveLength(0);
     } finally {
       ctx.win.close();
     }

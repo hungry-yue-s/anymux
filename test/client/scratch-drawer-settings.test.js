@@ -119,9 +119,9 @@ describe('ScratchDrawerSettings (#/settings section)', () => {
     expect(ctx.win.ScratchDrawerSettings).toBeDefined();
     ctx.win.ScratchDrawerSettings.open();
     expect(ctx.win.ServersPage.settingsSection).toBe('scratch-drawer');
-    expect(ctx.win.Router.go).toHaveBeenCalledWith({ name: 'settings', params: {} });
+    expect(ctx.win.Router.go).toHaveBeenCalledWith({ name: 'settings', params: { section: 'scratch-drawer' } });
 
-    // Re-renders in place when already on #/settings
+    // Re-renders in place on desktop when already on #/settings
     ctx.win.ServersPage.settingsSection = 'appearance';
     ctx.win.Router.current = () => ({ name: 'settings', params: {} });
     ctx.win.AppShell.render = vi.fn();
@@ -131,11 +131,17 @@ describe('ScratchDrawerSettings (#/settings section)', () => {
     expect(ctx.win.AppShell.render).toHaveBeenCalled();
     expect(ctx.win.MsApp._onRoute).toHaveBeenCalledWith({ name: 'settings', params: {} });
 
+    // On mobile, navigates straight to #/settings/scratch-drawer even when already on #/settings home
+    ctx.win.Router.go.mockClear();
+    ctx.win.MobileUI = { isMobile: () => true };
+    ctx.win.ScratchDrawerSettings.open();
+    expect(ctx.win.Router.go).toHaveBeenCalledWith({ name: 'settings', params: { section: 'scratch-drawer' } });
+
     delete ctx.win.Router;
     ctx.win.ServersPage.settingsSection = 'appearance';
     ctx.win.ScratchDrawerSettings.open();
     expect(ctx.win.ServersPage.settingsSection).toBe('scratch-drawer');
-    expect(ctx.win.location.hash).toBe('#/settings');
+    expect(ctx.win.location.hash).toBe('#/settings/scratch-drawer');
   });
 
   it('fetches config, renders offline Tier 1/2 summary, all 6 presets, and masked key hint without plaintext', async () => {

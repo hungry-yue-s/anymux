@@ -1051,12 +1051,12 @@ var AgentHub = (function () {
       return;
     }
     if (action === 'open-key-modal') {
-      state.keyModalOpen = !state.keyModalOpen;
+      setKeyModalOpen(!state.keyModalOpen);
       paint();
       return;
     }
     if (action === 'close-key-modal') {
-      state.keyModalOpen = false;
+      setKeyModalOpen(false);
       paint();
       return;
     }
@@ -1264,6 +1264,29 @@ var AgentHub = (function () {
     if (Date.now() - lastLoadedAt >= POLL_MS) load();
   }
 
+  var KEY_MODAL_BACK_ID = 'agent-hub-key-modal';
+
+  function setKeyModalOpen(open, opts) {
+    var next = Boolean(open);
+    var prev = Boolean(state.keyModalOpen);
+    state.keyModalOpen = next;
+    if (next && !prev && window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+      window.AnymuxBackStack.push({
+        id: KEY_MODAL_BACK_ID,
+        level: 3,
+        label: '手动密钥配置',
+        onBack: function (ctx) {
+          setKeyModalOpen(false, { fromPopstate: Boolean(ctx && ctx.source === 'popstate') });
+          paint();
+        },
+      });
+    } else if (!next && prev && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+      var removeOpts = { fromPopstate: Boolean(opts && opts.fromPopstate) };
+      if (opts && opts.syncHistory === false) removeOpts.syncHistory = false;
+      window.AnymuxBackStack.remove(KEY_MODAL_BACK_ID, removeOpts);
+    }
+  }
+
   function resetServerScopedState() {
     state.hub = null;
     state.claude = null;
@@ -1274,7 +1297,7 @@ var AgentHub = (function () {
     state.statusLine = null;
     state.error = null;
     state.loading = false;
-    state.keyModalOpen = false;
+    setKeyModalOpen(false, { syncHistory: false });
   }
 
   function start() {
@@ -1300,6 +1323,7 @@ var AgentHub = (function () {
 
   function stop() {
     mountSeq += 1;
+    setKeyModalOpen(false, { syncHistory: false });
     if (timer) clearInterval(timer);
     timer = null;
     if (root) root.removeEventListener('click', onClick);

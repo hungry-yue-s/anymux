@@ -854,11 +854,14 @@ describe('AppShell sidebar, agent rows, collapsed radar, and overlay integration
     expect(chip.hidden).toBe(true);
   });
 
-  it('mounts .mobile-perf-bar inside #ms-mobile-workspace-sheet and opens host popover on tap', () => {
+  it('mounts .mobile-perf-bar inside #ms-mobile-workspace-sheet with AnymuxIcons chevron and navigates directly to host performance page on tap', () => {
     const { w, doc, setActiveServer } = bootShellDom({ withAppShell: true });
+    w.eval(readFileSync('plugins/ui/client/js/icon-registry.js', 'utf8'));
     w.Store.setServers([{ id: 'local', name: '本机', kind: 'local', immutable: true, address: { host: '127.0.0.1' } }]);
     const closeSpy = vi.fn();
+    const goSpy = vi.fn();
     w.AppShell.closeMobileWorkspaceSheet = closeSpy;
+    w.Router = { go: goSpy };
 
     const sheet = doc.createElement('section');
     sheet.id = 'ms-mobile-workspace-sheet';
@@ -872,12 +875,12 @@ describe('AppShell sidebar, agent rows, collapsed radar, and overlay integration
     expect(bar).not.toBeNull();
     expect(bar.textContent).toContain('43%');
     expect(bar.textContent).toContain('41.4G');
+    expect(bar.querySelector('.mobile-perf-chev svg[data-icon="chevron-right"]')).not.toBeNull();
 
     bar.click();
     expect(closeSpy).toHaveBeenCalledWith({ restoreFocus: false });
-    const pop = doc.querySelector('.blk-menu.perf-popover[data-perf-popover="host"]');
-    expect(pop).not.toBeNull();
-    P.closePopover();
+    expect(goSpy).toHaveBeenCalledWith({ name: 'server', params: { serverId: 'local', section: 'performance' } });
+    expect(doc.querySelector('.blk-menu.perf-popover[data-perf-popover="host"]')).toBeNull();
 
     P.setMode('off');
     expect(bar.classList.contains('is-off')).toBe(true);
@@ -891,10 +894,11 @@ describe('AppShell sidebar, agent rows, collapsed radar, and overlay integration
     expect(sheet.querySelector('.mobile-perf-bar[data-perf-mobile-bar]')).toBeNull();
   });
 
-  it('opens perf-popover as mobile bottom sheet and integrates with AnymuxBackStack and AnymuxMobileOverlay', () => {
+  it('opens perf-popover as mobile bottom sheet without desktop disable toggle, uses AnymuxIcons close, and integrates with AnymuxBackStack and AnymuxMobileOverlay', () => {
     const { w, doc } = bootShellDom({ withAppShell: true });
     Object.defineProperty(w, 'innerWidth', { value: 390, writable: true, configurable: true });
     w.MobileUI = { isMobile: () => true };
+    w.eval(readFileSync('plugins/ui/client/js/icon-registry.js', 'utf8'));
     w.eval(readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
     const peerClose = vi.fn();
     w.AnymuxMobileOverlay.register('notifications', { level: 2, isOpen: () => true, close: peerClose });
@@ -905,6 +909,8 @@ describe('AppShell sidebar, agent rows, collapsed radar, and overlay integration
 
     const pop = doc.querySelector('.blk-menu.perf-popover.is-sheet[data-perf-popover="host"]');
     expect(pop).not.toBeNull();
+    expect(pop.querySelector('.perf-pop-off-btn')).toBeNull();
+    expect(pop.querySelector('.perf-pop-close svg[data-icon="x"]')).not.toBeNull();
     expect(peerClose).toHaveBeenCalledWith({ reason: 'replaced', replacedBy: 'perf-popover' });
     expect(w.AnymuxBackStack.has('perf-popover')).toBe(true);
 
