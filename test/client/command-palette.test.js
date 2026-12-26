@@ -540,4 +540,87 @@ describe('command palette destinations and focus', () => {
     expect(goSpy).toHaveBeenCalledWith({ name: 'ssh', params: {} });
     expect(palette.isOpen()).toBe(false);
   });
+
+  it('closes L2 overlays on mobile open, avoids forcing IME focus on blurred category tab taps, and suspends back-stack recycle across async commands', async () => {
+    const { win, doc, palette } = setup();
+    win.eval(router);
+    win.eval(store);
+    win.eval(readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
+    win.MobileUI = { isMobile: () => true };
+
+    const willOpen = vi.spyOn(win.AnymuxMobileOverlay, 'willOpen');
+    const closeTools = vi.fn();
+    const closeHost = vi.fn();
+    const closeWorkspace = vi.fn();
+    win.AppShell = {
+      closeMobileToolsSheet: closeTools,
+      closeMobileHostSheet: closeHost,
+      closeMobileWorkspaceSheet: closeWorkspace,
+      hideServerPicker: vi.fn(),
+    };
+
+    const backCalls = [];
+    win.history.back = () => {
+      backCalls.push(win.location.hash);
+    };
+
+    let resolveAsyncCmd;
+    win.PanelSlots = {
+      commands: {
+        list: () => [{
+          id: 'async-new-window',
+          title: '新建异步窗口',
+          icon: 'terminal',
+          run: () => new Promise((resolve) => {
+            resolveAsyncCmd = () => {
+              win.Router.go({ name: 'terminal', params: { serverId: 'local', sessionId: '$1', windowId: '@9', paneId: '%9' } });
+              resolve();
+            };
+          }),
+        }],
+      },
+    };
+
+    palette.open(doc.getElementById('opener'));
+    expect(willOpen).toHaveBeenCalledWith('command-palette', { level: 2 });
+    expect(closeTools).toHaveBeenCalledWith({ restoreFocus: false, closeParkedWorkspace: true, instant: true });
+    expect(closeHost).toHaveBeenCalledWith({ restoreFocus: false, instant: true });
+    expect(closeWorkspace).toHaveBeenCalledWith({ restoreFocus: false });
+
+    const input = doc.querySelector('.cmd-palette-input');
+    const cmdTab = doc.querySelector('.cmd-palette-tab[data-category="commands"]');
+    const allTab = doc.querySelector('.cmd-palette-tab[data-category="all"]');
+
+    // When mobile input is blurred (keyboard dismissed), tapping a category tab must not force input focus
+    input.blur();
+    expect(doc.activeElement).not.toBe(input);
+    cmdTab.dispatchEvent(new win.MouseEvent('mousedown', { bubbles: true }));
+    cmdTab.click();
+    expect(cmdTab.getAttribute('aria-selected')).toBe('true');
+    expect(doc.activeElement).not.toBe(input);
+
+    // When mobile input IS focused (typing), tapping a category tab keeps focus on input
+    input.focus();
+    allTab.dispatchEvent(new win.MouseEvent('mousedown', { bubbles: true }));
+    allTab.click();
+    expect(allTab.getAttribute('aria-selected')).toBe('true');
+    expect(doc.activeElement).toBe(input);
+
+    // Selecting an async command suspends back-stack sentinel recycle until the promise settles
+    search(win, doc, '>新建异步窗口');
+    const option = doc.querySelector('[role="option"]');
+    expect(option).not.toBeNull();
+    option.click();
+    expect(palette.isOpen()).toBe(false);
+
+    // Even after a macrotask timer tick while the async request is in flight, history.back must not fire
+    await new Promise((r) => win.setTimeout(r, 15));
+    expect(backCalls).toHaveLength(0);
+
+    // Once the async command navigates and resolves, the stale recycle is cancelled because href changed
+    resolveAsyncCmd();
+    await new Promise((r) => win.setTimeout(r, 15));
+    expect(win.location.hash).toBe('#/terminal/local/%241/%409/%259');
+    expect(backCalls).toHaveLength(0);
+  });
 });

@@ -433,3 +433,114 @@ it('suppresses #macos-perm-nudge-stack and hides remote Mac GUI action buttons i
   mobileDom.window.close();
   desktopDom.window.close();
 });
+
+it('hardens mobile confirm fallback in macos-permissions, deferred blob revoke in panel-plugins, and anti-zoom fallback copy in managed-resources', async () => {
+  // 1. macos-permissions confirmDialog prefers Blocks.ui.confirmAction over native window.confirm
+  const macosJs = readFileSync('plugins/macos-permissions/client/js/macos-permissions.js', 'utf8');
+  const mpDom = new JSDOM('<div id="view"><div id="macos-permissions-root"></div></div>', { runScripts: 'outside-only', url: 'https://panel.test/' });
+  const mpWin = mpDom.window;
+  mpWin.MobileUI = { isMobile: () => false };
+  mpWin.AppShell = { toast: vi.fn(), render: vi.fn() };
+  const blocksConfirm = vi.fn().mockResolvedValue(false);
+  const nativeConfirm = vi.fn(() => true);
+  mpWin.Blocks = { ui: { confirmAction: blocksConfirm } };
+  mpWin.confirm = nativeConfirm;
+  mpWin.Api = {
+    get: vi.fn(async () => ({
+      supported: true,
+      tmuxFda: 'granted',
+      panelFda: 'granted',
+      appPath: '/Applications/Anymux.app',
+      attribution: { state: 'mismatch', supported: true, live: { identifier: 'com.apple.Terminal' }, livePid: 1234 },
+      guiSession: { supported: true, state: 'attached' },
+      permissions: { 'full-disk-access': { status: 'granted', probed: true } },
+    })),
+    post: vi.fn(async () => ({})),
+  };
+  loadSlots(mpWin);
+  mpWin.eval(macosJs);
+  await mpWin.PanelSlots.settingsSections.get('macos-permissions').mount(mpWin.document.getElementById('view'));
+  const restartBtn = mpWin.document.querySelector('[data-mp-restart-tmux="1"]');
+  expect(restartBtn).not.toBeNull();
+  restartBtn.click();
+  await new Promise((r) => setTimeout(r, 0));
+  expect(blocksConfirm).toHaveBeenCalledTimes(1);
+  expect(nativeConfirm).not.toHaveBeenCalled();
+  expect(mpWin.Api.post).not.toHaveBeenCalled();
+  mpDom.window.close();
+
+  // 2. panel-plugins delays URL.revokeObjectURL by 1500ms so iOS Safari finishes SKILL.md download
+  vi.useFakeTimers();
+  try {
+    const ppDom = new JSDOM('<div id="root"></div>', { runScripts: 'outside-only', url: 'https://panel.test/' });
+    const ppWin = ppDom.window;
+    ppWin.AppShell = { escape: (s) => String(s ?? ''), toast: vi.fn() };
+    const revokeSpy = vi.fn();
+    ppWin.URL.createObjectURL = vi.fn(() => 'blob:skill-test');
+    ppWin.URL.revokeObjectURL = revokeSpy;
+    ppWin.Api = {
+      get: vi.fn(async (path) => {
+        if (path === '/api/plugins') {
+          return { plugins: [{ id: 'tmux-agent', name: 'Tmux Agent', version: '0.1.0', description: 'test', installed: true, enabled: true }] };
+        }
+        if (path === '/api/plugins/tmux-agent/connection') {
+          return { url: 'http://127.0.0.1/mcp', config: { transport: 'http' }, skill: '# Skill\n' };
+        }
+        return { runtime: { path: '/managed/tmux', available: true }, skills: [], instructions: [] };
+      }),
+      post: vi.fn(async () => ({})),
+    };
+    loadSlots(ppWin);
+    const root = ppWin.document.getElementById('root');
+    await ppWin.ManagementPage.mount(root);
+    root.querySelector('[data-managed="connection"]').click();
+    await vi.waitFor(() => expect(root.querySelector('[data-managed="download-skill"]')).not.toBeNull());
+    root.querySelector('[data-managed="download-skill"]').click();
+    expect(revokeSpy).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1500);
+    expect(revokeSpy).toHaveBeenCalledWith('blob:skill-test');
+    ppDom.window.close();
+  } finally {
+    vi.useRealTimers();
+  }
+
+  // 3. managed-resources fallback copy textarea sets 16px fontSize + inputmode="none" (prevents iOS zoom/keyboard)
+  const mrDom = new JSDOM('<div id="root"></div>', { runScripts: 'outside-only', url: 'https://panel.test/' });
+  const mrWin = mrDom.window;
+  mrWin.AppShell = { escape: (s) => String(s ?? ''), toast: vi.fn() };
+  Object.defineProperty(mrWin.navigator, 'clipboard', { value: undefined, configurable: true });
+  let capturedTextarea = null;
+  mrWin.document.execCommand = vi.fn(() => {
+    capturedTextarea = mrWin.document.body.querySelector('textarea');
+    return true;
+  });
+  mrWin.Api = {
+    get: vi.fn(async (path) => path === '/api/plugins' ? { plugins: [] } : {
+      runtime: { path: '/managed/tmux', available: true },
+      skills: [],
+      instructions: [],
+      lineEditor: {
+        supported: true,
+        shells: [{
+          shell: 'zsh',
+          label: 'zsh',
+          status: 'not_installed',
+          shellFound: true,
+          compatible: true,
+          snippet: 'source /opt/anymux/line-editor.zsh',
+          canInstall: true,
+        }],
+      },
+    }),
+    post: vi.fn(async () => ({})),
+  };
+  loadSlots(mrWin);
+  const mrRoot = mrWin.document.getElementById('root');
+  await mrWin.ManagementPage.mount(mrRoot);
+  mrRoot.querySelector('[data-managed="copy-snippet"]').click();
+  await vi.waitFor(() => expect(mrWin.document.execCommand).toHaveBeenCalledWith('copy'));
+  expect(capturedTextarea).not.toBeNull();
+  expect(capturedTextarea.style.fontSize).toBe('16px');
+  expect(capturedTextarea.getAttribute('inputmode')).toBe('none');
+  mrDom.window.close();
+});

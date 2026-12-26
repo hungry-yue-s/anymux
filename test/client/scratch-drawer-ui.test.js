@@ -1990,5 +1990,48 @@ describe('ScratchDrawer Option B UI, triggers, keyboard, and page manifest', () 
     entry.onBack({ source: 'popstate', id: 'scratch-drawer' });
     expect(drawer.isOpen()).toBe(false);
     expect(backRemove).toHaveBeenCalledWith('scratch-drawer', { fromPopstate: true });
+
+    // Mobile CSS clears iOS keyboard via --mobile-viewport-height/--mobile-viewport-top and hides snippet-run
+    expect(css).toContain('bottom: max(0px, calc(100dvh - var(--mobile-viewport-height, 100dvh) - var(--mobile-viewport-top, 0px)));');
+    expect(css).toContain('[data-sd-action="snippet-run"]');
+
+    // Mobile Clips tab hides「抽屉跑」and upgrades「填主终端」to .is-primary
+    await drawer.open('clips');
+    const runBtn = doc.querySelector('[data-sd-snippet-id="sn_ports"] [data-sd-action="snippet-run"]');
+    const prefillBtn = doc.querySelector('[data-sd-snippet-id="sn_ports"] [data-sd-action="snippet-prefill"]');
+    expect(runBtn.hidden).toBe(true);
+    expect(prefillBtn.classList.contains('is-primary')).toBe(true);
+
+    // Delete confirmation guard for Snippet, Clip, and Prompt via window.showConfirm
+    win.showConfirm = vi.fn()
+      .mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+      .mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+
+    // Snippet delete: cancel keeps it, confirm deletes it
+    doc.querySelector('[data-sd-snippet-id="sn_ports"] .sd-btn.is-danger').click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(doc.querySelector('[data-sd-snippet-id="sn_ports"]')).not.toBeNull();
+    doc.querySelector('[data-sd-snippet-id="sn_ports"] .sd-btn.is-danger').click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(doc.querySelector('[data-sd-snippet-id="sn_ports"]')).toBeNull();
+
+    // Clip delete: cancel keeps it, confirm deletes it
+    doc.querySelector('[data-sd-clip-id="cl_1"] .sd-btn.is-danger').click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(doc.querySelector('[data-sd-clip-id="cl_1"]')).not.toBeNull();
+    doc.querySelector('[data-sd-clip-id="cl_1"] .sd-btn.is-danger').click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(doc.querySelector('[data-sd-clip-id="cl_1"]')).toBeNull();
+
+    // Prompt delete: cancel keeps it, confirm deletes it
+    await drawer.open('scratchpad', { scope: 'prompts' });
+    doc.querySelector('[data-sd-prompt-id="pr_1"] .sd-btn.is-danger').click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(doc.querySelector('[data-sd-prompt-id="pr_1"]')).not.toBeNull();
+    doc.querySelector('[data-sd-prompt-id="pr_1"] .sd-btn.is-danger').click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(doc.querySelector('[data-sd-prompt-id="pr_1"]')).toBeNull();
+    expect(win.showConfirm).toHaveBeenCalledTimes(6);
   });
 });

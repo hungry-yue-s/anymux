@@ -482,17 +482,21 @@
       else next = at < 0 ? list.length - 1 : (at - 1 + list.length) % list.length;
       list[next].focus();
     };
-    var onResizeOrBlur = function () { close({ restoreFocus: false }); };
+    var onBlur = function () { close({ restoreFocus: false }); };
+    var onResize = function () {
+      if (activeMobileSheet && isMobileSheet()) return;
+      close({ restoreFocus: false });
+    };
 
     doc.addEventListener('pointerdown', onPointerDown, true);
     doc.addEventListener('keydown', onKeyDown, true);
-    global.addEventListener('resize', onResizeOrBlur);
-    global.addEventListener('blur', onResizeOrBlur);
+    global.addEventListener('resize', onResize);
+    global.addEventListener('blur', onBlur);
     cleanupListeners = function () {
       doc.removeEventListener('pointerdown', onPointerDown, true);
       doc.removeEventListener('keydown', onKeyDown, true);
-      global.removeEventListener('resize', onResizeOrBlur);
-      global.removeEventListener('blur', onResizeOrBlur);
+      global.removeEventListener('resize', onResize);
+      global.removeEventListener('blur', onBlur);
     };
 
     var first = enabledItems(menu)[0] || (mobileSheet ? menu.querySelector('.seam-ctx-sheet-close') : null);

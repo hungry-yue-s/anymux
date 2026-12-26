@@ -148,5 +148,7 @@ describe('mobile workspace viewport', () => {
     expect(metricsCss).toContain('.pp-wt-row { grid-template-columns: minmax(0, 1fr) auto 20px;');
     expect(styleCss).not.toContain('top: 60px !important;');
     expect(styleCss).toContain('calc(env(safe-area-inset-top, 0px) + var(--native-titlebar-h, 0px) + var(--mobile-header-height, 48px) + 8px)');
+    expect(mobileCss).toMatch(/\.modal-overlay,\s*\.ms-modal-backdrop\s*\{[\s\S]*z-index:var\(--z-mobile-dialog,14000\);[\s\S]*top:var\(--mobile-viewport-top,0px\);[\s\S]*height:var\(--mobile-viewport-height,100dvh\);/);
+    expect(mobileCss).toContain('max-height:calc(var(--mobile-viewport-height,100dvh) - 24px);');
   });
 });

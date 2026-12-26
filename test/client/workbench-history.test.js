@@ -6,7 +6,10 @@ import { openHistory } from '../../plugins/workbench/client/history.js';
 const target = { serverId: 'dev', instanceId: '42:123', sessionId: '$1', windowId: '@7', paneId: '%8' };
 
 function fixture() {
-  const dom = new JSDOM('<button id="opener">history</button>', { url: 'https://panel.test' });
+  const dom = new JSDOM('<button id="opener">history</button>', {
+    url: 'https://panel.test',
+    runScripts: 'outside-only',
+  });
   const win = dom.window;
   win.HTMLDialogElement.prototype.showModal = function () { this.open = true; };
   win.HTMLDialogElement.prototype.close = function () { this.open = false; this.dispatchEvent(new win.Event('close')); };
@@ -116,6 +119,30 @@ describe('independent retained history reader', () => {
     expect(copied.at(-1)).toBe('older line\nnewer line');
 
     reader.close();
+    f.close();
+  });
+
+  it('wires mobile history dialog to AnymuxBackStack, uses AnymuxIcons close icon, and avoids touch focus ring on close', async () => {
+    const f = fixture();
+    Object.defineProperty(f.win, 'innerWidth', { value: 390, configurable: true });
+    f.win.MobileUI = { isMobile: () => true };
+    f.win.eval(readFileSync('plugins/ui/client/js/icon-registry.js', 'utf8'));
+    f.win.eval(readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
+    const trigger = f.win.document.createElement('button');
+    f.win.document.body.appendChild(trigger);
+    trigger.focus();
+
+    const reader = openHistory(f.win, target, { title: 'MobileLogs', returnFocus: trigger });
+    await reader.ready;
+    expect(reader.dialog.querySelector('.wb-history-close svg[data-icon="x"]')).not.toBeNull();
+    expect(f.win.AnymuxBackStack.has('wb-history-dialog')).toBe(true);
+    expect(f.win.AnymuxBackStack.top().level).toBe(3);
+
+    trigger.blur();
+    expect(f.win.AnymuxBackStack.handleBack()).toBe(true);
+    expect(reader.dialog.isConnected).toBe(false);
+    expect(f.win.AnymuxBackStack.has('wb-history-dialog')).toBe(false);
+    expect(f.win.document.activeElement).not.toBe(trigger);
     f.close();
   });
 });

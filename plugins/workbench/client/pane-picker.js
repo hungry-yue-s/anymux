@@ -26,6 +26,25 @@ const KIND_ICONS = Object.freeze({
   automations: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></svg>',
 });
 
+const KIND_ANYMUX_ICON = Object.freeze({
+  terminal: 'terminal',
+  browser: 'globe',
+  doc: 'file-text',
+  diff: 'git-branch',
+  worktrees: 'git-branch',
+  sessions: 'clock',
+  automations: 'activity',
+});
+
+function kindIconSvg(global, kind) {
+  const mapped = KIND_ANYMUX_ICON[kind];
+  if (mapped && global?.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function'
+    && (!global.AnymuxIcons.has || global.AnymuxIcons.has(mapped))) {
+    return global.AnymuxIcons.svg(mapped, { size: 18 });
+  }
+  return KIND_ICONS[kind] || KIND_ICONS.terminal;
+}
+
 const DOCK_KIND_BADGES = Object.freeze({
   doc: '文档',
   diff: 'Git',
@@ -218,7 +237,7 @@ export function openPanePicker(global = globalThis, options = {}) {
 
       const iconWrap = doc.createElement('span');
       iconWrap.className = 'wb-pane-picker-card-icon';
-      iconWrap.innerHTML = KIND_ICONS[spec.kind] || KIND_ICONS.terminal;
+      iconWrap.innerHTML = kindIconSvg(global, spec.kind);
 
       const body = doc.createElement('span');
       body.className = 'wb-pane-picker-card-body';
@@ -232,7 +251,7 @@ export function openPanePicker(global = globalThis, options = {}) {
 
       card.append(iconWrap, body);
       card.addEventListener('click', () => {
-        selectKind(spec.kind, { focusInput: true });
+        selectKind(spec.kind, { focusInput: !mobileSheet });
       });
       card.addEventListener('dblclick', () => {
         currentKind = spec.kind;
@@ -446,18 +465,30 @@ export function openPanePicker(global = globalThis, options = {}) {
       });
     }
 
-    function close(result) {
+    const PICKER_BACK_ID = 'wb-pane-picker';
+    function close(result, closeOpts) {
       if (closed) return;
       closed = true;
       if (activeClosers.get(doc) === close) activeClosers.delete(doc);
+      if (mobileSheet && global?.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
+        global.AnymuxBackStack.remove(PICKER_BACK_ID, { fromPopstate: Boolean(closeOpts && closeOpts.fromPopstate) });
+      }
       overlay.remove();
-      if (prevFocus && prevFocus.isConnected !== false && typeof prevFocus.focus === 'function') {
+      if (!mobileSheet && prevFocus && prevFocus.isConnected !== false && typeof prevFocus.focus === 'function') {
         try { prevFocus.focus({ preventScroll: true }); } catch { /* ignore */ }
       }
       resolve(result);
     }
 
     activeClosers.set(doc, close);
+    if (mobileSheet && global?.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
+      global.AnymuxBackStack.push({
+        id: PICKER_BACK_ID,
+        level: 3,
+        label: titleText,
+        onBack: (ctx) => close(null, { fromPopstate: Boolean(ctx && ctx.source === 'popstate') }),
+      });
+    }
 
     overlay.addEventListener('pointerdown', (event) => {
       if (event.target === overlay) close(null);
@@ -492,7 +523,9 @@ export function openPanePicker(global = globalThis, options = {}) {
     syncPlacementUI();
     selectKind(currentKind, { focusInput: false });
     doc.body.append(overlay);
-    const initialFocus = !paramRow.hidden ? paramInput : labelInput;
-    initialFocus.focus();
+    if (!mobileSheet) {
+      const initialFocus = !paramRow.hidden ? paramInput : labelInput;
+      initialFocus.focus();
+    }
   });
 }

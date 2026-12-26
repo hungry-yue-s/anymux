@@ -220,17 +220,47 @@ var SshManager = (function () {
     });
   }
 
+  function isMobileViewport() {
+    if (window.MobileUI && typeof window.MobileUI.isMobile === 'function') {
+      return Boolean(window.MobileUI.isMobile());
+    }
+    if (typeof window.matchMedia === 'function') {
+      try {
+        if (window.matchMedia('(max-width: 767px)').matches) return true;
+        if (window.matchMedia('(pointer: coarse) and (max-height: 500px)').matches) return true;
+      } catch (_e) { /* ignore */ }
+    }
+    return typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth < 768;
+  }
+
   function modal(ctx, title, body, saveText) {
     if (ctx.closeModal) ctx.closeModal();
     var previousFocus = document.activeElement;
     var overlay = document.createElement('div');
     overlay.className = 'modal-overlay ssh-overlay';
-    overlay.innerHTML = '<form class="modal-box ssh-dialog" role="dialog" aria-modal="true" aria-labelledby="ssh-dialog-title"><h2 id="ssh-dialog-title">' + esc(title) + '</h2><fieldset>' + body
+    overlay.innerHTML = '<form class="modal-box ssh-dialog" role="dialog" aria-modal="true" aria-labelledby="ssh-dialog-title" tabindex="-1"><h2 id="ssh-dialog-title">' + esc(title) + '</h2><fieldset>' + body
       + '<p class="ssh-form-status" role="status"></p><p class="ssh-form-error ssh-error" role="alert"></p><div class="modal-actions">'
       + button('cancel', '取消', 'modal-btn') + '<button type="submit" class="modal-btn modal-btn-primary" data-action="save">' + (saveText || '保存') + '</button></div></fieldset></form>';
-    ctx.root.appendChild(overlay);
+    (document.body || ctx.root).appendChild(overlay);
     var form = overlay.querySelector('form');
     var closed = false;
+    var pushModalBack = function () {
+      if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+        window.AnymuxBackStack.push({
+          id: 'ssh-modal',
+          level: 3,
+          label: title || 'SSH 弹窗',
+          onBack: function (info) {
+            var fromPop = Boolean(info && info.source === 'popstate');
+            if (form.querySelector('fieldset').disabled) {
+              if (fromPop && !closed && overlay.isConnected) pushModalBack();
+              return;
+            }
+            close({ fromPopstate: fromPop });
+          },
+        });
+      }
+    };
     var close = function (opts) {
       if (closed) return;
       closed = true;
@@ -240,21 +270,10 @@ var SshManager = (function () {
       if (window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
         window.AnymuxBackStack.remove('ssh-modal', { fromPopstate: Boolean(opts && opts.fromPopstate) });
       }
-      if (previousFocus && previousFocus.isConnected) previousFocus.focus();
+      if (!isMobileViewport() && previousFocus && previousFocus.isConnected) previousFocus.focus();
     };
     ctx.closeModal = close;
-    if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
-      window.AnymuxBackStack.push({
-        id: 'ssh-modal',
-        level: 3,
-        label: title || 'SSH 弹窗',
-        onBack: function (info) {
-          if (!form.querySelector('fieldset').disabled) {
-            close({ fromPopstate: Boolean(info && info.source === 'popstate') });
-          }
-        },
-      });
-    }
+    pushModalBack();
     overlay.querySelector('[data-action="cancel"]').onclick = function () { close(); };
     overlay.addEventListener('click', function (event) { if (event.target === overlay && !form.querySelector('fieldset').disabled) close(); });
     overlay.addEventListener('keydown', function (event) {
@@ -268,7 +287,11 @@ var SshManager = (function () {
       }
     });
     var firstInput = form.querySelector('input');
-    if (firstInput) firstInput.focus();
+    if (isMobileViewport()) {
+      try { form.focus({ preventScroll: true }); } catch (_e) { /* ignore */ }
+    } else if (firstInput) {
+      firstInput.focus();
+    }
     return { form: form, close: close, alive: function () { return !ctx.disposed && overlay.isConnected; } };
   }
 
@@ -305,7 +328,7 @@ var SshManager = (function () {
         + button('confirm-cancel', '取消', 'modal-btn')
         + button('confirm-ok', '确认删除', 'modal-btn modal-btn-danger ssh-confirm-delete')
         + '</div></div>';
-      ctx.root.appendChild(overlay);
+      (document.body || ctx.root).appendChild(overlay);
       var settled = false;
       var finish = function (accepted, finishOpts) {
         if (settled) return;
@@ -502,6 +525,7 @@ var SshManager = (function () {
     if (ctx.closeMoreMenu) ctx.closeMoreMenu();
     if (window.ContextMenu && typeof window.ContextMenu.open === 'function') {
       window.ContextMenu.open({
+        anchor: anchor,
         label: 'SSH 书签备份与迁移',
         items: [
           { label: '导入备份', icon: sshIcon('upload', 18), action: function () { migrate(ctx, false); } },

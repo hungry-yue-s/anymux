@@ -662,7 +662,7 @@ var BlockHost = (function () {
         extraControls.push({ button: button, item: item });
         button.addEventListener('click', function () {
           menu.open = false;
-          more.focus();
+          if (!isCompact()) more.focus();
           if (typeof item.run === 'function') item.run();
         });
         actions.appendChild(button);
@@ -686,7 +686,7 @@ var BlockHost = (function () {
       promoteBtn.hidden = isCompact() || !(window.Workbench && typeof window.Workbench.promoteDockTab === 'function');
       promoteBtn.addEventListener('click', function () {
         menu.open = false;
-        more.focus();
+        if (!isCompact()) more.focus();
         var payload = getTabDragPayload(instance.key || instance.kind);
         if (payload && window.Workbench && typeof window.Workbench.promoteDockTab === 'function') {
           window.Workbench.promoteDockTab({ dockDrag: payload, zone: 'right' });
@@ -703,7 +703,7 @@ var BlockHost = (function () {
     ].forEach(function (action) {
       var button = el('button', 'blk-menu-item', action[0]);
       button.type = 'button';
-      button.addEventListener('click', function () { menu.open = false; more.focus(); action[1](); });
+      button.addEventListener('click', function () { menu.open = false; if (!isCompact()) more.focus(); action[1](); });
       if (action[2]) desktopOnlyButtons.push(button);
       else hideSidebarBtn = button;
       actions.appendChild(button);
@@ -715,7 +715,7 @@ var BlockHost = (function () {
         promoteBtn.hidden = compact || !(window.Workbench && typeof window.Workbench.promoteDockTab === 'function');
       }
       desktopOnlyButtons.forEach(function (btn) { btn.hidden = compact; });
-      if (hideSidebarBtn) hideSidebarBtn.textContent = compact ? '返回终端' : '隐藏右侧边栏（Esc）';
+      if (hideSidebarBtn) hideSidebarBtn.textContent = compact ? '关闭预览' : '隐藏右侧边栏（Esc）';
     }
     syncDockMenuForViewport();
     var dockMenuBackId = 'blk-dock-menu:' + instance.id;

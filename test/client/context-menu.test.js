@@ -287,4 +287,49 @@ describe('Unified 5-zone ContextMenu', () => {
     expect(onMobileSelect).toHaveBeenCalledTimes(1);
     expect(w.ContextMenu.isOpen()).toBe(false);
   });
+
+  it('keeps mobile action sheet open across vertical keyboard/URL-bar resize, closes on desktop switch or blur', () => {
+    const w = setupDom();
+    // Desktop menu still closes on any resize
+    w.ContextMenu.open({
+      x: 80,
+      y: 80,
+      label: '桌面菜单',
+      items: [{ id: 'a', label: 'A', action: vi.fn() }],
+    });
+    expect(w.ContextMenu.isOpen()).toBe(true);
+    w.dispatchEvent(new w.Event('resize'));
+    expect(w.ContextMenu.isOpen()).toBe(false);
+
+    // Mobile action sheet survives vertical resize while still in mobile layout
+    let mobile = true;
+    Object.defineProperty(w, 'innerWidth', { value: 390, configurable: true });
+    Object.defineProperty(w, 'innerHeight', { value: 640, configurable: true });
+    w.MobileUI = { isMobile: () => mobile };
+    w.ContextMenu.open({
+      label: '窗口操作',
+      items: [{ id: 'rename', label: '重命名窗口', action: vi.fn() }],
+    });
+    expect(w.ContextMenu.isOpen()).toBe(true);
+    Object.defineProperty(w, 'innerHeight', { value: 844, configurable: true });
+    w.dispatchEvent(new w.Event('resize'));
+    expect(w.ContextMenu.isOpen()).toBe(true);
+
+    // Switching viewport to desktop closes mobile action sheet
+    mobile = false;
+    Object.defineProperty(w, 'innerWidth', { value: 1280, configurable: true });
+    w.dispatchEvent(new w.Event('resize'));
+    expect(w.ContextMenu.isOpen()).toBe(false);
+
+    // Window blur still closes mobile action sheet
+    mobile = true;
+    Object.defineProperty(w, 'innerWidth', { value: 390, configurable: true });
+    w.ContextMenu.open({
+      label: '窗口操作',
+      items: [{ id: 'rename', label: '重命名窗口', action: vi.fn() }],
+    });
+    expect(w.ContextMenu.isOpen()).toBe(true);
+    w.dispatchEvent(new w.Event('blur'));
+    expect(w.ContextMenu.isOpen()).toBe(false);
+  });
 });

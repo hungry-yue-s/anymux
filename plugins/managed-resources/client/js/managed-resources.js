@@ -144,8 +144,10 @@
       const textarea = global.document.createElement('textarea');
       textarea.value = text;
       textarea.setAttribute('readonly', '');
+      textarea.setAttribute('inputmode', 'none');
       textarea.style.position = 'fixed';
       textarea.style.opacity = '0';
+      textarea.style.fontSize = '16px';
       global.document.body.appendChild(textarea);
       textarea.select();
       const copied = Boolean(global.document.execCommand && global.document.execCommand('copy'));

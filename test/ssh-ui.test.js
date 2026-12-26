@@ -224,4 +224,63 @@ describe('SSH manager interactions', () => {
     expect(document.querySelector('[role="alert"]').textContent).toContain('迁移密码错误');
     expect(document.querySelector('.ssh-connection').textContent).toContain('Build host');
   });
+
+  it('mounts modals on document.body, skips mobile input auto-focus, anchors header menu, and re-pushes backstack when popstate fires during disabled submit', async () => {
+    window.MobileUI = { isMobile: () => true };
+    window.ContextMenu = { open: vi.fn() };
+    const backStack = [];
+    window.AnymuxBackStack = {
+      push: vi.fn((entry) => {
+        const idx = backStack.findIndex((e) => e.id === entry.id);
+        if (idx >= 0) backStack.splice(idx, 1);
+        backStack.push(entry);
+        return true;
+      }),
+      remove: vi.fn((id) => {
+        const idx = backStack.findIndex((e) => e.id === id);
+        if (idx >= 0) backStack.splice(idx, 1);
+        return true;
+      }),
+    };
+
+    // 1. Header more menu passes anchor element to ContextMenu.open
+    const moreBtn = document.querySelector('[data-action="more"]');
+    moreBtn.click();
+    expect(window.ContextMenu.open).toHaveBeenCalledWith(expect.objectContaining({
+      anchor: moreBtn,
+    }));
+
+    // 2. Fallback confirmDelete mounts .ssh-overlay directly on document.body (outside #content)
+    await click('[data-action="delete-connection"]');
+    const confirmOverlay = document.querySelector('.ssh-overlay');
+    expect(confirmOverlay).not.toBeNull();
+    expect(confirmOverlay.parentElement).toBe(document.body);
+    await click('[data-action="confirm-cancel"]');
+
+    // 3. Mobile add-connection modal mounts on document.body and does NOT auto-focus first text input
+    const addBtn = document.querySelector('[data-action="add"]');
+    addBtn.focus();
+    await click('[data-action="add"]');
+    const modalOverlay = document.querySelector('.ssh-overlay');
+    expect(modalOverlay.parentElement).toBe(document.body);
+    const firstInput = modalOverlay.querySelector('input');
+    expect(document.activeElement).not.toBe(firstInput);
+    expect(document.activeElement).toBe(modalOverlay.querySelector('form'));
+
+    // 4. While fieldset is disabled (saving in flight), popstate onBack keeps modal open AND re-pushes ssh-modal
+    const fieldset = modalOverlay.querySelector('fieldset');
+    fieldset.disabled = true;
+    const pushCountBefore = window.AnymuxBackStack.push.mock.calls.length;
+    const entry = backStack.find((e) => e.id === 'ssh-modal');
+    expect(entry).toBeTruthy();
+    entry.onBack({ source: 'popstate', id: 'ssh-modal' });
+    expect(document.querySelector('.ssh-overlay')).not.toBeNull();
+    expect(window.AnymuxBackStack.push.mock.calls.length).toBe(pushCountBefore + 1);
+
+    // Unlocking fieldset allows close and does not re-focus opener on mobile
+    fieldset.disabled = false;
+    await click('[data-action="cancel"]');
+    expect(document.querySelector('.ssh-overlay')).toBeNull();
+    expect(document.activeElement).not.toBe(addBtn);
+  });
 });

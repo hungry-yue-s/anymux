@@ -3392,4 +3392,205 @@ describe('MsApp Phase 1 mobile shell navigation, in-place host switching, settin
       ctx.win.close();
     }
   });
+
+  it('wires app.js prompt/confirm/alert dialogs into L4 AnymuxBackStack, reuses ContextMenu sentinel without history.back, and restores focus inside workspace sheet', async () => {
+    const appSrc = readFileSync('plugins/ui/client/js/app.js', 'utf8');
+    const backStackSrc = readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8');
+    const ctxMenuSrc = readFileSync('plugins/ui/client/js/context-menu.js', 'utf8');
+    const dom = new JSDOM(
+      '<!DOCTYPE html><html><body>'
+      + '<div id="ms-mobile-workspace-sheet">'
+      + '<button type="button" id="ws-close" data-action="mobile-workspace-close">关闭</button>'
+      + '<button type="button" id="ws-more">更多</button>'
+      + '</div></body></html>',
+      { url: 'http://localhost/#/terminal/local/%240/%400/%250', runScripts: 'outside-only' },
+    );
+    const w = dom.window;
+    try {
+      Object.defineProperty(w, 'innerWidth', { value: 390, configurable: true });
+      w.MobileUI = { isMobile: () => true };
+      w.Auth = { headers: () => ({}), wsTokenParam: () => '' };
+      w.Api = { activeUrl: (p) => p, activeServerId: () => 'local', handleUnauthorized: async () => false };
+      w.fetch = vi.fn(async () => ({ status: 200, ok: true, json: async () => ({}) }));
+      w.WebSocket = class { close() {} };
+      const backCalls = [];
+      w.history.back = () => { backCalls.push(w.location.hash); };
+
+      w.eval(backStackSrc);
+      w.eval(ctxMenuSrc);
+      w.eval(appSrc);
+
+      // Push underlying L2 Workspace Sheet entry onto BackStack
+      const wsSheet = w.document.getElementById('ms-mobile-workspace-sheet');
+      w.AnymuxBackStack.push({
+        id: 'mobile-workspace-sheet',
+        level: 2,
+        label: '工作区',
+        onBack: () => { wsSheet.hidden = true; },
+      });
+
+      // Open ContextMenu mobile sheet and tap "重命名窗口" -> opens showPrompt synchronously
+      let promptPromise = null;
+      const menu = w.ContextMenu.open({
+        label: '窗口操作',
+        items: [{
+          id: 'rename',
+          label: '重命名窗口',
+          action: () => {
+            promptPromise = w.showPrompt({ title: '重命名窗口', value: 'old-name' });
+          },
+        }],
+      });
+      expect(w.AnymuxBackStack.has('context-menu')).toBe(true);
+      const renameBtn = menu.querySelector('[data-ctx-action="rename"]');
+      renameBtn.focus();
+      renameBtn.click();
+
+      // ContextMenu closed and showPrompt pushed L4 synchronously -> sentinel reused, zero history.back()
+      expect(w.ContextMenu.isOpen()).toBe(false);
+      expect(w.document.querySelector('.modal-overlay')).not.toBeNull();
+      expect(w.AnymuxBackStack.top().level).toBe(4);
+      expect(w.AnymuxBackStack.top().id).toMatch(/^app-modal-/);
+      await new Promise((r) => w.setTimeout(r, 15));
+      expect(backCalls).toHaveLength(0);
+
+      // Back gesture dismisses only the prompt (resolving null), keeps Workspace Sheet open, and restores focus safely inside it
+      expect(w.AnymuxBackStack.handleBack()).toBe(true);
+      expect(await promptPromise).toBeNull();
+      expect(wsSheet.hidden).toBe(false);
+      expect(w.AnymuxBackStack.has('mobile-workspace-sheet')).toBe(true);
+      expect(w.document.activeElement).toBe(w.document.getElementById('ws-close'));
+
+      // showConfirm and showAlert also integrate with L4 AnymuxBackStack
+      const confirmPromise = w.showConfirm({ title: '删除确认', message: '确认删除？', danger: true });
+      expect(w.AnymuxBackStack.top().level).toBe(4);
+      expect(w.AnymuxBackStack.handleBack()).toBe(true);
+      expect(await confirmPromise).toBe(false);
+      expect(wsSheet.hidden).toBe(false);
+
+      const alertPromise = w.showAlert({ title: '提示', message: '完成' });
+      expect(w.AnymuxBackStack.top().level).toBe(4);
+      expect(w.AnymuxBackStack.handleBack()).toBe(true);
+      await alertPromise;
+      expect(wsSheet.hidden).toBe(false);
+    } finally {
+      dom.window.close();
+    }
+  });
+
+  it('closes workspace sheet on open-legacy-terminal, prefills _renameWindow on workbench routes, skips mobile multi-field modal autofocus, and guards mobile destructive appearance actions', async () => {
+    const ctx = loadStatusShell();
+    try {
+      const { win, document, MsApp, Router } = ctx;
+      let isMobile = true;
+      win.MobileUI = { isMobile: () => isMobile };
+      win.eval(readFileSync('plugins/ui/client/js/context-menu.js', 'utf8'));
+
+      win.Store.setWorkspace('local', {
+        provider: 'tmux',
+        sessions: [{
+          id: '$1',
+          name: 'Dev',
+          active: true,
+          windows: [{ id: '@9', index: 0, name: 'API 服务', active: true, panes: [{ id: '%9', command: 'node', active: true }] }],
+        }],
+      });
+      win.Store.setRoute({ name: 'workbench', params: { serverId: 'local', viewId: 'wb-1' } });
+      win.AppShell.render();
+
+      // 1. _renameWindow prefills window name even on workbench route (no route.params.sessionId, no context.name)
+      let capturedPrompt = null;
+      win.showPrompt = vi.fn(async (opts) => {
+        capturedPrompt = opts;
+        return null;
+      });
+      await MsApp._renameWindow('local', '@9', {});
+      expect(capturedPrompt).not.toBeNull();
+      expect(capturedPrompt.value).toBe('API 服务');
+
+      // 2. Workspace Sheet window "⋯" -> open-legacy-terminal closes workspace sheet before Router.go
+      const unregisterWb = win.PanelSlots.terminalViews.register({
+        id: 'workbench',
+        routeName: 'workbench',
+        available: () => true,
+        windowAction: () => 'open-workbench',
+        title: () => '工作台',
+        currentContext: () => ({ onTerminal: true, serverId: 'local', sessionId: '$1', windowId: '@9', paneId: '%9' }),
+      });
+      try {
+        win.AppShell.openMobileWorkspaceSheet();
+        expect(win.AppShell.isMobileWorkspaceOpen()).toBe(true);
+        const goSpy = vi.spyOn(Router, 'go');
+        const fakeRow = document.createElement('div');
+        fakeRow.dataset.sidebarEntity = 'window';
+        fakeRow.dataset.serverId = 'local';
+        fakeRow.dataset.session = '$1';
+        fakeRow.dataset.window = '@9';
+        fakeRow.dataset.entityName = 'API 服务';
+        document.body.appendChild(fakeRow);
+        MsApp._showSidebarContextMenu(fakeRow, { clientX: 20, clientY: 20 });
+        const legacyBtn = document.querySelector('#seam-context-menu [data-ctx-action="open-legacy-terminal"]');
+        expect(legacyBtn).not.toBeNull();
+        legacyBtn.click();
+        expect(win.AppShell.isMobileWorkspaceOpen()).toBe(false);
+        expect(goSpy).toHaveBeenCalledWith({ name: 'terminal', params: { serverId: 'local', sessionId: '$1', windowId: '@9' } });
+      } finally {
+        unregisterWb();
+      }
+
+      // 3. Mobile multi-field openModal (openAddServer) focuses .ms-modal container instead of first input
+      MsApp.openAddServer();
+      const modalDialog = document.querySelector('#ms-modal .ms-modal');
+      expect(document.activeElement).toBe(modalDialog);
+      expect(document.activeElement).not.toBe(document.getElementById('ms-name'));
+      MsApp.closeModal();
+
+      // 4. Mobile destructive appearance actions require confirmDialog confirmation
+      win.Theme = {
+        deleteCustomTheme: vi.fn(),
+        deleteCustomWallpaper: vi.fn(async () => {}),
+        resetAppearance: vi.fn(),
+      };
+      let confirmResult = false;
+      const confirmSpy = vi.fn(async () => confirmResult);
+      win.showConfirm = confirmSpy;
+
+      const themeBtn = document.createElement('button');
+      themeBtn.dataset.theme = 'custom-1';
+      themeBtn.dataset.themeName = '暮色';
+      await MsApp._handleAction('delete-custom-theme', themeBtn, new win.Event('click'));
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+      expect(win.Theme.deleteCustomTheme).not.toHaveBeenCalled();
+
+      const wpBtn = document.createElement('button');
+      wpBtn.dataset.wpId = 'wp-1';
+      await MsApp._handleAction('delete-wallpaper', wpBtn, new win.Event('click'));
+      expect(confirmSpy).toHaveBeenCalledTimes(2);
+      expect(win.Theme.deleteCustomWallpaper).not.toHaveBeenCalled();
+
+      const resetBtn = document.createElement('button');
+      await MsApp._handleAction('reset-appearance', resetBtn, new win.Event('click'));
+      expect(confirmSpy).toHaveBeenCalledTimes(3);
+      expect(win.Theme.resetAppearance).not.toHaveBeenCalled();
+
+      // Confirming executes all three actions
+      confirmResult = true;
+      await MsApp._handleAction('delete-custom-theme', themeBtn, new win.Event('click'));
+      await MsApp._handleAction('delete-wallpaper', wpBtn, new win.Event('click'));
+      await MsApp._handleAction('reset-appearance', resetBtn, new win.Event('click'));
+      expect(win.Theme.deleteCustomTheme).toHaveBeenCalledWith('custom-1');
+      expect(win.Theme.deleteCustomWallpaper).toHaveBeenCalledWith('wp-1');
+      expect(win.Theme.resetAppearance).toHaveBeenCalledTimes(1);
+
+      // Desktop layout executes destructive appearance actions directly without confirmDialog
+      isMobile = false;
+      confirmSpy.mockClear();
+      win.Theme.resetAppearance.mockClear();
+      await MsApp._handleAction('reset-appearance', resetBtn, new win.Event('click'));
+      expect(confirmSpy).not.toHaveBeenCalled();
+      expect(win.Theme.resetAppearance).toHaveBeenCalledTimes(1);
+    } finally {
+      ctx.win.close();
+    }
+  });
 });

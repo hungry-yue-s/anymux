@@ -607,6 +607,21 @@
   .ms-app.mode-terminal .mobile-header .mobile-pane-strip .pane-pill.active {
     flex:0 0 44px; min-width:44px; min-height:44px; gap:2px; padding:0 2px!important; border-radius:10px;
   }
+  .modal-overlay,
+  .ms-modal-backdrop {
+    z-index:var(--z-mobile-dialog,14000);
+    top:var(--mobile-viewport-top,0px); bottom:auto;
+    height:var(--mobile-viewport-height,100dvh);
+    padding:12px;
+  }
+  .modal-box {
+    min-width:0; width:min(400px,100%); max-width:100%;
+    max-height:calc(var(--mobile-viewport-height,100dvh) - 24px);
+    overflow-y:auto; overscroll-behavior:contain;
+  }
+  .ms-modal {
+    max-height:calc(var(--mobile-viewport-height,100dvh) - 24px);
+  }
 }
 /* Search stays inside the visible viewport when an IME or a landscape phone
    makes it shorter; only the results scroll. */

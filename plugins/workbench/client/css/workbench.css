@@ -2104,6 +2104,7 @@ html[data-wallpaper-active] .wb-history-content { background: color-mix(in srgb,
   .seam-lease-btn.is-compact { min-height: 28px; height: 28px; padding: 0 10px; font-size: 11.5px; }
   .seam-chip-label { max-width: 150px; }
   .wb-history {
+    top: var(--mobile-viewport-top, 0px);
     width: 100vw;
     max-width: 100vw;
     height: var(--mobile-viewport-height, 100dvh);
@@ -3660,7 +3661,7 @@ html[data-backdrop-active] .seam-mobile-pane-drawer {
 
 /* Unified Pane Picker */
 .wb-pane-picker-overlay {
-  z-index: 120;
+  z-index: var(--z-mobile-modal, var(--z-modal, 13000));
   padding: 16px;
 }
 .wb-pane-picker-box {

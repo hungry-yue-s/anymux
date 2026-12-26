@@ -130,12 +130,29 @@
       toast: function () {},
       errorText: function (err) { return (err && err.message) || String(err || '未知错误'); },
       confirmAction: function (opts) {
+        if (typeof root.showConfirm === 'function') {
+          return Promise.resolve(root.showConfirm({
+            title: (opts && opts.title) || '确认操作',
+            message: (opts && opts.message) || '',
+            confirmText: (opts && (opts.confirmLabel || opts.confirmText)) || '确认',
+            danger: Boolean(opts && opts.danger),
+          })).then(Boolean);
+        }
         if (typeof window.confirm === 'function') {
           try { return Promise.resolve(window.confirm((opts && opts.title) || '确认操作？')); } catch (_) { /* ignore */ }
         }
         return Promise.resolve(true);
       },
-      promptText: null,
+      promptText: typeof root.showPrompt === 'function'
+        ? function (opts) {
+          return Promise.resolve(root.showPrompt({
+            title: (opts && opts.title) || '输入内容',
+            value: (opts && opts.value) || '',
+            placeholder: (opts && opts.placeholder) || '',
+            confirmText: (opts && (opts.confirmLabel || opts.confirmText)) || '确定',
+          }));
+        }
+        : null,
       busy: function (btn) {
         if (btn) btn.disabled = true;
         return function () { if (btn) btn.disabled = false; };
@@ -224,6 +241,8 @@
 
   function openEditor(body, file, refresh, opts) {
     if (!body) return null;
+    var ownerDoc = body.ownerDocument || (typeof document !== 'undefined' ? document : null);
+    var ownerWin = (ownerDoc && ownerDoc.defaultView) || (typeof window !== 'undefined' ? window : null);
     var ui = (opts && opts.ui) || (root.Blocks && root.Blocks.ui) || createFallbackUi();
     var reconciler = getReconciler();
     if (!reconciler) {
@@ -340,7 +359,9 @@
 
     wrap.append(bar, host);
 
-    // Floating popovers (position: fixed, kept inside wrap for clean DOM lifecycle)
+    // Floating popovers (position: fixed mounted on document.body to escape ancestor
+    // contain/transform containing blocks such as .fp-dock-mobile-drawer; removed in destroy())
+    var popoverHost = (ownerDoc && ownerDoc.body) ? ownerDoc.body : wrap;
     var bubbleEl = makeEl('div', 'fp-md-edit-bubble');
     bubbleEl.setAttribute('role', 'toolbar');
     bubbleEl.setAttribute('aria-label', '文本格式');
@@ -358,7 +379,7 @@
     tableGhostLayer.setAttribute('aria-label', '表格操作');
     tableGhostLayer.hidden = true;
 
-    wrap.append(bubbleEl, slashEl, doclinkEl, tableGhostLayer);
+    popoverHost.append(bubbleEl, slashEl, doclinkEl, tableGhostLayer);
     body.appendChild(wrap);
 
     // --- status & UI state helpers --------------------------------------------
@@ -491,6 +512,17 @@
         });
         return;
       }
+      if (typeof root.showPrompt === 'function') {
+        Promise.resolve(root.showPrompt({
+          title: '链接地址',
+          placeholder: 'https://example.com（留空移除链接）',
+          value: existing,
+          confirmText: '应用',
+        })).then(function (val) {
+          applyLinkValue(ed, range, val);
+        });
+        return;
+      }
       if (typeof window.prompt === 'function') {
         try {
           var val = window.prompt('输入链接地址（留空则移除链接）', existing);
@@ -524,16 +556,18 @@
 
     function positionPopupNearCaret(el, pos, preferAbove) {
       var rect = getCaretRect(pos);
-      var vw = window.innerWidth || 1024;
-      var vh = window.innerHeight || 768;
+      var vv = ownerWin && ownerWin.visualViewport;
+      var vpTop = (vv && typeof vv.offsetTop === 'number') ? vv.offsetTop : 0;
+      var vw = (vv && vv.width) || (ownerWin && ownerWin.innerWidth) || window.innerWidth || 1024;
+      var vh = (vv && vv.height) || (ownerWin && ownerWin.innerHeight) || window.innerHeight || 768;
       var width = el.offsetWidth || 248;
       var height = el.offsetHeight || 36;
       var left = clamp(rect.left, 8, Math.max(8, vw - width - 8));
       var top = preferAbove ? rect.top - height - 8 : rect.bottom + 6;
-      if (preferAbove && top < 8) top = rect.bottom + 8;
-      if (!preferAbove && top + height > vh - 8) top = Math.max(8, rect.top - height - 6);
+      if (preferAbove && top < vpTop + 8) top = rect.bottom + 8;
+      if (!preferAbove && top + height > vpTop + vh - 8) top = Math.max(vpTop + 8, rect.top - height - 6);
       el.style.left = Math.round(left) + 'px';
-      el.style.top = Math.round(clamp(top, 8, Math.max(8, vh - height - 8))) + 'px';
+      el.style.top = Math.round(clamp(top, vpTop + 8, Math.max(vpTop + 8, vpTop + vh - height - 8))) + 'px';
     }
 
     function updateBubble() {
@@ -756,15 +790,17 @@
       }
 
       var rect = tableEl.getBoundingClientRect();
-      var vw = window.innerWidth || 1024;
-      var vh = window.innerHeight || 768;
+      var vv = ownerWin && ownerWin.visualViewport;
+      var vpTop = (vv && typeof vv.offsetTop === 'number') ? vv.offsetTop : 0;
+      var vw = (vv && vv.width) || (ownerWin && ownerWin.innerWidth) || window.innerWidth || 1024;
+      var vh = (vv && vv.height) || (ownerWin && ownerWin.innerHeight) || window.innerHeight || 768;
       tableGhostLayer.hidden = false;
       var lw = tableGhostLayer.offsetWidth || 210;
       var lh = tableGhostLayer.offsetHeight || 24;
-      var top = rect.top > lh + 10 ? rect.top - lh - 4 : rect.bottom + 4;
+      var top = rect.top > vpTop + lh + 10 ? rect.top - lh - 4 : rect.bottom + 4;
       var left = rect.right ? rect.right - lw : rect.left;
       tableGhostLayer.style.left = Math.round(clamp(left, 8, Math.max(8, vw - lw - 8))) + 'px';
-      tableGhostLayer.style.top = Math.round(clamp(top, 8, Math.max(8, vh - lh - 8))) + 'px';
+      tableGhostLayer.style.top = Math.round(clamp(top, vpTop + 8, Math.max(vpTop + 8, vpTop + vh - lh - 8))) + 'px';
     }
 
     function updateMenusAndHandles() {
@@ -957,7 +993,8 @@
       });
       host.appendChild(sourceArea);
       if (!dirty) setStatus('已保存', false);
-      sourceArea.focus();
+      if (!isMobileEditor || hasMountedOnce) sourceArea.focus();
+      hasMountedOnce = true;
     }
 
     function createVisualEditor(loadedCore) {
@@ -1001,7 +1038,8 @@
       }
 
       renderMermaidPreviews();
-      focusEditor();
+      if (!isMobileEditor || hasMountedOnce) focusEditor();
+      hasMountedOnce = true;
       baseCanonical = getEditorMarkdown(editor);
       suppressUpdates = false;
       if (!dirty) setStatus('已保存', false);
@@ -1230,9 +1268,7 @@
       }
     }
 
-    var ownerDoc = body.ownerDocument || (typeof document !== 'undefined' ? document : null);
-    var ownerWin = (ownerDoc && ownerDoc.defaultView) || (typeof window !== 'undefined' ? window : null);
-
+    var hasMountedOnce = false;
     wrap.addEventListener('keydown', onWrapKeyDownCapture, true);
     if (ownerDoc) ownerDoc.addEventListener('keydown', onDocumentKeyDown, true);
     host.addEventListener('scroll', onViewportChange, { passive: true });
@@ -1268,6 +1304,7 @@
     }
 
     wrap.__fpEditorDirty = function () { return !destroyed && dirty; };
+    wrap.__fpEditorCancel = onCancel;
     wrap.__fpEditorDispose = destroy;
     wrap.__fpEditorPause = pauseForPark;
     wrap.__fpEditorRebindObserver = bindUnmountObserver;
@@ -1278,6 +1315,10 @@
       wrap.removeAttribute('data-fp-dirty');
       cancelViewportRaf();
       destroyVisualEditor();
+      bubbleEl.remove();
+      slashEl.remove();
+      doclinkEl.remove();
+      tableGhostLayer.remove();
       wrap.removeEventListener('keydown', onWrapKeyDownCapture, true);
       if (ownerDoc && typeof ownerDoc.removeEventListener === 'function') {
         ownerDoc.removeEventListener('keydown', onDocumentKeyDown, true);

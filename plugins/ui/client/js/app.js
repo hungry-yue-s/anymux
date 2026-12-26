@@ -38,8 +38,17 @@ function _trapModalTab(e, container) {
 }
 
 function _restoreModalFocus(prev) {
-  if (prev && prev.isConnected && typeof prev.focus === 'function') {
+  if (prev && prev !== document.body && prev !== document.documentElement && prev.isConnected && typeof prev.focus === 'function') {
     try { prev.focus(); } catch (_e) { /* ignore focus errors */ }
+    return;
+  }
+  var sheet = document.querySelector('#ms-mobile-workspace-sheet:not([hidden])');
+  if (!sheet) return;
+  var fallback = sheet.querySelector('[data-action="mobile-workspace-close"], #ms-mobile-workspace-host-toggle, button:not(:disabled)');
+  if (fallback && typeof fallback.focus === 'function') {
+    try { fallback.focus({ preventScroll: true }); } catch (_e) {
+      try { fallback.focus(); } catch (_err) { /* ignore focus errors */ }
+    }
   }
 }
 
@@ -54,9 +63,12 @@ function _restoreModalFocus(prev) {
  * @returns {Promise<string|null>} Resolved with input value, or null if cancelled
  */
 function showPrompt(opts) {
+  opts = opts || {};
   return new Promise(function (resolve) {
     var prevFocus = document.activeElement;
-    var titleId = 'modal-title-' + (++_modalIdSeq);
+    var seq = ++_modalIdSeq;
+    var titleId = 'modal-title-' + seq;
+    var backId = 'app-modal-' + seq;
 
     var overlay = document.createElement('div');
     overlay.className = 'modal-overlay';
@@ -111,11 +123,14 @@ function showPrompt(opts) {
         _trapModalTab(e, box);
       }
     }
-    function close(val) {
+    function close(val, closeOpts) {
       if (settled) return;
       settled = true;
       document.removeEventListener('keydown', onDocKeyDown, true);
       overlay.remove();
+      if (window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+        window.AnymuxBackStack.remove(backId, { fromPopstate: Boolean(closeOpts && closeOpts.fromPopstate) });
+      }
       _restoreModalFocus(prevFocus);
       resolve(val);
     }
@@ -140,6 +155,16 @@ function showPrompt(opts) {
 
     document.addEventListener('keydown', onDocKeyDown, true);
     document.body.appendChild(overlay);
+    if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+      window.AnymuxBackStack.push({
+        id: backId,
+        level: 4,
+        label: opts.title || '输入',
+        onBack: function (ctx) {
+          close(null, { fromPopstate: Boolean(ctx && ctx.source === 'popstate') });
+        },
+      });
+    }
     input.focus();
     input.select();
   });
@@ -156,10 +181,12 @@ function showPrompt(opts) {
  * @returns {Promise<boolean>}
  */
 function showConfirm(opts) {
+  opts = opts || {};
   return new Promise(function (resolve) {
     var prevFocus = document.activeElement;
     var seq = ++_modalIdSeq;
     var titleId = 'modal-title-' + seq;
+    var backId = 'app-modal-' + seq;
 
     var overlay = document.createElement('div');
     overlay.className = 'modal-overlay';
@@ -221,11 +248,14 @@ function showConfirm(opts) {
       }
     }
 
-    function close(val) {
+    function close(val, closeOpts) {
       if (settled) return;
       settled = true;
       document.removeEventListener('keydown', onDocKeyDown, true);
       overlay.remove();
+      if (window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+        window.AnymuxBackStack.remove(backId, { fromPopstate: Boolean(closeOpts && closeOpts.fromPopstate) });
+      }
       _restoreModalFocus(prevFocus);
       resolve(val);
     }
@@ -238,6 +268,16 @@ function showConfirm(opts) {
     document.addEventListener('keydown', onDocKeyDown, true);
 
     document.body.appendChild(overlay);
+    if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+      window.AnymuxBackStack.push({
+        id: backId,
+        level: 4,
+        label: opts.title || '确认',
+        onBack: function (ctx) {
+          close(false, { fromPopstate: Boolean(ctx && ctx.source === 'popstate') });
+        },
+      });
+    }
     confirmBtn.focus();
   });
 }
@@ -250,10 +290,12 @@ function showConfirm(opts) {
  * @returns {Promise<void>}
  */
 function showAlert(opts) {
+  opts = opts || {};
   return new Promise(function (resolve) {
     var prevFocus = document.activeElement;
     var seq = ++_modalIdSeq;
     var titleId = 'modal-title-' + seq;
+    var backId = 'app-modal-' + seq;
 
     var overlay = document.createElement('div');
     overlay.className = 'modal-overlay';
@@ -301,22 +343,35 @@ function showAlert(opts) {
         _trapModalTab(e, box);
       }
     }
-    function close() {
+    function close(closeOpts) {
       if (settled) return;
       settled = true;
       document.removeEventListener('keydown', onDocKeyDown, true);
       overlay.remove();
+      if (window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+        window.AnymuxBackStack.remove(backId, { fromPopstate: Boolean(closeOpts && closeOpts.fromPopstate) });
+      }
       _restoreModalFocus(prevFocus);
       resolve();
     }
 
-    confirmBtn.addEventListener('click', close);
+    confirmBtn.addEventListener('click', function () { close(); });
     overlay.addEventListener('click', function (e) {
       if (e.target === overlay) close();
     });
     document.addEventListener('keydown', onDocKeyDown, true);
 
     document.body.appendChild(overlay);
+    if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+      window.AnymuxBackStack.push({
+        id: backId,
+        level: 4,
+        label: opts.title || '提示',
+        onBack: function (ctx) {
+          close({ fromPopstate: Boolean(ctx && ctx.source === 'popstate') });
+        },
+      });
+    }
     confirmBtn.focus();
   });
 }

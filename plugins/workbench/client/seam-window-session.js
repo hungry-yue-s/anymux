@@ -8806,6 +8806,7 @@ export class SeamWindowSession {
   }
 
   _menuTerminalFocus(entry) {
+    if (this._isMobile()) return {};
     if (entry?.nativePlaceholder) {
       return { returnFocus: { isConnected: entry.nativePlaceholder.isConnected, focus: () => this.focus(entry.paneId) } };
     }
@@ -9058,7 +9059,44 @@ export class SeamWindowSession {
 
   startRenamePane(paneId) {
     const entry = this.panes.get(paneId);
-    if (!entry || entry.rail.querySelector('.pane-rename-input')) return;
+    if (!entry) return;
+    if (this._isMobile()) {
+      if (this._mobileRenamingPaneId) return;
+      this._mobileRenamingPaneId = paneId;
+      const currentLabel = typeof entry.meta?.label === 'string' ? entry.meta.label : '';
+      const fallbackPlaceholder = (entry.titleEl?.textContent || entry.meta?.command || '输入窗格名称').trim();
+      const promptPromise = typeof this.global.showPrompt === 'function'
+        ? this.global.showPrompt({
+          title: '重命名窗格',
+          placeholder: fallbackPlaceholder + '（留空恢复默认）',
+          value: currentLabel,
+          confirmText: '保存',
+          maxLength: 80,
+        })
+        : (typeof this.global.Blocks?.ui?.promptText === 'function'
+          ? this.global.Blocks.ui.promptText({
+            title: '重命名窗格',
+            placeholder: fallbackPlaceholder + '（留空恢复默认）',
+            value: currentLabel,
+            confirmLabel: '保存',
+          })
+          : Promise.resolve(null));
+      Promise.resolve(promptPromise).then((raw) => {
+        this._mobileRenamingPaneId = null;
+        if (this.disposed || raw === null || raw === undefined) return;
+        const label = String(raw).trim().slice(0, 80);
+        const prevLabel = typeof entry.meta?.label === 'string' ? entry.meta.label.trim() : '';
+        if (label === prevLabel) return;
+        entry.meta.label = label || null;
+        this._updatePaneMeta(entry, entry.meta);
+        this._renderMobilePaneBar();
+        this.onAction('rename-pane', { paneId, label });
+      }).catch(() => {
+        this._mobileRenamingPaneId = null;
+      });
+      return;
+    }
+    if (entry.rail.querySelector('.pane-rename-input')) return;
     const doc = this.global.document;
     const input = doc.createElement('input');
     input.type = 'text';
@@ -11035,6 +11073,20 @@ export class SeamWindowSession {
     if (this.disposed) return;
     const mobile = !!this.global.MobileUI?.isMobile();
     const nextSize = Math.max(mobile ? 11 : 8, Math.min(22, Math.round(size)));
+    if (mobile && typeof this.global.Theme?.setTerminal === 'function') {
+      this.fontDelta = 0;
+      this.fontSize = nextSize;
+      for (const pane of this.panes.values()) {
+        if (!pane.term) continue;
+        pane.term.options.fontSize = this.fontSize;
+        pane.term.clearTextureAtlas?.();
+      }
+      this.global.Theme.setTerminal({ fontSize: nextSize }, 'mobile');
+      this.onFontSize(this.fontSize);
+      this._resetResizeGuard();
+      this.fit();
+      return;
+    }
     const baseFont = this.global.Theme?.getTerminalTypography?.()?.fontSize || (mobile ? 13 : 14);
     this.fontDelta = Math.max(-8, Math.min(8, nextSize - baseFont));
     this.fontSize = nextSize;

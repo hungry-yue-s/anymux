@@ -1831,4 +1831,137 @@ describe('tabs in the order the user puts them', () => {
     expect(workspaceCss).toContain('overscroll-behavior-x: contain;');
     expect(workspaceCss).toContain('scroll-padding-inline: 12px;');
   });
+
+  it('adds mobile dir copy-path buttons, wires action menu/sub-overlays & dirty editors to mobile back, and protects outline popover z-index', async () => {
+    const { win, doc, preview } = setup({ context: null, width: 390 });
+    win.MobileUI = { isMobile: () => true };
+    const copied = [];
+    Object.defineProperty(win.navigator, 'clipboard', {
+      value: { writeText: vi.fn(async (text) => { copied.push(text); }) },
+      configurable: true,
+    });
+    const backStack = [];
+    const backRemove = vi.fn((id) => {
+      const idx = backStack.findIndex((e) => e.id === id);
+      if (idx >= 0) backStack.splice(idx, 1);
+      return true;
+    });
+    win.AnymuxBackStack = {
+      push: vi.fn((entry) => {
+        const idx = backStack.findIndex((e) => e.id === entry.id);
+        if (idx >= 0) backStack.splice(idx, 1);
+        backStack.push(entry);
+        return true;
+      }),
+      remove: backRemove,
+    };
+
+    win.fetch = vi.fn((url) => {
+      const u = new URL(String(url), 'https://panel.test/');
+      const p = u.searchParams.get('path') || '/repo';
+      if (u.pathname.includes('/api/files/info')) {
+        if (p.endsWith('.js')) {
+          return Promise.resolve({
+            status: 200,
+            json: () => Promise.resolve({ success: true, data: { isDirectory: false, absPath: p, filename: p.split('/').pop(), isText: true, size: 12, mtimeMs: 1 } }),
+          });
+        }
+        return Promise.resolve({
+          status: 200,
+          json: () => Promise.resolve({ success: true, data: { isDirectory: true, absPath: p, mtimeMs: 1, size: 0 } }),
+        });
+      }
+      if (u.pathname.includes('/api/files/content')) {
+        return Promise.resolve({
+          status: 200,
+          json: () => Promise.resolve({ success: true, data: { content: 'console.log(1);\n', language: 'javascript', mtimeMs: 1, size: 16 } }),
+        });
+      }
+      return Promise.resolve({
+        status: 200,
+        json: () => Promise.resolve({
+          success: true,
+          data: {
+            absPath: p,
+            parent: '/',
+            entries: [
+              { name: 'app.js', type: 'file', size: 128, mtime: 1000, unreadable: false },
+              { name: 'secret', type: 'file', size: 0, mtime: 1000, unreadable: true },
+            ],
+            truncated: false,
+          },
+        }),
+      });
+    });
+
+    await preview.switchDockContext('local', '@0', INSTANCE);
+    await preview.openMobileDirInDock('/repo', '%1');
+
+    // 1. Readable directory row renders .fp-dir-copy-btn; unreadable row does not.
+    // Clicking .fp-dir-copy-btn copies fullPath without opening the file.
+    const appRow = doc.querySelector('.fp-dir-row[data-fp-dir-path="/repo/app.js"]');
+    const unreadableRow = doc.querySelector('.fp-dir-row[data-fp-dir-path="/repo/secret"]');
+    expect(appRow).not.toBeNull();
+    expect(unreadableRow).not.toBeNull();
+    const copyBtn = appRow.querySelector('.fp-dir-copy-btn');
+    expect(copyBtn).not.toBeNull();
+    expect(unreadableRow.querySelector('.fp-dir-copy-btn')).toBeNull();
+    copyBtn.click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(copied).toEqual(['/repo/app.js']);
+    // Still viewing directory (click stopped propagation)
+    expect(doc.querySelector('.fp-dir-list')).not.toBeNull();
+
+    // 2. Open app.js from dir, then open action menu -> pushes L3 fp-action-menu without focusing first item on mobile
+    appRow.click();
+    const getActiveModal = () => doc.querySelector('.fp-dock-mobile-drawer .fp-modal:not([hidden])');
+    await vi.waitFor(() => expect(getActiveModal()?.querySelector('.fp-title')?.textContent).toBe('app.js'));
+    const activeModal = getActiveModal();
+    const moreBtn = activeModal.querySelector('.fp-btn-more');
+    expect(moreBtn).not.toBeNull();
+    moreBtn.click();
+    expect(doc.querySelector('.fp-menu')).not.toBeNull();
+    expect(doc.activeElement).not.toBe(doc.querySelector('.fp-menu-item'));
+    expect(win.AnymuxBackStack.push).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'fp-action-menu',
+      level: 3,
+      onBack: expect.any(Function),
+    }));
+
+    // Pointer tap (detail: 1) on scrim closes action menu WITHOUT focusing anchor button (no stale focus ring on mobile)
+    const scrim = doc.querySelector('.fp-menu-scrim');
+    scrim.dispatchEvent(new win.MouseEvent('click', { bubbles: true, detail: 1 }));
+    expect(doc.querySelector('.fp-menu')).toBeNull();
+    expect(doc.activeElement).not.toBe(moreBtn);
+
+    // 3. Reopen action menu and tap header back -> closes sub-overlay first without closing drawer
+    moreBtn.click();
+    expect(doc.querySelector('.fp-menu')).not.toBeNull();
+    const drawerBackBtn = activeModal.querySelector('.fp-btn-back');
+    drawerBackBtn.click();
+    expect(doc.querySelector('.fp-menu')).toBeNull();
+    expect(doc.body.classList.contains('fp-mobile-drawer-open')).toBe(true);
+
+    // 4. Dirty Markdown editor intercepts mobile drawer back via __fpEditorCancel instead of closing drawer
+    const fakeEditor = doc.createElement('div');
+    fakeEditor.className = 'fp-md-editor';
+    fakeEditor.setAttribute('data-fp-dirty', '1');
+    const cancelSpy = vi.fn();
+    fakeEditor.__fpEditorCancel = cancelSpy;
+    activeModal.querySelector('.fp-body').appendChild(fakeEditor);
+
+    drawerBackBtn.click();
+    expect(cancelSpy).toHaveBeenCalledTimes(1);
+    expect(doc.body.classList.contains('fp-mobile-drawer-open')).toBe(true);
+
+    // 5. CSS guards for outline popover z-index, dir copy button, and share button padding
+    const filesCss = fs.readFileSync('plugins/files/client/css/files.css', 'utf8');
+    const mobileFilesCss = fs.readFileSync('plugins/files/client/css/mobile-files.css', 'utf8');
+    expect(filesCss).toMatch(/\.fp-md-outline-popover\s*\{[^}]*z-index:\s*var\(--z-fp-popover,\s*12700\)/);
+    expect(filesCss).toMatch(/\.fp-dir-copy-btn\s*\{\s*display:\s*none;\s*\}/);
+    expect(mobileFilesCss).toMatch(/\.fp-md-outline-popover\s*\{[^}]*z-index:\s*var\(--z-fp-popover,\s*12700\)/);
+    expect(mobileFilesCss).toContain('.fp-dir-copy-btn');
+    expect(mobileFilesCss).toMatch(/\.fp-dir-copy-btn\s*\{[^}]*width:\s*44px;\s*height:\s*44px;/);
+    expect(mobileFilesCss).toMatch(/\.fp-share-btn,\s*\.fp-share-mini[^{]*\{[^}]*padding:\s*0\s+12px;/);
+  });
 });

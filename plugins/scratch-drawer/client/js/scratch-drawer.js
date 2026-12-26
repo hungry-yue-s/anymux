@@ -1657,6 +1657,29 @@
     return ops;
   }
 
+  function runWithDeleteConfirm(title, message, onConfirm) {
+    if (typeof global.showConfirm === 'function') {
+      Promise.resolve(global.showConfirm({
+        title: title,
+        message: message,
+        confirmText: '删除',
+        cancelText: '取消',
+        danger: true,
+      })).then(function (ok) { if (ok) onConfirm(); });
+      return;
+    }
+    if (global.Blocks && global.Blocks.ui && typeof global.Blocks.ui.confirmAction === 'function') {
+      Promise.resolve(global.Blocks.ui.confirmAction({
+        title: title,
+        message: message,
+        confirmLabel: '删除',
+        danger: true,
+      })).then(function (ok) { if (ok) onConfirm(); });
+      return;
+    }
+    onConfirm();
+  }
+
   function renderPromptQueue() {
     if (!promptListEl || !global.document) return;
     var doc = global.document;
@@ -1728,8 +1751,10 @@
       var delBtn = el(doc, 'button', 'sd-btn is-sm is-danger', '删除');
       delBtn.type = 'button';
       delBtn.addEventListener('click', function () {
-        cancelPromptSaveTimer(item.id);
-        commitPatch({ promptOps: [{ op: 'delete', id: item.id }] });
+        runWithDeleteConfirm('删除 Prompt', '确定删除该条待发 Prompt？', function () {
+          cancelPromptSaveTimer(item.id);
+          commitPatch({ promptOps: [{ op: 'delete', id: item.id }] });
+        });
       });
 
       acts.append(fillBtn, upBtn, downBtn, delBtn);
@@ -2384,17 +2409,19 @@
         card.appendChild(varRow);
       }
 
+      var mobile = isMobileViewport(doc);
       var acts = el(doc, 'div', 'sd-item-actions');
       var runBtn = el(doc, 'button', 'sd-btn is-sm is-primary', '抽屉跑');
       runBtn.type = 'button';
       runBtn.dataset.sdAction = 'snippet-run';
+      if (mobile) runBtn.hidden = true;
       runBtn.addEventListener('click', function () {
         var expanded = substituteVariables(item.text, varMap);
         commitPatch({ snippetOps: [{ op: 'upsert', item: { id: item.id, useCount: (item.useCount || 0) + 1 } }] });
         runCommand(expanded);
       });
 
-      var fillBtn = el(doc, 'button', 'sd-btn is-sm', '填主终端');
+      var fillBtn = el(doc, 'button', mobile ? 'sd-btn is-sm is-primary' : 'sd-btn is-sm', '填主终端');
       fillBtn.type = 'button';
       fillBtn.dataset.sdAction = 'snippet-prefill';
       fillBtn.addEventListener('click', function () {
@@ -2410,7 +2437,10 @@
       var delBtn = el(doc, 'button', 'sd-btn is-sm is-danger', '删除');
       delBtn.type = 'button';
       delBtn.addEventListener('click', function () {
-        commitPatch({ snippetOps: [{ op: 'delete', id: item.id }] });
+        var label = item.title || '未命名片段';
+        runWithDeleteConfirm('删除常用片段', '确定删除片段「' + label + '」？', function () {
+          commitPatch({ snippetOps: [{ op: 'delete', id: item.id }] });
+        });
       });
 
       acts.append(runBtn, fillBtn, editBtn, delBtn);
@@ -2478,7 +2508,9 @@
       var delBtn = el(doc, 'button', 'sd-btn is-sm is-danger', '删除');
       delBtn.type = 'button';
       delBtn.addEventListener('click', function () {
-        commitPatch({ clipOps: [{ op: 'delete', id: clip.id }] });
+        runWithDeleteConfirm('删除中转项', '确定删除该条中转箱记录？', function () {
+          commitPatch({ clipOps: [{ op: 'delete', id: clip.id }] });
+        });
       });
 
       acts.append(copyBtn, fillBtn, toNoteBtn, pinClipBtn, delBtn);

@@ -143,4 +143,32 @@ describe('Android workspace integration', () => {
     expect(win.fetch).not.toHaveBeenCalled();
     expect(messages.at(-1)).toEqual({ type: 'downloadUrl', url: link.href, name: 'large.zip' });
   });
+
+  it('dismisses stacked .modal-overlay topmost-first before .ms-modal-backdrop and L2 workspace sheet', () => {
+    setup();
+    const order = [];
+    const closeWs = vi.fn(() => { order.push('workspace'); });
+    win.AppShell = {
+      isMobileWorkspaceOpen: () => !order.includes('workspace'),
+      closeMobileWorkspaceSheet: closeWs,
+    };
+    win.document.body.insertAdjacentHTML(
+      'beforeend',
+      '<div class="ms-modal-backdrop"></div>'
+      + '<div class="modal-overlay" data-id="first"></div>'
+      + '<div class="modal-overlay" data-id="top"></div>',
+    );
+    const msModal = win.document.querySelector('.ms-modal-backdrop');
+    msModal.addEventListener('click', () => { order.push('ms-modal'); msModal.hidden = true; });
+    win.document.querySelectorAll('.modal-overlay').forEach((el) => {
+      el.addEventListener('click', () => { order.push('modal:' + el.dataset.id); el.remove(); });
+    });
+
+    expect(win.__tmuxAndroidBack()).toBe(true);
+    expect(win.__tmuxAndroidBack()).toBe(true);
+    expect(win.__tmuxAndroidBack()).toBe(true);
+    expect(win.__tmuxAndroidBack()).toBe(true);
+    expect(win.__tmuxAndroidBack()).toBe(false);
+    expect(order).toEqual(['modal:top', 'modal:first', 'ms-modal', 'workspace']);
+  });
 });

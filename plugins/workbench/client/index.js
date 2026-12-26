@@ -1396,7 +1396,7 @@ export function createWorkbench(global, options = {}) {
               const allowStandalone = Boolean(owner.session?.parkedStageSupported);
               const choice = await promptPaneChoice({
                 title: mobile() ? '新建 / 打开' : '新建 / 分窗',
-                defaultDirection: mode === 'standalone' && allowStandalone ? 'standalone' : 'horizontal',
+                defaultDirection: (mode === 'standalone' || mobile()) && allowStandalone ? 'standalone' : 'horizontal',
                 allowStandalone,
                 paneId,
                 defaultKind: kind || 'terminal',
@@ -1517,7 +1517,17 @@ export function createWorkbench(global, options = {}) {
           if (action === 'mobile-open-preview') return openMobilePreview(detail.kind, detail);
           if (action === 'promote-dock-tab') return api.promoteDockTab(detail.dockDrag || detail, { targetPaneId: detail.targetPaneId, zone: detail.zone, direction: detail.direction });
           if (action === 'reclaim-dock') return api.reclaimPaneToDock(detail.paneId);
-          if (action === 'close-pane') return api.closePane(detail.paneId);
+          if (action === 'close-pane') {
+            if (mobile()) {
+              const ok = typeof global.showConfirm === 'function'
+                ? await global.showConfirm({ title: '关闭当前窗格？', message: '将终止此窗格中的进程并关闭窗格。', confirmText: '关闭窗格', danger: true })
+                : (typeof global.Blocks?.ui?.confirmAction === 'function'
+                  ? await global.Blocks.ui.confirmAction({ title: '关闭当前窗格？', message: '将终止此窗格中的进程并关闭窗格。', confirmLabel: '关闭窗格', danger: true })
+                  : true);
+              if (!ok) return;
+            }
+            return api.closePane(detail.paneId);
+          }
           if (action === 'break-pane') return api.breakPane(detail.paneId);
           if (action === 'clear-pane') return api.clearPane(detail.paneId);
           if (action === 'respawn-pane') return api.respawnPane(detail.paneId);
@@ -1536,6 +1546,14 @@ export function createWorkbench(global, options = {}) {
           if (action === 'move-to-window') return api.movePanesToTarget(detail).catch(() => null);
           if (action === 'history') return api.openHistory(detail.paneId);
           if (action === 'close-window') {
+            if (mobile()) {
+              const ok = typeof global.showConfirm === 'function'
+                ? await global.showConfirm({ title: '关闭当前窗口？', message: '关闭最后一个窗格将同时关闭此窗口及其中的进程。', confirmText: '关闭窗口', danger: true })
+                : (typeof global.Blocks?.ui?.confirmAction === 'function'
+                  ? await global.Blocks.ui.confirmAction({ title: '关闭当前窗口？', message: '关闭最后一个窗格将同时关闭此窗口及其中的进程。', confirmLabel: '关闭窗口', danger: true })
+                  : true);
+              if (!ok) return;
+            }
             const closingView = viewNow() || view;
             await global.Api.del(workspaceApiUrl(owner.serverId, '/windows/' + encodeURIComponent(closingView.windowId)));
             global.FilePreview?.forgetWindow?.(owner.serverId, closingView.windowId, closingView.instanceId);
@@ -2293,8 +2311,8 @@ export function createWorkbench(global, options = {}) {
       if (shouldPick) {
         const allowStandalone = options?.allowStandalone ?? Boolean(mounted?.session?.parkedStageSupported);
         const choice = await promptPaneChoice({
-          title: '新建 / 分窗',
-          defaultDirection: direction,
+          title: mobile() ? '新建 / 打开' : '新建 / 分窗',
+          defaultDirection: mobile() && allowStandalone ? 'standalone' : direction,
           allowStandalone,
           paneId: targetPaneId,
         });

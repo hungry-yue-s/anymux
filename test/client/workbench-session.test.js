@@ -5917,4 +5917,82 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     session.dispose();
     f.close();
   });
+
+  it('renames panes via showPrompt on mobile (not hidden .seam-rail), avoids focus steal on menu close, and routes mobile setFontSize to Theme.setTerminal(mobile)', async () => {
+    const f = fixture();
+    const doc = f.win.document;
+    const header = doc.createElement('header');
+    header.className = 'mobile-header';
+    doc.body.prepend(header);
+    f.win.MobileUI = { isMobile: () => true };
+
+    const actions = [];
+    const onFontDelta = vi.fn();
+    const setTerminal = vi.fn();
+    f.win.Theme = {
+      getTerminalTypography: () => ({ fontSize: 13, lineHeight: 1.2 }),
+      setTerminal,
+    };
+    const promptResponses = ['新窗格名', ''];
+    const showPrompt = vi.fn(() => Promise.resolve(promptResponses.shift()));
+    f.win.showPrompt = showPrompt;
+    let openedMenuOpts = null;
+    f.win.ContextMenu = { open: (opts) => { openedMenuOpts = opts; } };
+
+    const session = new SeamWindowSession(f.win, {
+      container: f.host,
+      target,
+      onAction: (action, detail) => actions.push({ action, detail }),
+      onFontDelta,
+    });
+    await session.ready;
+    const socket = f.sockets[0];
+    socket.readyState = 1;
+    socket.onopen?.();
+    socket.onmessage({ data: JSON.stringify({
+      type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+      windowCols: 48, windowRows: 30, sizeLease: 'owner', inputAllowed: true, parkedStage: true,
+    }) });
+    sendLayout(socket, {
+      windowCols: 48, windowRows: 30, activePaneId: '%1',
+      panes: [
+        { id: '%1', index: 0, active: true, width: 48, height: 30, command: 'codex', label: '旧名字' },
+        { id: '%2', index: 1, active: false, width: 48, height: 30, command: 'fish', parked: true },
+      ],
+      tree: { type: 'pane', paneId: '%1', width: 48, height: 30 },
+    });
+
+    // 1. Mobile _openPaneRailMenu omits desktop onClose terminal focus steal
+    session._openPaneRailMenu('%1');
+    expect(openedMenuOpts).not.toBeNull();
+    expect(openedMenuOpts.onClose).toBeUndefined();
+    expect(openedMenuOpts.returnFocus).toBeUndefined();
+
+    // 2. Clicking "重命名" opens showPrompt (never inserts .pane-rename-input in hidden .seam-rail)
+    const renameItem = openedMenuOpts.items.find((i) => i.id === 'rename');
+    renameItem.action();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(showPrompt).toHaveBeenCalledWith(expect.objectContaining({ title: '重命名窗格', value: '旧名字', confirmText: '保存' }));
+    expect(doc.querySelector('.pane-rename-input')).toBeNull();
+    expect(session.panes.get('%1').meta.label).toBe('新窗格名');
+    expect(header.querySelector('.seam-mobile-pane-current-name').textContent).toBe('新窗格名');
+    expect(actions).toContainEqual({ action: 'rename-pane', detail: { paneId: '%1', label: '新窗格名' } });
+
+    // 3. Second rename (clearing label) is not locked out and resets label to empty
+    session.startRenamePane('%1');
+    await new Promise((r) => setTimeout(r, 0));
+    expect(showPrompt).toHaveBeenCalledTimes(2);
+    expect(session.panes.get('%1').meta.label).toBeNull();
+    expect(actions).toContainEqual({ action: 'rename-pane', detail: { paneId: '%1', label: '' } });
+
+    // 4. Mobile setFontSize updates Theme.setTerminal(..., 'mobile') without polluting cross-device view.fontDelta
+    session.setFontSize(15);
+    expect(setTerminal).toHaveBeenCalledWith({ fontSize: 15 }, 'mobile');
+    expect(session.fontSize).toBe(15);
+    expect(session.fontDelta).toBe(0);
+    expect(onFontDelta).not.toHaveBeenCalled();
+
+    session.dispose();
+    f.close();
+  });
 });

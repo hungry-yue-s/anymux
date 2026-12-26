@@ -65,10 +65,10 @@
       if (typeof ContextMenu.close === 'function') ContextMenu.close();
       return true;
     }
+    var modalOverlays = document.querySelectorAll('.modal-overlay');
+    if (modalOverlays.length) { modalOverlays[modalOverlays.length - 1].click(); return true; }
     var dialog = document.querySelector('.ms-modal-backdrop:not([hidden])');
     if (dialog) { dialog.click(); return true; }
-    var modalOverlay = document.querySelector('.modal-overlay');
-    if (modalOverlay) { modalOverlay.click(); return true; }
     var fabForm = document.querySelector('.fab-form-overlay.show');
     if (fabForm) { fabForm.click(); return true; }
     var serverPopover = document.querySelector('#ms-server-popover:not([hidden])');

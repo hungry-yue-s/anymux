@@ -10,8 +10,13 @@ export function openHistory(global, input, { title = '终端', returnFocus = glo
   const shell = doc.createElement('div'); shell.className = 'wb-history-shell';
   const header = doc.createElement('header'); header.className = 'wb-history-header';
   const heading = doc.createElement('strong'); heading.textContent = title + ' · 更多历史';
+  const isMobile = Boolean(global.MobileUI?.isMobile?.() || (global.innerWidth || 1280) < 768);
+  const BACK_ID = 'wb-history-dialog';
   const closeButton = doc.createElement('button'); closeButton.type = 'button'; closeButton.className = 'wb-history-close';
-  closeButton.textContent = '×'; closeButton.setAttribute('aria-label', '关闭历史'); closeButton.title = '关闭 (Esc)';
+  closeButton.innerHTML = (global.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function')
+    ? global.AnymuxIcons.svg('x', { size: 18 })
+    : '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+  closeButton.setAttribute('aria-label', '关闭历史'); closeButton.title = '关闭 (Esc)';
   header.append(heading, closeButton);
   const meta = doc.createElement('div'); meta.className = 'wb-history-meta';
   const status = doc.createElement('p'); status.className = 'wb-history-status'; status.setAttribute('role', 'status');
@@ -89,13 +94,16 @@ export function openHistory(global, input, { title = '终端', returnFocus = glo
       });
     }
   }
-  function close() {
+  function close(opts) {
     if (disposed) return;
     disposed = true; controller?.abort();
     if (copyResetTimer != null) { global.clearTimeout(copyResetTimer); copyResetTimer = null; }
+    if (isMobile && global.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
+      global.AnymuxBackStack.remove(BACK_ID, { fromPopstate: Boolean(opts && opts.fromPopstate) });
+    }
     if (dialog.open) dialog.close();
     dialog.remove();
-    if (returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
+    if (!isMobile && returnFocus?.isConnected) returnFocus.focus({ preventScroll: true });
     onClose();
   }
   function load(before) {
@@ -138,8 +146,16 @@ export function openHistory(global, input, { title = '终端', returnFocus = glo
   earlier.addEventListener('click', api.loadEarlier); refresh.addEventListener('click', api.refresh);
   dialog.addEventListener('click', (event) => { if (event.target === dialog) close(); });
   dialog.addEventListener('keydown', (event) => { if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); close(); } });
-  dialog.addEventListener('cancel', (event) => { event.preventDefault(); close(); }); dialog.addEventListener('close', close);
+  dialog.addEventListener('cancel', (event) => { event.preventDefault(); close(); }); dialog.addEventListener('close', () => close());
   dialog.showModal();
+  if (isMobile && global.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
+    global.AnymuxBackStack.push({
+      id: BACK_ID,
+      level: 3,
+      label: title + ' · 更多历史',
+      onBack: (ctx) => close({ fromPopstate: Boolean(ctx && ctx.source === 'popstate') }),
+    });
+  }
   api.ready = load();
   return api;
 }

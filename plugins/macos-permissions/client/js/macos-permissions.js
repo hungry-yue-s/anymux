@@ -202,6 +202,14 @@
 
   function confirmDialog(options) {
     if (typeof global.showConfirm === 'function') return global.showConfirm(options);
+    if (global.Blocks && global.Blocks.ui && typeof global.Blocks.ui.confirmAction === 'function') {
+      return global.Blocks.ui.confirmAction({
+        title: options.title,
+        message: options.message,
+        confirmLabel: options.confirmText || '确认',
+        danger: Boolean(options.danger),
+      });
+    }
     return Promise.resolve(global.confirm([options.title, options.message].filter(Boolean).join('\n')));
   }
 

@@ -755,7 +755,8 @@
     }
 
     var closed = false;
-    function close() {
+    var imgBackPushed = false;
+    function close(closeOpts) {
       if (closed) return;
       closed = true;
       document.removeEventListener('keydown', onKey, true);
@@ -764,6 +765,13 @@
       }
       host.remove();
       _lightboxState = null;
+      if (document.__fpActiveMdImgDialogClose === close) {
+        document.__fpActiveMdImgDialogClose = null;
+      }
+      if (imgBackPushed && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+        imgBackPushed = false;
+        window.AnymuxBackStack.remove('md-img-dialog', { fromPopstate: Boolean(closeOpts && closeOpts.fromPopstate) });
+      }
     }
 
     function onKey(e) {
@@ -804,6 +812,17 @@
     document.body.appendChild(host);
     document.addEventListener('keydown', onKey, true);
     if (useDialog) host.showModal();
+    document.__fpActiveMdImgDialogClose = close;
+    if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+      imgBackPushed = Boolean(window.AnymuxBackStack.push({
+        id: 'md-img-dialog',
+        level: 4,
+        label: '图片预览',
+        onBack: function (info) {
+          close({ fromPopstate: Boolean(info && info.source === 'popstate') });
+        },
+      }));
+    }
     _lightboxState = { close: close, el: host };
   }
 
@@ -1367,11 +1386,17 @@
       }
     }
 
-    function closeFindBar() {
+    var findBackPushed = false;
+    function closeFindBar(closeOpts) {
       cancelFindTimer();
-      if (!findBarEl) return;
-      findBarEl.hidden = true;
-      clearFindHighlights();
+      if (findBarEl) {
+        findBarEl.hidden = true;
+        clearFindHighlights();
+      }
+      if (findBackPushed && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+        findBackPushed = false;
+        window.AnymuxBackStack.remove('md-find-bar', { fromPopstate: Boolean(closeOpts && closeOpts.fromPopstate) });
+      }
     }
 
     function scheduleFind(query) {
@@ -1444,15 +1469,25 @@
         });
         cleanups.push(function () {
           findDisposed = true;
-          cancelFindTimer();
-          clearFindHighlights();
+          closeFindBar();
           findBarEl.remove();
         });
       }
       findBarEl.hidden = false;
+      if (!findBackPushed && window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+        findBackPushed = Boolean(window.AnymuxBackStack.push({
+          id: 'md-find-bar',
+          level: 3,
+          label: '文档内查找',
+          onBack: function (info) {
+            closeFindBar({ fromPopstate: Boolean(info && info.source === 'popstate') });
+          },
+        }));
+      }
       findInputEl.focus();
       if (findInputEl.value) runFind(findInputEl.value, false);
     }
+    shell.__fpCloseMdFind = closeFindBar;
 
     // 3d. Source toggle view
     var sourceViewEl = null;

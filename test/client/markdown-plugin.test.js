@@ -833,7 +833,7 @@ describe('Headless Tiptap editor (AnymuxMarkdown.openEditor)', () => {
     selectTextInNode(window, td.querySelector('p'), 0, 0);
     window.document.dispatchEvent(new window.Event('selectionchange'));
 
-    const ghostLayer = host.querySelector('.fp-md-table-ghost-layer');
+    const ghostLayer = window.document.querySelector('.fp-md-table-ghost-layer');
     expect(ghostLayer.hidden).toBe(false);
     expect(pm.querySelectorAll('tr')).toHaveLength(2);
 
@@ -1096,8 +1096,8 @@ describe('Wave 4A UI/UX cohesion, accessibility, and CSS contract regressions', 
     expect(visualBtn.getAttribute('aria-pressed')).toBe('true');
     expect(sourceBtn.getAttribute('aria-pressed')).toBe('false');
 
-    const slashMenu = host.querySelector('.fp-md-slash-menu');
-    const doclinkMenu = host.querySelector('.fp-md-doclink-menu');
+    const slashMenu = window.document.querySelector('.fp-md-slash-menu');
+    const doclinkMenu = window.document.querySelector('.fp-md-doclink-menu');
     expect(slashMenu.getAttribute('role')).toBe('listbox');
     expect(doclinkMenu.getAttribute('role')).toBe('listbox');
 
@@ -1119,6 +1119,10 @@ describe('Wave 4A UI/UX cohesion, accessibility, and CSS contract regressions', 
     expect(status.textContent).toBe('未保存');
     expect(status.classList.contains('is-dirty')).toBe(true);
     handle.destroy();
+    expect(window.document.querySelector('.fp-md-slash-menu')).toBeNull();
+    expect(window.document.querySelector('.fp-md-doclink-menu')).toBeNull();
+    expect(window.document.querySelector('.fp-md-table-ghost-layer')).toBeNull();
+    expect(window.document.querySelector('.fp-md-edit-bubble')).toBeNull();
   });
 
   it('enforces markdown-editorial.css token, container, z-index, callout, and mobile contracts', () => {
@@ -2806,5 +2810,117 @@ describe('Slice 3C mobile Markdown preview/review/editor & file-blocks rework', 
     expect(window.document.activeElement).not.toBe(plainArea);
 
     dom.window.close();
+  });
+
+  it('mounts editor popovers onto document.body, skips mobile auto-focus, prefers showConfirm/showPrompt, and wires image lightbox + find bar to AnymuxBackStack', async () => {
+    const env = setupMarkdownEnv({ initialContent: '# Title\n\nAlpha line\n\n![Photo](/img/a.png)\n', filePath: '/repo/mobile-ed.md' });
+    const { window } = env;
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+    window.MobileUI = { isMobile: () => true };
+
+    const backStack = [];
+    const removed = [];
+    window.AnymuxBackStack = {
+      push: vi.fn((entry) => {
+        const idx = backStack.findIndex((e) => e.id === entry.id);
+        if (idx >= 0) backStack.splice(idx, 1);
+        backStack.push(entry);
+        return true;
+      }),
+      remove: vi.fn((id, opts) => {
+        removed.push({ id, opts });
+        const idx = backStack.findIndex((e) => e.id === id);
+        if (idx >= 0) backStack.splice(idx, 1);
+        return true;
+      }),
+    };
+
+    // 1. Mobile editor mounts floating menus on document.body (escaping drawer contain/will-change),
+    // skips initial auto-focus, exposes __fpEditorCancel, and prefers window.showConfirm over native confirm
+    const showConfirmSpy = vi.fn().mockResolvedValue(false);
+    const nativeConfirmSpy = vi.fn(() => true);
+    window.showConfirm = showConfirmSpy;
+    window.confirm = nativeConfirmSpy;
+
+    const host = window.document.createElement('div');
+    window.document.body.appendChild(host);
+    const handle = window.AnymuxMarkdown.openEditor(host, {
+      absPath: '/repo/mobile-ed.md',
+      filename: 'mobile-ed.md',
+      mtimeMs: 1,
+      size: 16,
+      rawContent: 'Hello mobile\n',
+    }, vi.fn());
+
+    await vi.waitFor(() => expect(host.querySelector('.ProseMirror')).not.toBeNull());
+    const editorWrap = host.querySelector('.fp-md-editor');
+    expect(editorWrap.classList.contains('is-mobile-compact')).toBe(true);
+    expect(typeof editorWrap.__fpEditorCancel).toBe('function');
+    // Menus live directly on document.body, NOT trapped inside host
+    const bubbleEl = window.document.querySelector('.fp-md-edit-bubble');
+    const slashEl = window.document.querySelector('.fp-md-slash-menu');
+    const doclinkEl = window.document.querySelector('.fp-md-doclink-menu');
+    const ghostEl = window.document.querySelector('.fp-md-table-ghost-layer');
+    expect(bubbleEl && bubbleEl.parentElement).toBe(window.document.body);
+    expect(slashEl && slashEl.parentElement).toBe(window.document.body);
+    expect(doclinkEl && doclinkEl.parentElement).toBe(window.document.body);
+    expect(ghostEl && ghostEl.parentElement).toBe(window.document.body);
+    // Initial open on mobile does not focus ProseMirror
+    expect(window.document.activeElement).not.toBe(host.querySelector('.ProseMirror'));
+
+    // Switching to source mode & making dirty then calling __fpEditorCancel uses window.showConfirm (not native confirm)
+    host.querySelector('.fp-md-editor-seg-btn[data-mode="source"]').click();
+    const ta = host.querySelector('.fp-md-source-area');
+    ta.value = 'Edited on mobile\n';
+    ta.dispatchEvent(new window.Event('input', { bubbles: true }));
+    expect(editorWrap.getAttribute('data-fp-dirty')).toBe('1');
+    editorWrap.__fpEditorCancel();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(showConfirmSpy).toHaveBeenCalledTimes(1);
+    expect(nativeConfirmSpy).not.toHaveBeenCalled();
+
+    handle.destroy();
+    expect(window.document.querySelector('.fp-md-edit-bubble')).toBeNull();
+    expect(window.document.querySelector('.fp-md-slash-menu')).toBeNull();
+    expect(window.document.querySelector('.fp-md-doclink-menu')).toBeNull();
+    expect(window.document.querySelector('.fp-md-table-ghost-layer')).toBeNull();
+
+    // 2. Markdown image lightbox (L4) and find bar (L3) register AnymuxBackStack and close cleanly on popstate
+    await env.preview.openFile('/repo/mobile-ed.md', '%1');
+    const shell = window.document.querySelector('.fp-md-shell');
+    const wrap = window.document.querySelector('.fp-md-wrap');
+    expect(shell).not.toBeNull();
+    expect(wrap).not.toBeNull();
+
+    // Click image -> opens lightbox, sets document.__fpActiveMdImgDialogClose, pushes L4 md-img-dialog
+    const img = wrap.querySelector('img:not(.fp-svg-embed-img)');
+    expect(img).not.toBeNull();
+    img.click();
+    expect(typeof window.document.__fpActiveMdImgDialogClose).toBe('function');
+    expect(window.AnymuxBackStack.push).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'md-img-dialog',
+      level: 4,
+      onBack: expect.any(Function),
+    }));
+    const imgEntry = backStack.find((e) => e.id === 'md-img-dialog');
+    imgEntry.onBack({ source: 'popstate', id: 'md-img-dialog' });
+    expect(window.document.__fpActiveMdImgDialogClose).toBeNull();
+    expect(removed.at(-1)).toEqual({ id: 'md-img-dialog', opts: { fromPopstate: true } });
+
+    // Open find bar via Cmd/Ctrl+F -> exposes shell.__fpCloseMdFind, pushes L3 md-find-bar, closes on popstate
+    expect(typeof shell.__fpCloseMdFind).toBe('function');
+    window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true }));
+    expect(shell.querySelector('.fp-md-find-bar').hidden).toBe(false);
+    expect(window.AnymuxBackStack.push).toHaveBeenCalledWith(expect.objectContaining({
+      id: 'md-find-bar',
+      level: 3,
+      onBack: expect.any(Function),
+    }));
+    const findEntry = backStack.find((e) => e.id === 'md-find-bar');
+    findEntry.onBack({ source: 'popstate', id: 'md-find-bar' });
+    expect(shell.querySelector('.fp-md-find-bar').hidden).toBe(true);
+    expect(removed.at(-1)).toEqual({ id: 'md-find-bar', opts: { fromPopstate: true } });
+
+    env.preview.close();
   });
 });

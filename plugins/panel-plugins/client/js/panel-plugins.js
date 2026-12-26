@@ -82,7 +82,8 @@
           const container = host.querySelector('[data-connection="' + target.dataset.id + '"]');
           const url = URL.createObjectURL(new Blob([container.dataset.skill], { type: 'text/markdown' }));
           const link = global.document.createElement('a');
-          link.href = url; link.download = 'SKILL.md'; link.click(); URL.revokeObjectURL(url);
+          link.href = url; link.download = 'SKILL.md'; link.click();
+          global.setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_e) {} }, 1500);
           return;
         }
         if (action === 'plugin-uninstall') {

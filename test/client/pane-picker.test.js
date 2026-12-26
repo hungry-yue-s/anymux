@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { JSDOM } from 'jsdom';
 import { PANE_PICKER_KINDS, openPanePicker } from '../../plugins/workbench/client/pane-picker.js';
@@ -11,6 +12,7 @@ describe('PanePicker unified modal and bottom sheet', () => {
   function makeDom({ width = 1280, mobile = false } = {}) {
     const dom = new JSDOM('<!doctype html><html><body><button id="opener">Split</button></body></html>', {
       url: 'http://localhost:3888/',
+      runScripts: 'outside-only',
     });
     Object.defineProperty(dom.window, 'innerWidth', { value: width, configurable: true });
     dom.window.MobileUI = { isMobile: () => mobile };
@@ -109,6 +111,8 @@ describe('PanePicker unified modal and bottom sheet', () => {
   it('keeps mobile sheet focused on 4 core kinds without placement splits or dock section', async () => {
     const dom = makeDom({ width: 390, mobile: true });
     const doc = dom.window.document;
+    dom.window.eval(readFileSync('plugins/ui/client/js/icon-registry.js', 'utf8'));
+    dom.window.eval(readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
     dom.window.Api = {
       get: vi.fn(async (url) => {
         if (url.includes('/api/files/index')) return { root: '/repo', files: ['README.md'] };
@@ -123,6 +127,10 @@ describe('PanePicker unified modal and bottom sheet', () => {
     expect(doc.querySelector('.wb-pane-picker-title')?.textContent).toBe('新建 / 打开');
     expect(doc.querySelector('.wb-pane-picker-placements')).toBeNull();
     expect(doc.querySelector('.wb-pane-picker-dock')).toBeNull();
+    expect(doc.querySelector('[data-picker-kind="terminal"] svg[data-icon="terminal"]')).not.toBeNull();
+    // Mobile open does not auto-focus inputs (prevents soft keyboard covering cards)
+    expect(doc.activeElement).not.toBe(doc.querySelector('.wb-pane-picker-label'));
+    expect(dom.window.AnymuxBackStack.has('wb-pane-picker')).toBe(true);
     expect(Array.from(doc.querySelectorAll('.wb-pane-picker-card')).map((c) => c.dataset.pickerKind)).toEqual([
       'terminal',
       'doc',
@@ -132,6 +140,7 @@ describe('PanePicker unified modal and bottom sheet', () => {
     expect(doc.querySelector('.wb-pane-picker-confirm')?.textContent).toBe('创建终端');
 
     doc.querySelector('[data-picker-kind="diff"]').click();
+    expect(doc.activeElement).not.toBe(doc.querySelector('.wb-pane-picker-param'));
     expect(doc.querySelector('.wb-pane-picker-confirm')?.textContent).toBe('打开');
     await vi.waitFor(() => {
       expect(doc.querySelector('.wb-pane-picker-param').value).toBe('/repo');
@@ -143,5 +152,14 @@ describe('PanePicker unified modal and bottom sheet', () => {
       label: '',
       payload: { path: '/repo' },
     });
+    expect(dom.window.AnymuxBackStack.has('wb-pane-picker')).toBe(false);
+
+    // System back closes mobile PanePicker cleanly via AnymuxBackStack
+    const pBack = openPanePicker(dom.window, { allowStandalone: true, serverId: 'local', paneId: '%1' });
+    expect(dom.window.AnymuxBackStack.handleBack()).toBe(true);
+    await expect(pBack).resolves.toBeNull();
+
+    const wbCss = readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
+    expect(wbCss).toMatch(/\.wb-pane-picker-overlay\s*\{[^}]*z-index:\s*var\(--z-mobile-modal,\s*var\(--z-modal,\s*13000\)\);/);
   });
 });

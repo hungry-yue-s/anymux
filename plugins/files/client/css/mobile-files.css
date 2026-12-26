@@ -150,6 +150,7 @@
     left:max(8px,env(safe-area-inset-left, 0px)) !important;
     right:max(8px,env(safe-area-inset-right, 0px)) !important;
     max-width:none; border-radius:14px;
+    z-index:var(--z-fp-popover, 12700);
   }
   .fp-md-outline-link { min-height:44px; padding-top:11px; padding-bottom:11px; font-size:13.5px; line-height:1.45; }
   .fp-code-wrap, .fp-xlsx-wrap, .fp-pdf-wrap { width:100%; max-width:100%; min-width:0; }
@@ -194,12 +195,20 @@
   .fp-dir-crumb-sep { flex:0 0 auto; }
   .fp-dir-list { min-width:0; padding:8px 12px calc(24px + env(safe-area-inset-bottom, 0px)); }
   .fp-dir-row {
-    min-height:64px; grid-template-columns:32px minmax(0,1fr) auto;
-    gap:12px; padding:12px 8px; border-radius:12px;
+    min-height:64px; grid-template-columns:32px minmax(0,1fr) auto auto;
+    gap:10px; padding:12px 6px 12px 8px; border-radius:12px;
     font-family:-apple-system,BlinkMacSystemFont,sans-serif; font-size:14px;
     touch-action:manipulation; border-bottom:1px solid var(--fp-line);
   }
   .fp-dir-row:active { background:var(--fp-hover); }
+  .fp-dir-copy-btn {
+    display:inline-flex; align-items:center; justify-content:center;
+    width:44px; height:44px; padding:0; border:0; border-radius:10px;
+    background:transparent; color:var(--fp-muted); cursor:pointer;
+    touch-action:manipulation;
+  }
+  .fp-dir-copy-btn:active { background:var(--fp-hover); color:var(--fp-accent); }
+  .fp-dir-copy-btn svg { width:16px; height:16px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
   .fp-dir-icon { width:32px; height:32px; display:grid; place-items:center; border-radius:9px; color:var(--fp-muted); background:var(--fp-bg); }
   .fp-dir-isdir .fp-dir-icon { color:var(--fp-accent); background:var(--fp-hover); }
   .fp-dir-name { min-width:0; }
@@ -242,7 +251,7 @@
     max-height:calc(var(--mobile-viewport-height,100dvh) - 32px); overflow:auto; border-radius:24px;
   }
   .fp-share-select, .fp-share-num, .fp-share-link { min-height:44px; font-size:16px; }
-  .fp-share-btn, .fp-share-mini, .fp-error-download,.fp-chooser-btn { min-height:44px; }
+  .fp-share-btn, .fp-share-mini, .fp-error-download,.fp-chooser-btn { min-height:44px; padding:0 12px; }
 
   @media (max-height:560px) {
     .fp-header { min-height:56px; padding-top:4px; padding-bottom:4px; }

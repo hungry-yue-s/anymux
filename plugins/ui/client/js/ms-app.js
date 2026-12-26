@@ -1118,6 +1118,9 @@
                 if (action === 'rename-session') return this._renameSession(serverId, sessionId, contextPayload);
                 if (action === 'close-session') return this._closeSession(serverId, sessionId, contextPayload);
                 if (action === 'open-legacy-terminal') {
+                  if (global.AppShell.isMobileWorkspaceOpen && global.AppShell.isMobileWorkspaceOpen()) {
+                    global.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
+                  }
                   this.allowLegacyTerminal(serverId, sessionId, windowId);
                   global.Router.go({ name: 'terminal', params: { serverId, sessionId, windowId } });
                   return undefined;
@@ -2455,6 +2458,15 @@
           }
           if (action === 'delete-custom-theme') {
             if (global.Theme?.deleteCustomTheme && node.dataset.theme) {
+              if (this._isMobileLayout()) {
+                const label = node.dataset.themeName || node.dataset.theme;
+                if (!await confirmDialog({
+                  title: '删除自定义主题',
+                  message: '确认删除主题“' + label + '”？删除后无法恢复。',
+                  confirmText: '删除',
+                  danger: true,
+                })) return;
+              }
               global.Theme.deleteCustomTheme(node.dataset.theme);
               await refreshAppearance(['theme', 'surface']);
             }
@@ -2489,6 +2501,14 @@
           }
           if (action === 'delete-wallpaper') {
             if (global.Theme?.deleteCustomWallpaper && node.dataset.wpId) {
+              if (this._isMobileLayout()) {
+                if (!await confirmDialog({
+                  title: '删除自定义壁纸',
+                  message: '确认删除这张自定义壁纸？删除后无法恢复。',
+                  confirmText: '删除',
+                  danger: true,
+                })) return;
+              }
               await global.Theme.deleteCustomWallpaper(node.dataset.wpId);
               global.AppShell.toast('已删除自定义壁纸');
               await refreshAppearance(['surface']);
@@ -2546,6 +2566,14 @@
           }
           if (action === 'reset-appearance') {
             if (global.Theme?.resetAppearance) {
+              if (this._isMobileLayout()) {
+                if (!await confirmDialog({
+                  title: '恢复默认外观',
+                  message: '将重置主题、材质壁纸与终端排版为默认设置，是否继续？',
+                  confirmText: '恢复默认',
+                  danger: true,
+                })) return;
+              }
               global.Theme.resetAppearance();
               global.AppShell.toast('已恢复默认外观设置');
               await refreshAppearance(['theme', 'surface', 'terminal']);
@@ -3214,7 +3242,13 @@
       const route = global.Router.current();
       const workspace = global.AppShell.workspace(serverId);
       const session = global.AppShell._findSession(workspace, route.params && route.params.sessionId);
-      const win = global.AppShell._findWindow(session, windowId);
+      let win = session ? global.AppShell._findWindow(session, windowId) : null;
+      if (!win && workspace && Array.isArray(workspace.sessions)) {
+        for (const s of workspace.sessions) {
+          win = global.AppShell._findWindow(s, windowId);
+          if (win) break;
+        }
+      }
       const name = await promptDialog({
         title: '重命名窗口',
         placeholder: '新名称',
@@ -3491,11 +3525,17 @@
         global.document.addEventListener('keydown', this._modalKeydownHandler, true);
       }
       const focusables = this._modalFocusables(dialog);
-      const initial = focusables.find((node) => node.matches && node.matches('input,select,textarea'))
-        || focusables[0]
-        || dialog;
+      const editableInputs = focusables.filter((node) => node.matches && node.matches('input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]),select,textarea'));
+      const skipMobileAutoFocus = this._isMobileLayout() && editableInputs.length > 1;
+      const initial = skipMobileAutoFocus
+        ? dialog
+        : (focusables.find((node) => node.matches && node.matches('input,select,textarea'))
+          || focusables[0]
+          || dialog);
       if (initial && typeof initial.focus === 'function') {
-        try { initial.focus(); } catch (_e) { /* ignore focus errors */ }
+        try { initial.focus({ preventScroll: true }); } catch (_e) {
+          try { initial.focus(); } catch (_err) { /* ignore focus errors */ }
+        }
       }
       if (global.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
         global.AnymuxBackStack.push({

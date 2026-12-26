@@ -973,7 +973,7 @@ html[data-backdrop-active] .sd-header {
   body:has(.ms-app.mode-terminal) .sd-drawer,
   body:has(.ms-app.mode-terminal) .sd-drawer.is-positioned {
     top: auto;
-    bottom: 0;
+    bottom: max(0px, calc(100dvh - var(--mobile-viewport-height, 100dvh) - var(--mobile-viewport-top, 0px)));
     left: 0;
     right: 0;
     width: 100%;
@@ -1015,6 +1015,7 @@ html[data-backdrop-active] .sd-header {
   }
   .sd-drawer [data-sd-action="translucent"],
   .sd-drawer [data-sd-action="pin"],
+  .sd-drawer [data-sd-action="snippet-run"],
   .sd-drawer [data-sd-tab="shell"],
   .sd-drawer [data-sd-panel="shell"],
   .sd-resizer {

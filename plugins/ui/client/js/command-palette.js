@@ -454,6 +454,16 @@ var CommandPalette = (function () {
 
   function open(opener, query) {
     if (_overlay) { _input.focus(); return; }
+    var mobile = isMobileLayout();
+    if (mobile && window.AnymuxMobileOverlay && typeof window.AnymuxMobileOverlay.willOpen === 'function') {
+      window.AnymuxMobileOverlay.willOpen('command-palette', { level: 2 });
+    }
+    if (window.AppShell && window.AppShell.closeMobileToolsSheet) {
+      window.AppShell.closeMobileToolsSheet({ restoreFocus: false, closeParkedWorkspace: true, instant: true });
+    }
+    if (window.AppShell && window.AppShell.closeMobileHostSheet) {
+      window.AppShell.closeMobileHostSheet({ restoreFocus: false, instant: true });
+    }
     if (window.AppShell && window.AppShell.closeMobileWorkspaceSheet) {
       window.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
     }
@@ -465,7 +475,6 @@ var CommandPalette = (function () {
     _all = destinations().concat(commandItems());
     _panes = paneItems();
     _hosts = hostItems();
-    var mobile = isMobileLayout();
     _overlay = document.createElement('div');
     _overlay.className = 'cmd-palette-overlay' + (mobile ? ' cmd-palette-is-mobile' : '');
     var tabsHtml = CATEGORIES.map(function (cat) {
@@ -492,15 +501,25 @@ var CommandPalette = (function () {
     _lastPointerX = null;
     _lastPointerY = null;
     _modeChip.onclick = function () { setMode('all', { fromPrefix: false }); search(_input.value); _input.focus(); };
+    var inputFocusedBeforeTabTap = false;
+    var recordTabPointerDown = function (event) {
+      var btn = event.target && event.target.closest ? event.target.closest('.cmd-palette-tab') : null;
+      if (!btn) return;
+      inputFocusedBeforeTabTap = document.activeElement === _input;
+    };
+    _tabs.addEventListener('pointerdown', recordTabPointerDown);
+    _tabs.addEventListener('mousedown', recordTabPointerDown);
     _tabs.addEventListener('click', function (event) {
       var btn = event.target && event.target.closest ? event.target.closest('.cmd-palette-tab') : null;
       if (!btn || !btn.dataset.category) return;
+      var keepFocus = !mobile || inputFocusedBeforeTabTap || document.activeElement === _input;
+      inputFocusedBeforeTabTap = false;
       var targetMode = btn.dataset.category;
       if (targetMode !== _mode || _modeFromPrefix) {
         setMode(targetMode, { fromPrefix: false });
         search(_input.value);
       }
-      _input.focus();
+      if (keepFocus && _input) _input.focus();
     });
     _input.addEventListener('input', function () {
       // A leading > @ / switches mode; the prefix becomes the chip, not text.
@@ -661,7 +680,7 @@ var CommandPalette = (function () {
           icon: 'search',
           kind: '速查',
           section: 'commands',
-          run: function () { window.ScratchDrawer.openLookup(arg); },
+          run: function () { return window.ScratchDrawer.openLookup(arg); },
         },
         highlight: [],
         metaHighlight: [],
@@ -676,7 +695,7 @@ var CommandPalette = (function () {
         icon: 'terminal',
         kind: '运行',
         section: 'commands',
-        run: function () { window.ScratchDrawer.runCommand(arg); },
+        run: function () { return window.ScratchDrawer.runCommand(arg); },
       },
       highlight: [],
       metaHighlight: [],
@@ -783,7 +802,7 @@ var CommandPalette = (function () {
           item: {
             display: entry.rel.slice(baseStart), meta: at === -1 ? '' : entry.rel.slice(0, at), icon: 'file', kind: '文件',
             key: 'file:' + entry.rel, section: 'files',
-            run: function () { index.open(entry.rel); },
+            run: function () { return index.open(entry.rel); },
           },
           highlight: entry.highlight.filter(function (p) { return p >= baseStart; }).map(function (p) { return p - baseStart; }),
         };
@@ -916,6 +935,9 @@ var CommandPalette = (function () {
 
   function select(item) {
     recordMru(item.key);
+    var backStack = window.AnymuxBackStack;
+    var suspend = Boolean(item && item.run && backStack && typeof backStack.suspendRecycle === 'function' && typeof backStack.resumeRecycle === 'function');
+    if (suspend) backStack.suspendRecycle();
     close(false);
     if (window.AppShell && window.AppShell.closeMobileWorkspaceSheet) {
       window.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
@@ -923,7 +945,26 @@ var CommandPalette = (function () {
     if (window.AppShell && window.AppShell.hideServerPicker) {
       window.AppShell.hideServerPicker();
     }
-    if (item.run) { item.run(); return; }
+    if (item.run) {
+      var resumed = false;
+      var resume = function () {
+        if (resumed) return;
+        resumed = true;
+        if (suspend) backStack.resumeRecycle();
+      };
+      try {
+        var result = item.run();
+        if (result && typeof result.then === 'function') {
+          result.then(resume, resume);
+        } else {
+          resume();
+        }
+      } catch (err) {
+        resume();
+        throw err;
+      }
+      return;
+    }
     // A route selection dismisses a transient file modal, including when the
     // selected destination is the current route and Router.go is a no-op.
     // A docked inspector is separate workspace state and must be retained.

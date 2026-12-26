@@ -1270,6 +1270,32 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
     expect(wbMenu.open).toBe(false);
     expect(host.querySelector('.wb-paste-sheet')).not.toBeNull();
 
+    // Mobile close-pane requires danger confirmation before calling Api.del
+    const delSpy = vi.fn().mockResolvedValue({});
+    const postSpy = vi.fn().mockResolvedValue({ id: '%99' });
+    win.Api.del = delSpy;
+    win.Api.post = postSpy;
+    win.showConfirm = vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true);
+    await sessions[0].options.onAction('close-pane', { paneId: '%1' });
+    expect(win.showConfirm).toHaveBeenCalledTimes(1);
+    expect(delSpy).not.toHaveBeenCalled();
+    await sessions[0].options.onAction('close-pane', { paneId: '%1' });
+    expect(win.showConfirm).toHaveBeenCalledTimes(2);
+    expect(delSpy).toHaveBeenCalledWith(expect.stringContaining('/panes/%251'));
+
+    // Mobile "新建 / 打开…" uses mobile title and standalone direction (never horizontal desktop split)
+    sessions[0].parkedStageSupported = true;
+    const splitPromise = api.split('horizontal', '%1', { interactive: true, allowStandalone: true });
+    await new Promise((r) => setTimeout(r, 15));
+    expect(win.document.querySelector('.wb-pane-picker-title')?.textContent).toBe('新建 / 打开');
+    expect(win.AnymuxBackStack.has('wb-pane-picker')).toBe(true);
+    win.document.querySelector('.wb-pane-picker-confirm').click();
+    await splitPromise;
+    expect(postSpy).toHaveBeenCalledWith(
+      expect.stringContaining('/panes'),
+      expect.objectContaining({ mode: 'standalone' }),
+    );
+
     api.unmount();
     dom.window.close();
   });

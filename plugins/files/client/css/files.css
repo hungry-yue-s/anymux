@@ -413,7 +413,7 @@ body.fp-side-resizing { cursor: col-resize; user-select: none; }
 .fp-md-outline-progress-fill { display: block; width: 100%; height: 100%; background: var(--accent-blue); opacity: 0.72; transform-origin: left center; transform: scaleX(0); }
 .fp-md-outline-popover {
   position: absolute; top: calc(var(--fp-outline-bar-h, 35px) + 6px); left: 12px; right: 12px; max-width: 460px;
-  max-height: min(60vh, calc(100% - 48px)); z-index: 20; display: flex; flex-direction: column; overflow: hidden;
+  max-height: min(60vh, calc(100% - 48px)); z-index: var(--z-fp-popover, 12700); display: flex; flex-direction: column; overflow: hidden;
   border: 1px solid var(--border-subtle); border-radius: var(--radius-float, 12px); background: var(--bg-card); color: var(--text-primary);
   box-shadow: var(--ui-shadow-md);
 }
@@ -946,6 +946,8 @@ html[data-backdrop-active] .fp-xlsx-table thead th {
 .fp-dir-row.fp-dir-isdir .fp-dir-name { color: var(--accent-blue); font-weight: 500; }
 
 .fp-dir-icon { display: inline-flex; align-items: center; justify-content: center; text-align: center; font-size: 1rem; user-select: none; }
+
+.fp-dir-copy-btn { display: none; }
 
 .fp-dir-name {
   overflow: hidden;

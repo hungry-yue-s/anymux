@@ -95,6 +95,8 @@ var FilePreview = (function () {
   var _refreshButton = null;
   var _actionMenu = null;
   var _shareDialogClose = null;
+  var _linkChooserClose = null;
+  var _activeOutlineClose = null;
   var _autoRefreshTimer = null;
   var _refreshPromise = null;
   var _previewGeneration = 0;
@@ -1189,6 +1191,7 @@ var FilePreview = (function () {
     'archive': '<rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/>',
     'chevron-left': '<path d="m15 18-6-6 6-6"/>',
     'upload': '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/>',
+    'copy': '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
     'x': '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
   };
 
@@ -2156,8 +2159,72 @@ var FilePreview = (function () {
     }
   }
 
-  function _handleMobileDockStepBack(fromPopstate) {
+  function _closeTopMobileSubOverlay(fromPopstate) {
+    if (typeof document !== 'undefined') {
+      if (typeof document.__fpActiveSvgDialogClose === 'function') {
+        document.__fpActiveSvgDialogClose({ fromPopstate: false });
+        return true;
+      }
+      if (typeof document.__fpActiveMermaidDialogClose === 'function') {
+        document.__fpActiveMermaidDialogClose({ fromPopstate: false });
+        return true;
+      }
+      if (typeof document.__fpActiveMdImgDialogClose === 'function') {
+        document.__fpActiveMdImgDialogClose({ fromPopstate: false });
+        return true;
+      }
+    }
+    if (_shareDialogClose) {
+      _shareDialogClose(false, { fromPopstate: false });
+      return true;
+    }
+    if (_linkChooserClose) {
+      _linkChooserClose(false, { fromPopstate: false });
+      return true;
+    }
+    if (_actionMenu) {
+      _closeActionMenu({ fromPopstate: false });
+      return true;
+    }
+    if (_activeOutlineClose) {
+      _activeOutlineClose({ fromPopstate: false });
+      return true;
+    }
     var activeTab = _activeDockTab();
+    var scopeRoot = (activeTab && activeTab.modal) || _overlay;
+    if (scopeRoot && scopeRoot.querySelector) {
+      var openFind = scopeRoot.querySelector('.fp-md-find-bar:not([hidden])');
+      if (openFind) {
+        var mdShell = openFind.closest && openFind.closest('.fp-md-shell');
+        if (mdShell && typeof mdShell.__fpCloseMdFind === 'function') {
+          mdShell.__fpCloseMdFind({ fromPopstate: false });
+          return true;
+        }
+        openFind.hidden = true;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  function _handleMobileDockStepBack(fromPopstate) {
+    if (_closeTopMobileSubOverlay(fromPopstate)) {
+      if (fromPopstate) _pushMobileDrawerBack();
+      return true;
+    }
+    var activeTab = _activeDockTab();
+    if (activeTab && activeTab.modal && _hasDirtyEditor(activeTab.modal)) {
+      if (fromPopstate) _pushMobileDrawerBack();
+      var dirtyEditor = activeTab.modal.querySelector('.fp-md-editor[data-fp-dirty="1"]');
+      if (dirtyEditor && typeof dirtyEditor.__fpEditorCancel === 'function') {
+        dirtyEditor.__fpEditorCancel();
+      } else {
+        _confirmDiscardDirty(activeTab.modal, function () {
+          _closeMobileDockDrawer({ fromPopstate: false });
+        });
+      }
+      return true;
+    }
     if (activeTab && !activeTab.block && !activeTab.modeDir && (activeTab.fromDirTabId != null || activeTab.dirContext || _dirContext)) {
       var targetDirTabId = activeTab.fromDirTabId;
       var targetDirPath = activeTab.dirContext || _dirContext;
@@ -2219,26 +2286,20 @@ var FilePreview = (function () {
 
   function _handleMobileModalBack(info) {
     var fromPopstate = Boolean(info && info.source === 'popstate');
-    if (typeof document !== 'undefined') {
-      if (typeof document.__fpActiveSvgDialogClose === 'function') {
-        document.__fpActiveSvgDialogClose();
-        _pushMobileModalBack();
-        return;
-      }
-      if (typeof document.__fpActiveMermaidDialogClose === 'function') {
-        document.__fpActiveMermaidDialogClose();
-        _pushMobileModalBack();
-        return;
-      }
-    }
-    if (_shareDialogClose) {
-      _shareDialogClose(false);
+    if (_closeTopMobileSubOverlay(fromPopstate)) {
       _pushMobileModalBack();
       return;
     }
-    if (_actionMenu) {
-      _closeActionMenu();
+    if (_overlay && _hasDirtyEditor(_overlay)) {
       _pushMobileModalBack();
+      var dirtyEditor = _overlay.querySelector('.fp-md-editor[data-fp-dirty="1"]');
+      if (dirtyEditor && typeof dirtyEditor.__fpEditorCancel === 'function') {
+        dirtyEditor.__fpEditorCancel();
+      } else {
+        _confirmDiscardDirty(_overlay, function () {
+          close({ fromPopstate: false });
+        });
+      }
       return;
     }
     if (_dirContext && (!_currentFile || !_currentFile.isDirectory)) {
@@ -4787,7 +4848,7 @@ var FilePreview = (function () {
   // One shared anchored popup for the toolbar's menu buttons. It lives on
   // document.body rather than inside the header because .fp-modal clips
   // overflow, and only one menu is ever open at a time.
-  function _closeActionMenu() {
+  function _closeActionMenu(opts) {
     var menu = _actionMenu;
     if (!menu) return;
     _actionMenu = null;
@@ -4798,6 +4859,9 @@ var FilePreview = (function () {
     if (menu.scrim) menu.scrim.remove();
     menu.anchor.classList.remove('is-active');
     menu.anchor.setAttribute('aria-expanded', 'false');
+    if (menu.backStackPushed && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+      window.AnymuxBackStack.remove('fp-action-menu', { fromPopstate: Boolean(opts && opts.fromPopstate) });
+    }
   }
 
   // items: [{ label, hint, icon, disabled, run }]. `icon` is trusted SVG
@@ -4904,7 +4968,11 @@ var FilePreview = (function () {
       if (item.disabled) {
         btn.disabled = true;
       } else {
-        btn.addEventListener('click', function () { _closeActionMenu(); anchor.focus(); item.run(); });
+        btn.addEventListener('click', function (ev) {
+          _closeActionMenu();
+          if (!_isMobileReader() || (ev && ev.detail === 0)) anchor.focus();
+          item.run();
+        });
       }
       el.appendChild(btn);
     });
@@ -4915,7 +4983,10 @@ var FilePreview = (function () {
       scrim.type = 'button';
       scrim.className = 'fp-menu-scrim';
       scrim.setAttribute('aria-label', '关闭文件操作');
-      scrim.addEventListener('click', function () { _closeActionMenu(); anchor.focus(); });
+      scrim.addEventListener('click', function (ev) {
+        _closeActionMenu();
+        if (ev && ev.detail === 0) anchor.focus();
+      });
       document.body.appendChild(scrim);
     }
     document.body.appendChild(el);
@@ -4952,14 +5023,26 @@ var FilePreview = (function () {
     document.addEventListener('keydown', onKeydown, true);
     window.addEventListener('resize', onDismiss);
 
+    var backStackPushed = false;
+    if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+      backStackPushed = Boolean(window.AnymuxBackStack.push({
+        id: 'fp-action-menu',
+        level: 3,
+        label: anchor.getAttribute('aria-label') || '文件操作',
+        onBack: function (info) {
+          _closeActionMenu({ fromPopstate: Boolean(info && info.source === 'popstate') });
+        },
+      }));
+    }
+
     _actionMenu = {
-      el: el, anchor: anchor, scrim: scrim,
+      el: el, anchor: anchor, scrim: scrim, backStackPushed: backStackPushed,
       onOutside: onOutside, onKeydown: onKeydown, onDismiss: onDismiss,
     };
     anchor.classList.add('is-active');
     anchor.setAttribute('aria-expanded', 'true');
     var first = el.querySelector('.fp-menu-item:not([disabled])');
-    if (first) first.focus();
+    if (first && !_isMobileReader()) first.focus();
   }
 
   function _mermaidHex(value, fallback) {
@@ -5569,7 +5652,8 @@ var FilePreview = (function () {
           viewport.scrollLeft = drag.left - (e.clientX - drag.x);
           viewport.scrollTop = drag.top - (e.clientY - drag.y);
         }
-        function closeViewer() {
+        var mermaidBackPushed = false;
+        function closeViewer(closeOpts) {
           if (closed) return;
           closed = true;
           stopDrag();
@@ -5584,12 +5668,26 @@ var FilePreview = (function () {
           }
           embed.__fpMermaidClose = null;
           if (doc.__fpActiveMermaidDialogClose === closeViewer) doc.__fpActiveMermaidDialogClose = null;
+          if (mermaidBackPushed && win.AnymuxBackStack && typeof win.AnymuxBackStack.remove === 'function') {
+            mermaidBackPushed = false;
+            win.AnymuxBackStack.remove('fp-mermaid-dialog', { fromPopstate: Boolean(closeOpts && closeOpts.fromPopstate) });
+          }
           var restoreTarget = (opener && opener !== doc.body && opener.isConnected && !opener.disabled
             && typeof opener.focus === 'function')
             ? opener
             : (openButton && openButton.isConnected && !openButton.disabled
               && typeof openButton.focus === 'function' ? openButton : null);
-          if (restoreTarget) restoreTarget.focus();
+          if (restoreTarget && !(win.MobileUI && typeof win.MobileUI.isMobile === 'function' && win.MobileUI.isMobile())) restoreTarget.focus();
+        }
+        if (win.AnymuxBackStack && typeof win.AnymuxBackStack.push === 'function') {
+          mermaidBackPushed = Boolean(win.AnymuxBackStack.push({
+            id: 'fp-mermaid-dialog',
+            level: 4,
+            label: 'Mermaid 图表',
+            onBack: function (info) {
+              closeViewer({ fromPopstate: Boolean(info && info.source === 'popstate') });
+            },
+          }));
         }
 
         function notify(msg) {
@@ -6618,14 +6716,29 @@ var FilePreview = (function () {
     function onFocus(e) {
       if (!paletteOpen() && !ov.contains(e.target)) box.querySelector('#fpShareCancel').focus();
     }
-    function closeDlg(restoreFocus) {
+    var shareBackPushed = false;
+    function closeDlg(restoreFocus, closeOpts) {
       document.removeEventListener('keydown', onKey, true);
       document.removeEventListener('focusin', onFocus);
       ov.remove();
       if (_shareDialogClose === closeDlg) _shareDialogClose = null;
-      if (restoreFocus !== false && opener && opener.isConnected && !opener.disabled) opener.focus();
+      if (shareBackPushed && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+        shareBackPushed = false;
+        window.AnymuxBackStack.remove('fp-share-dialog', { fromPopstate: Boolean(closeOpts && closeOpts.fromPopstate) });
+      }
+      if (restoreFocus !== false && !_isMobileReader() && opener && opener.isConnected && !opener.disabled) opener.focus();
     }
     _shareDialogClose = closeDlg;
+    if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+      shareBackPushed = Boolean(window.AnymuxBackStack.push({
+        id: 'fp-share-dialog',
+        level: 4,
+        label: '内网分享',
+        onBack: function (info) {
+          closeDlg(false, { fromPopstate: Boolean(info && info.source === 'popstate') });
+        },
+      }));
+    }
     document.addEventListener('keydown', onKey, true);
     document.addEventListener('focusin', onFocus);
     box.querySelector('#fpShareCancel').addEventListener('click', function () { closeDlg(); });
@@ -9740,7 +9853,8 @@ var FilePreview = (function () {
           && window.getComputedStyle(el).display !== 'none' && window.getComputedStyle(el).visibility !== 'hidden';
       });
     }
-    function closeDialog() {
+    var svgBackPushed = false;
+    function closeDialog(closeOpts) {
       if (closed) return;
       closed = true;
       document.removeEventListener('keydown', onKeydown, true);
@@ -9752,9 +9866,23 @@ var FilePreview = (function () {
       if (document.__fpActiveSvgDialogClose === closeDialog) {
         document.__fpActiveSvgDialogClose = null;
       }
-      if (opener && opener.isConnected && !opener.disabled && typeof opener.focus === 'function') {
+      if (svgBackPushed && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+        svgBackPushed = false;
+        window.AnymuxBackStack.remove('fp-svg-dialog', { fromPopstate: Boolean(closeOpts && closeOpts.fromPopstate) });
+      }
+      if (!_isMobileReader() && opener && opener.isConnected && !opener.disabled && typeof opener.focus === 'function') {
         opener.focus();
       }
+    }
+    if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+      svgBackPushed = Boolean(window.AnymuxBackStack.push({
+        id: 'fp-svg-dialog',
+        level: 4,
+        label: 'SVG 图像',
+        onBack: function (info) {
+          closeDialog({ fromPopstate: Boolean(info && info.source === 'popstate') });
+        },
+      }));
     }
     function onKeydown(e) {
       if (window.CommandPalette && window.CommandPalette.isOpen && window.CommandPalette.isOpen()) return;
@@ -10817,7 +10945,12 @@ var FilePreview = (function () {
       updateBarLabels(activeIdx);
     }
 
-    function setOpen(next) {
+    var outlineBackPushed = false;
+    var closeOutlineFromBack = function (opts) {
+      setOpen(false, opts);
+    };
+
+    function setOpen(next, opts) {
       var openState = !!next;
       if (openState === isOpen) return;
       isOpen = openState;
@@ -10848,6 +10981,17 @@ var FilePreview = (function () {
         bar.classList.add('is-open');
         popover.classList.add('is-open');
         toggleBtn.setAttribute('aria-expanded', 'true');
+        _activeOutlineClose = closeOutlineFromBack;
+        if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+          outlineBackPushed = Boolean(window.AnymuxBackStack.push({
+            id: 'fp-md-outline',
+            level: 3,
+            label: '文档目录',
+            onBack: function (info) {
+              setOpen(false, { fromPopstate: Boolean(info && info.source === 'popstate') });
+            },
+          }));
+        }
         syncActive();
         if (activeIdx >= 0 && linkNodes[activeIdx] && nav.clientHeight > 0) {
           var targetLink = linkNodes[activeIdx];
@@ -10858,6 +11002,11 @@ var FilePreview = (function () {
         bar.classList.remove('is-open');
         popover.classList.remove('is-open');
         toggleBtn.setAttribute('aria-expanded', 'false');
+        if (_activeOutlineClose === closeOutlineFromBack) _activeOutlineClose = null;
+        if (outlineBackPushed && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+          outlineBackPushed = false;
+          window.AnymuxBackStack.remove('fp-md-outline', { fromPopstate: Boolean(opts && opts.fromPopstate) });
+        }
       }
     }
 
@@ -11047,6 +11196,11 @@ var FilePreview = (function () {
     }
 
     function dispose() {
+      if (_activeOutlineClose === closeOutlineFromBack) _activeOutlineClose = null;
+      if (outlineBackPushed && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+        outlineBackPushed = false;
+        window.AnymuxBackStack.remove('fp-md-outline', { fromPopstate: false });
+      }
       document.removeEventListener('mousedown', onDocMousedown);
       document.removeEventListener('keydown', onDocKeydown, true);
       if (scrollBound && scrollTarget) {
@@ -12639,11 +12793,28 @@ var FilePreview = (function () {
     file.innerHTML = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false">'
       + '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>'
       + '<span>文件</span>';
-    function closeChooser(restoreFocus) {
+    var chooserBackPushed = false;
+    function closeChooser(restoreFocus, closeOpts) {
       ov.remove();
-      if (restoreFocus && opener && opener.isConnected && !opener.disabled && typeof opener.focus === 'function') {
+      if (_linkChooserClose === closeChooser) _linkChooserClose = null;
+      if (chooserBackPushed && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+        chooserBackPushed = false;
+        window.AnymuxBackStack.remove('fp-link-chooser', { fromPopstate: Boolean(closeOpts && closeOpts.fromPopstate) });
+      }
+      if (restoreFocus && !_isMobileReader() && opener && opener.isConnected && !opener.disabled && typeof opener.focus === 'function') {
         opener.focus();
       }
+    }
+    _linkChooserClose = closeChooser;
+    if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+      chooserBackPushed = Boolean(window.AnymuxBackStack.push({
+        id: 'fp-link-chooser',
+        level: 4,
+        label: '选择打开方式',
+        onBack: function (info) {
+          closeChooser(false, { fromPopstate: Boolean(info && info.source === 'popstate') });
+        },
+      }));
     }
     ov.addEventListener('click', function (e) { if (e.target === ov) closeChooser(true); });
     web.addEventListener('click', function () {
@@ -14562,6 +14733,21 @@ var FilePreview = (function () {
           row.appendChild(name);
           row.appendChild(size);
           row.appendChild(mtime);
+
+          if (!entry.unreadable) {
+            var copyPathBtn = document.createElement('button');
+            copyPathBtn.type = 'button';
+            copyPathBtn.className = 'fp-dir-copy-btn';
+            copyPathBtn.setAttribute('aria-label', '复制路径 ' + entry.name);
+            copyPathBtn.title = '复制路径';
+            copyPathBtn.innerHTML = _iconSvg('copy', 'sm');
+            copyPathBtn.addEventListener('click', function (ev) {
+              ev.stopPropagation();
+              _copyText(fullPath);
+              _toast('路径已复制');
+            });
+            row.appendChild(copyPathBtn);
+          }
 
           var activate = function () {
             if (entry.unreadable) return;

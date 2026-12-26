@@ -420,6 +420,9 @@ var Blocks = (function () {
         if (!validate()) return;
         finish(input ? input.value : true);
       }
+      var isMobile = typeof window !== 'undefined' && ((window.MobileUI && typeof window.MobileUI.isMobile === 'function')
+        ? Boolean(window.MobileUI.isMobile())
+        : (window.innerWidth || 1280) < 768);
       function finish(value, finishOpts) {
         if (finished) return;
         finished = true;
@@ -427,7 +430,7 @@ var Blocks = (function () {
           window.AnymuxBackStack.remove(backId, { fromPopstate: Boolean(finishOpts && finishOpts.fromPopstate) });
         }
         overlay.remove();
-        if (previous && previous.focus && previous.isConnected) previous.focus({ preventScroll: true });
+        if (!isMobile && previous && previous.focus && previous.isConnected) previous.focus({ preventScroll: true });
         resolve(value === null ? (input ? null : false) : value);
       }
       if (typeof window !== 'undefined' && window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
@@ -453,7 +456,14 @@ var Blocks = (function () {
         }
       });
       validate();
-      setTimeout(function () { (input || (options.danger ? cancel : ok)).focus(); if (input) input.select(); }, 0);
+      setTimeout(function () {
+        if (input) {
+          input.focus();
+          input.select();
+        } else if (!isMobile) {
+          (options.danger ? cancel : ok).focus();
+        }
+      }, 0);
     });
   }
 

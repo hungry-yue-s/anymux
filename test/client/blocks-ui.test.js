@@ -489,17 +489,66 @@ describe('BlockHost & inline diff review note regressions', () => {
       expect(win.AnymuxBackStack.handleBack()).toBe(true);
       expect(box.querySelector('.blk-diff-note-editor')).toBeNull();
 
-      // Blocks.ui.confirmAction wires to AnymuxBackStack (L4) and resolves false on Back
+      // Blocks.ui.confirmAction wires to AnymuxBackStack (L4), skips button auto-focus on mobile, and resolves false on Back
       let confirmed = 'pending';
       const pendingConfirm = win.Blocks.ui.confirmAction({ title: '确认删除', message: '操作不可撤销', danger: true })
         .then((res) => { confirmed = res; });
       expect(win.document.querySelector('.blk-dialog-overlay')).not.toBeNull();
+      await new Promise((r) => setTimeout(r, 10));
+      expect(win.document.activeElement).not.toBe(win.document.querySelector('.blk-dialog .blk-btn'));
       expect(win.AnymuxBackStack.top().level).toBe(4);
       expect(win.AnymuxBackStack.handleBack()).toBe(true);
       expect(win.document.querySelector('.blk-dialog-overlay')).toBeNull();
       expect(win.AnymuxBackStack.depth()).toBe(0);
       await pendingConfirm;
       expect(confirmed).toBe(false);
+
+      // BlockHost compact dock menu relabels hide button to '关闭预览' and skips focusing the trigger on mobile
+      const dockHost = win.document.createElement('div');
+      win.document.body.appendChild(dockHost);
+      let dockHidden = 0;
+      let extraRan = 0;
+      win.Api = { activeServerId: () => 'local', nodeUrl: (_s, p) => p };
+      win.FilePreview = {
+        blockDock: {
+          available: () => true,
+          context: () => 'local\u0000s1:@1',
+          hide: () => { dockHidden += 1; },
+          show: () => {},
+          sync: (items) => {
+            dockHost.replaceChildren(...items.map((it) => it.element));
+          },
+          activate: () => {},
+          onChange: () => {},
+          onReorder: () => {},
+          onWindowChange: () => {},
+          onWindowsGone: () => {},
+        },
+      };
+      win.eval(fs.readFileSync('plugins/ui/client/js/block-host.js', 'utf8'));
+      const toolbar = win.document.createElement('div');
+      win.BlockHost.register('mobile-dock-demo', {
+        title: 'Demo',
+        icon: 'git',
+        defaultMode: 'dock',
+        create: () => ({
+          el: toolbar,
+          toolbar,
+          dockMenuItems: () => [{ label: '刷新', run: () => { extraRan += 1; } }],
+        }),
+      });
+      win.BlockHost.open('mobile-dock-demo', {}, { mode: 'dock' });
+      const moreBtn = toolbar.querySelector('.blk-window-menu > summary');
+      const menuItems = [...toolbar.querySelectorAll('.blk-window-menu .blk-menu-item')];
+      const hideBtn = menuItems.find((b) => b.textContent === '关闭预览');
+      expect(hideBtn).toBeDefined();
+      expect(menuItems.find((b) => b.textContent === '刷新')).toBeDefined();
+      menuItems.find((b) => b.textContent === '刷新').click();
+      expect(extraRan).toBe(1);
+      expect(win.document.activeElement).not.toBe(moreBtn);
+      hideBtn.click();
+      expect(dockHidden).toBe(1);
+      expect(win.document.activeElement).not.toBe(moreBtn);
     } finally {
       dom.window.close();
     }
@@ -508,6 +557,8 @@ describe('BlockHost & inline diff review note regressions', () => {
   it('exports Slice 3B & coordinated Slice 3C mobile classes in blocks.css', () => {
     const css = fs.readFileSync('plugins/ui/client/css/blocks.css', 'utf8');
     expect(css).toContain('.fp-dock-tab .blk-svg { flex: none; width: 16px; height: 16px;');
+    expect(css).toMatch(/\.blk-dialog \.blk-btn\s*\{[^}]*min-height:\s*44px;/);
+    expect(css).toMatch(/\.blk-dialog-input\s*\{[^}]*min-height:\s*44px;/);
     for (const selector of [
       '.git-mobile-back-btn',
       '.git-mobile-detail-bar',

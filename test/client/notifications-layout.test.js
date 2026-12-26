@@ -1014,6 +1014,11 @@ describe('notification real-time auto-clear & multi-server sync', () => {
     expect(css).toContain('border-radius: 0 0 24px 24px;');
     expect(css).toContain('.notification-panel.notification-mobile-sheet::after');
     expect(css).toContain('min(76dvh, calc(var(--mobile-viewport-height, 100dvh) - 64px))');
+    // Slice F3: mobile sheet flex scroll budget so sticky header + needs-you never starve history list
+    expect(css).toMatch(/\.notification-panel\.notification-mobile-sheet\s*\{[^}]*overflow:\s*hidden;/);
+    expect(css).toMatch(/\.notification-mobile-sheet\s+\.notification-panel-header\s*\{[^}]*flex:\s*0\s+0\s+auto;/);
+    expect(css).toMatch(/\.notification-mobile-sheet\s+\.notification-needs-you\s*\{[^}]*max-height:\s*55%;[^}]*overflow-y:\s*auto;/);
+    expect(css).toMatch(/\.notification-mobile-sheet\s+\.notification-list\s*\{[^}]*flex:\s*1\s+1\s+auto;[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/);
 
     dom = new JSDOM('<button id="bell" class="workspace-notification">通知</button>', {
       url: 'https://panel.example/', runScripts: 'outside-only',
