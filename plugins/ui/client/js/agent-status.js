@@ -308,6 +308,7 @@
   };
 
   var SPINNER_PERIOD_MS = 850;
+  var AURA_PERIOD_MS = 2200;
   var DONE_FRESH_MS = 30 * 60 * 1000;
 
   function isDoneFresh(updatedAt, now) {
@@ -393,16 +394,17 @@
       return '';
     }
     if (status === 'working') {
-      var isOrbit = Boolean(opts.orbit);
-      var r = isOrbit ? '7' : '5.5';
-      var sw = isOrbit ? '1.35' : '1.8';
-      var dash = isOrbit ? '15 29' : '14 22';
-      var cls = isOrbit ? 'agent-state-ico is-working is-orbit' : 'agent-state-ico is-working';
-      return '<span class="' + cls + '" aria-hidden="true" title="Agent 正在执行">'
+      if (opts.aura || opts.orbit) {
+        return '<span class="agent-state-ico is-working is-aura" aria-hidden="true" title="Agent 正在执行">'
+          + '<span class="agent-aura-glow"></span>'
+          + '<span class="agent-aura-wave"></span>'
+          + '</span>';
+      }
+      return '<span class="agent-state-ico is-working" aria-hidden="true" title="Agent 正在执行">'
         + '<span class="agent-spinner">'
         + '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">'
-        + '<circle cx="8" cy="8" r="' + r + '" stroke="currentColor" stroke-opacity="0.22" stroke-width="' + sw + '"/>'
-        + '<circle cx="8" cy="8" r="' + r + '" stroke="currentColor" stroke-width="' + sw + '" stroke-linecap="round" stroke-dasharray="' + dash + '"/></svg>'
+        + '<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-opacity="0.22" stroke-width="1.8"/>'
+        + '<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="14 22"/></svg>'
         + '</span>'
         + '</span>';
     }
@@ -476,6 +478,13 @@
     for (var i = 0; i < nodes.length; i += 1) {
       if (!nodes[i].style.animationDelay) {
         nodes[i].style.animationDelay = delay;
+      }
+    }
+    var auraDelay = '-' + Math.round(now % AURA_PERIOD_MS) + 'ms';
+    var auraNodes = scope.querySelectorAll('.agent-state-ico.is-working.is-aura .agent-aura-glow, .agent-state-ico.is-working.is-aura .agent-aura-wave');
+    for (var j = 0; j < auraNodes.length; j += 1) {
+      if (!auraNodes[j].style.animationDelay) {
+        auraNodes[j].style.animationDelay = auraDelay;
       }
     }
   }

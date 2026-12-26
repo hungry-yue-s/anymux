@@ -850,10 +850,10 @@
         var iconHtml = global.AgentIcons.appIcon(appKind || 'shell', 'live-' + pane.id);
         var isWorkingItem = item.status === 'working';
         var statusHtml = global.AgentIcons.statusIcon(item.status, info.unread, {
-          surface: 'pane', updatedAt: info.updatedAt, interactiveKind: kind, orbit: isWorkingItem,
+          surface: 'pane', updatedAt: info.updatedAt, interactiveKind: kind, aura: isWorkingItem,
         });
         var leadIconHtml = isWorkingItem
-          ? '<span class="agent-ico-orbit is-working-orbit">' + statusHtml + iconHtml + '</span>'
+          ? '<span class="agent-ico-aura is-working-aura">' + statusHtml + iconHtml + '</span>'
           : iconHtml;
         var tsBucket = info.updatedAt ? Math.floor(Number(info.updatedAt) / 15000) * 15000 : 0;
         var relTime = tsBucket ? global.AgentIcons.formatRelativeTime(tsBucket) : '';
@@ -1285,11 +1285,11 @@
               surface: 'pane',
               updatedAt: info.updatedAt,
               interactiveKind: info.interactiveKind,
-              orbit: info.status === 'working',
+              aura: info.status === 'working',
             });
         var agentAppHtml = global.AgentIcons.appIcon(info.appKind || info.agentType || 'shell', 'pane-' + pane.id);
         var agentLeadHtml = (info.status === 'working' && agentStatusHtml)
-          ? '<span class="agent-ico-orbit is-working-orbit">' + agentStatusHtml + agentAppHtml + '</span>'
+          ? '<span class="agent-ico-aura is-working-aura">' + agentStatusHtml + agentAppHtml + '</span>'
           : (agentStatusHtml + agentAppHtml);
 
         return '<div class="tree-agent-row' + stateClass + (childrenHtml ? ' has-children' : '') + '" data-pane="' + esc(pane.id) + '" data-session="' + esc(session.id) + '" data-window="' + esc(win.id) + '" data-server-id="' + esc(serverId) + '">'
@@ -1395,11 +1395,11 @@
               surface: 'pane',
               updatedAt: info && info.updatedAt,
               interactiveKind: info && info.interactiveKind,
-              orbit: Boolean(isWorkingPane && appIconHtml),
+              aura: Boolean(isWorkingPane && appIconHtml),
             })
           : '';
         var paneLeadHtml = (isWorkingPane && statusHtml && appIconHtml)
-          ? '<span class="agent-ico-orbit is-working-orbit">' + statusHtml + appIconHtml + '</span>'
+          ? '<span class="agent-ico-aura is-working-aura">' + statusHtml + appIconHtml + '</span>'
           : (statusHtml + appIconHtml);
 
         var cue = isQuestion

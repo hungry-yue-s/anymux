@@ -1920,9 +1920,9 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     });
 
     expect(pane1.querySelector('.pane-proc-ico .agent-app-icon.is-kind-dsh img.agent-app-img')).not.toBeNull();
-    expect(pane1.querySelector('.pane-ico-stack').classList.contains('is-working-orbit')).toBe(true);
+    expect(pane1.querySelector('.pane-ico-stack').classList.contains('is-working-aura')).toBe(true);
     expect(pane1.querySelector('.pane-agent-state').hidden).toBe(false);
-    expect(pane1.querySelector('.pane-agent-state .agent-state-ico.is-working.is-orbit')).not.toBeNull();
+    expect(pane1.querySelector('.pane-agent-state .agent-state-ico.is-working.is-aura .agent-aura-glow')).not.toBeNull();
     expect(pane1.querySelector('.pane-title').textContent).toBe('🐋 解释 MAS 的 HWID');
     expect(pane1.querySelector('.pane-cmd-chip').textContent).toBe('DeepSeek Harness');
 
@@ -1936,7 +1936,7 @@ describe('SeamWindowSession multi-pane workbench session', () => {
       windows: { '@1': { windowId: '@1', status: 'done', unread: true, agentCount: 1, updatedAt: recentTs } },
       sessions: { '$1': { sessionId: '$1', status: 'done', unread: true, agentCount: 1, updatedAt: recentTs } },
     });
-    expect(pane1.querySelector('.pane-ico-stack').classList.contains('is-working-orbit')).toBe(false);
+    expect(pane1.querySelector('.pane-ico-stack').classList.contains('is-working-aura')).toBe(false);
     expect(pane1.querySelector('.pane-agent-state').hidden).toBe(false);
     expect(pane1.querySelector('.pane-agent-state .agent-state-ico.is-done.is-unread')).not.toBeNull();
 

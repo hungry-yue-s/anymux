@@ -789,14 +789,16 @@ describe('AgentIcons & AgentStatus UI integration', () => {
     expect(timerNode.textContent).toBe('剩余 5m');
   });
 
-  it('integrates working spinner as an orbit ring around app icons in live strip and agent rows', () => {
+  it('integrates working indicator as a soft breathing aura behind full-size app icons in live strip and agent rows', () => {
     const w = bootSidebarDom();
     const now = Date.now();
-    const orbitHtml = w.AgentIcons.statusIcon('working', false, { surface: 'pane', orbit: true });
-    expect(orbitHtml).toContain('is-orbit');
-    expect(orbitHtml).toContain('r="7"');
+    const auraHtml = w.AgentIcons.statusIcon('working', false, { surface: 'pane', aura: true });
+    expect(auraHtml).toContain('is-aura');
+    expect(auraHtml).toContain('agent-aura-glow');
+    expect(auraHtml).toContain('agent-aura-wave');
+    expect(auraHtml).not.toContain('agent-spinner');
     const plainHtml = w.AgentIcons.statusIcon('working', false, { surface: 'pane' });
-    expect(plainHtml).not.toContain('is-orbit');
+    expect(plainHtml).not.toContain('is-aura');
     expect(plainHtml).toContain('r="5.5"');
 
     w.Store.setServers([{ id: 'local', name: 'local', kind: 'local' }]);
@@ -823,18 +825,18 @@ describe('AgentIcons & AgentStatus UI integration', () => {
 
     const tree = w.document.getElementById('tree');
     tree.innerHTML = w.AppShell._renderTree('local', { name: 'terminal', params: { serverId: 'local', sessionId: '$1', windowId: '@1', paneId: '%1' } });
-    const liveOrbit = tree.querySelector('.sb-live-item.is-working .agent-ico-orbit.is-working-orbit');
-    expect(liveOrbit).not.toBeNull();
-    expect(liveOrbit.querySelector('.agent-state-ico.is-working.is-orbit .agent-spinner')).not.toBeNull();
-    expect(liveOrbit.querySelector('.agent-app-icon.is-kind-claude')).not.toBeNull();
+    const liveAura = tree.querySelector('.sb-live-item.is-working .agent-ico-aura.is-working-aura');
+    expect(liveAura).not.toBeNull();
+    expect(liveAura.querySelector('.agent-state-ico.is-working.is-aura .agent-aura-glow')).not.toBeNull();
+    expect(liveAura.querySelector('.agent-app-icon.is-kind-claude')).not.toBeNull();
 
-    // Standalone pill count remains separate
-    expect(tree.querySelector('.sb-win-pill.is-working .agent-state-ico.is-working:not(.is-orbit)')).not.toBeNull();
+    // Standalone pill count remains spinner
+    expect(tree.querySelector('.sb-win-pill.is-working .agent-state-ico.is-working .agent-spinner')).not.toBeNull();
 
     tree.innerHTML = w.AppShell._renderAgentRows('local', { id: '$1' }, { id: '@1', index: 0, name: 'dev', panes: [{ id: '%1', index: 0, command: 'claude' }] }, {});
-    const rowOrbit = tree.querySelector('.tree-agent-btn .agent-ico-orbit.is-working-orbit');
-    expect(rowOrbit).not.toBeNull();
-    expect(rowOrbit.querySelector('.agent-state-ico.is-working.is-orbit')).not.toBeNull();
-    expect(rowOrbit.querySelector('.agent-app-icon.is-kind-claude')).not.toBeNull();
+    const rowAura = tree.querySelector('.tree-agent-btn .agent-ico-aura.is-working-aura');
+    expect(rowAura).not.toBeNull();
+    expect(rowAura.querySelector('.agent-state-ico.is-working.is-aura .agent-aura-glow')).not.toBeNull();
+    expect(rowAura.querySelector('.agent-app-icon.is-kind-claude')).not.toBeNull();
   });
 });

@@ -531,85 +531,71 @@ html[data-color-scheme="light"] :where(.wb-stage.terminal-view, .wb-history) {
 }
 .pane-proc-ico .icon-svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
 .pane-proc-ico > .agent-app-icon { width: 15px; height: 15px; }
-.pane-ico-stack.is-working-orbit {
+.pane-ico-stack.is-working-aura {
   position: relative;
   width: 20px;
   height: 20px;
   justify-content: center;
   gap: 0;
 }
-.pane-ico-stack.is-working-orbit > .pane-agent-state {
+.pane-ico-stack.is-working-aura > .pane-agent-state {
   position: absolute;
   inset: 0;
   width: 20px;
   height: 20px;
+  z-index: 0;
   pointer-events: none;
 }
-.pane-ico-stack.is-working-orbit > .pane-agent-state > .agent-state-ico.is-working.is-orbit,
-.pane-ico-stack.is-working-orbit > .pane-agent-state > .agent-state-ico.is-working.is-orbit .agent-spinner,
-.pane-ico-stack.is-working-orbit > .pane-agent-state > .agent-state-ico.is-working.is-orbit .agent-spinner > svg {
-  width: 20px;
-  height: 20px;
+.pane-ico-stack.is-working-aura > .pane-agent-state > .agent-state-ico.is-working.is-aura {
+  width: 100%;
+  height: 100%;
   flex: none;
+  position: relative;
 }
-.pane-ico-stack.is-working-orbit > .pane-proc-ico {
-  width: 11px;
-  height: 11px;
-}
-.pane-ico-stack.is-working-orbit > .pane-proc-ico > .agent-app-icon,
-.pane-ico-stack.is-working-orbit > .pane-proc-ico > .agent-app-icon > svg,
-.pane-ico-stack.is-working-orbit > .pane-proc-ico > .agent-app-icon > img.agent-app-img {
-  width: 11px;
-  height: 11px;
-  flex: none;
-}
-.pane-ico-stack.is-working-orbit > .pane-proc-ico > .agent-app-icon.is-letter {
-  font-size: 7.5px;
+.pane-ico-stack.is-working-aura > .pane-proc-ico {
+  position: relative;
+  z-index: 1;
+  width: 15px;
+  height: 15px;
 }
 .seam-pane.is-active .pane-proc-ico:not(:has(.is-agent)) { color: var(--workspace-text, var(--text-primary)); }
 .pane-proc-ico.is-claude { color: var(--accent-orange, #ff9e64); }
 .pane-proc-ico.is-codex { color: var(--accent-cyan, var(--accent-blue)); }
 .pane-proc-ico.is-git { color: var(--accent-green, #9ece6a); }
 .seam-mobile-pane-ico { display: inline-flex; align-items: center; gap: 3px; flex: none; }
-.seam-mobile-pane-ico.is-working-orbit {
+.seam-mobile-pane-ico.is-working-aura {
   position: relative;
   width: 20px;
   height: 20px;
   justify-content: center;
   gap: 0;
 }
-.seam-mobile-pane-ico.is-working-orbit > .agent-state-ico.is-working.is-orbit {
+.seam-mobile-pane-ico.is-working-aura > .agent-state-ico.is-working.is-aura {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
   flex: none;
+  z-index: 0;
   pointer-events: none;
 }
-.seam-mobile-pane-ico.is-working-orbit > .agent-state-ico.is-working.is-orbit .agent-spinner,
-.seam-mobile-pane-ico.is-working-orbit > .agent-state-ico.is-working.is-orbit .agent-spinner > svg {
-  width: 100%;
-  height: 100%;
+.seam-mobile-pane-ico.is-working-aura > .agent-app-icon {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 15px;
+  width: 15px;
+  height: 15px;
 }
-.seam-mobile-pane-ico.is-working-orbit > .agent-app-icon,
-.seam-mobile-pane-ico.is-working-orbit > .agent-app-icon > svg,
-.seam-mobile-pane-ico.is-working-orbit > .agent-app-icon > img.agent-app-img {
-  width: 11px;
-  height: 11px;
-  flex: none;
-}
-.seam-mobile-pane-ico.is-working-orbit > .agent-app-icon.is-letter {
-  font-size: 7.5px;
-}
-.seam-mobile-header-switcher .seam-mobile-pane-ico.is-working-orbit {
+.seam-mobile-header-switcher .seam-mobile-pane-ico.is-working-aura {
   width: 22px;
   height: 22px;
 }
-.seam-mobile-header-switcher .seam-mobile-pane-ico.is-working-orbit > .agent-app-icon,
-.seam-mobile-header-switcher .seam-mobile-pane-ico.is-working-orbit > .agent-app-icon > svg,
-.seam-mobile-header-switcher .seam-mobile-pane-ico.is-working-orbit > .agent-app-icon > img.agent-app-img {
-  width: 12px;
-  height: 12px;
+.seam-mobile-header-switcher .seam-mobile-pane-ico.is-working-aura > .agent-app-icon,
+.seam-mobile-header-switcher .seam-mobile-pane-ico.is-working-aura > .agent-app-icon > svg,
+.seam-mobile-header-switcher .seam-mobile-pane-ico.is-working-aura > .agent-app-icon > img.agent-app-img {
+  width: 16px;
+  height: 16px;
+  flex: none;
 }
 .pane-pill-icon { display: inline-flex; align-items: center; flex: none; }
 .pane-identity {
@@ -2204,7 +2190,8 @@ html.is-window-blurred .seam-wp-edge.is-attention,
 .wb-stage.is-parked .seam-stage-dot .seam-stage-spinner,
 .wb-stage.is-parked .seam-takeover-dot,
 .wb-stage.is-parked .seam-wing-card[data-status="needs_you"]:not(.is-group-inner)::before,
-.wb-stage.is-parked .seam-wp-edge.is-attention {
+.wb-stage.is-parked .seam-wp-edge.is-attention,
+.wb-stage.is-parked .agent-state-ico.is-working.is-aura :is(.agent-aura-glow, .agent-aura-wave) {
   animation-play-state: paused !important;
 }
 .seam-stage-dot.working { color: var(--agent-working, var(--accent-blue, #38bdf8)); }

@@ -4389,7 +4389,7 @@ export class SeamWindowSession {
           surface: 'pane-header',
           updatedAt: agentInfo.updatedAt,
           interactiveKind: agentInfo.interactiveKind,
-          orbit: isWorkingPane,
+          aura: isWorkingPane,
         });
         const stateKey = st + ':' + (agentInfo.interactiveKind || '') + ':' + Boolean(agentInfo.unread) + ':' + Boolean(stateHtml);
         if (entry._agentStateKey !== stateKey) {
@@ -4398,14 +4398,14 @@ export class SeamWindowSession {
         }
         const nextHidden = !stateHtml;
         if (entry.agentStateEl.hidden !== nextHidden) entry.agentStateEl.hidden = nextHidden;
-        entry.icoStack?.classList.toggle('is-working-orbit', isWorkingPane && Boolean(stateHtml));
+        entry.icoStack?.classList.toggle('is-working-aura', isWorkingPane && Boolean(stateHtml));
       } else {
         if (entry._agentStateKey) {
           entry._agentStateKey = '';
           entry.agentStateEl.innerHTML = '';
         }
         if (!entry.agentStateEl.hidden) entry.agentStateEl.hidden = true;
-        entry.icoStack?.classList.remove('is-working-orbit');
+        entry.icoStack?.classList.remove('is-working-aura');
       }
     } else {
       const icoKey = isRich ? (PANE_ICONS[kind] ? kind : 'rich') : (PANE_ICONS[kind] ? kind : 'shell');
@@ -4418,7 +4418,7 @@ export class SeamWindowSession {
         entry.agentStateEl.innerHTML = '';
       }
       if (!entry.agentStateEl.hidden) entry.agentStateEl.hidden = true;
-      entry.icoStack?.classList.remove('is-working-orbit');
+      entry.icoStack?.classList.remove('is-working-aura');
     }
 
     const parsedPayload = isRich ? parseTilePayload(entry.meta.payload) : null;
@@ -6922,13 +6922,13 @@ export class SeamWindowSession {
         const st = agentInfo?.status;
         const isWorking = st === 'working';
         const icoWrap = doc.createElement('span');
-        icoWrap.className = 'seam-mobile-pane-ico' + (isWorking ? ' is-working-orbit' : '');
+        icoWrap.className = 'seam-mobile-pane-ico' + (isWorking ? ' is-working-aura' : '');
         const stHtml = (st && st !== 'idle' && st !== 'session_ended' && typeof agentIcons.statusIcon === 'function')
           ? agentIcons.statusIcon(st, agentInfo.unread, {
               surface: 'pane-header',
               updatedAt: agentInfo.updatedAt,
               interactiveKind: agentInfo.interactiveKind,
-              orbit: isWorking,
+              aura: isWorking,
             })
           : '';
         icoWrap.innerHTML = stHtml + agentIcons.appIcon(resolvedKind, 'mob-' + entry.paneId);

@@ -1242,6 +1242,8 @@ describe('tabs in the order the user puts them', () => {
     expect(workspaceFilesCss).toMatch(/\.fp-overlay\.fp-side\.fp-dock\.fp-dock-mobile-drawer\s*\{[^}]*max-width:\s*100vw/);
     expect(workspaceFilesCss).toMatch(/\.fp-overlay\.fp-side\.fp-dock\.fp-dock-mobile-drawer\s*\{[^}]*border-left:\s*0/);
     expect(workspaceFilesCss).toMatch(/\.fp-overlay\.fp-side\.fp-dock\.fp-dock-mobile-drawer:not\(\.fp-has-back\)\s+\.fp-header\s+\.fp-btn-back\s*\{\s*display:\s*none;\s*\}/);
+    expect(workspaceFilesCss).toMatch(/\.fp-overlay\.fp-side\.fp-dock\.fp-dock-mobile-drawer\s*\{[^}]*backdrop-filter:\s*blur\(/);
+    expect(workspaceFilesCss).toMatch(/\.fp-dock\.fp-dock-mobile-drawer\s+:is\(\.fp-mobile-drawer-bar,\s*\.fp-dock-tabs\)\s*\{\s*background:\s*transparent;\s*\}/);
 
     expect(mobileFilesCss).toMatch(/\.fp-overlay\.fp-side\.fp-dock\.fp-dock-mobile-drawer:not\(\.fp-has-back\)\s+\.fp-header\s+\.fp-btn-back\s*\{\s*display:\s*none;\s*\}/);
     expect(mobileFilesCss).toMatch(/\.fp-overlay\.fp-side\.fp-dock\.fp-dock-mobile-drawer\.fp-has-back\s+\.fp-header\s+\.fp-btn-back\s*\{[^}]*white-space:\s*nowrap/);
