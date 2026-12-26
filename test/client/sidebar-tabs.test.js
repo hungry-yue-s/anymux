@@ -1253,11 +1253,13 @@ describe('tabs in the order the user puts them', () => {
     expect(filesCss).toContain('.fp-dock.fp-dock-mobile-drawer-closing');
     expect(filesCss).toContain('.fp-dock.fp-dock-desktop-closing');
     expect(filesCss).toContain('@keyframes fp-restore-in');
+    expect(filesCss).toMatch(/body\.fp-mobile-drawer-open\s+\.ms-app\s*\{[^}]*translate3d\(-18%,\s*0,\s*0\)/);
+    expect(filesCss).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*body\.fp-mobile-drawer-open\s+\.ms-app\s*\{\s*transform:\s*none;\s*opacity:\s*1;\s*\}/);
     expect(workspaceFilesCss).toContain('.fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer-closing');
     expect(mobileFilesCss).toContain('.fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer-closing');
   });
 
-  it('animates mobile dock drawer and desktop right dock appear/disappear while preserving synchronous state and canceling cleanly on reopen', async () => {
+  it('animates mobile dock drawer with synchronized terminal push-pull parallax and desktop right dock while canceling cleanly on reopen', async () => {
     const mobileCtx = setup({ context: null, width: 390 });
     const { win: mWin, doc: mDoc, preview: mPreview } = mobileCtx;
     let mReduced = false;
@@ -1278,42 +1280,56 @@ describe('tabs in the order the user puts them', () => {
     mWin.localStorage.setItem(mPreview._test.dockStateKey('local', '@0', INSTANCE), mSaved);
     await mPreview.switchDockContext('local', '@0', INSTANCE);
 
+    const msApp = mDoc.querySelector('.ms-app');
     const trigger = mDoc.querySelector('.fp-mobile-dock-trigger');
     expect(trigger).not.toBeNull();
     trigger.click();
-    expect(mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer')).not.toBeNull();
-    expect(mAnims).toHaveLength(1);
+    const drawer = mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer');
+    expect(drawer).not.toBeNull();
+    expect(mDoc.body.classList.contains('fp-mobile-drawer-open')).toBe(true);
+    expect(mAnims).toHaveLength(2);
+    expect(mAnims[0].el).toBe(drawer);
     expect(mAnims[0].keyframes[0].transform).toBe('translate3d(100%, 0, 0)');
     expect(mAnims[0].keyframes[1].transform).toBe('translate3d(0, 0, 0)');
+    expect(mAnims[1].el).toBe(msApp);
+    expect(mAnims[1].keyframes[0]).toEqual({ transform: 'translate3d(0, 0, 0)', opacity: 1 });
+    expect(mAnims[1].keyframes[1]).toEqual({ transform: 'translate3d(-18%, 0, 0)', opacity: 0.82 });
 
-    // Switching dock tab while drawer is already open must not replay slide-in
+    // Switching dock tab while drawer is already open must not replay slide-in or parallax
     const tabs = mPreview.listDockTabs();
     expect(mPreview.openDockTab(tabs[1].tabId)).toBe(true);
-    expect(mAnims).toHaveLength(1);
+    expect(mAnims).toHaveLength(2);
 
-    // Closing drawer synchronously clears .fp-dock-mobile-drawer and animates .fp-dock-mobile-drawer-closing
+    // Closing drawer synchronously clears .fp-dock-mobile-drawer and fp-mobile-drawer-open while running push-pull exit
     mDoc.querySelector('.fp-mobile-drawer-close').click();
     expect(mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer')).toBeNull();
+    expect(mDoc.body.classList.contains('fp-mobile-drawer-open')).toBe(false);
     const closingDrawer = mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer-closing');
     expect(closingDrawer).not.toBeNull();
-    expect(mAnims).toHaveLength(2);
-    expect(mAnims[1].keyframes[1].transform).toBe('translate3d(100%, 0, 0)');
-    mAnims[1].onfinish();
+    expect(mAnims).toHaveLength(4);
+    expect(mAnims[2].el).toBe(closingDrawer);
+    expect(mAnims[2].keyframes[1].transform).toBe('translate3d(100%, 0, 0)');
+    expect(mAnims[3].el).toBe(msApp);
+    expect(mAnims[3].keyframes[0]).toEqual({ transform: 'translate3d(-18%, 0, 0)', opacity: 0.82 });
+    expect(mAnims[3].keyframes[1]).toEqual({ transform: 'translate3d(0, 0, 0)', opacity: 1 });
+    mAnims[2].onfinish();
     expect(mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer-closing')).toBeNull();
     expect(closingDrawer.isConnected).toBe(false);
 
-    // Reopening mid-close cancels exit animation cleanly without detaching reopened drawer
+    // Reopening mid-close cancels BOTH drawer exit and .ms-app parallax animations cleanly
     trigger.click();
-    expect(mAnims).toHaveLength(3);
+    expect(mAnims).toHaveLength(6);
     mDoc.querySelector('.fp-mobile-drawer-close').click();
-    expect(mAnims).toHaveLength(4);
-    const exitCancel = mAnims[3].cancel;
+    expect(mAnims).toHaveLength(8);
+    const exitDrawerCancel = mAnims[6].cancel;
+    const exitParallaxCancel = mAnims[7].cancel;
     trigger.click();
-    expect(exitCancel).toHaveBeenCalledTimes(1);
+    expect(exitDrawerCancel).toHaveBeenCalledTimes(1);
+    expect(exitParallaxCancel).toHaveBeenCalledTimes(1);
     expect(mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer')).not.toBeNull();
     expect(mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer-closing')).toBeNull();
 
-    // Reduced motion skips close animation synchronously
+    // Reduced motion skips both close animations synchronously
     mReduced = true;
     const beforeReduced = mAnims.length;
     mDoc.querySelector('.fp-mobile-drawer-close').click();

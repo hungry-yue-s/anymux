@@ -149,7 +149,7 @@ body.fp-side-resizing .fp-side-resizer::after { width: 2px; left: 5px; backgroun
   max-width: 100vw;
   z-index: 10000;
   border-left: 0;
-  box-shadow: none;
+  box-shadow: -12px 0 28px rgba(0, 0, 0, 0.22);
 }
 .fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer-closing .fp-side-resizer { display: none; }
 .fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer-closing:not(.fp-has-back) .fp-header .fp-btn-back { display: none; }

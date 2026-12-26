@@ -65,6 +65,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .fp-dock-restore { animation: none; }
+  body.fp-mobile-drawer-open .ms-app { transform: none; opacity: 1; }
 }
 
 .fp-overlay.fp-side.fp-side-maximized .fp-side-resizer { display: none; }
@@ -1359,6 +1360,7 @@ html[data-wallpaper-active] .fp-dock .fp-modal, html[data-wallpaper-active] .fp-
   grid-template-columns: auto minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr) auto;
   background: var(--fp-panel, var(--bg-primary));
+  box-shadow: -12px 0 28px rgba(0, 0, 0, 0.22);
   padding-top: env(safe-area-inset-top, 0px);
   padding-bottom: env(safe-area-inset-bottom, 0px);
   pointer-events: none;
@@ -1404,4 +1406,9 @@ html[data-wallpaper-active] .fp-dock .fp-modal, html[data-wallpaper-active] .fp-
 .fp-dock.fp-dock-desktop-closing {
   pointer-events: none;
   will-change: transform, opacity;
+}
+
+body.fp-mobile-drawer-open .ms-app {
+  transform: translate3d(-18%, 0, 0);
+  opacity: 0.82;
 }

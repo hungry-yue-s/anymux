@@ -77,6 +77,7 @@ var FilePreview = (function () {
   var _overlayOpen = false;
   var _overlayDirty = false;
   var _dockMotionAnim = null;
+  var _dockParallaxAnim = null;
   var _dockMotionTimer = null;
   var _dockMotionToken = 0;
   var _dockMotionMode = null;
@@ -1657,6 +1658,10 @@ var FilePreview = (function () {
     }
   }
 
+  function _mobileParallaxHost() {
+    return document.querySelector('.ms-app');
+  }
+
   function _cancelDockMotion(parkIfClosing) {
     var wasClosing = _dockMotionMode === 'closing';
     _dockMotionToken++;
@@ -1669,6 +1674,11 @@ var FilePreview = (function () {
     _dockMotionAnim = null;
     if (anim) {
       try { anim.onfinish = null; anim.oncancel = null; anim.cancel(); } catch (_) {}
+    }
+    var pAnim = _dockParallaxAnim;
+    _dockParallaxAnim = null;
+    if (pAnim) {
+      try { pAnim.onfinish = null; pAnim.oncancel = null; pAnim.cancel(); } catch (_) {}
     }
     if (_dockOverlay) {
       _clearDockClosingStyles(_dockOverlay);
@@ -1706,6 +1716,22 @@ var FilePreview = (function () {
       260,
       'cubic-bezier(0.22, 1, 0.36, 1)'
     );
+    if (_prefersReducedMotion()) return;
+    var appEl = _mobileParallaxHost();
+    if (!appEl || typeof appEl.animate !== 'function') return;
+    var pToken = _dockMotionToken;
+    var pAnim = appEl.animate(
+      [{ transform: 'translate3d(0, 0, 0)', opacity: 1 }, { transform: 'translate3d(-18%, 0, 0)', opacity: 0.82 }],
+      { duration: 260, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+    );
+    if (pAnim) {
+      _dockParallaxAnim = pAnim;
+      var finishP = function () {
+        if (_dockMotionToken === pToken) _dockParallaxAnim = null;
+      };
+      pAnim.onfinish = finishP;
+      pAnim.oncancel = finishP;
+    }
   }
 
   function _openMobileDockDrawer() {
@@ -1769,6 +1795,11 @@ var FilePreview = (function () {
           if (anim) {
             try { anim.onfinish = null; anim.oncancel = null; anim.cancel(); } catch (_) {}
           }
+          var pAnim = _dockParallaxAnim;
+          _dockParallaxAnim = null;
+          if (pAnim) {
+            try { pAnim.onfinish = null; pAnim.oncancel = null; pAnim.cancel(); } catch (_) {}
+          }
           _clearDockClosingStyles(drawerEl);
           if (_dockOverlay === drawerEl && drawerEl.isConnected) {
             drawerEl.setAttribute('data-fp-parked', '1');
@@ -1783,6 +1814,21 @@ var FilePreview = (function () {
           _dockMotionAnim = closeAnim;
           closeAnim.onfinish = finishClose;
           closeAnim.oncancel = finishClose;
+        }
+        var appEl = _mobileParallaxHost();
+        if (appEl && typeof appEl.animate === 'function') {
+          var pCloseAnim = appEl.animate(
+            [{ transform: 'translate3d(-18%, 0, 0)', opacity: 0.82 }, { transform: 'translate3d(0, 0, 0)', opacity: 1 }],
+            { duration: 220, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' }
+          );
+          if (pCloseAnim) {
+            _dockParallaxAnim = pCloseAnim;
+            var finishParallaxClose = function () {
+              if (_dockMotionToken === token) _dockParallaxAnim = null;
+            };
+            pCloseAnim.onfinish = finishParallaxClose;
+            pCloseAnim.oncancel = finishParallaxClose;
+          }
         }
         _dockMotionTimer = window.setTimeout(finishClose, 300);
       } else if (_dockOverlay.isConnected) {
