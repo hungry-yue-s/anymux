@@ -467,7 +467,17 @@
     return '<details class="managed-snippet-details"><summary>手动配置命令</summary>' + blocks + '</details>';
   }
 
+  function isMobile() {
+    return Boolean(global.MobileUI && typeof global.MobileUI.isMobile === 'function' && global.MobileUI.isMobile());
+  }
+
   async function mountLineEditor(host, page) {
+    if (isMobile()) {
+      host.innerHTML = '';
+      host.hidden = true;
+      return;
+    }
+    host.hidden = false;
     const remount = () => mountLineEditor(host, page);
     const resources = await load(host, remount);
     if (!resources) return;

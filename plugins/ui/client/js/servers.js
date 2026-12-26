@@ -23,6 +23,19 @@
       || isBasic(health);
   }
 
+  function settingsIcon(name) {
+    if (global.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function' && (!global.AnymuxIcons.has || global.AnymuxIcons.has(name))) {
+      return global.AnymuxIcons.svg(name, { size: 18, className: 'ms-icon' });
+    }
+    return shell() && typeof shell().icon === 'function' ? shell().icon(name) : '';
+  }
+
+  function isSignedIn() {
+    if (!global.Auth) return false;
+    if (typeof global.Auth.isSignedIn === 'function') return Boolean(global.Auth.isSignedIn());
+    return typeof global.Auth.getToken === 'function' && Boolean(global.Auth.getToken());
+  }
+
   function actionButton(label, action, primary, iconName, variant) {
     var cls = 'ms-btn' + (primary ? ' primary' : '') + (variant ? ' ' + variant : '');
     return '<button type="button" class="' + cls + '" data-action="' + action + '">'
@@ -473,7 +486,25 @@
         + '</section></div>';
     },
 
-    renderSettings: function () {
+    renderSettings: function (route) {
+      var mobile = isMobileViewport();
+      if (mobile) {
+        var routeObj = route || (global.Router && typeof global.Router.current === 'function' ? global.Router.current() : null);
+        var routeSection = (routeObj && routeObj.name === 'settings' && routeObj.params && routeObj.params.section)
+          ? String(routeObj.params.section)
+          : '';
+        if (!routeSection) {
+          shell().setHeader('全局', '设置', '');
+          return this._renderMobileSettingsHome();
+        }
+        var subEntry = shell().settingsSection(routeSection);
+        var subId = (subEntry && subEntry.id) || routeSection;
+        this.settingsSection = subId;
+        shell().setHeader('设置', (subEntry && subEntry.label) || '设置', '');
+        return '<div class="ms-mobile-settings-subpage" data-settings-subpage="' + esc(subId) + '">'
+          + (subEntry ? subEntry.render() : '')
+          + '</div>';
+      }
       shell().setHeader('全局', '设置', '');
       var entry = shell().settingsSection(this.settingsSection);
       var section = entry ? entry.id : null;
@@ -484,23 +515,169 @@
       return navigation + (entry ? entry.render() : '');
     },
 
+    _localVersionText: function () {
+      var localHealth = shell() && typeof shell().health === 'function' ? shell().health('local') : null;
+      var rawVersion = (localHealth && ((localHealth.node && localHealth.node.version) || (localHealth.facts && localHealth.facts.version))) || '';
+      return rawVersion
+        ? (String(rawVersion).charAt(0) === 'v' ? String(rawVersion) : 'v' + String(rawVersion))
+        : 'v1.0.0';
+    },
+
+    _renderMobileSettingsRow: function (opts) {
+      var cls = 'ms-settings-row' + (opts.danger ? ' is-danger' : '');
+      var attrs = opts.action
+        ? ' data-action="' + esc(opts.action) + '"'
+        : ' data-settings-section="' + esc(opts.section) + '"';
+      return '<button type="button" class="' + cls + '"' + attrs + '>'
+        + '<span class="ms-settings-row-icon" aria-hidden="true">' + settingsIcon(opts.icon) + '</span>'
+        + '<span class="ms-settings-row-copy">'
+        + '<strong>' + esc(opts.title) + '</strong>'
+        + (opts.summary ? '<small>' + esc(opts.summary) + '</small>' : '')
+        + '</span>'
+        + (opts.hideChevron ? '' : '<span class="ms-settings-row-chev" aria-hidden="true">' + settingsIcon('chevron-right') + '</span>')
+        + '</button>';
+    },
+
+    _renderMobileSettingsHome: function () {
+      var sections = shell().settingsSections();
+      var byId = {};
+      sections.forEach(function (item) { byId[item.id] = item; });
+
+      var T = global.Theme || {};
+      var themeName = typeof T.getName === 'function' ? T.getName() : '默认主题';
+      var surf = typeof T.getSurface === 'function' ? T.getSurface() : { mode: 'solid' };
+      var surfLabel = surf.mode === 'wallpaper' ? '壁纸' : (surf.mode === 'desktop' ? '透传' : '纯色');
+      var typo = typeof T.getTerminalTypography === 'function'
+        ? T.getTerminalTypography('mobile')
+        : { fontSize: 13, lineHeight: 1.24 };
+
+      var ui = (global.Store && typeof global.Store.getState === 'function' && global.Store.getState().ui) || {};
+      var quotaModeLabel = ({ always: '常驻', 'warn-only': '仅预警', off: '隐藏' })[ui.agentQuotaMode || 'always'] || '常驻';
+      var signedIn = isSignedIn();
+
+      var generalRows = [
+        this._renderMobileSettingsRow({
+          section: 'appearance',
+          icon: 'sliders',
+          title: '外观与主题',
+          summary: themeName + ' · ' + surfLabel,
+        }),
+        this._renderMobileSettingsRow({
+          section: 'terminal',
+          icon: 'terminal',
+          title: '终端与输入',
+          summary: (typo.fontSize || 13) + 'px · 行高 ' + Number(typo.lineHeight || 1.24).toFixed(2) + ' · 仅本机',
+        }),
+        this._renderMobileSettingsRow({
+          section: 'workspace',
+          icon: 'activity',
+          title: '工作区与提醒',
+          summary: '监控页面 · Agent 余量（' + quotaModeLabel + '）',
+        }),
+      ];
+
+      var accountRows = [];
+      if (byId.roaming) {
+        accountRows.push(this._renderMobileSettingsRow({
+          section: 'roaming',
+          icon: 'globe',
+          title: '手机连接与证书',
+          summary: 'CA 证书下载 · 连通自检 · 远程漫游',
+        }));
+      }
+      accountRows.push(this._renderMobileSettingsRow({
+        section: 'security',
+        icon: 'shield',
+        title: '账户与安全',
+        summary: signedIn ? '已登录 · SSH 与主机密钥策略' : 'SSH 与主机密钥策略',
+      }));
+      if (signedIn) {
+        accountRows.push(this._renderMobileSettingsRow({
+          action: 'logout',
+          icon: 'key-round',
+          title: '退出登录',
+          summary: '注销当前设备会话并返回登录页',
+          danger: true,
+          hideChevron: true,
+        }));
+      }
+
+      var hostMeta = {
+        management: { icon: 'wrench', title: '管理中心', summary: '宿主机服务、技能与集成配置' },
+        'scratch-drawer': { icon: 'sticky-note', title: '便签词典 API', summary: '宿主机翻译与词典密钥' },
+        'macos-permissions': { icon: 'shield', title: 'macOS 系统权限', summary: '宿主机权限状态只读诊断' },
+      };
+      var placed = { appearance: true, terminal: true, workspace: true, roaming: true, security: true, about: true };
+      var hostIds = ['management', 'scratch-drawer', 'macos-permissions'].filter(function (id) { return Boolean(byId[id]); });
+      sections.forEach(function (item) {
+        if (!placed[item.id] && hostIds.indexOf(item.id) < 0) hostIds.push(item.id);
+      });
+
+      var hostGroup = '';
+      if (hostIds.length) {
+        var openHost = Boolean(this._openDisclosures && this._openDisclosures['mobile-host-advanced']);
+        var hostRows = hostIds.map(function (id) {
+          var meta = hostMeta[id] || { icon: 'settings', title: byId[id].label || id, summary: '宿主机扩展配置' };
+          return this._renderMobileSettingsRow({
+            section: id,
+            icon: meta.icon,
+            title: meta.title,
+            summary: meta.summary,
+          });
+        }, this).join('');
+        hostGroup = '<section class="ms-settings-group" data-settings-group="host-advanced">'
+          + '<details class="ms-settings-host-fold" data-disclosure="mobile-host-advanced"' + (openHost ? ' open' : '') + '>'
+          + '<summary class="ms-settings-host-summary">'
+          + '<span class="ms-settings-host-copy"><strong>宿主机与高级</strong><small>以下配置作用于宿主机</small></span>'
+          + '<span class="ms-settings-host-chev" aria-hidden="true">' + settingsIcon('chevron-down') + '</span>'
+          + '</summary>'
+          + '<div class="ms-settings-group-list">' + hostRows + '</div>'
+          + '</details></section>';
+      }
+
+      var aboutRows = [
+        this._renderMobileSettingsRow({
+          section: 'about',
+          icon: 'file-text',
+          title: '关于 Anymux',
+          summary: this._localVersionText() + ' · GitHub 仓库',
+        }),
+      ];
+
+      return '<div class="ms-mobile-settings-home" aria-label="移动端设置首页">'
+        + '<section class="ms-settings-group" data-settings-group="general">'
+        + '<h3 class="ms-settings-group-title">常用与显示</h3>'
+        + '<div class="ms-settings-group-list">' + generalRows.join('') + '</div></section>'
+        + '<section class="ms-settings-group" data-settings-group="account">'
+        + '<h3 class="ms-settings-group-title">连接与账号</h3>'
+        + '<div class="ms-settings-group-list">' + accountRows.join('') + '</div></section>'
+        + hostGroup
+        + '<section class="ms-settings-group" data-settings-group="about">'
+        + '<h3 class="ms-settings-group-title">关于</h3>'
+        + '<div class="ms-settings-group-list">' + aboutRows.join('') + '</div></section>'
+        + '</div>';
+    },
+
     _appearanceDeviceLabel: function (profile) {
       return ({ native: 'macOS 客户端', mobile: '移动端', web: '桌面浏览器' })[profile] || '桌面浏览器';
     },
 
     _renderAppearancePreview: function () {
-      return '<div id="appearance-live-preview" class="appearance-live-preview" aria-label="外观实时预览">'
+      var mobile = isMobileViewport();
+      return '<div id="appearance-live-preview" class="appearance-live-preview' + (mobile ? ' is-mobile-preview' : '') + '" aria-label="外观实时预览">'
         + '<div class="apv-backdrop">'
         + '<div class="apv-bg"></div>'
         + '<div class="apv-scrim"></div>'
         + '<div class="apv-noise"></div>'
         + '</div>'
         + '<div class="apv-chrome">'
-        + '<div class="apv-sidebar">'
-        + '<span class="apv-bar-pill is-accent"></span>'
-        + '<span class="apv-bar-pill"></span>'
-        + '<span class="apv-bar-pill short"></span>'
-        + '</div>'
+        + (mobile ? '' : (
+          '<div class="apv-sidebar">'
+          + '<span class="apv-bar-pill is-accent"></span>'
+          + '<span class="apv-bar-pill"></span>'
+          + '<span class="apv-bar-pill short"></span>'
+          + '</div>'
+        ))
         + '<div class="apv-panes">'
         + '<div class="apv-pane is-active">'
         + '<div class="apv-pane-rail"><span>zsh · 主窗格</span></div>'
@@ -508,12 +685,14 @@
         + '<div class="apv-line"><i class="is-green">➜</i> <i class="is-cyan">~/anymux</i> <i class="is-muted">main</i></div>'
         + '<div class="apv-line">$ npm test <span class="apv-cursor"></span></div>'
         + '</div></div>'
-        + '<div class="apv-pane is-inactive">'
-        + '<div class="apv-pane-rail"><span>node · 非活跃</span></div>'
-        + '<div class="apv-pane-body">'
-        + '<div class="apv-line"><i class="is-muted">listening :7681</i></div>'
-        + '<div class="apv-line"><i class="is-accent">✓ ready</i></div>'
-        + '</div></div>'
+        + (mobile ? '' : (
+          '<div class="apv-pane is-inactive">'
+          + '<div class="apv-pane-rail"><span>node · 非活跃</span></div>'
+          + '<div class="apv-pane-body">'
+          + '<div class="apv-line"><i class="is-muted">listening :7681</i></div>'
+          + '<div class="apv-line"><i class="is-accent">✓ ready</i></div>'
+          + '</div></div>'
+        ))
         + '</div></div></div>';
     },
 
@@ -620,6 +799,7 @@
       var accentOverride = typeof T.getAccentOverride === 'function' ? T.getAccentOverride() : null;
       var accentSwatches = typeof T.getAccentSwatches === 'function' ? T.getAccentSwatches() : [];
       var allThemes = typeof T.getThemeList === 'function' ? T.getThemeList() : [];
+      var mobile = isMobileViewport();
       var isWallpaper = surf.mode === 'wallpaper';
       var isDesktop = surf.mode === 'desktop' && supportsNative;
 
@@ -720,14 +900,18 @@
           + '<div class="wallpaper-grid">' + cards.join('') + '</div></div>'
         );
 
-        var wpSliders = [
+        var wpSliderSpecs = [
           ['blurRadius', '模糊', 0, 48, 1, 'px'],
           ['terminalTint', '终端遮罩', 20, 95, 1, '%'],
           ['sidebarTint', '侧栏浓度', 0, 85, 1, '%'],
           ['wallpaperBrightness', '亮度', 40, 130, 1, '%'],
           ['saturation', '饱和度', 60, 200, 1, '%'],
           ['noiseOpacity', '噪点', 0, 18, 1, '%'],
-        ].map(function (spec) {
+        ];
+        if (mobile) {
+          wpSliderSpecs = wpSliderSpecs.filter(function (spec) { return spec[0] !== 'sidebarTint'; });
+        }
+        var wpSliders = wpSliderSpecs.map(function (spec) {
           var key = spec[0];
           var val = surf[key];
           return '<div class="appearance-slider-item"><div class="appearance-slider-head">'
@@ -815,7 +999,7 @@
         );
       }
 
-      if (typeof T.importThemeJson === 'function' || typeof T.exportThemeJson === 'function') {
+      if (!mobile && (typeof T.importThemeJson === 'function' || typeof T.exportThemeJson === 'function')) {
         advBlocks.push(
           '<div class="appearance-adv-group">'
           + '<div class="appearance-adv-head"><span>主题 JSON</span>'
@@ -830,10 +1014,10 @@
         );
       }
 
-      var openAdv = Boolean(this._openDisclosures && this._openDisclosures['theme-advanced']) || Boolean(this._showImportPanel);
+      var openAdv = Boolean(this._openDisclosures && this._openDisclosures['theme-advanced']) || (!mobile && Boolean(this._showImportPanel));
       var advanced = advBlocks.length
         ? '<details class="appearance-disclosure" data-disclosure="theme-advanced"' + (openAdv ? ' open' : '') + '>'
-          + '<summary>自定义</summary>'
+          + '<summary>' + (mobile ? '高级自定义' : '自定义') + '</summary>'
           + '<div class="appearance-disclosure-body">' + advBlocks.join('') + '</div></details>'
         : '';
 
@@ -850,8 +1034,9 @@
     _renderTerminalCardInner: function () {
       var T = global.Theme;
       if (!T || typeof T.getTerminalTypography !== 'function') return '';
+      var mobile = isMobileViewport();
       var typo = T.getTerminalTypography();
-      var openTermFine = this._openDisclosures && this._openDisclosures['terminal-fine'];
+      var openTermFine = mobile || Boolean(this._openDisclosures && this._openDisclosures['terminal-fine']);
       var dimVal = typo.inactivePaneDim != null ? typo.inactivePaneDim : 18;
 
       var primary = '<div class="terminal-primary-row">'
@@ -867,21 +1052,42 @@
         + '<label class="wallpaper-toggle-inline"><input type="checkbox" role="switch" aria-checked="' + (typo.cursorBlink ? 'true' : 'false') + '" data-action="toggle-cursor-blink"' + (typo.cursorBlink ? ' checked' : '') + '><span>光标闪烁</span></label>'
         + '</div></div>';
 
-      var advanced = '<details class="appearance-disclosure" data-disclosure="terminal-fine"' + (openTermFine ? ' open' : '') + '>'
-        + '<summary>排版微调</summary>'
-        + '<div class="appearance-disclosure-body"><div class="appearance-slider-grid">'
+      var fineControls = '<div class="appearance-slider-grid">'
         + '<div class="appearance-slider-item"><div class="appearance-slider-head"><label for="typo-lineHeight">行高倍数</label><output id="typo-lineHeight-value">' + Number(typo.lineHeight).toFixed(2) + '</output></div>'
-        + '<input id="typo-lineHeight" type="range" min="1.0" max="1.8" step="0.05" value="' + typo.lineHeight + '" data-appearance-slider="terminal.lineHeight" data-unit=""></div>'
+        + '<input id="typo-lineHeight" type="range" min="1.0" max="1.8" step="' + (mobile ? '0.02' : '0.05') + '" value="' + typo.lineHeight + '" data-appearance-slider="terminal.lineHeight" data-unit=""></div>'
         + '<div class="appearance-slider-item"><div class="appearance-slider-head"><label for="typo-panePadding">窗格内边距</label><output id="typo-panePadding-value">' + typo.panePadding + 'px</output></div>'
         + '<input id="typo-panePadding" type="range" min="0" max="16" step="1" value="' + typo.panePadding + '" data-appearance-slider="terminal.panePadding" data-unit="px"></div>'
-        + '<div class="appearance-slider-item"><div class="appearance-slider-head"><label for="typo-inactivePaneDim">非活跃窗格压暗</label><output id="typo-inactivePaneDim-value">' + dimVal + '%</output></div>'
-        + '<input id="typo-inactivePaneDim" type="range" min="0" max="45" step="1" value="' + dimVal + '" data-appearance-slider="terminal.inactivePaneDim" data-unit="%"></div>'
+        + (mobile ? '' : (
+          '<div class="appearance-slider-item"><div class="appearance-slider-head"><label for="typo-inactivePaneDim">非活跃窗格压暗</label><output id="typo-inactivePaneDim-value">' + dimVal + '%</output></div>'
+          + '<input id="typo-inactivePaneDim" type="range" min="0" max="45" step="1" value="' + dimVal + '" data-appearance-slider="terminal.inactivePaneDim" data-unit="%"></div>'
+        ))
         + '</div>'
-        + '<div style="margin-top:12px"><button type="button" class="ms-btn" data-action="reset-terminal-font-offsets">重置各窗口缩放偏移</button></div>'
-        + '</div></details>';
+        + '<div class="ms-terminal-reset-actions" style="margin-top:12px">'
+        + '<button type="button" class="ms-btn" data-action="reset-terminal-font-offsets">重置各窗口缩放偏移</button>'
+        + (mobile ? ' <button type="button" class="ms-btn" data-action="reset-terminal-typography">恢复移动终端默认</button>' : '')
+        + '</div>';
 
-      return '<div class="section-head"><h3>终端</h3></div>'
+      var advanced = mobile
+        ? '<div class="appearance-disclosure-body" style="padding-top:12px">' + fineControls + '</div>'
+        : '<details class="appearance-disclosure" data-disclosure="terminal-fine"' + (openTermFine ? ' open' : '') + '>'
+          + '<summary>排版微调</summary>'
+          + '<div class="appearance-disclosure-body">' + fineControls + '</div></details>';
+
+      return (mobile ? '' : '<div class="section-head"><h3>终端</h3></div>')
         + '<div class="appearance-section-card">' + primary + advanced + '</div>';
+    },
+
+    _settingsTerminal: function () {
+      var html = '<div class="intro appearance-page-head">'
+        + '<div><h2>终端与输入</h2></div></div>'
+        + '<div class="ms-mobile-scope-note" role="note">仅作用于本移动设备，不影响桌面端</div>'
+        + this._renderAppearancePreview()
+        + '<div class="section" data-appearance-card="terminal">' + this._renderTerminalCardInner() + '</div>';
+      var self = this;
+      if (typeof global.setTimeout === 'function') {
+        global.setTimeout(function () { self.updateAppearancePreview(); }, 0);
+      }
+      return html;
     },
 
     refreshAppearanceSection: function (parts) {
@@ -904,12 +1110,13 @@
     },
 
     _settingsAppearance: function () {
+      var mobile = isMobileViewport();
       var html = '<div class="intro appearance-page-head">'
         + '<div><h2>外观</h2></div>'
         + '<button type="button" class="ms-btn" data-action="reset-appearance">恢复默认</button></div>'
         + this._renderAppearancePreview()
         + '<div class="section" data-appearance-card="theme">' + this._renderThemeCardInner() + '</div>'
-        + '<div class="section" data-appearance-card="terminal">' + this._renderTerminalCardInner() + '</div>';
+        + (mobile ? '' : '<div class="section" data-appearance-card="terminal">' + this._renderTerminalCardInner() + '</div>');
       var self = this;
       if (typeof global.setTimeout === 'function') {
         global.setTimeout(function () { self.updateAppearancePreview(); }, 0);
@@ -980,6 +1187,30 @@
         ? '<span><strong>桌面顶栏展示</strong><small class="muted" style="display:block;font-size:11px;margin-top:2px">仅影响桌面端顶栏；移动端在工作区抽屉查看，超限自动顶栏提醒</small></span>'
         : '<span><strong>顶栏展示</strong></span>';
 
+      var providerItemsHtml = '<div class="quota-provider-toggles" role="group" aria-label="Agent 余量数据源">'
+        + providers.map(function (p) {
+          var checked = hidden.indexOf(p[0]) < 0;
+          return '<label class="monitor-page-toggle quota-provider-toggle">'
+            + '<span><strong>' + esc(p[1]) + '</strong></span>'
+            + '<input type="checkbox" role="switch" aria-checked="' + (checked ? 'true' : 'false') + '"'
+            + ' data-action="toggle-agent-quota-provider" data-provider-id="' + p[0] + '"'
+            + (checked ? ' checked' : '') + '>'
+            + '<span class="monitor-page-toggle-track" aria-hidden="true"></span></label>';
+        }).join('') + '</div>';
+
+      var providersBlock = providerItemsHtml;
+      if (mobile) {
+        var enabledProviders = providers.filter(function (p) { return hidden.indexOf(p[0]) < 0; }).length;
+        var openProviders = Boolean(this._openDisclosures && this._openDisclosures['quota-providers']);
+        providersBlock = '<details class="ms-mobile-fold quota-providers-fold" data-disclosure="quota-providers"' + (openProviders ? ' open' : '') + '>'
+          + '<summary class="ms-mobile-fold-summary">'
+          + '<span>Agent 数据源</span>'
+          + '<small>' + enabledProviders + ' / ' + providers.length + ' 已启用</small>'
+          + '</summary>'
+          + providerItemsHtml
+          + '</details>';
+      }
+
       return '<div class="section"><div class="section-head"><h3>Agent 余量</h3></div>'
         + '<div class="ms-card monitor-page-settings agent-quota-settings">'
         + '<div class="quota-setting-row">' + topbarLabelHtml + '<div class="quota-setting-pills" role="group" aria-label="顶栏展示模式">'
@@ -996,16 +1227,7 @@
             + ' aria-pressed="' + (active ? 'true' : 'false') + '"'
             + ' data-action="set-agent-quota-metric" data-metric="' + m[0] + '">' + esc(m[1]) + '</button>';
         }).join('') + '</div></div>'
-        + '<div class="quota-provider-toggles" role="group" aria-label="Agent 余量数据源">'
-        + providers.map(function (p) {
-          var checked = hidden.indexOf(p[0]) < 0;
-          return '<label class="monitor-page-toggle quota-provider-toggle">'
-            + '<span><strong>' + esc(p[1]) + '</strong></span>'
-            + '<input type="checkbox" role="switch" aria-checked="' + (checked ? 'true' : 'false') + '"'
-            + ' data-action="toggle-agent-quota-provider" data-provider-id="' + p[0] + '"'
-            + (checked ? ' checked' : '') + '>'
-            + '<span class="monitor-page-toggle-track" aria-hidden="true"></span></label>';
-        }).join('') + '</div></div></div>';
+        + providersBlock + '</div></div>';
     },
 
     /** Reuses Theme's own registry so the panel never keeps a second copy. */
@@ -1070,8 +1292,9 @@
     },
 
     _settingsSecurity: function () {
-      return '<div class="intro"><h2>连接与安全</h2></div>'
-        + '<div class="grid two-col"><div class="ms-card detail-list">'
+      var mobile = isMobileViewport();
+      var signedIn = isSignedIn();
+      var policiesHtml = '<div class="grid two-col"><div class="ms-card detail-list">'
         + detail('认证方式', '密码 / SSH Agent / ~/.ssh/config')
         + detail('主机密钥', '显式确认，变更即阻断')
         + detail('远端策略', '只读检测，不安装、不升级、不启动远端 tmux')
@@ -1080,15 +1303,30 @@
         + detail('探针', '只读非交互')
         + detail('SSH 选项', 'BatchMode / StrictHostKeyChecking')
         + '</div></div>';
+      if (!mobile) {
+        return '<div class="intro"><h2>连接与安全</h2></div>' + policiesHtml;
+      }
+      var accountCard = '<div class="section ms-mobile-account-card"><div class="section-head"><h3>账户</h3>'
+        + '<span>' + (signedIn ? '登录已启用' : '未启用登录令牌') + '</span></div>'
+        + '<div class="ms-card detail-list">'
+        + detail('会话状态', signedIn ? '当前设备已登录' : '本机免登模式')
+        + (signedIn
+          ? '<div class="workspace-missing-actions" style="margin-top:12px">'
+            + actionButton('退出登录', 'logout', false, '', 'danger') + '</div>'
+          : '')
+        + '</div></div>';
+      var openPolicies = Boolean(this._openDisclosures && this._openDisclosures['security-policy']);
+      var policyFold = '<details class="ms-mobile-fold security-policy-fold" data-disclosure="security-policy"' + (openPolicies ? ' open' : '') + '>'
+        + '<summary class="ms-mobile-fold-summary"><span>SSH 与远端安全策略</span><small>6 项只读策略</small></summary>'
+        + '<div class="ms-mobile-fold-body">' + policiesHtml + '</div>'
+        + '</details>';
+      return '<div class="intro"><h2>账户与安全</h2></div>' + accountCard + policyFold;
     },
 
     _settingsAbout: function () {
-      var localHealth = shell() && typeof shell().health === 'function' ? shell().health('local') : null;
-      var rawVersion = (localHealth && ((localHealth.node && localHealth.node.version) || (localHealth.facts && localHealth.facts.version))) || '';
-      var versionText = rawVersion
-        ? (String(rawVersion).charAt(0) === 'v' ? String(rawVersion) : 'v' + String(rawVersion))
-        : 'v1.0.0';
-      var signOut = global.Auth && global.Auth.getToken()
+      var versionText = this._localVersionText();
+      var mobile = isMobileViewport();
+      var signOut = !mobile && isSignedIn()
         ? '<div class="section"><div class="section-head"><h3>账户</h3>'
           + '<span>登录已启用</span></div><div class="ms-card detail-list">'
           + '<div class="workspace-missing-actions">'
@@ -1139,6 +1377,13 @@
     });
     global.PanelSlots.settingsSections.register({
       id: 'appearance', label: '外观', order: 10, render: function () { return ServersPage._settingsAppearance(); },
+    });
+    global.PanelSlots.settingsSections.register({
+      id: 'terminal',
+      label: '终端与输入',
+      order: 12,
+      available: function () { return isMobileViewport(); },
+      render: function () { return ServersPage._settingsTerminal(); },
     });
     global.PanelSlots.settingsSections.register({
       id: 'workspace', label: '工作区', order: 15, render: function () { return ServersPage._settingsWorkspace(); },

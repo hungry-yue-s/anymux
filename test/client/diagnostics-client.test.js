@@ -259,4 +259,28 @@ describe('opt-in client diagnostics', () => {
     await vi.advanceTimersByTimeAsync(5000);
     expect(ctx.events().some(event => event.code === 'CLIENT_STALL')).toBe(false);
   });
+
+  it('skips 15s status polling while document is hidden and polls immediately when visible again', async () => {
+    const ctx = await setup({ active: false });
+    const statusCalls = () => ctx.fetch.mock.calls.filter(([path]) => path === '/api/diagnostics/status').length;
+    expect(statusCalls()).toBe(1);
+
+    // Move page to background -> 45s passes (3 intervals) with ZERO status polls
+    Object.defineProperty(ctx.win.document, 'hidden', { configurable: true, value: true });
+    Object.defineProperty(ctx.win.document, 'visibilityState', { configurable: true, value: 'hidden' });
+    ctx.win.document.dispatchEvent(new ctx.win.Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(45000);
+    expect(statusCalls()).toBe(1);
+
+    // Page returns to foreground -> immediate catch-up status check fires
+    Object.defineProperty(ctx.win.document, 'hidden', { configurable: true, value: false });
+    Object.defineProperty(ctx.win.document, 'visibilityState', { configurable: true, value: 'visible' });
+    ctx.win.document.dispatchEvent(new ctx.win.Event('visibilitychange'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(statusCalls()).toBe(2);
+
+    // Subsequent visible 15s interval polls normally
+    await vi.advanceTimersByTimeAsync(15000);
+    expect(statusCalls()).toBe(3);
+  });
 });

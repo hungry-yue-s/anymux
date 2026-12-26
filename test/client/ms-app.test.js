@@ -3169,7 +3169,20 @@ describe('MsApp Phase 1 mobile shell navigation, in-place host switching, settin
       await ctx.MsApp._handleAction('mobile-back', ctx.document.createElement('button'));
       expect(goes.at(-1)).toEqual(termRoute);
 
-      // Visiting #/settings/:section syncs ServersPage.settingsSection, and < 设置 returns to #/settings
+      // Visiting #/settings on mobile renders 4-group settings home; clicking section pushes #/settings/:section and < 设置 returns to #/settings
+      ctx.win.location.hash = '#/settings';
+      await ctx.MsApp._onRoute({ name: 'settings', params: {} });
+      expect(ctx.document.querySelector('.ms-mobile-settings-home')).not.toBeNull();
+      expect(ctx.document.querySelector('.mobile-settings-nav')).toBeNull();
+
+      ctx.win.location.hash = '#/settings/terminal';
+      await ctx.MsApp._onRoute({ name: 'settings', params: { section: 'terminal' } });
+      expect(ctx.win.ServersPage.settingsSection).toBe('terminal');
+      expect(ctx.document.getElementById('ms-view').textContent).toContain('仅作用于本移动设备，不影响桌面端');
+      await ctx.MsApp._handleAction('mobile-back', ctx.document.createElement('button'));
+      expect(goes.at(-1)).toEqual({ name: 'settings', params: {} });
+
+      // Visiting #/settings/security syncs ServersPage.settingsSection, and < 设置 returns to #/settings
       ctx.win.location.hash = '#/settings/security';
       await ctx.MsApp._onRoute({ name: 'settings', params: { section: 'security' } });
       expect(ctx.win.ServersPage.settingsSection).toBe('security');

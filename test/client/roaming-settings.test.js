@@ -196,4 +196,77 @@ describe('roaming-settings.js progressive 4-step wizard', () => {
     expect(api.put).toHaveBeenCalledWith('/api/roaming/config', { relay: { allowCidrs: '198.51.100.0/24, 203.0.0.0/8' } });
     expect(view.querySelector('.roam-qr-url').textContent).toContain('allow=198.51.100.0/24,203.0.0.0/8');
   });
+
+  it('renders mobile-first summary card with CA download, check, copy current URL, folded host wizard, and 16px/44px CSS', async () => {
+    win = new JSDOM('<div id="view"></div>', { url: 'https://192.168.1.20:7681/#/settings/roaming', runScripts: 'outside-only' }).window;
+    const status = sampleStatus();
+    const writeText = vi.fn(async () => {});
+    Object.defineProperty(win.navigator, 'clipboard', { value: { writeText }, configurable: true });
+    win.MobileUI = { isMobile: () => true };
+    const api = {
+      get: vi.fn(async () => status),
+      put: vi.fn(async () => status),
+      post: vi.fn(async (path) => {
+        if (path === '/api/roaming/check') {
+          return {
+            items: [
+              { id: 'lanHttps', label: '局域网监听与 HTTPS', status: 'pass', detail: 'https://192.168.1.20:7681/' },
+              { id: 'pingEndpoint', label: '探活接口 /api/auth/ping', status: 'pass', detail: '204 No Content' },
+            ],
+            checkedAt: Date.now(),
+          };
+        }
+        return {};
+      }),
+    };
+    win.Api = api;
+    win.AppShell = { toast: vi.fn() };
+    win.eval(slotsSource);
+    win.eval(qrSource);
+    win.eval(settingsSource);
+
+    const section = win.PanelSlots.settingsSections.get('roaming');
+    const view = win.document.getElementById('view');
+    view.innerHTML = section.render();
+    await section.mount(view);
+
+    // Mobile-first hero card appears at top with latency, CA download, check, and copy current URL
+    const hero = view.querySelector('[data-roam-mobile-hero]');
+    expect(hero).not.toBeNull();
+    expect(hero.querySelector('[data-roam-latency]').textContent).toMatch(/\d+\s*ms/);
+    expect(hero.querySelector('[data-roam-action="download-ca"]')).not.toBeNull();
+    expect(hero.querySelector('[data-roam-action="run-check"]')).not.toBeNull();
+    const copyCurrentBtn = hero.querySelector('[data-roam-action="copy-current-url"]');
+    expect(copyCurrentBtn).not.toBeNull();
+
+    // Host 4-step wizard is collapsed inside <details class="roaming-host-wizard-fold"> by default
+    const fold = view.querySelector('details.roaming-host-wizard-fold');
+    expect(fold).not.toBeNull();
+    expect(fold.open).toBe(false);
+    expect(fold.querySelector('summary').textContent).toContain('宿主机漫游配置（高级 · 作用于宿主机）');
+    expect(fold.querySelectorAll('.roam-step')).toHaveLength(4);
+
+    // Copy current URL strips hash and copies cleanly
+    copyCurrentBtn.click();
+    await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('https://192.168.1.20:7681/'));
+
+    // One-click connectivity check renders results inside the mobile card
+    hero.querySelector('[data-roam-action="run-check"]').click();
+    await vi.waitFor(() => expect(view.querySelectorAll('[data-roam-mobile-hero] .roam-check-item')).toHaveLength(2));
+    expect(api.post).toHaveBeenCalledWith('/api/roaming/check', {});
+
+    // Expanding host wizard and clicking a step inside keeps the fold open
+    const nextFold = view.querySelector('details.roaming-host-wizard-fold');
+    nextFold.open = true;
+    nextFold.dispatchEvent(new win.Event('toggle'));
+    nextFold.querySelector('[data-roam-toggle="2"]').click();
+    expect(view.querySelector('details.roaming-host-wizard-fold').open).toBe(true);
+
+    // CSS guards: 16px input font-size, >=44px touch targets, and 375px segmented button wrap/stack
+    const css = readFileSync('plugins/roaming/client/css/roaming-settings.css', 'utf8');
+    expect(css).toMatch(/\.roam-field input\s*\{[^}]*font-size:\s*16px/);
+    expect(css).toContain('.roaming-host-wizard-fold');
+    expect(css).toContain('.roam-root .appearance-segmented');
+    expect(css).toMatch(/@media\s*\(max-width:\s*420px\)[\s\S]*\.roam-root \.appearance-segmented\s*\{[^}]*flex-direction:\s*column/);
+  });
 });

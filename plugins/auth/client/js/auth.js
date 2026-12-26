@@ -13,6 +13,10 @@ var Auth = {
     try { return localStorage.getItem(this._TOKEN_KEY); } catch (_e) { return null; }
   },
 
+  isSignedIn: function () {
+    return Boolean(this.getToken());
+  },
+
   setToken: function (token) {
     try { localStorage.setItem(this._TOKEN_KEY, token); } catch (_e) {}
   },

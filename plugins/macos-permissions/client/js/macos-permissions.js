@@ -53,6 +53,10 @@
     },
   ];
 
+  function isMobile() {
+    return Boolean(global.MobileUI && typeof global.MobileUI.isMobile === 'function' && global.MobileUI.isMobile());
+  }
+
   function esc(value) {
     return String(value == null ? '' : value)
       .replace(/&/g, '&amp;')
@@ -267,7 +271,7 @@
         + '<strong>尚未授予完全磁盘访问权限</strong>'
         + '<p>签名身份已统一（<code>' + esc(attr.live?.identifier || 'com.anymux.app') + '</code>），在系统设置勾选 Anymux 即可生效。</p>'
         + '</div>'
-        + '<div class="macos-perm-banner-actions"><button type="button" class="ms-btn primary" data-mp-open="full-disk-access">打开完全磁盘访问权限</button></div>'
+        + (isMobile() ? '' : '<div class="macos-perm-banner-actions"><button type="button" class="ms-btn primary" data-mp-open="full-disk-access">打开完全磁盘访问权限</button></div>')
         + '</div>';
     }
     return '<div class="macos-perm-banner"><div class="macos-perm-banner-copy">'
@@ -283,41 +287,56 @@
     var attrInfo = attributionSummary(data.attribution);
     var guiInfo = guiSessionSummary(data.guiSession);
     var permissions = data.permissions || {};
+    var mobileReadonly = isMobile();
     var rows = PERMISSION_ROWS.map(function (row) {
       var item = permissions[row.id] || (row.showFdaBadge ? { status: data.tmuxFda || 'unknown', detail: '' } : { status: 'unknown', detail: '' });
       var badge = badgeForPermission(item, row.id);
       var extraBtns = '';
-      if (row.showReveal && data.appPath) {
-        extraBtns += '<button type="button" class="ms-btn" data-mp-reveal="app">在 Finder 中显示 Anymux</button>';
-      }
-      if (row.showReveal && data.tmuxInstalledPath && data.attribution?.state !== 'unified') {
-        extraBtns += '<button type="button" class="ms-btn" data-mp-reveal="tmux">显示 tmux 位置</button>';
-      }
-      if (row.requestable && item.status !== 'granted' && item.status !== 'covered' && item.status !== 'rejected') {
-        extraBtns += '<button type="button" class="ms-btn primary" data-mp-request="' + esc(row.id) + '">请求授权</button>';
+      if (!mobileReadonly) {
+        if (row.showReveal && data.appPath) {
+          extraBtns += '<button type="button" class="ms-btn" data-mp-reveal="app">在 Finder 中显示 Anymux</button>';
+        }
+        if (row.showReveal && data.tmuxInstalledPath && data.attribution?.state !== 'unified') {
+          extraBtns += '<button type="button" class="ms-btn" data-mp-reveal="tmux">显示 tmux 位置</button>';
+        }
+        if (row.requestable && item.status !== 'granted' && item.status !== 'covered' && item.status !== 'rejected') {
+          extraBtns += '<button type="button" class="ms-btn primary" data-mp-request="' + esc(row.id) + '">请求授权</button>';
+        }
       }
       var openBtnClass = (row.id === 'automation' && item.status === 'rejected') ? 'ms-btn primary' : 'ms-btn';
       var statusLine = item.detail
         ? '<p class="macos-perm-row-status' + statusToneClass(item.status) + '">' + esc(item.detail) + '</p>'
         : '';
+      var actionsHtml = mobileReadonly
+        ? ''
+        : ('<div class="macos-perm-row-actions">'
+          + extraBtns
+          + '<button type="button" class="' + openBtnClass + '" data-mp-open="' + esc(row.id) + '">' + esc(row.primaryLabel) + '</button>'
+          + '</div>');
       return '<div class="macos-perm-row">'
         + '<div class="macos-perm-row-main">'
         + '<div class="macos-perm-row-title"><span>' + esc(row.title) + '</span>' + badge + '</div>'
         + '<p class="macos-perm-row-desc">' + esc(row.desc) + '</p>'
         + statusLine
         + '</div>'
-        + '<div class="macos-perm-row-actions">'
-        + extraBtns
-        + '<button type="button" class="' + openBtnClass + '" data-mp-open="' + esc(row.id) + '">' + esc(row.primaryLabel) + '</button>'
-        + '</div></div>';
+        + actionsHtml
+        + '</div>';
     }).join('');
+
+    var mobileBanner = mobileReadonly
+      ? '<div class="macos-perm-banner is-mobile-readonly" role="note" data-mp-mobile-readonly="1"><div class="macos-perm-banner-copy">'
+        + '<strong>宿主机只读诊断（授权弹窗需在 Mac 本机屏幕操作）</strong>'
+        + '<p>移动端仅展示授权状态与刷新检测，已隐藏会在远端 Mac 屏幕弹窗的请求授权、打开系统设置与 Finder 定位按钮。</p>'
+        + '</div></div>'
+      : '';
 
     var panelBadge = (data.tmuxFda === 'granted' && data.panelFda === 'denied')
       ? '<span class="ms-badge muted">独立进程未授权</span>'
       : badgeForFda(data.panelFda);
 
     return '<div class="intro"><h2>系统权限</h2></div>'
-      + '<div class="macos-perm-section">'
+      + '<div class="macos-perm-section' + (mobileReadonly ? ' is-mobile-readonly' : '') + '">'
+      + mobileBanner
       + renderBanner(data)
       + '<div class="macos-perm-summary">'
       + '<div class="macos-perm-stat"><div class="macos-perm-stat-head"><span>终端 / tmux 磁盘权限</span>' + badgeForFda(data.tmuxFda) + '</div>'
@@ -338,7 +357,7 @@
   }
 
   function ensureNudgeStack() {
-    if (!global.document || !global.document.body) return null;
+    if (isMobile() || !global.document || !global.document.body) return null;
     var stack = global.document.getElementById('macos-perm-nudge-stack');
     if (!stack) {
       stack = global.document.createElement('div');
@@ -366,7 +385,7 @@
   }
 
   function syncSessionDetachedNudge(data) {
-    if (!global.document || !data || !data.supported || sessionNudgeDismissedInSession) {
+    if (isMobile() || !global.document || !data || !data.supported || sessionNudgeDismissedInSession) {
       removeNudge('macos-session-nudge');
       return;
     }
@@ -408,6 +427,11 @@
   }
 
   function syncNudgeBanner(data) {
+    if (isMobile()) {
+      removeNudge('macos-session-nudge');
+      removeNudge('macos-perm-nudge');
+      return;
+    }
     syncSessionDetachedNudge(data);
     if (!global.document || !data || !data.supported || nudgeDismissedInSession) {
       removeNudge('macos-perm-nudge');
@@ -474,6 +498,7 @@
       host.addEventListener('click', function (event) {
         var requestBtn = event.target.closest('[data-mp-request]');
         if (requestBtn) {
+          if (isMobile()) return;
           var reqId = requestBtn.dataset.mpRequest;
           var origLabel = requestBtn.textContent;
           requestBtn.disabled = true;
@@ -513,6 +538,7 @@
         }
         var openBtn = event.target.closest('[data-mp-open]');
         if (openBtn) {
+          if (isMobile()) return;
           global.Api.post('/api/macos-permissions/open-settings', { id: openBtn.dataset.mpOpen })
             .then(function () {
               if (global.AppShell && global.AppShell.toast) global.AppShell.toast('已打开 macOS 系统设置，授权后切回会自动刷新');
@@ -524,6 +550,7 @@
         }
         var revealBtn = event.target.closest('[data-mp-reveal]');
         if (revealBtn) {
+          if (isMobile()) return;
           global.Api.post('/api/macos-permissions/reveal', { target: revealBtn.dataset.mpReveal })
             .catch(function (err) {
               if (global.AppShell && global.AppShell.toast) global.AppShell.toast(err.message || '定位文件失败');
@@ -552,6 +579,12 @@
     if (cachedStatus) host.innerHTML = renderPanel(cachedStatus);
     await renderCurrent(true);
   }
+
+  global.MacosPermissions = {
+    mount: mount,
+    fetchStatus: fetchStatus,
+    syncNudgeBanner: syncNudgeBanner,
+  };
 
   if (global.PanelSlots) {
     global.PanelSlots.settingsSections.register({

@@ -12,6 +12,61 @@
     });
   }
 
+  function isMobileMode() {
+    if (window.MobileUI && typeof window.MobileUI.isMobile === 'function') {
+      return Boolean(window.MobileUI.isMobile());
+    }
+    return (window.innerWidth || 1280) < 768;
+  }
+
+  function resolveHostLabel(serverId) {
+    var sid = serverId || 'local';
+    if (window.AppShell && typeof window.AppShell.server === 'function') {
+      var srv = window.AppShell.server(sid);
+      if (srv && srv.name) return srv.name;
+    }
+    var st = window.Store && typeof window.Store.getState === 'function' ? window.Store.getState() : null;
+    var fromStore = st && st.entities && st.entities.serversById && st.entities.serversById[sid];
+    if (fromStore && fromStore.name) return fromStore.name;
+    return sid === 'local' ? '本机' : sid;
+  }
+
+  function shellQuote(value) {
+    return "'" + String(value || '').replace(/'/g, "'\\''") + "'";
+  }
+
+  function chevronLeftSvg() {
+    if (window.AnymuxIcons && typeof window.AnymuxIcons.svg === 'function') {
+      return window.AnymuxIcons.svg('chevron-left', { size: 16 });
+    }
+    return '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
+  }
+
+  function resolveTerminalContext(serverId) {
+    var ctx = (window.Blocks.ui.currentContext && window.Blocks.ui.currentContext()) || {};
+    var sessionId = ctx.sessionId || (ctx.target && ctx.target.sessionId) || '';
+    var paneId = ctx.paneId || (ctx.target && ctx.target.paneId) || '';
+    if (!sessionId && window.TerminalTarget && (!window.TerminalTarget.serverId || window.TerminalTarget.serverId === serverId)) {
+      sessionId = window.TerminalTarget.sessionId || '';
+    }
+    if (!paneId && window.state && window.state.currentPane) {
+      paneId = window.state.currentPane;
+    }
+    var ws = window.AppShell && typeof window.AppShell.workspace === 'function' ? window.AppShell.workspace(serverId) : null;
+    if (ws && Array.isArray(ws.sessions) && ws.sessions.length) {
+      var activeSession = ws.sessions.find(function (s) { return s && (s.id === sessionId || s.active); }) || ws.sessions[0];
+      if (!sessionId && activeSession && activeSession.id) sessionId = activeSession.id;
+      if (!paneId && activeSession && Array.isArray(activeSession.windows)) {
+        var activeWin = activeSession.windows.find(function (w) { return w && w.active; }) || activeSession.windows[0];
+        var activePane = activeWin && Array.isArray(activeWin.panes)
+          ? (activeWin.panes.find(function (p) { return p && p.active; }) || activeWin.panes[0])
+          : null;
+        if (activePane && activePane.id) paneId = activePane.id;
+      }
+    }
+    return { sessionId: sessionId, paneId: paneId };
+  }
+
   var activeClose = null;
 
   function openSessionVaultModal() {
@@ -20,17 +75,22 @@
     if (existing) existing.remove();
     var prevFocus = document.activeElement;
     var serverId = (window.Blocks.ui.currentContext && window.Blocks.ui.currentContext().serverId) || (window.Api?.activeServerId?.() || 'local');
+    var hostLabel = resolveHostLabel(serverId);
     var client = window.Blocks.ui.client(serverId);
+    var mobile = isMobileMode();
+    var MODAL_BACK_ID = 'session-vault-modal';
+    var DETAIL_BACK_ID = 'session-vault-detail';
+    var mobileDetailOpen = false;
 
     var backdrop = document.createElement('div');
     backdrop.id = 'sv-modal-backdrop';
     backdrop.className = 'ms-modal-backdrop';
     var modal = document.createElement('div');
-    modal.className = 'ms-modal sv-modal';
+    modal.className = 'ms-modal sv-modal' + (mobile ? ' is-mobile-master-detail' : '');
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
     modal.setAttribute('aria-label', '会话档案');
-    modal.innerHTML = '<div class="sv-head"><strong>会话档案</strong><button type="button" class="ms-btn" data-sv-close>关闭</button></div>'
+    modal.innerHTML = '<div class="sv-head"><div class="sv-head-title"><strong>会话档案</strong><span class="sv-host-pill" data-sv-host></span></div><button type="button" class="ms-btn" data-sv-close>关闭</button></div>'
       + '<div class="sv-summary" data-sv-summary>正在汇总用量…</div>'
       + '<div class="sv-controls">'
       + '<select class="ms-btn" data-sv-provider aria-label="筛选 Agent"><option value="">全部 Agent</option><option value="claude">Claude</option><option value="codex">Codex</option><option value="gemini">Gemini</option><option value="opencode">OpenCode</option></select>'
@@ -39,6 +99,7 @@
       + '</div>'
       + '<div class="sv-typo-banner" data-sv-typo hidden></div>'
       + '<div class="sv-main"><div class="sv-list" data-sv-list>加载中…</div><div class="sv-detail" data-sv-detail>选择左侧会话查看对话记录</div></div>';
+    modal.querySelector('[data-sv-host]').textContent = '主机：' + hostLabel;
     backdrop.appendChild(modal);
     document.body.appendChild(backdrop);
 
@@ -53,11 +114,51 @@
       }
     }
 
+    function closeMobileDetail(opts) {
+      var wasOpen = mobileDetailOpen || modal.classList.contains('is-mobile-detail-open');
+      mobileDetailOpen = false;
+      modal.classList.remove('is-mobile-detail-open');
+      if (wasOpen && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+        window.AnymuxBackStack.remove(DETAIL_BACK_ID, { fromPopstate: Boolean(opts && opts.fromPopstate) });
+      }
+    }
+
+    function openMobileDetail() {
+      if (!isMobileMode()) return;
+      modal.classList.add('is-mobile-master-detail', 'is-mobile-detail-open');
+      mobileDetailOpen = true;
+      if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+        window.AnymuxBackStack.push({
+          id: DETAIL_BACK_ID,
+          level: 3,
+          label: '返回列表',
+          onBack: function () { closeMobileDetail({ fromPopstate: true }); },
+        });
+      }
+    }
+
+    function makeMobileDetailBar() {
+      var bar = document.createElement('div');
+      bar.className = 'sv-mobile-detail-bar';
+      var backBtn = document.createElement('button');
+      backBtn.type = 'button';
+      backBtn.className = 'ms-btn sv-mobile-back-btn';
+      backBtn.setAttribute('data-sv-back', '');
+      backBtn.innerHTML = chevronLeftSvg() + '<span>返回列表</span>';
+      backBtn.addEventListener('click', function () { closeMobileDetail(); });
+      bar.appendChild(backBtn);
+      return bar;
+    }
+
     function onKeyDown(e) {
       if (window.CommandPalette?.isOpen?.() || document.querySelector('.cmd-palette-overlay, .modal-overlay, .blk-dialog-overlay')) return;
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        if (mobileDetailOpen) {
+          closeMobileDetail();
+          return;
+        }
         close();
         return;
       }
@@ -81,22 +182,38 @@
         }
       }
     }
-    function close(restoreFocus) {
+    var isClosed = false;
+    function close(restoreFocus, opts) {
+      if (isClosed) return;
+      isClosed = true;
       clearSearchTimer();
       searchSeq += 1;
       detailSeq += 1;
+      var fromPopstate = Boolean(opts && opts.fromPopstate);
+      closeMobileDetail({ fromPopstate: fromPopstate });
+      if (mobile && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+        window.AnymuxBackStack.remove(MODAL_BACK_ID, { fromPopstate: fromPopstate });
+      }
       document.removeEventListener('keydown', onKeyDown, true);
       if (activeClose === close) activeClose = null;
       backdrop.remove();
-      if (restoreFocus !== false && prevFocus && prevFocus.isConnected && typeof prevFocus.focus === 'function') prevFocus.focus();
+      if (restoreFocus !== false && !mobile && prevFocus && prevFocus.isConnected && typeof prevFocus.focus === 'function') prevFocus.focus();
     }
     activeClose = close;
+    if (mobile && window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+      window.AnymuxBackStack.push({
+        id: MODAL_BACK_ID,
+        level: 3,
+        label: '会话档案',
+        onBack: function () { close(false, { fromPopstate: true }); },
+      });
+    }
     document.addEventListener('keydown', onKeyDown, true);
     modal.querySelector('[data-sv-close]').addEventListener('click', function () { close(); });
     backdrop.addEventListener('click', function (e) { if (e.target === backdrop) close(); });
 
     var searchInput = modal.querySelector('[data-sv-query]');
-    if (searchInput) searchInput.focus();
+    if (searchInput && !mobile) searchInput.focus();
 
     var summaryEl = modal.querySelector('[data-sv-summary]');
     function loadSummary() {
@@ -140,15 +257,73 @@
       });
     }
 
+    function resumeInNewPane(session, resumeCmd, btn) {
+      if (!resumeCmd) {
+        window.AppShell?.toast?.('该会话暂无可用恢复命令');
+        return;
+      }
+      if (btn && btn.disabled) return;
+      if (btn) btn.disabled = true;
+      var fullCmd = session.cwd ? ('cd ' + shellQuote(session.cwd) + ' && ' + resumeCmd) : resumeCmd;
+      var termCtx = resolveTerminalContext(serverId);
+      var launchPromise;
+      if (termCtx.sessionId) {
+        launchPromise = client.post('/api/workspace/sessions/' + encodeURIComponent(termCtx.sessionId) + '/windows', {
+          name: (session.provider || 'resume').slice(0, 20),
+        }).then(function (created) {
+          var newWindowId = created && created.id ? created.id : '';
+          var targetPaneId = (created && created.paneId)
+            || (created && Array.isArray(created.panes) && created.panes[0] && created.panes[0].id)
+            || termCtx.paneId;
+          if (!targetPaneId) {
+            window._copyToClipboard?.(fullCmd);
+            window.AppShell?.toast?.('已新建窗口并复制恢复命令');
+            return { sessionId: termCtx.sessionId, windowId: newWindowId, paneId: '' };
+          }
+          return client.post('/api/agent-docs/prefill', { paneId: targetPaneId, text: fullCmd }).then(function () {
+            window.AppShell?.toast?.('已在新终端窗格填入恢复命令');
+            return { sessionId: termCtx.sessionId, windowId: newWindowId, paneId: targetPaneId };
+          });
+        });
+      } else if (termCtx.paneId) {
+        launchPromise = client.post('/api/agent-docs/prefill', { paneId: termCtx.paneId, text: fullCmd }).then(function () {
+          window.AppShell?.toast?.('已在当前终端窗格填入恢复命令');
+          return { sessionId: '', windowId: '', paneId: termCtx.paneId };
+        });
+      } else {
+        window._copyToClipboard?.(fullCmd);
+        window.AppShell?.toast?.('未找到活跃终端，已复制恢复命令');
+        if (btn && btn.isConnected) btn.disabled = false;
+        return;
+      }
+      launchPromise.then(function (dest) {
+        if (window.MsApp && typeof window.MsApp.refreshWorkspace === 'function') {
+          window.MsApp.refreshWorkspace(serverId);
+        }
+        close(false);
+        if (dest && dest.sessionId && dest.windowId && window.Router && typeof window.Router.go === 'function') {
+          var params = { serverId: serverId, sessionId: dest.sessionId, windowId: dest.windowId };
+          if (dest.paneId) params.paneId = dest.paneId;
+          window.Router.go({ name: 'terminal', params: params });
+        }
+      }).catch(function (err) {
+        window.AppShell?.toast?.('恢复失败：' + (err && err.message ? err.message : ''));
+      }).finally(function () {
+        if (btn && btn.isConnected) btn.disabled = false;
+      });
+    }
+
     function loadDetail(session) {
       var seq = ++detailSeq;
+      openMobileDetail();
       var detail = modal.querySelector('[data-sv-detail]');
       var sessionId = session.id || session.session_id;
       var resumeCmd = session.resumeCommand || session.resume_command || '';
-      detail.textContent = '正在读取会话内容…';
+      detail.replaceChildren(makeMobileDetailBar(), document.createTextNode('正在读取会话内容…'));
       client.get('/api/session-vault/sessions/' + encodeURIComponent(session.provider) + '/' + encodeURIComponent(sessionId)).then(function (data) {
         if (seq !== detailSeq || !backdrop.isConnected) return;
-        detail.replaceChildren();
+        detail.replaceChildren(makeMobileDetailBar());
+        var effectiveResumeCmd = resumeCmd || (data && data.session && (data.session.resumeCommand || data.session.resume_command)) || '';
         var top = document.createElement('div');
         top.className = 'sv-detail-head';
         var info = document.createElement('span');
@@ -156,13 +331,22 @@
         info.textContent = session.provider.toUpperCase() + ' · ' + (session.cwd || '未知目录');
         var btns = document.createElement('div');
         btns.className = 'sv-detail-actions';
+        var resumeBtn = document.createElement('button');
+        resumeBtn.type = 'button';
+        resumeBtn.className = 'ms-btn primary';
+        resumeBtn.setAttribute('data-sv-resume', '');
+        resumeBtn.textContent = '在新终端窗格恢复';
+        resumeBtn.disabled = !effectiveResumeCmd;
+        resumeBtn.addEventListener('click', function () {
+          resumeInNewPane(session, effectiveResumeCmd, resumeBtn);
+        });
         var copyBtn = document.createElement('button');
         copyBtn.type = 'button';
         copyBtn.className = 'ms-btn';
         copyBtn.textContent = '复制恢复命令';
         copyBtn.addEventListener('click', function () {
-          window._copyToClipboard?.(resumeCmd);
-          window.AppShell?.toast?.('已复制：' + resumeCmd);
+          window._copyToClipboard?.(effectiveResumeCmd);
+          window.AppShell?.toast?.('已复制：' + effectiveResumeCmd);
         });
         var handoffBtn = document.createElement('button');
         handoffBtn.type = 'button';
@@ -179,7 +363,7 @@
             .catch(function (err) { window.AppShell?.toast?.('生成失败：' + (err.message || '')); })
             .finally(function () { if (handoffBtn.isConnected) handoffBtn.disabled = false; });
         });
-        btns.append(copyBtn, handoffBtn);
+        btns.append(resumeBtn, copyBtn, handoffBtn);
         top.append(info, btns);
         detail.appendChild(top);
         (data.turns || []).forEach(function (turn) {
@@ -190,7 +374,7 @@
         });
       }).catch(function (err) {
         if (seq !== detailSeq || !backdrop.isConnected) return;
-        detail.replaceChildren();
+        detail.replaceChildren(makeMobileDetailBar());
         var errBox = document.createElement('div');
         errBox.setAttribute('role', 'alert');
         var msg = document.createElement('span');

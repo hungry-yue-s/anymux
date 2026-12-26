@@ -380,14 +380,18 @@
       }
 
       if (route.name === 'settings') {
-        if (route.params && route.params.section && global.ServersPage) {
-          const matched = global.AppShell.settingsSection(route.params.section);
-          global.ServersPage.settingsSection = (matched && matched.id) || route.params.section;
+        const mobile = Boolean(global.MobileUI && typeof global.MobileUI.isMobile === 'function' && global.MobileUI.isMobile());
+        const requestedSection = (route.params && route.params.section) ? String(route.params.section) : '';
+        if (requestedSection && global.ServersPage) {
+          const matched = global.AppShell.settingsSection(requestedSection);
+          global.ServersPage.settingsSection = (matched && matched.id) || requestedSection;
         }
         view.classList.remove('terminal-mode');
-        view.innerHTML = global.ServersPage.renderSettings();
-        const settings = global.AppShell.settingsSection(global.ServersPage.settingsSection);
-        if (settings && typeof settings.mount === 'function') await settings.mount(view);
+        view.innerHTML = global.ServersPage.renderSettings(route);
+        if (!mobile || requestedSection) {
+          const settings = global.AppShell.settingsSection(global.ServersPage.settingsSection);
+          if (settings && typeof settings.mount === 'function') await settings.mount(view);
+        }
         return;
       }
 
@@ -1331,7 +1335,11 @@
       global.document.addEventListener('anymux-appearance-change', () => {
         if (this._handlingAppearanceAction) return;
         const route = global.Router && global.Router.current ? global.Router.current() : null;
-        if (!route || route.name !== 'settings' || global.ServersPage?.settingsSection !== 'appearance') return;
+        const curSec = global.ServersPage?.settingsSection;
+        if (!route || route.name !== 'settings' || (curSec !== 'appearance' && curSec !== 'terminal')) return;
+        const isMobileHome = Boolean(global.MobileUI && typeof global.MobileUI.isMobile === 'function' && global.MobileUI.isMobile())
+          && !(route.params && route.params.section);
+        if (isMobileHome) return;
         const active = global.document.activeElement;
         if (active && (active.type === 'range' || active.type === 'color' || active.id === 'theme-import-textarea')) return;
         if (!global.ServersPage?.refreshAppearanceSection?.(['theme', 'surface', 'terminal'])) {
@@ -2351,7 +2359,8 @@
         || action === 'set-wallpaper' || action === 'trigger-upload-wallpaper' || action === 'delete-wallpaper'
         || action === 'set-wallpaper-fit' || action === 'set-web-preset' || action === 'set-native-glass-engine'
         || action === 'set-cursor-style' || action === 'toggle-cursor-blink'
-        || action === 'reset-terminal-font-offsets' || action === 'reset-appearance') {
+        || action === 'reset-terminal-font-offsets' || action === 'reset-terminal-typography'
+        || action === 'reset-appearance') {
         this._handlingAppearanceAction = true;
         try {
           if (action === 'set-theme') {
@@ -2490,6 +2499,14 @@
           if (action === 'reset-terminal-font-offsets') {
             global.document.dispatchEvent(new global.CustomEvent('anymux-reset-font-offsets'));
             global.AppShell.toast('已重置各窗口临时字号偏移');
+            return;
+          }
+          if (action === 'reset-terminal-typography') {
+            if (global.Theme?.resetTerminalTypography) {
+              global.Theme.resetTerminalTypography();
+              global.AppShell.toast('已恢复移动终端默认排版');
+              await refreshAppearance(['terminal']);
+            }
             return;
           }
           if (action === 'reset-appearance') {

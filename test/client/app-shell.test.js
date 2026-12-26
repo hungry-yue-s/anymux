@@ -1863,6 +1863,43 @@ describe('AppShell mobile workspace sheet', () => {
     expect(localLabels).toContain('连接与组件');
     ctx.win.close();
   });
+
+  it('links mobile Quick Tools orchestration card to TeamDock mobile sheet with pending badge and falls back to OrchestrationUI', () => {
+    const ctx = loadShell();
+    ctx.win.eval(readFileSync('plugins/ui/client/js/icon-registry.js', 'utf8'));
+    ctx.win.eval(readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
+    Object.defineProperty(ctx.win, 'innerWidth', { value: 390, configurable: true });
+    ctx.win.MobileUI = { isMobile: () => true };
+
+    const openTeamSheet = vi.fn();
+    const openOrchUi = vi.fn();
+    let summary = { total: 2, pendingCount: 3, gateCount: 1, hasAttention: true };
+    ctx.win.TeamDock = {
+      getMobileSummary: () => summary,
+      openMobileSheet: openTeamSheet,
+    };
+    ctx.win.OrchestrationUI = { open: openOrchUi };
+
+    // 1. Active team with pending approvals shows pending badge and opens TeamDock.openMobileSheet()
+    ctx.Shell.openMobileToolsSheet();
+    const card = ctx.document.querySelector('#ms-mobile-tools-sheet [data-tool-id="orchestration"]');
+    expect(card.classList.contains('has-pending')).toBe(true);
+    expect(card.querySelector('[data-team-pending-badge]').textContent).toBe('3');
+    card.click();
+    expect(ctx.Shell.isMobileToolsSheetOpen()).toBe(false);
+    expect(openTeamSheet).toHaveBeenCalledTimes(1);
+    expect(openOrchUi).not.toHaveBeenCalled();
+
+    // 2. When no active team exists, clicking falls back to OrchestrationUI.open()
+    summary = { total: 0, pendingCount: 0, gateCount: 0, hasAttention: false };
+    ctx.Shell.openMobileToolsSheet();
+    const card2 = ctx.document.querySelector('#ms-mobile-tools-sheet [data-tool-id="orchestration"]');
+    expect(card2.querySelector('[data-team-pending-badge]')).toBeNull();
+    card2.click();
+    expect(ctx.Shell.isMobileToolsSheetOpen()).toBe(false);
+    expect(openOrchUi).toHaveBeenCalledTimes(1);
+    ctx.win.close();
+  });
 });
 
 

@@ -16,10 +16,34 @@
   border-bottom: 1px solid var(--workspace-line, var(--border));
 }
 
+.sv-head-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .sv-head strong {
   font-size: 14px;
   font-weight: 600;
   color: var(--workspace-text, var(--text-primary));
+  white-space: nowrap;
+}
+
+.sv-host-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--workspace-line, var(--border));
+  font-size: 11px;
+  color: var(--workspace-muted, var(--text-secondary));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+}
+
+.sv-mobile-detail-bar {
+  display: none;
 }
 
 .sv-summary {
@@ -188,12 +212,52 @@
   flex-wrap: wrap;
 }
 
+.sv-modal.is-mobile-master-detail .sv-main {
+  grid-template-columns: 1fr;
+  grid-template-rows: minmax(0, 1fr);
+}
+.sv-modal.is-mobile-master-detail .sv-list {
+  border-right: 0;
+  border-bottom: 0;
+}
+.sv-modal.is-mobile-master-detail:not(.is-mobile-detail-open) .sv-detail {
+  display: none;
+}
+.sv-modal.is-mobile-master-detail.is-mobile-detail-open .sv-summary,
+.sv-modal.is-mobile-master-detail.is-mobile-detail-open .sv-controls,
+.sv-modal.is-mobile-master-detail.is-mobile-detail-open .sv-typo-banner,
+.sv-modal.is-mobile-master-detail.is-mobile-detail-open .sv-list {
+  display: none;
+}
+.sv-modal.is-mobile-master-detail.is-mobile-detail-open .sv-detail {
+  display: flex;
+  padding: 0 12px 16px;
+}
+.sv-modal.is-mobile-master-detail.is-mobile-detail-open .sv-mobile-detail-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 8px 0;
+  background: var(--workspace-panel, var(--bg-card));
+  border-bottom: 1px solid var(--workspace-line, var(--border));
+}
+.sv-mobile-back-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap;
+  min-height: 44px;
+}
+
 @media (max-width: 767px) {
   .ms-modal.sv-modal {
     width: 100vw;
     height: 94dvh;
     max-height: 94dvh;
-    border-radius: 12px 12px 0 0;
+    border-radius: 14px 14px 0 0;
   }
   .sv-summary,
   .sv-controls {
@@ -209,12 +273,14 @@
     min-height: 44px;
     font-size: 14px;
   }
-  .sv-main {
-    grid-template-columns: 1fr;
-    grid-template-rows: minmax(120px, 34%) minmax(200px, 1fr);
+  .sv-item {
+    min-height: 52px;
+    padding: 10px 12px;
   }
-  .sv-list {
-    border-right: 0;
-    border-bottom: 1px solid var(--workspace-line, var(--border));
+  .sv-detail-actions {
+    width: 100%;
+  }
+  .sv-detail-actions .ms-btn {
+    flex: 1 1 auto;
   }
 }

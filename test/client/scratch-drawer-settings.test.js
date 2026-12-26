@@ -404,4 +404,15 @@ describe('ScratchDrawerSettings (#/settings section)', () => {
     expect(ctx.view.querySelectorAll('script')).toHaveLength(0);
     expect(ctx.win.__xss).toBeUndefined();
   });
+
+  it('injects mobile 44px touch targets, 16px anti-zoom inputs, and responsive .sd-key-row wrapping styles', async () => {
+    const ctx = setup();
+    await mountSection(ctx);
+    const styleEl = ctx.doc.getElementById('scratch-drawer-settings-style');
+    expect(styleEl).not.toBeNull();
+    const css = styleEl.textContent;
+    expect(css).toMatch(/@media\s*\(pointer:\s*coarse\),\s*\(max-width:\s*767px\)[\s\S]*\.sd-input,\s*\.sd-select\s*\{[^}]*min-height:\s*44px[^}]*font-size:\s*16px/);
+    expect(css).toContain('.sd-key-row { display: flex; flex-wrap: wrap;');
+    expect(css).toMatch(/@media\s*\(max-width:\s*420px\)[\s\S]*\.sd-key-row\s*\{\s*flex-direction:\s*column;\s*\}/);
+  });
 });

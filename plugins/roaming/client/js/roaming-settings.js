@@ -9,12 +9,29 @@
     loading: false,
     busyAction: '',
     expandedStep: null,
+    hostWizardOpen: false,
+    latencyMs: null,
     caPlatform: 'android',
     accessMode: 'android',
     qrMode: 'android',
     exportResult: null,
     error: '',
   };
+
+  function isMobile() {
+    return Boolean(global.MobileUI && typeof global.MobileUI.isMobile === 'function' && global.MobileUI.isMobile());
+  }
+
+  function currentAccessUrl(status) {
+    try {
+      if (global.location && typeof global.location.href === 'string' && /^https?:\/\//i.test(global.location.href)) {
+        return global.location.href.split('#')[0];
+      }
+    } catch (_e) {}
+    return (status && status.network && status.network.directUrl)
+      || (status && status.relay && status.relay.pagesUrl)
+      || '';
+  }
 
   function esc(val) {
     return String(val == null ? '' : val)
@@ -350,6 +367,53 @@
       + '</div></details>';
   }
 
+  function renderMobileHero(status) {
+    var accessUrl = currentAccessUrl(status);
+    var isHttps = status.listen && status.listen.tlsEnabled;
+    var connBadge = status.listen && status.listen.lanEnabled && isHttps
+      ? (status.network && status.network.primaryIpAllowed === false ? badgeHtml('warn', '需放行网段') : badgeHtml('pass', 'HTTPS 已连接'))
+      : (status.listen && status.listen.lanEnabled ? badgeHtml('warn', 'HTTP 已连接') : badgeHtml('muted', '仅本机监听'));
+    var latencyText = typeof state.latencyMs === 'number' ? (state.latencyMs + ' ms') : '待检测';
+    var certText = !status.ca.exists ? '未生成' : (status.ca.leafValidForIp ? '已覆盖当前 IP' : '需要续签');
+    var certBadge = status.ca.exists && status.ca.leafValidForIp
+      ? badgeHtml('pass', '就绪')
+      : (status.ca.exists ? badgeHtml('warn', '待续签') : badgeHtml('fail', '缺失'));
+
+    var checkSummaryHtml = '';
+    if (state.checks && Array.isArray(state.checks.items)) {
+      var statusLabels = { pass: '通过', warn: '警告', fail: '失败', skip: '跳过' };
+      checkSummaryHtml = '<div class="roam-check-list roam-mobile-checks">'
+        + state.checks.items.map(function (item) {
+          return '<div class="roam-check-item">'
+            + '<div class="roam-check-meta"><strong>' + esc(item.label) + '</strong>'
+            + '<span class="roam-check-detail">' + esc(item.detail || '') + '</span></div>'
+            + badgeHtml(item.status, statusLabels[item.status] || item.status)
+            + '</div>';
+        }).join('')
+        + '</div>';
+    }
+
+    return '<section class="ms-card roam-mobile-card" data-roam-mobile-hero="1">'
+      + '<div class="roam-mobile-card-head">'
+      + '<div><span class="roam-kpi-label">当前连接</span><strong class="roam-mobile-url">' + esc(accessUrl || status.listen.host) + '</strong></div>'
+      + connBadge
+      + '</div>'
+      + '<div class="roam-mobile-metrics">'
+      + '<div class="roam-mobile-metric"><span class="roam-kpi-label">连接延迟</span><strong data-roam-latency="1">' + esc(latencyText) + '</strong></div>'
+      + '<div class="roam-mobile-metric"><span class="roam-kpi-label">CA 证书</span><div class="roam-actions"><span>' + esc(certText) + '</span>' + certBadge + '</div></div>'
+      + '</div>'
+      + '<div class="roam-mobile-actions">'
+      + (status.ca.exists
+        ? '<button type="button" class="ms-btn primary" data-roam-action="download-ca">下载 anymux-ca.crt 证书</button>'
+        : '')
+      + '<button type="button" class="ms-btn' + (status.ca.exists ? '' : ' primary') + '" data-roam-action="run-check"' + (state.busyAction === 'run-check' ? ' disabled' : '') + '>'
+      + (state.busyAction === 'run-check' ? '正在自检…' : '一键连通性自检') + '</button>'
+      + '<button type="button" class="ms-btn" data-roam-action="copy-current-url"' + (accessUrl ? '' : ' disabled') + '>复制当前访问链接</button>'
+      + '</div>'
+      + checkSummaryHtml
+      + '</section>';
+  }
+
   function renderInto(host) {
     if (!host) return;
     if (state.loading && !state.status) {
@@ -367,17 +431,46 @@
     var done = stepDone(s);
     if (state.expandedStep === null) state.expandedStep = defaultExpandedStep(s);
 
+    var wizardHtml = '<div class="roam-steps">'
+      + renderStepCard(1, '1. 本机 HTTPS 与证书', done[1], s.network.directUrl || s.listen.host, '', renderStep1Body(s))
+      + renderStepCard(2, '2. 局域网动态域名（DuckDNS）', done[2], s.duckdns.fqdn || '未启用', '可选', renderStep2Body(s))
+      + renderStepCard(3, '3. 手机接入方式', done[3], s.relay.pagesUrl || 'Android 内置离线页', '', renderStep3Body(s))
+      + renderStepCard(4, '4. 连通性自检与扫码开用', done[4], s.pairingUri ? '已生成配对码' : '', '', renderStep4Body(s))
+      + '</div>';
+
+    if (isMobile()) {
+      host.innerHTML = '<div class="roam-root roam-mobile">'
+        + '<div class="intro roam-head"><h2>手机连接与证书</h2>'
+        + '<button type="button" class="ms-btn" data-roam-action="refresh"' + (state.loading ? ' disabled' : '') + '>刷新</button></div>'
+        + renderAllowlistBanner(s)
+        + renderMobileHero(s)
+        + '<details class="roaming-host-wizard-fold"' + (state.hostWizardOpen ? ' open' : '') + '>'
+        + '<summary class="roaming-host-wizard-summary">'
+        + '<strong>宿主机漫游配置（高级 · 作用于宿主机）</strong>'
+        + '<span class="roaming-host-wizard-hint">证书签发 · DuckDNS · 跳转页 · 配对二维码</span>'
+        + '</summary>'
+        + '<div class="roaming-host-wizard-body">'
+        + renderStatusStrip(s)
+        + wizardHtml
+        + '</div>'
+        + '</details>'
+        + '</div>';
+      var fold = host.querySelector('.roaming-host-wizard-fold');
+      if (fold) {
+        fold.addEventListener('toggle', function () {
+          state.hostWizardOpen = Boolean(fold.open);
+        });
+      }
+      return;
+    }
+
     host.innerHTML = '<div class="roam-root">'
       + '<div class="intro roam-head"><h2>手机与漫游</h2>'
       + '<button type="button" class="ms-btn" data-roam-action="refresh"' + (state.loading ? ' disabled' : '') + '>刷新状态</button></div>'
       + renderStatusStrip(s)
       + renderAllowlistBanner(s)
-      + '<div class="roam-steps">'
-      + renderStepCard(1, '1. 本机 HTTPS 与证书', done[1], s.network.directUrl || s.listen.host, '', renderStep1Body(s))
-      + renderStepCard(2, '2. 局域网动态域名（DuckDNS）', done[2], s.duckdns.fqdn || '未启用', '可选', renderStep2Body(s))
-      + renderStepCard(3, '3. 手机接入方式', done[3], s.relay.pagesUrl || 'Android 内置离线页', '', renderStep3Body(s))
-      + renderStepCard(4, '4. 连通性自检与扫码开用', done[4], s.pairingUri ? '已生成配对码' : '', '', renderStep4Body(s))
-      + '</div></div>';
+      + wizardHtml
+      + '</div>';
   }
 
   async function downloadCaCert() {
@@ -400,12 +493,16 @@
     state.loading = true;
     state.error = '';
     renderInto(host);
+    var startedAt = global.performance && typeof global.performance.now === 'function' ? global.performance.now() : Date.now();
     try {
       state.status = await global.Api.get('/api/roaming/status');
+      var endedAt = global.performance && typeof global.performance.now === 'function' ? global.performance.now() : Date.now();
+      state.latencyMs = Math.max(1, Math.round(endedAt - startedAt));
       if (state.status && state.status.relay && state.status.relay.pagesUrl && state.expandedStep === null) {
         state.accessMode = 'browser';
       }
     } catch (err) {
+      state.latencyMs = null;
       state.error = (err && err.message) || '未能读取漫游连接状态';
     } finally {
       state.loading = false;
@@ -470,6 +567,10 @@
           ? (state.status.pairingUri || state.status.network.directUrl)
           : (state.status.relay.pagesUrl || state.status.network.directUrl);
         copyText(target, '连接地址');
+        return;
+      }
+      if (action === 'copy-current-url') {
+        copyText(currentAccessUrl(state.status), '当前访问链接');
         return;
       }
       if (action === 'copy-setup') {
@@ -568,7 +669,10 @@
           if (expRes && expRes.status) state.status = expRes.status;
           toast('静态跳转页已生成到配置目录');
         } else if (action === 'run-check') {
+          var checkStart = global.performance && typeof global.performance.now === 'function' ? global.performance.now() : Date.now();
           state.checks = await global.Api.post('/api/roaming/check', {});
+          var checkEnd = global.performance && typeof global.performance.now === 'function' ? global.performance.now() : Date.now();
+          state.latencyMs = Math.max(1, Math.round(checkEnd - checkStart));
         }
       } catch (err) {
         toast((err && err.message) || '操作失败');

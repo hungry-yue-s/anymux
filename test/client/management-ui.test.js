@@ -1,4 +1,5 @@
 import { it, expect, vi } from 'vitest';
+import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { loadSlots } from '../helpers/slots.js';
 
@@ -330,4 +331,105 @@ it('disables line-editor import for external, conflict, and incompatible fish 3.
   expect(root.querySelector('[data-managed="line-editor-install"][data-shell="zsh"]').disabled).toBe(true);
   expect(root.querySelector('[data-managed="line-editor-install"][data-shell="fish"]').disabled).toBe(true);
   dom.window.close();
+});
+
+it('shows mobile host warning banner and hides desktop-only line-editor card on mobile', async () => {
+  const dom = new JSDOM('<div id="root"></div>', { runScripts: 'outside-only', url: 'http://localhost' });
+  const win = dom.window;
+  win.MobileUI = { isMobile: () => true };
+  win.AppShell = { escape: (s) => String(s ?? ''), toast: vi.fn() };
+  win.Api = {
+    get: vi.fn(async (path) => path === '/api/plugins' ? { plugins: [] } : {
+      runtime: { path: '/managed/tmux', version: '3.5a', available: true },
+      skills: [],
+      instructions: [],
+      lineEditor: {
+        supported: true,
+        shells: [{ shell: 'zsh', label: 'zsh', status: 'not_installed', shellFound: true, compatible: true, canInstall: true }],
+      },
+    }),
+    post: vi.fn(async () => ({})),
+  };
+  loadSlots(win);
+  const root = win.document.getElementById('root');
+  await win.ManagementPage.mount(root);
+
+  const banner = root.querySelector('[data-managed-mobile-banner]');
+  expect(banner).not.toBeNull();
+  expect(banner.textContent).toContain('以下配置作用于宿主机（高风险运维操作）');
+  const lineEditorPanel = root.querySelector('[data-management-panel="line-editor"]');
+  expect(lineEditorPanel.hidden).toBe(true);
+  expect(root.textContent).not.toContain('命令行原位编辑（桌面端）');
+  dom.window.close();
+});
+
+it('suppresses #macos-perm-nudge-stack and hides remote Mac GUI action buttons in mobile read-only diagnostics', async () => {
+  const macosJs = readFileSync('plugins/macos-permissions/client/js/macos-permissions.js', 'utf8');
+  const macosCss = readFileSync('plugins/macos-permissions/client/css/macos-permissions.css', 'utf8');
+  const samplePermStatus = {
+    supported: true,
+    tmuxFda: 'denied',
+    panelFda: 'denied',
+    appPath: '/Applications/Anymux.app',
+    tmuxInstalledPath: '/opt/homebrew/bin/tmux',
+    attribution: { state: 'unified', supported: true, live: { identifier: 'com.anymux.app' }, livePid: 1234 },
+    guiSession: { supported: true, state: 'detached', tmuxManager: 'Background', panelManager: 'Aqua', detail: 'Background' },
+    tccPrompt: { nudgePending: true, promptCount: 2 },
+    permissions: {
+      'full-disk-access': { status: 'denied', probed: true, detail: '未授权' },
+      'automation': { status: 'not_determined', probed: true, detail: '待授权' },
+      'accessibility': { status: 'denied', probed: true, detail: '未授权' },
+    },
+  };
+
+  // Mobile: no floating nudges, read-only banner visible, remote Mac GUI buttons omitted, refresh stays active
+  const mobileDom = new JSDOM('<div id="view"><div id="macos-permissions-root"></div></div>', { runScripts: 'outside-only', url: 'https://panel.test/' });
+  const mWin = mobileDom.window;
+  mWin.MobileUI = { isMobile: () => true };
+  mWin.AppShell = { toast: vi.fn(), render: vi.fn() };
+  mWin.Api = {
+    get: vi.fn(async () => samplePermStatus),
+    post: vi.fn(async () => ({})),
+  };
+  loadSlots(mWin);
+  mWin.eval(macosJs);
+  const mSection = mWin.PanelSlots.settingsSections.get('macos-permissions');
+  const mView = mWin.document.getElementById('view');
+  await mSection.mount(mView);
+
+  expect(mWin.document.getElementById('macos-perm-nudge-stack')).toBeNull();
+  expect(mWin.document.getElementById('macos-perm-nudge')).toBeNull();
+  expect(mWin.document.getElementById('macos-session-nudge')).toBeNull();
+  expect(mView.querySelector('[data-mp-mobile-readonly]')?.textContent).toContain('宿主机只读诊断（授权弹窗需在 Mac 本机屏幕操作）');
+  expect(mView.querySelectorAll('[data-mp-request]')).toHaveLength(0);
+  expect(mView.querySelectorAll('[data-mp-open]')).toHaveLength(0);
+  expect(mView.querySelectorAll('[data-mp-reveal]')).toHaveLength(0);
+  expect(mView.querySelector('[data-mp-refresh="1"]')).not.toBeNull();
+  expect(mView.querySelectorAll('.macos-perm-row').length).toBeGreaterThan(0);
+
+  // Clicking refresh still triggers status re-check
+  mView.querySelector('[data-mp-refresh="1"]').click();
+  await vi.waitFor(() => expect(mWin.Api.get).toHaveBeenCalledTimes(2));
+
+  // Desktop: nudges and Mac GUI action buttons continue working normally
+  const desktopDom = new JSDOM('<div id="view"><div id="macos-permissions-root"></div></div>', { runScripts: 'outside-only', url: 'https://panel.test/' });
+  const dWin = desktopDom.window;
+  dWin.MobileUI = { isMobile: () => false };
+  dWin.AppShell = { toast: vi.fn(), render: vi.fn() };
+  dWin.Api = { get: vi.fn(async () => samplePermStatus), post: vi.fn(async () => ({})) };
+  loadSlots(dWin);
+  dWin.eval(macosJs);
+  await dWin.PanelSlots.settingsSections.get('macos-permissions').mount(dWin.document.getElementById('view'));
+  expect(dWin.document.getElementById('macos-perm-nudge-stack')).not.toBeNull();
+  expect(dWin.document.getElementById('macos-perm-nudge')).not.toBeNull();
+  expect(dWin.document.getElementById('macos-session-nudge')).not.toBeNull();
+  expect(dWin.document.querySelector('[data-mp-mobile-readonly]')).toBeNull();
+  expect(dWin.document.querySelectorAll('[data-mp-open]').length).toBeGreaterThan(0);
+  expect(dWin.document.querySelectorAll('[data-mp-request]').length).toBeGreaterThan(0);
+  expect(dWin.document.querySelectorAll('[data-mp-reveal]').length).toBeGreaterThan(0);
+
+  expect(macosCss).toMatch(/@media\s*\(max-width:\s*767px\)[\s\S]*\.macos-perm-nudge-stack\s*\{\s*display:\s*none;\s*\}/);
+
+  mobileDom.window.close();
+  desktopDom.window.close();
 });

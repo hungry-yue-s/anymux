@@ -3,6 +3,32 @@
   'use strict';
   if (typeof window === 'undefined' || !window.PanelSlots || !window.Blocks) return;
 
+  function isMobileMode() {
+    if (window.MobileUI && typeof window.MobileUI.isMobile === 'function') {
+      return Boolean(window.MobileUI.isMobile());
+    }
+    return (window.innerWidth || 1280) < 768;
+  }
+
+  function resolveHostLabel(serverId) {
+    var sid = serverId || 'local';
+    if (window.AppShell && typeof window.AppShell.server === 'function') {
+      var srv = window.AppShell.server(sid);
+      if (srv && srv.name) return srv.name;
+    }
+    var st = window.Store && typeof window.Store.getState === 'function' ? window.Store.getState() : null;
+    var fromStore = st && st.entities && st.entities.serversById && st.entities.serversById[sid];
+    if (fromStore && fromStore.name) return fromStore.name;
+    return sid === 'local' ? '本机' : sid;
+  }
+
+  var SCHEDULE_PRESETS = [
+    { label: '每 5 分钟', cron: '*/5 * * * *' },
+    { label: '每小时', cron: '0 * * * *' },
+    { label: '每天 9:00', cron: '0 9 * * *' },
+    { label: '每周一', cron: '0 9 * * 1' },
+  ];
+
   function ensureStyles() {
     if (document.getElementById('anymux-automations-style')) return;
     var style = document.createElement('style');
@@ -10,9 +36,17 @@
     style.textContent = [
       '.ms-modal.auto-modal{width:min(760px,94vw);max-height:82dvh;padding:0;display:flex;flex-direction:column;overflow:hidden}',
       '.auto-head{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:12px 16px;border-bottom:1px solid var(--workspace-line,var(--border))}',
-      '.auto-head strong{font-size:14px;font-weight:600;color:var(--workspace-text,var(--text-primary))}',
+      '.auto-head-title{display:inline-flex;align-items:center;gap:8px;min-width:0}',
+      '.auto-head strong{font-size:14px;font-weight:600;color:var(--workspace-text,var(--text-primary));white-space:nowrap}',
+      '.auto-host-pill{padding:2px 8px;border-radius:999px;border:1px solid var(--workspace-line,var(--border));font-size:11px;color:var(--workspace-muted,var(--text-secondary));white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:180px}',
       '.auto-body{flex:1 1 auto;overflow:auto;padding:14px 16px;display:flex;flex-direction:column;gap:12px}',
+      '.auto-create-toggle{display:none;align-self:flex-start}',
+      '.auto-modal.is-mobile .auto-create-toggle{display:inline-flex}',
       '.auto-form{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 12px;border:1px solid var(--workspace-line,var(--border));border-radius:10px;background:var(--workspace-bg,var(--bg-primary))}',
+      '.auto-form[hidden]{display:none}',
+      '.auto-presets{display:flex;flex-wrap:wrap;gap:6px;width:100%}',
+      '.auto-preset-btn{font-size:12px;padding:0 10px;min-height:30px}',
+      '.auto-preset-btn.is-active{border-color:var(--workspace-accent,var(--accent-blue));color:var(--workspace-accent,var(--accent-blue));background:color-mix(in srgb,var(--workspace-accent,var(--accent-blue)) 14%,transparent)}',
       '.auto-input{flex:1 1 160px;min-width:0;height:34px;padding:0 10px;border:1px solid var(--workspace-line-strong,var(--border));border-radius:7px;background:var(--workspace-panel,var(--bg-card));color:var(--workspace-text,var(--text-primary));font-size:13px}',
       '.auto-input:focus-visible{outline:2px solid var(--workspace-accent,var(--accent-blue));outline-offset:1px}',
       '.auto-list{display:flex;flex-direction:column;gap:8px}',
@@ -25,7 +59,7 @@
       '.auto-actions{display:flex;gap:6px;flex-wrap:wrap}',
       '.auto-modal .ms-btn.danger{color:var(--accent-red);border-color:color-mix(in srgb,var(--accent-red) 42%,var(--workspace-line,var(--border)));background:color-mix(in srgb,var(--accent-red) 8%,transparent)}',
       '.auto-modal .ms-btn.danger:hover,.auto-modal .ms-btn.danger:focus-visible{color:var(--accent-red);border-color:var(--accent-red);background:color-mix(in srgb,var(--accent-red) 15%,transparent)}',
-      '@media (max-width:767px){.auto-input{height:44px;font-size:16px}.auto-modal .ms-btn{min-height:44px}.auto-actions{width:100%}.auto-actions .ms-btn{flex:1 1 auto}}',
+      '@media (max-width:767px){.ms-modal.auto-modal{width:100vw;max-height:92dvh;border-radius:14px 14px 0 0}.auto-create-toggle{display:inline-flex;width:100%;justify-content:center}.auto-list{order:-1}.auto-input{height:44px;font-size:16px;flex:1 1 100%}.auto-modal .ms-btn,.auto-preset-btn{min-height:44px}.auto-actions{width:100%}.auto-actions .ms-btn{flex:1 1 auto}}',
     ].join('');
     document.head.appendChild(style);
   }
@@ -69,28 +103,62 @@
     if (existing) existing.remove();
     var prevFocus = document.activeElement;
     var serverId = (window.Blocks.ui.currentContext && window.Blocks.ui.currentContext().serverId) || (window.Api?.activeServerId?.() || 'local');
+    var hostLabel = resolveHostLabel(serverId);
     var client = window.Blocks.ui.client(serverId);
+    var mobile = isMobileMode();
+    var BACK_ID = 'automations-modal';
+
+    var presetsHtml = '<div class="auto-presets" data-auto-presets>' + SCHEDULE_PRESETS.map(function (p) {
+      return '<button type="button" class="ms-btn auto-preset-btn" data-auto-preset="' + p.cron + '">' + p.label + '</button>';
+    }).join('') + '</div>';
 
     var backdrop = document.createElement('div');
     backdrop.id = 'auto-modal-backdrop';
     backdrop.className = 'ms-modal-backdrop';
     var modal = document.createElement('div');
-    modal.className = 'ms-modal auto-modal';
+    modal.className = 'ms-modal auto-modal' + (mobile ? ' is-mobile' : '');
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
     modal.setAttribute('aria-label', '定时任务');
-    modal.innerHTML = '<div class="auto-head"><strong>定时任务</strong><button type="button" class="ms-btn" data-auto-close>关闭</button></div>'
+    modal.innerHTML = '<div class="auto-head"><div class="auto-head-title"><strong>定时任务</strong><span class="auto-host-pill" data-auto-host></span></div><button type="button" class="ms-btn" data-auto-close>关闭</button></div>'
       + '<div class="auto-body">'
+      + '<button type="button" class="ms-btn primary auto-create-toggle" data-auto-create-toggle aria-expanded="false">+ 新建定时任务</button>'
       + '<form class="auto-form" data-auto-form>'
       + '<input type="text" class="auto-input" name="name" placeholder="任务名称" aria-label="任务名称" required>'
       + '<input type="text" class="auto-input" name="schedule" placeholder="Cron 表达式，如 */15 * * * *" aria-label="Cron 表达式" required>'
+      + presetsHtml
       + '<input type="text" class="auto-input" name="command" placeholder="执行的 Shell 命令" aria-label="执行的 Shell 命令" required>'
       + '<button type="submit" class="ms-btn primary">添加任务</button>'
       + '</form>'
       + '<div class="auto-list" data-auto-list>正在加载…</div>'
       + '</div>';
+    modal.querySelector('[data-auto-host]').textContent = '主机：' + hostLabel;
     backdrop.appendChild(modal);
     document.body.appendChild(backdrop);
+
+    var formEl = modal.querySelector('[data-auto-form]');
+    var createToggleBtn = modal.querySelector('[data-auto-create-toggle]');
+    if (mobile && formEl) {
+      formEl.hidden = true;
+    }
+    if (createToggleBtn && formEl) {
+      createToggleBtn.addEventListener('click', function () {
+        var nextOpen = formEl.hidden;
+        formEl.hidden = !nextOpen;
+        createToggleBtn.setAttribute('aria-expanded', String(nextOpen));
+        createToggleBtn.textContent = nextOpen ? '收起新建表单' : '+ 新建定时任务';
+      });
+    }
+    var scheduleInput = formEl ? formEl.querySelector('input[name="schedule"]') : null;
+    modal.querySelectorAll('[data-auto-preset]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        if (!scheduleInput) return;
+        scheduleInput.value = btn.getAttribute('data-auto-preset') || '';
+        modal.querySelectorAll('[data-auto-preset]').forEach(function (b) {
+          b.classList.toggle('is-active', b === btn);
+        });
+      });
+    });
 
     function onKeyDown(e) {
       if (window.CommandPalette?.isOpen?.() || document.querySelector('.cmd-palette-overlay, .modal-overlay, .blk-dialog-overlay')) return;
@@ -120,19 +188,33 @@
         }
       }
     }
-    function close(restoreFocus) {
+    var isClosed = false;
+    function close(restoreFocus, opts) {
+      if (isClosed) return;
+      isClosed = true;
+      if (mobile && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+        window.AnymuxBackStack.remove(BACK_ID, { fromPopstate: Boolean(opts && opts.fromPopstate) });
+      }
       document.removeEventListener('keydown', onKeyDown, true);
       if (activeClose === close) activeClose = null;
       backdrop.remove();
-      if (restoreFocus !== false && prevFocus && prevFocus.isConnected && typeof prevFocus.focus === 'function') prevFocus.focus();
+      if (restoreFocus !== false && !mobile && prevFocus && prevFocus.isConnected && typeof prevFocus.focus === 'function') prevFocus.focus();
     }
     activeClose = close;
+    if (mobile && window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+      window.AnymuxBackStack.push({
+        id: BACK_ID,
+        level: 3,
+        label: '定时任务',
+        onBack: function () { close(false, { fromPopstate: true }); },
+      });
+    }
     document.addEventListener('keydown', onKeyDown, true);
     modal.querySelector('[data-auto-close]').addEventListener('click', function () { close(); });
     backdrop.addEventListener('click', function (e) { if (e.target === backdrop) close(); });
 
     var nameInput = modal.querySelector('[data-auto-form] input[name="name"]');
-    if (nameInput) nameInput.focus();
+    if (nameInput && !mobile) nameInput.focus();
 
     function refresh() {
       var list = modal.querySelector('[data-auto-list]');
@@ -235,6 +317,12 @@
         command: form.command.value.trim(),
       }).then(function () {
         form.reset();
+        modal.querySelectorAll('[data-auto-preset]').forEach(function (b) { b.classList.remove('is-active'); });
+        if (mobile && formEl && createToggleBtn) {
+          formEl.hidden = true;
+          createToggleBtn.setAttribute('aria-expanded', 'false');
+          createToggleBtn.textContent = '+ 新建定时任务';
+        }
         refresh();
       }).catch(function (err) {
         window.AppShell?.toast?.(err.message || '添加失败');

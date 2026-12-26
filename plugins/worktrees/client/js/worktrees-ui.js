@@ -3,11 +3,64 @@
   'use strict';
   if (typeof window === 'undefined' || !window.PanelSlots || !window.Blocks) return;
 
+  function isMobileMode() {
+    if (window.MobileUI && typeof window.MobileUI.isMobile === 'function') {
+      return Boolean(window.MobileUI.isMobile());
+    }
+    return (window.innerWidth || 1280) < 768;
+  }
+
+  function resolveHostLabel(serverId) {
+    var sid = serverId || 'local';
+    if (window.AppShell && typeof window.AppShell.server === 'function') {
+      var srv = window.AppShell.server(sid);
+      if (srv && srv.name) return srv.name;
+    }
+    var st = window.Store && typeof window.Store.getState === 'function' ? window.Store.getState() : null;
+    var fromStore = st && st.entities && st.entities.serversById && st.entities.serversById[sid];
+    if (fromStore && fromStore.name) return fromStore.name;
+    return sid === 'local' ? '本机' : sid;
+  }
+
   function activeRepoContext() {
     var ctx = window.Blocks.ui && window.Blocks.ui.currentContext ? window.Blocks.ui.currentContext() : {};
     var serverId = ctx.serverId || (window.Api && Api.activeServerId && Api.activeServerId()) || 'local';
+    var paneId = ctx.paneId || (ctx.target && ctx.target.paneId) || '';
+    var cwd = (ctx.target && ctx.target.cwd) || '';
+    if (!paneId && window.Workbench && typeof window.Workbench.focusedSession === 'function') {
+      var focused = window.Workbench.focusedSession();
+      if (focused && focused.target && (!focused.target.serverId || focused.target.serverId === serverId)) {
+        paneId = focused.target.paneId || '';
+        if (!cwd && focused.target.cwd) cwd = focused.target.cwd;
+      }
+    }
+    if (!paneId && window.state && window.state.currentPane) {
+      paneId = window.state.currentPane;
+    }
+    if ((!paneId || !cwd) && window.AppShell && typeof window.AppShell.workspace === 'function') {
+      var ws = window.AppShell.workspace(serverId);
+      if (ws && Array.isArray(ws.sessions) && ws.sessions.length) {
+        var session = ws.sessions.find(function (s) { return s && s.active; }) || ws.sessions[0];
+        var win = session && Array.isArray(session.windows)
+          ? (session.windows.find(function (w) { return w && w.active; }) || session.windows[0])
+          : null;
+        var pane = win && Array.isArray(win.panes)
+          ? (win.panes.find(function (p) { return p && (paneId ? p.id === paneId : p.active); }) || win.panes[0])
+          : null;
+        if (pane) {
+          if (!paneId && pane.id) paneId = pane.id;
+          if (!cwd && pane.cwd) cwd = pane.cwd;
+        }
+      }
+    }
     var client = window.Blocks.ui.client(serverId);
-    return { serverId: serverId, paneId: ctx.paneId || '', cwd: (ctx.target && ctx.target.cwd) || '.', client: client };
+    return {
+      serverId: serverId,
+      hostLabel: resolveHostLabel(serverId),
+      paneId: paneId,
+      cwd: cwd || '.',
+      client: client,
+    };
   }
 
   function confirmDialog(opts) {
@@ -32,6 +85,8 @@
     if (existing) existing.remove();
     var prevFocus = document.activeElement;
     var ctx = activeRepoContext();
+    var mobile = isMobileMode();
+    var BACK_ID = 'worktrees-modal';
     var backdrop = document.createElement('div');
     backdrop.id = 'wt-modal-backdrop';
     backdrop.className = 'ms-modal-backdrop';
@@ -40,7 +95,8 @@
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
     modal.setAttribute('aria-label', 'Git Worktrees');
-    modal.innerHTML = '<div class="wt-head"><strong>Git Worktrees</strong><button type="button" class="ms-btn" data-wt-close>关闭</button></div>'
+    modal.innerHTML = '<div class="wt-head"><div class="wt-head-title"><strong>Git Worktrees</strong><span class="wt-host-pill" data-wt-host></span></div><button type="button" class="ms-btn" data-wt-close>关闭</button></div>'
+      + '<div class="wt-context-bar"><span class="wt-repo-path" data-wt-repo-path></span></div>'
       + '<div class="wt-body">'
       + '<form class="wt-form" data-wt-form>'
       + '<input type="text" class="wt-input" name="branch" placeholder="新分支名，例如 feat/auth-fix" aria-label="新分支名">'
@@ -50,6 +106,9 @@
       + '</form>'
       + '<div class="wt-list" data-wt-list>正在加载…</div>'
       + '</div>';
+    modal.querySelector('[data-wt-host]').textContent = '主机：' + ctx.hostLabel;
+    var repoPathEl = modal.querySelector('[data-wt-repo-path]');
+    repoPathEl.textContent = ctx.cwd && ctx.cwd !== '.' ? ctx.cwd : (ctx.paneId ? ('窗格 ' + ctx.paneId) : '当前仓库');
     backdrop.appendChild(modal);
     document.body.appendChild(backdrop);
 
@@ -81,25 +140,40 @@
         }
       }
     }
-    function close(restoreFocus) {
+    var isClosed = false;
+    function close(restoreFocus, opts) {
+      if (isClosed) return;
+      isClosed = true;
+      if (mobile && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+        window.AnymuxBackStack.remove(BACK_ID, { fromPopstate: Boolean(opts && opts.fromPopstate) });
+      }
       document.removeEventListener('keydown', onKeyDown, true);
       if (activeClose === close) activeClose = null;
       backdrop.remove();
-      if (restoreFocus !== false && prevFocus && prevFocus.isConnected && typeof prevFocus.focus === 'function') prevFocus.focus();
+      if (restoreFocus !== false && !mobile && prevFocus && prevFocus.isConnected && typeof prevFocus.focus === 'function') prevFocus.focus();
     }
     activeClose = close;
+    if (mobile && window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+      window.AnymuxBackStack.push({
+        id: BACK_ID,
+        level: 3,
+        label: 'Git Worktrees',
+        onBack: function () { close(false, { fromPopstate: true }); },
+      });
+    }
     document.addEventListener('keydown', onKeyDown, true);
     modal.querySelector('[data-wt-close]').addEventListener('click', function () { close(); });
     backdrop.addEventListener('click', function (e) { if (e.target === backdrop) close(); });
 
     var branchInput = modal.querySelector('[data-wt-form] input[name="branch"]');
-    if (branchInput) branchInput.focus();
+    if (branchInput && !mobile) branchInput.focus();
 
     var currentRepoRoot = ctx.cwd || '.';
     function renderList() {
       var listEl = modal.querySelector('[data-wt-list]');
       ctx.client.get('/api/worktrees', { path: currentRepoRoot, paneId: ctx.paneId }).then(function (data) {
         currentRepoRoot = data.repoRoot || currentRepoRoot;
+        if (repoPathEl) repoPathEl.textContent = currentRepoRoot;
         var items = data.worktrees || [];
         if (!items.length) { listEl.textContent = '当前仓库没有 worktree。'; return; }
         listEl.replaceChildren();

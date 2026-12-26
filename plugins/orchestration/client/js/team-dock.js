@@ -18,12 +18,30 @@
     workers: [],
     gates: [],
     openPopoverPaneId: null,
+    mobileSheetOpen: false,
+    mobileSheetPaneId: null,
     frozenOrder: null,
     activePendingIndexByPane: new Map(),
     composeTargetByPane: new Map(),
     composeDraftByPane: new Map(),
     questionDraftByWorker: new Map(),
   };
+
+  var MOBILE_SHEET_BACK_ID = 'team-dock-mobile-sheet';
+
+  function isMobileMode() {
+    if (global.MobileUI && typeof global.MobileUI.isMobile === 'function') {
+      return Boolean(global.MobileUI.isMobile());
+    }
+    return (global.innerWidth || 1280) < 768;
+  }
+
+  function closeIconSvg() {
+    if (global.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function') {
+      return global.AnymuxIcons.svg('x', { size: 18 });
+    }
+    return ICONS.stop;
+  }
 
   var INITIAL_REFRESH_DELAY_MS = 400;
 
@@ -415,6 +433,10 @@
         openBtn.addEventListener('click', function (e) {
           e.preventDefault();
           e.stopPropagation();
+          if (isMobileMode()) {
+            openMobileSheet({ paneId: paneId });
+            return;
+          }
           state.openPopoverPaneId = paneId;
           state.frozenOrder = null;
           syncDom();
@@ -1040,6 +1062,13 @@
 
     var slot = doc.createElement('div');
     slot.className = 'am-footer-slot' + (item.kind === 'gate' ? ' is-gate' : '');
+    slot.addEventListener('click', function (e) {
+      if (!isMobileMode()) return;
+      if (e.target && e.target.closest && e.target.closest('button, input, select, textarea, a')) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openMobileSheet({ paneId: paneId });
+    });
 
     if (items.length > 1) {
       var cyc = doc.createElement('button');
@@ -1107,6 +1136,19 @@
       });
     }
 
+    var mobileTeamBtn = doc.createElement('button');
+    mobileTeamBtn.type = 'button';
+    mobileTeamBtn.className = 'am-btn am-slot-team-btn';
+    mobileTeamBtn.dataset.slotAction = 'open-mobile-sheet';
+    mobileTeamBtn.textContent = '团队';
+    mobileTeamBtn.setAttribute('aria-label', '打开团队与审批面板');
+    mobileTeamBtn.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      openMobileSheet({ paneId: paneId });
+    });
+    actions.append(mobileTeamBtn);
+
     slot.append(who, textEl, actions);
 
     if (existing) {
@@ -1162,6 +1204,365 @@
     });
   }
 
+  function resolveMobileScope(preferredPaneId) {
+    var allLiveWorkers = state.workers.filter(function (w) {
+      return w && !w.settled_at && w.state !== 'stopped';
+    });
+    var allPendingGates = state.gates.filter(function (g) {
+      return g && g.status === 'pending';
+    });
+    var paneId = preferredPaneId || '';
+    if (!paneId && doc) {
+      var activePaneEl = doc.querySelector('.seam-pane.is-active[data-pane-id]') || doc.querySelector('.seam-pane[data-pane-id]');
+      if (activePaneEl) paneId = activePaneEl.dataset.paneId || '';
+    }
+    if (!paneId && global.state && global.state.currentPane) {
+      paneId = global.state.currentPane;
+    }
+    var paneWorkers = paneId ? workersForPane(paneId) : [];
+    var workers = paneWorkers.length ? paneWorkers : allLiveWorkers;
+    var paneGates = paneId ? gatesForPane(paneId, workers) : [];
+    var gates = paneGates.length ? paneGates : allPendingGates;
+    if (!paneId) {
+      paneId = (workers[0] && workers[0].parent_pane_id) || (gates[0] && gates[0].pane_id) || 'mobile-team';
+    }
+    return { paneId: paneId, workers: workers, gates: gates };
+  }
+
+  function getMobileSummary(preferredPaneId) {
+    var scope = resolveMobileScope(preferredPaneId);
+    var summary = Model && typeof Model.summarizeTeam === 'function'
+      ? Model.summarizeTeam(scope.workers, scope.gates)
+      : { total: scope.workers.length, counts: {}, pendingItems: scope.gates, hasAttention: scope.gates.length > 0 };
+    return {
+      paneId: scope.paneId,
+      total: summary.total || 0,
+      pendingCount: (summary.pendingItems || []).length,
+      gateCount: scope.gates.length,
+      needsYouCount: (summary.counts && summary.counts.needs_you) || 0,
+      hasAttention: Boolean(summary.hasAttention || (summary.pendingItems || []).length > 0),
+      counts: summary.counts || {},
+    };
+  }
+
+  function closeMobileSheet(opts) {
+    var wasOpen = state.mobileSheetOpen;
+    state.mobileSheetOpen = false;
+    state.mobileSheetPaneId = null;
+    if (doc) {
+      var overlay = doc.getElementById('am-mobile-team-overlay');
+      var sheet = doc.getElementById('am-mobile-team-sheet');
+      if (overlay) overlay.remove();
+      if (sheet) sheet.remove();
+    }
+    if (wasOpen && global.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
+      global.AnymuxBackStack.remove(MOBILE_SHEET_BACK_ID, { fromPopstate: Boolean(opts && opts.fromPopstate) });
+    }
+  }
+
+  function renderMobileSheet() {
+    if (!doc || !state.mobileSheetOpen) return;
+    var scope = resolveMobileScope(state.mobileSheetPaneId);
+    var paneId = scope.paneId;
+    var workers = scope.workers;
+    var gates = scope.gates;
+    var ordered = Model && typeof Model.sortWorkers === 'function'
+      ? Model.sortWorkers(workers, { frozenOrder: state.frozenOrder })
+      : workers.slice();
+
+    var existingSheet = doc.getElementById('am-mobile-team-sheet');
+    var prevInput = existingSheet ? existingSheet.querySelector('.am-compose-input') : null;
+    var prevWasFocused = Boolean(prevInput && doc.activeElement === prevInput);
+    var prevSelStart = prevWasFocused ? prevInput.selectionStart : null;
+    var prevSelEnd = prevWasFocused ? prevInput.selectionEnd : null;
+    if (prevInput) state.composeDraftByPane.set(paneId, prevInput.value);
+
+    var overlay = doc.getElementById('am-mobile-team-overlay');
+    if (!overlay) {
+      overlay = doc.createElement('div');
+      overlay.id = 'am-mobile-team-overlay';
+      overlay.className = 'am-mobile-overlay';
+      overlay.addEventListener('click', function () { closeMobileSheet(); });
+      doc.body.appendChild(overlay);
+    }
+
+    var sheet = doc.createElement('section');
+    sheet.id = 'am-mobile-team-sheet';
+    sheet.className = 'am-mobile-sheet';
+    sheet.setAttribute('role', 'dialog');
+    sheet.setAttribute('aria-modal', 'true');
+    sheet.setAttribute('aria-label', '团队与审批');
+
+    var head = doc.createElement('div');
+    head.className = 'am-mobile-sheet-head';
+    var titleWrap = doc.createElement('div');
+    titleWrap.className = 'am-mobile-sheet-title';
+    var titleEl = doc.createElement('strong');
+    titleEl.textContent = '团队与审批 (' + workers.length + ')';
+    var subEl = doc.createElement('small');
+    subEl.textContent = gates.length > 0 ? (gates.length + ' 项待决策审批') : (workers.length > 0 ? '查看成员与发送消息' : '当前无活跃子 Agent');
+    titleWrap.append(titleEl, subEl);
+
+    var closeBtn = doc.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'am-slot-icon-btn am-mobile-sheet-close';
+    closeBtn.setAttribute('aria-label', '关闭团队面板');
+    closeBtn.setAttribute('data-team-mobile-close', '');
+    closeBtn.innerHTML = closeIconSvg();
+    closeBtn.addEventListener('click', function () { closeMobileSheet(); });
+    head.append(titleWrap, closeBtn);
+
+    var body = doc.createElement('div');
+    body.className = 'am-mobile-sheet-body';
+
+    if (gates.length > 0) {
+      var gateSection = doc.createElement('div');
+      gateSection.className = 'am-mobile-section';
+      gateSection.setAttribute('data-team-mobile-gates', '');
+      var gateHeading = doc.createElement('div');
+      gateHeading.className = 'am-mobile-section-head';
+      gateHeading.textContent = '待审批决策 (' + gates.length + ')';
+      gateSection.appendChild(gateHeading);
+
+      gates.forEach(function (gate) {
+        var gCard = doc.createElement('div');
+        gCard.className = 'am-mobile-gate-card';
+        gCard.dataset.gateId = gate.id;
+        var gTitle = doc.createElement('div');
+        gTitle.className = 'am-roster-name';
+        gTitle.textContent = gate.title || '待决策项';
+        gCard.appendChild(gTitle);
+        if (gate.question) {
+          var gQuestion = doc.createElement('div');
+          gQuestion.className = 'am-mobile-gate-question';
+          gQuestion.textContent = gate.question;
+          gCard.appendChild(gQuestion);
+        }
+        var gActions = doc.createElement('div');
+        gActions.className = 'am-roster-inline-actions';
+        var opts = Array.isArray(gate.options) && gate.options.length ? gate.options : ['通过', '拒绝'];
+        var gateBtns = [];
+        opts.forEach(function (opt, idx) {
+          var btn = doc.createElement('button');
+          btn.type = 'button';
+          btn.className = 'am-btn' + (idx === 0 ? ' is-primary' : '');
+          btn.dataset.slotAction = 'gate-option';
+          btn.textContent = String(opt);
+          gateBtns.push(btn);
+          btn.addEventListener('click', function () {
+            runGroupAction(gateBtns, function () {
+              return performAction('resolve-gate', { gate: gate, choice: String(opt) });
+            });
+          });
+          gActions.appendChild(btn);
+        });
+        gCard.appendChild(gActions);
+        gateSection.appendChild(gCard);
+      });
+      body.appendChild(gateSection);
+    }
+
+    var workerSection = doc.createElement('div');
+    workerSection.className = 'am-mobile-section';
+    workerSection.setAttribute('data-team-mobile-workers', '');
+    var workerHeading = doc.createElement('div');
+    workerHeading.className = 'am-mobile-section-head';
+    workerHeading.textContent = '团队成员 (' + ordered.length + ')';
+    workerSection.appendChild(workerHeading);
+
+    if (!ordered.length) {
+      var empty = doc.createElement('div');
+      empty.className = 'am-mobile-empty';
+      empty.textContent = '当前没有运行中的子 Agent。';
+      workerSection.appendChild(empty);
+    } else {
+      ordered.forEach(function (w) {
+        var st = Model.normalizeWorkerStatus(w);
+        var row = doc.createElement('div');
+        row.className = 'am-roster-row' + (st === 'needs_you' ? ' is-needs-you' : '');
+        row.dataset.workerId = w.id;
+
+        var top = doc.createElement('div');
+        top.className = 'am-roster-row-top';
+        var dot = doc.createElement('span');
+        dot.className = 'am-dot ' + st;
+        var nameEl = doc.createElement('span');
+        nameEl.className = 'am-roster-name';
+        nameEl.textContent = w.name || w.id;
+        var badge = doc.createElement('span');
+        badge.className = 'am-roster-badge';
+        badge.textContent = worktreeLabel(w.worktree_path) + (w.agent_type ? ' · ' + w.agent_type : '');
+
+        var stopBtn = makeIconBtn('', '停止并关闭', ICONS.stop, function () {
+          confirmDestructive({
+            title: '停止并关闭 ' + (w.name || w.id) + '？',
+            message: '该子 Agent 及其窗格将被终止。',
+            confirmLabel: '停止并关闭',
+            danger: true,
+          }).then(function (ok) {
+            if (!ok) return;
+            return runAction('stop', { worker: w }, stopBtn);
+          }).catch(notifyActionError);
+        });
+        stopBtn.dataset.teamAction = 'stop';
+
+        top.append(dot, nameEl, badge, stopBtn);
+        row.appendChild(top);
+
+        var interactive = Model.parseWorkerInteractivePrompt ? Model.parseWorkerInteractivePrompt(w) : null;
+        var qDraft = null;
+        var activeQuestion = null;
+        if (st === 'needs_you' && interactive && interactive.kind === 'question' && interactive.questions.length > 0) {
+          var promptSig = typeof w.agentStatus?.interactivePrompt === 'string'
+            ? w.agentStatus.interactivePrompt
+            : JSON.stringify(w.agentStatus?.interactivePrompt || '');
+          qDraft = state.questionDraftByWorker.get(w.id);
+          if (!qDraft || qDraft.promptSig !== promptSig) {
+            qDraft = {
+              promptSig: promptSig,
+              step: 0,
+              selections: interactive.questions.map(function () { return { indices: [] }; }),
+            };
+            state.questionDraftByWorker.set(w.id, qDraft);
+          }
+          if (qDraft.step >= interactive.questions.length) qDraft.step = 0;
+          activeQuestion = interactive.questions[qDraft.step];
+        }
+
+        var summaryText = activeQuestion
+          ? ((interactive.totalQuestions > 1 ? ((qDraft.step + 1) + '/' + interactive.totalQuestions + ' ') : '') + (activeQuestion.question || ''))
+          : ((interactive && interactive.text)
+              || w.checkpoint_text
+              || w.agentStatus?.reason
+              || w.agentStatus?.prompt
+              || w.agentStatus?.lastMessage
+              || '');
+        if (summaryText) {
+          var sub = doc.createElement('div');
+          sub.className = 'am-roster-sub';
+          sub.textContent = summaryText;
+          row.appendChild(sub);
+        }
+
+        if (st === 'needs_you') {
+          var bar = doc.createElement('div');
+          bar.className = 'am-roster-inline-actions';
+          appendWorkerActionButtons(bar, w, interactive, {
+            compact: false,
+            paneId: paneId,
+            qDraft: qDraft,
+            activeQuestion: activeQuestion,
+          });
+          row.appendChild(bar);
+        }
+
+        workerSection.appendChild(row);
+      });
+    }
+    body.appendChild(workerSection);
+
+    var compose = doc.createElement('form');
+    compose.className = 'am-compose am-mobile-compose';
+    var sel = doc.createElement('select');
+    sel.className = 'am-compose-select';
+    sel.setAttribute('aria-label', '收件人');
+    var allOpt = doc.createElement('option');
+    allOpt.value = '@all';
+    allOpt.textContent = '@all';
+    sel.append(allOpt);
+    workers.forEach(function (w) {
+      var opt = doc.createElement('option');
+      opt.value = w.pane_id ? ('pane:' + w.pane_id) : ('dispatch:' + w.id);
+      opt.textContent = w.name || w.id;
+      sel.append(opt);
+    });
+    sel.value = state.composeTargetByPane.get(paneId) || '@all';
+    sel.addEventListener('change', function () {
+      state.composeTargetByPane.set(paneId, sel.value);
+    });
+
+    var input = doc.createElement('input');
+    input.type = 'text';
+    input.className = 'am-compose-input';
+    input.placeholder = '发消息给团队…';
+    input.setAttribute('aria-label', '发送消息给团队');
+    input.value = state.composeDraftByPane.get(paneId) || '';
+    input.addEventListener('input', function () {
+      state.composeDraftByPane.set(paneId, input.value);
+    });
+
+    var sendBtn = doc.createElement('button');
+    sendBtn.type = 'submit';
+    sendBtn.className = 'am-btn is-primary';
+    sendBtn.textContent = '发送';
+
+    compose.addEventListener('submit', function (e) {
+      e.preventDefault();
+      if (sendBtn.disabled) return;
+      var rawDraft = input.value;
+      var text = rawDraft.trim();
+      if (!text) return;
+      state.composeDraftByPane.set(paneId, rawDraft);
+      input.disabled = true;
+      withBusyBtn(sendBtn, function () {
+        return performAction('send-mail', {
+          to: sel.value || '@all',
+          fromPaneId: paneId && paneId.charAt(0) === '%' ? paneId : undefined,
+          body: text,
+        }).then(function () {
+          state.composeDraftByPane.set(paneId, '');
+          if (input.isConnected) input.value = '';
+        });
+      }).catch(function (err) {
+        state.composeDraftByPane.set(paneId, rawDraft);
+        if (input.isConnected && !input.value) input.value = rawDraft;
+        notifyActionError(err);
+      }).finally(function () {
+        if (input.isConnected) input.disabled = false;
+      });
+    });
+
+    compose.append(sel, input, sendBtn);
+    sheet.append(head, body, compose);
+
+    if (existingSheet && existingSheet.parentNode === doc.body) {
+      existingSheet.replaceWith(sheet);
+    } else {
+      if (existingSheet) existingSheet.remove();
+      doc.body.appendChild(sheet);
+    }
+
+    if (prevWasFocused) {
+      input.focus({ preventScroll: true });
+      if (prevSelStart != null && prevSelEnd != null && typeof input.setSelectionRange === 'function') {
+        try { input.setSelectionRange(prevSelStart, prevSelEnd); } catch {}
+      }
+    }
+  }
+
+  function openMobileSheet(opts) {
+    if (!doc) return false;
+    opts = opts || {};
+    if (global.AnymuxMobileOverlay && typeof global.AnymuxMobileOverlay.willOpen === 'function') {
+      global.AnymuxMobileOverlay.willOpen(MOBILE_SHEET_BACK_ID, { level: 2 });
+    }
+    state.mobileSheetPaneId = opts.paneId || null;
+    state.mobileSheetOpen = true;
+    state.openPopoverPaneId = null;
+    renderMobileSheet();
+    if (global.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
+      global.AnymuxBackStack.push({
+        id: MOBILE_SHEET_BACK_ID,
+        level: 2,
+        label: '团队与审批',
+        onBack: function (ctx) {
+          closeMobileSheet({ fromPopstate: Boolean(ctx && ctx.source === 'popstate') });
+        },
+      });
+    }
+    return true;
+  }
+
   function syncDom(root) {
     if (!doc || !Model) return;
     if (_syncing) return;
@@ -1204,6 +1605,9 @@
           if (owner) _popSigByPane.delete(owner);
         }
       });
+      if (state.mobileSheetOpen) {
+        renderMobileSheet();
+      }
       _observer?.takeRecords?.();
     } finally {
       _syncing = false;
@@ -1309,8 +1713,15 @@
   }
 
   function onDocumentKeydown(e) {
-    if (!state.openPopoverPaneId || e.key !== 'Escape' || e.defaultPrevented) return;
+    if (e.key !== 'Escape' || e.defaultPrevented) return;
     if (doc.querySelector('.blk-dialog-overlay')) return;
+    if (state.mobileSheetOpen) {
+      e.preventDefault();
+      e.stopPropagation();
+      closeMobileSheet();
+      return;
+    }
+    if (!state.openPopoverPaneId) return;
     var ownerPaneId = state.openPopoverPaneId;
     e.preventDefault();
     e.stopPropagation();
@@ -1470,6 +1881,7 @@
       global.clearTimeout(_refreshTimer);
       _refreshTimer = null;
     }
+    closeMobileSheet({ fromPopstate: false });
     if (doc) {
       doc.removeEventListener('click', onDocumentClick);
       doc.removeEventListener('keydown', onDocumentKeydown, true);
@@ -1501,11 +1913,15 @@
     setSnapshot: setSnapshot,
     getSnapshot: getSnapshot,
     getSnapshotForPane: getSnapshotForPane,
+    getMobileSummary: getMobileSummary,
+    openMobileSheet: openMobileSheet,
+    closeMobileSheet: closeMobileSheet,
     syncDom: syncDom,
     performAction: performAction,
   };
 
   global.AnymuxTeamDock = api;
+  global.TeamDock = api;
 
   if (doc) {
     if (doc.readyState === 'loading') {

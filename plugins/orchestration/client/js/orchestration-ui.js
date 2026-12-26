@@ -46,6 +46,13 @@
     });
   }
 
+  function isMobileMode() {
+    if (window.MobileUI && typeof window.MobileUI.isMobile === 'function') {
+      return Boolean(window.MobileUI.isMobile());
+    }
+    return (window.innerWidth || 1280) < 768;
+  }
+
   var activeClose = null;
 
   function openOrchestrationModal() {
@@ -56,10 +63,12 @@
     var ctx = ui.currentContext ? ui.currentContext() : {};
     var serverId = ctx.serverId || (window.Api?.activeServerId?.() || 'local');
     var client = ui.client(serverId);
+    var mobile = isMobileMode();
+    var BACK_ID = 'orchestration-modal';
 
     var backdrop = el('div', 'ms-modal-backdrop');
     backdrop.id = 'orch-modal-backdrop';
-    var modal = el('div', 'ms-modal orch-modal');
+    var modal = el('div', 'ms-modal orch-modal' + (mobile ? ' is-mobile' : ''));
     modal.setAttribute('role', 'dialog');
     modal.setAttribute('aria-modal', 'true');
     var headingId = 'orch-modal-title-' + Date.now();
@@ -115,29 +124,96 @@
       }
     }
 
-    function closeModal(restoreFocus) {
+    var isClosed = false;
+    function closeModal(restoreFocus, opts) {
+      if (isClosed) return;
+      isClosed = true;
+      if (mobile && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+        window.AnymuxBackStack.remove(BACK_ID, { fromPopstate: Boolean(opts && opts.fromPopstate) });
+      }
       document.removeEventListener('keydown', onKeydown, true);
       if (activeClose === closeModal) activeClose = null;
       backdrop.remove();
-      if (restoreFocus !== false && previousFocus && previousFocus.focus && previousFocus.isConnected) {
+      if (restoreFocus !== false && !mobile && previousFocus && previousFocus.focus && previousFocus.isConnected) {
         previousFocus.focus({ preventScroll: true });
       }
     }
 
     activeClose = closeModal;
+    if (mobile && window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+      window.AnymuxBackStack.push({
+        id: BACK_ID,
+        level: 3,
+        label: 'Agent 编排',
+        onBack: function () { closeModal(false, { fromPopstate: true }); },
+      });
+    }
     backdrop.addEventListener('click', function (e) { if (e.target === backdrop) closeModal(); });
     document.addEventListener('keydown', onKeydown, true);
-    closeBtn.focus({ preventScroll: true });
+    if (!mobile) closeBtn.focus({ preventScroll: true });
+
+    function renderPendingGates(gates) {
+      var pending = (gates || []).filter(function (g) { return g && g.status === 'pending'; });
+      if (!pending.length) return null;
+      var section = el('section', 'orch-gates-section');
+      section.setAttribute('data-orch-gates', '');
+      var heading = el('div', 'orch-gates-head', '待审批决策 (' + pending.length + ')');
+      section.appendChild(heading);
+      pending.forEach(function (gate) {
+        var card = el('div', 'orch-card orch-gate-card');
+        card.dataset.gateId = gate.id;
+        var title = el('strong', 'orch-card-title', gate.title || '待决策审批');
+        card.appendChild(title);
+        if (gate.question) {
+          card.appendChild(el('div', 'orch-gate-question', gate.question));
+        }
+        var btnRow = el('div', 'orch-gate-actions');
+        var options = Array.isArray(gate.options) && gate.options.length ? gate.options : ['通过', '拒绝'];
+        var btns = [];
+        options.forEach(function (opt, idx) {
+          var isReject = idx > 0 && /拒绝|reject|deny|cancel/i.test(String(opt));
+          var btn = button(String(opt), function () {
+            if (btns.some(function (b) { return b.disabled; })) return;
+            btns.forEach(function (b) { b.disabled = true; });
+            client.post('/api/orchestration/gates/' + encodeURIComponent(gate.id) + '/resolve', {
+              chosenOption: String(opt),
+            }).then(function () {
+              window.AppShell?.toast?.('已处理审批：' + String(opt));
+              if (window.TeamDock && typeof window.TeamDock.refresh === 'function') {
+                window.TeamDock.refresh();
+              }
+              load();
+            }).catch(function (err) {
+              window.AppShell?.toast?.('审批失败：' + (err && err.message ? err.message : ''));
+            }).finally(function () {
+              btns.forEach(function (b) { if (b.isConnected) b.disabled = false; });
+            });
+          }, { className: idx === 0 ? 'blk-btn-primary blk-btn-small' : (isReject ? 'blk-btn-danger blk-btn-small' : 'blk-btn-ghost blk-btn-small') });
+          btn.setAttribute('data-orch-gate-resolve', String(opt));
+          btns.push(btn);
+          btnRow.appendChild(btn);
+        });
+        card.appendChild(btnRow);
+        section.appendChild(card);
+      });
+      return section;
+    }
 
     function load() {
       if (refreshBtn.disabled) return;
       refreshBtn.disabled = true;
       body.replaceChildren(ui.spinnerLine('读取编排运行'));
-      client.get('/api/orchestration/runs').then(function (data) {
+      Promise.all([
+        client.get('/api/orchestration/runs'),
+        client.get('/api/orchestration/gates?status=pending').catch(function () { return { gates: [] }; }),
+      ]).then(function (pair) {
         if (!backdrop.isConnected) return;
-        var runs = (data && data.runs) || [];
+        var runs = (pair[0] && pair[0].runs) || [];
+        var gates = (pair[1] && pair[1].gates) || [];
         body.replaceChildren();
-        if (!runs.length) {
+        var gatesSection = renderPendingGates(gates);
+        if (gatesSection) body.appendChild(gatesSection);
+        if (!runs.length && !gatesSection) {
           body.appendChild(ui.emptyState('activity', '暂无编排运行', ''));
           return;
         }
@@ -199,6 +275,10 @@
 
     load();
   }
+
+  window.OrchestrationUI = {
+    open: openOrchestrationModal,
+  };
 
   PanelSlots.commands.register({
     id: 'orchestration',

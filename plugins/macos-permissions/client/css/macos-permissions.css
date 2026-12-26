@@ -57,6 +57,11 @@
   background: color-mix(in srgb, var(--accent-red) 10%, var(--workspace-panel, var(--bg-card)));
 }
 
+.macos-perm-banner.is-mobile-readonly {
+  border-color: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 42%, transparent);
+  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 10%, var(--workspace-panel, var(--bg-card)));
+}
+
 .macos-perm-banner-copy {
   display: flex;
   flex-direction: column;
@@ -288,15 +293,6 @@ html[data-backdrop-active] .macos-perm-nudge {
     margin: -8px -8px -8px 0;
   }
   .macos-perm-nudge-stack {
-    right: 12px;
-    left: 12px;
-    bottom: calc(68px + env(safe-area-inset-bottom, 0px));
-    width: auto;
-  }
-  body:has(.mobile-terminal-controls) .macos-perm-nudge-stack {
-    bottom: calc(122px + env(safe-area-inset-bottom, 0px));
-  }
-  html.mobile-tools-open .macos-perm-nudge-stack {
     display: none;
   }
 }

@@ -2676,10 +2676,32 @@
       sheet.setAttribute('aria-modal', 'true');
       sheet.setAttribute('aria-label', '快捷工具');
 
+      var teamApi = global.TeamDock || global.AnymuxTeamDock || null;
+      var teamSummary = (teamApi && typeof teamApi.getMobileSummary === 'function')
+        ? teamApi.getMobileSummary()
+        : null;
+      var teamHasActive = Boolean(teamSummary && (teamSummary.total > 0 || teamSummary.pendingCount > 0));
+      var teamPendingCount = teamSummary ? Number(teamSummary.pendingCount || 0) : 0;
+
       var cardsHtml = MOBILE_QUICK_TOOLS.map(function (tool) {
-        return '<button type="button" class="ms-mobile-tool-card" data-action="mobile-tool-launch" data-tool-id="' + esc(tool.id) + '">'
+        var title = tool.title;
+        var desc = tool.desc;
+        var extraCls = '';
+        var badgeHtml = '';
+        if (tool.id === 'orchestration' && teamHasActive) {
+          title = 'Agent 编排 / 团队审批';
+          desc = teamPendingCount > 0
+            ? ((teamSummary.total || 0) + ' 成员 · ' + teamPendingCount + ' 待审批')
+            : ((teamSummary.total || 0) + ' 个活跃成员');
+          if (teamPendingCount > 0) {
+            extraCls = ' has-pending';
+            badgeHtml = '<span class="ms-mobile-tool-badge" data-team-pending-badge="' + teamPendingCount + '">' + teamPendingCount + '</span>';
+          }
+        }
+        return '<button type="button" class="ms-mobile-tool-card' + extraCls + '" data-action="mobile-tool-launch" data-tool-id="' + esc(tool.id) + '">'
           + '<span class="ms-mobile-tool-icon" aria-hidden="true">' + mobileIcon(tool.icon, { size: 20 }) + '</span>'
-          + '<span class="ms-mobile-tool-copy"><strong>' + esc(tool.title) + '</strong><small>' + esc(tool.desc) + '</small></span>'
+          + '<span class="ms-mobile-tool-copy"><strong>' + esc(title) + '</strong><small>' + esc(desc) + '</small></span>'
+          + badgeHtml
           + '</button>';
       }).join('');
 
@@ -2695,11 +2717,32 @@
 
       global.document.body.appendChild(overlay);
       global.document.body.appendChild(sheet);
+      var self = this;
+      var orchCard = sheet.querySelector('[data-action="mobile-tool-launch"][data-tool-id="orchestration"]');
+      if (orchCard) {
+        orchCard.addEventListener('click', function (event) {
+          var liveTeamApi = global.TeamDock || global.AnymuxTeamDock || null;
+          var liveSummary = (liveTeamApi && typeof liveTeamApi.getMobileSummary === 'function')
+            ? liveTeamApi.getMobileSummary()
+            : null;
+          var liveHasActive = Boolean(liveSummary && (liveSummary.total > 0 || liveSummary.pendingCount > 0));
+          if (liveHasActive && liveTeamApi && typeof liveTeamApi.openMobileSheet === 'function') {
+            event.preventDefault();
+            event.stopPropagation();
+            self.closeMobileToolsSheet({ restoreFocus: false });
+            liveTeamApi.openMobileSheet();
+          } else if (global.OrchestrationUI && typeof global.OrchestrationUI.open === 'function') {
+            event.preventDefault();
+            event.stopPropagation();
+            self.closeMobileToolsSheet({ restoreFocus: false });
+            global.OrchestrationUI.open();
+          }
+        });
+      }
       var hostSheetBody = el('ms-mobile-host-sheet-body');
       if (hostSheetBody) this._bindMobileHostListEvents(hostSheetBody);
       var app = global.document.querySelector('.ms-app');
       if (app) { this._mobileToolsAppWasInert = app.inert; app.inert = true; }
-      var self = this;
       if (global.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
         global.AnymuxBackStack.push({
           id: 'mobile-tools-sheet',

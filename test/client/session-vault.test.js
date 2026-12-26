@@ -158,4 +158,91 @@ describe('session-vault-ui debounce, out-of-order seq guard & Tab focus trap', (
     doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     expect(doc.getElementById('sv-modal-backdrop')).toBeNull();
   });
+
+  it('uses mobile Master-Detail with BackStack, skips auto-focus, shows host label, and resumes session in a new terminal pane', async () => {
+    const mobileUiSrc = readFileSync('plugins/ui/client/js/mobile-ui.js', 'utf8');
+    const backStackSrc = readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8');
+    const posts = [];
+    const get = vi.fn(async (path) => {
+      if (path === '/api/session-vault/summary') return { totalSessions: 1, totalInputTokens: 10, totalOutputTokens: 20, byProvider: { claude: { sessions: 1 } } };
+      if (path === '/api/session-vault/sessions') {
+        return {
+          sessions: [{
+            id: 'cl-42',
+            title: 'Refactor auth flow',
+            provider: 'claude',
+            cwd: '/Users/dev/app',
+            resumeCommand: 'claude --resume cl-42',
+          }],
+        };
+      }
+      if (path === '/api/session-vault/sessions/claude/cl-42') {
+        return {
+          session: { id: 'cl-42', title: 'Refactor auth flow', provider: 'claude', cwd: '/Users/dev/app', resumeCommand: 'claude --resume cl-42' },
+          turns: [{ role: 'user', text: 'fix login' }],
+        };
+      }
+      return {};
+    });
+
+    const { win, doc } = bootSessionVault(get);
+    Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
+    win.eval(mobileUiSrc);
+    win.eval(backStackSrc);
+    const routerGo = vi.fn();
+    win.Router = { go: routerGo };
+    win.AppShell.server = () => ({ id: 'local', name: 'Mac Studio' });
+    win.AppShell.workspace = () => ({ sessions: [{ id: '$1', active: true, windows: [{ id: '@0', active: true, panes: [{ id: '%1', active: true }] }] }] });
+    win.Blocks.ui.client = () => ({
+      get,
+      post: vi.fn(async (path, body) => {
+        posts.push({ path, body });
+        if (path === '/api/workspace/sessions/%241/windows') return { id: '@9', paneId: '%99' };
+        return { ok: true };
+      }),
+    });
+
+    const opener = doc.getElementById('opener');
+    opener.focus();
+    const cmd = win.PanelSlots.commands.list().find((c) => c.id === 'session-vault');
+    cmd.run();
+    await new Promise((r) => setTimeout(r, 15));
+
+    const modal = doc.querySelector('.sv-modal');
+    // Mobile skips auto-focus on search input and shows host badge + Master-Detail list state
+    expect(doc.activeElement).not.toBe(doc.querySelector('.sv-search'));
+    expect(doc.querySelector('[data-sv-host]').textContent).toContain('Mac Studio');
+    expect(modal.classList.contains('is-mobile-master-detail')).toBe(true);
+    expect(modal.classList.contains('is-mobile-detail-open')).toBe(false);
+
+    // Selecting an item enters detail view with < 返回列表 and registers detail on BackStack
+    doc.querySelector('.sv-item').click();
+    await new Promise((r) => setTimeout(r, 15));
+    expect(modal.classList.contains('is-mobile-detail-open')).toBe(true);
+    expect(doc.querySelector('[data-sv-back]').textContent).toContain('返回列表');
+
+    // First Back returns to list WITHOUT closing modal
+    expect(win.AnymuxBackStack.handleBack()).toBe(true);
+    expect(modal.classList.contains('is-mobile-detail-open')).toBe(false);
+    expect(doc.getElementById('sv-modal-backdrop')).not.toBeNull();
+
+    // Re-enter detail and click "在新终端窗格恢复"
+    doc.querySelector('.sv-item').click();
+    await new Promise((r) => setTimeout(r, 15));
+    const resumeBtn = doc.querySelector('[data-sv-resume]');
+    expect(resumeBtn).not.toBeNull();
+    expect(resumeBtn.textContent).toContain('在新终端窗格恢复');
+    resumeBtn.click();
+    await new Promise((r) => setTimeout(r, 15));
+
+    expect(posts).toEqual([
+      { path: '/api/workspace/sessions/%241/windows', body: { name: 'claude' } },
+      { path: '/api/agent-docs/prefill', body: { paneId: '%99', text: "cd '/Users/dev/app' && claude --resume cl-42" } },
+    ]);
+    expect(routerGo).toHaveBeenCalledWith({
+      name: 'terminal',
+      params: { serverId: 'local', sessionId: '$1', windowId: '@9', paneId: '%99' },
+    });
+    expect(doc.getElementById('sv-modal-backdrop')).toBeNull();
+  });
 });

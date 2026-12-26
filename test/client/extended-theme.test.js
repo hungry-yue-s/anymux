@@ -1224,4 +1224,98 @@ describe('wallpapers, glass engine, auto scheme, custom themes & typography', ()
     expect(workspaceCss).toContain('.sb-live-dot.is-question');
     expect(workspaceCss).toMatch(/html\[data-color-scheme="light"\][\s\S]*--agent-monitoring:/);
   });
+
+  it('isolates terminal typography per native/web/mobile platform, migrates legacy flat desktop terminal losslessly, and prevents mobile from overwriting desktop on server', async () => {
+    dom = new JSDOM('<!doctype html><html><body></body></html>', {
+      runScripts: 'outside-only',
+      url: 'https://anymux.test/',
+    });
+    // Seed legacy v4 config with flat desktop `terminal` only (no `terminals` object yet)
+    dom.window.localStorage.setItem('anymux_appearance_v4', JSON.stringify({
+      version: 4,
+      updatedAt: 8000,
+      terminalUpdatedAt: 8000,
+      themes: {
+        native: { updatedAt: 0, mode: 'manual', themeId: 'aurora-starlight', lightThemeId: 'misty-ink', darkThemeId: 'aurora-starlight', accentOverride: null },
+        web: { updatedAt: 8000, mode: 'manual', themeId: 'aurora-starlight', lightThemeId: 'misty-ink', darkThemeId: 'aurora-starlight', accentOverride: null },
+        mobile: { updatedAt: 0, mode: 'manual', themeId: 'aurora-starlight', lightThemeId: 'misty-ink', darkThemeId: 'aurora-starlight', accentOverride: null },
+      },
+      terminal: { fontSize: 17, lineHeight: 1.35, cursorStyle: 'bar', cursorBlink: false, panePadding: 10, inactivePaneDim: 24 },
+      surfaces: {
+        native: { updatedAt: 0, mode: 'solid' },
+        web: { updatedAt: 0, mode: 'solid' },
+        mobile: { updatedAt: 0, mode: 'solid' },
+      },
+    }));
+    dom.window.eval(themeSource);
+    const Theme = dom.window.Theme;
+
+    // Desktop web & native inherit legacy 17px/1.35 losslessly; mobile gets comfortable 13px/1.24/6px default
+    expect(Theme.getTerminal('web')).toEqual({
+      fontSize: 17,
+      lineHeight: 1.35,
+      cursorStyle: 'bar',
+      cursorBlink: false,
+      panePadding: 10,
+      inactivePaneDim: 24,
+    });
+    expect(Theme.getTerminal('native').fontSize).toBe(17);
+    expect(Theme.getTerminal('mobile')).toEqual({
+      fontSize: 13,
+      lineHeight: 1.24,
+      cursorStyle: 'block',
+      cursorBlink: true,
+      panePadding: 6,
+      inactivePaneDim: 18,
+    });
+
+    // Switch active platform to mobile via MobileUI.isMobile() and adjust mobile font size + alias `padding`
+    dom.window.MobileUI = { isMobile: () => true };
+    expect(Theme.getDeviceProfileKey()).toBe('mobile');
+    expect(Theme.getTerminal().fontSize).toBe(13);
+
+    const putMobile = vi.fn(async () => ({}));
+    dom.window.Api = {
+      get: vi.fn(async () => ({
+        config: {
+          version: 4,
+          updatedAt: Date.now() + 60000,
+          terminalUpdatedAt: Date.now() + 60000,
+          terminal: { fontSize: 19, lineHeight: 1.5, cursorStyle: 'underline', cursorBlink: true, panePadding: 12, inactivePaneDim: 30 },
+          themes: Theme.getSnapshot().themes,
+          surfaces: Theme.getSnapshot().surfaces,
+        },
+        customWallpapers: [],
+      })),
+      put: putMobile,
+    };
+
+    Theme.setTerminal({ fontSize: 12, lineHeight: 1.22, padding: 4 });
+    expect(Theme.getTerminal()).toMatchObject({ fontSize: 12, lineHeight: 1.22, panePadding: 4 });
+    // Desktop web & native remain completely untouched!
+    expect(Theme.getTerminal('web').fontSize).toBe(17);
+    expect(Theme.getTerminal('native').fontSize).toBe(17);
+
+    // Mobile saveToServer sends ONLY terminals.mobile and NEVER sends flat `terminal` / `terminalUpdatedAt`
+    await Theme.saveToServer();
+    expect(putMobile).toHaveBeenCalledOnce();
+    const mobilePayload = putMobile.mock.calls[0][1];
+    expect(Object.keys(mobilePayload.terminals)).toEqual(['mobile']);
+    expect(mobilePayload.terminals.mobile.fontSize).toBe(12);
+    expect(mobilePayload.terminal).toBeUndefined();
+    expect(mobilePayload.terminalUpdatedAt).toBeUndefined();
+
+    // Newer desktop flat `terminal` from server MUST NOT overwrite mobile's 12px setting
+    await Theme.syncFromServer();
+    expect(Theme.getTerminal('mobile').fontSize).toBe(12);
+    expect(Theme.getTerminal('web').fontSize).toBe(19);
+
+    // Explicit platform parameter writes only target slot; resetTerminalTypography resets only mobile
+    Theme.setTerminal({ fontSize: 15, inactiveDim: 10 }, 'native');
+    expect(Theme.getTerminal('native')).toMatchObject({ fontSize: 15, inactivePaneDim: 10 });
+    expect(Theme.getTerminal('mobile').fontSize).toBe(12);
+    Theme.resetTerminalTypography('mobile');
+    expect(Theme.getTerminal('mobile')).toMatchObject({ fontSize: 13, lineHeight: 1.24, panePadding: 6 });
+    expect(Theme.getTerminal('native').fontSize).toBe(15);
+  });
 });

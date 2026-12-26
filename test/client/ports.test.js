@@ -120,4 +120,56 @@ describe('ports-ui SSH forward command, remote browser URL & Tab focus trap', ()
     doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     expect(doc.getElementById('ports-modal-backdrop')).toBeNull();
   });
+
+  it('rewrites local loopback URL to window.location.hostname on LAN/mobile, folds desktop SSH forward on mobile, and integrates with AnymuxBackStack', async () => {
+    const mobileUiSrc = readFileSync('plugins/ui/client/js/mobile-ui.js', 'utf8');
+    const backStackSrc = readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8');
+    dom = new JSDOM('<!doctype html><html><body></body></html>', {
+      url: 'http://192.168.1.55:7682/',
+      runScripts: 'outside-only',
+    });
+    const win = dom.window;
+    const doc = win.document;
+    Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
+    loadSlots(win, { sections: false });
+    win.eval(mobileUiSrc);
+    win.eval(backStackSrc);
+    win.Api = { activeServerId: () => 'local', nodeUrl: (_sid, p) => p };
+    win.AppShell = {
+      server: (id) => (id === 'local' ? { id: 'local', name: 'Mac Mini' } : { id: 'remote-1', name: 'GPU', ssh: { user: 'root', host: '10.0.0.8' } }),
+      toast: vi.fn(),
+    };
+    win.Blocks = {};
+    win.eval(blocksKitSrc);
+    win.Blocks.openBrowser = vi.fn();
+    let activeSid = 'local';
+    win.Blocks.ui.currentContext = () => ({ serverId: activeSid });
+    win.Blocks.ui.toast = vi.fn();
+    win.Blocks.ui.client = () => ({
+      get: vi.fn(async () => ({
+        listeners: [{ port: 3000, address: '127.0.0.1:3000', command: 'vite', pid: 500 }],
+      })),
+      post: vi.fn(async () => ({})),
+    });
+    win.eval(portsSrc);
+
+    // 1. Local loopback on LAN phone rewrites localhost -> 192.168.1.55 and shows actual URL hint
+    const cmd = win.PanelSlots.commands.list().find((c) => c.id === 'ports');
+    cmd.run();
+    await new Promise((r) => setTimeout(r, 15));
+    expect(doc.querySelector('[data-ports-host]').textContent).toContain('Mac Mini');
+    expect(doc.querySelector('.ports-url-hint').textContent).toContain('http://192.168.1.55:3000');
+    const openBtn = [...doc.querySelectorAll('button')].find((b) => b.textContent.includes('打开'));
+    openBtn.click();
+    expect(win.Blocks.openBrowser).toHaveBeenCalledWith('http://192.168.1.55:3000');
+
+    // 2. Remote host on mobile folds SSH forward command inside <details class="ports-ssh-fold"> and supports BackStack
+    activeSid = 'remote-1';
+    cmd.run();
+    await new Promise((r) => setTimeout(r, 15));
+    expect(doc.querySelector('.ports-ssh-fold')).not.toBeNull();
+    expect(doc.querySelector('.ports-ssh-fold summary').textContent).toContain('SSH 转发');
+    expect(win.AnymuxBackStack.handleBack()).toBe(true);
+    expect(doc.getElementById('ports-modal-backdrop')).toBeNull();
+  });
 });

@@ -838,4 +838,115 @@ describe('orchestration-ui listener cleanup, Tab focus trap, Escape yield & loca
     const finalRemoved = removeSpy.mock.calls.filter(([ev]) => ev === 'keydown').length;
     expect(finalRemoved).toBe(2);
   });
+
+  it('exposes TeamDock mobile Sheet + getMobileSummary, opens from mobile footer slot, resolves gates without split buttons, and supports BackStack', async () => {
+    const mobileUiSrc = readFileSync(resolve('plugins/ui/client/js/mobile-ui.js'), 'utf8');
+    const backStackSrc = readFileSync(resolve('plugins/ui/client/js/mobile-back-stack.js'), 'utf8');
+    const orchCss = readFileSync(resolve('plugins/orchestration/client/css/orchestration.css'), 'utf8');
+    const { win, doc, fetchCalls, setServerState } = bootTeamDockDom();
+    Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
+    win.eval(mobileUiSrc);
+    win.eval(backStackSrc);
+
+    const w1 = {
+      id: 'disp_m1',
+      name: 'api-agent',
+      parent_pane_id: '%94',
+      pane_id: '%150',
+      agent_type: 'claude',
+      state: 'running',
+      unread_attention: 1,
+      checkpoint_text: 'Run migrations?',
+      agentStatus: { status: 'permission' },
+    };
+    const gate = {
+      id: 'gate_m1',
+      dispatch_id: 'disp_m1',
+      pane_id: '%150',
+      status: 'pending',
+      title: '发布确认',
+      question: '是否继续部署？',
+      options: ['通过', '拒绝'],
+    };
+    setServerState([w1], [gate]);
+    win.TeamDock.setSnapshot({ workers: [w1], gates: [gate] });
+
+    // window.TeamDock alias & summary reflect active members + pending approvals
+    expect(win.TeamDock).toBe(win.AnymuxTeamDock);
+    const summary = win.TeamDock.getMobileSummary();
+    expect(summary.total).toBe(1);
+    expect(summary.pendingCount).toBe(2);
+    expect(summary.gateCount).toBe(1);
+
+    // Tapping footer slot text on mobile opens the unified mobile Sheet
+    const slotText = doc.querySelector('.am-footer-slot .am-slot-text');
+    slotText.click();
+    const sheet = doc.getElementById('am-mobile-team-sheet');
+    expect(sheet).not.toBeNull();
+    expect(sheet.querySelector('[data-team-mobile-gates]').textContent).toContain('发布确认');
+    expect(sheet.querySelector('[data-team-mobile-workers]').textContent).toContain('api-agent');
+    // No desktop split-right / split-bottom buttons inside mobile sheet
+    expect(sheet.querySelector('[data-team-action="join-right"]')).toBeNull();
+    expect(sheet.querySelector('[data-team-action="join-bottom"]')).toBeNull();
+
+    // Resolve gate from mobile sheet
+    fetchCalls.length = 0;
+    sheet.querySelector('[data-team-mobile-gates] [data-slot-action="gate-option"]').click();
+    await new Promise((r) => setTimeout(r, 15));
+    expect(fetchCalls.some((c) => c.url === '/api/orchestration/gates/gate_m1/resolve' && c.body.chosenOption === '通过')).toBe(true);
+
+    // BackStack closes mobile sheet cleanly
+    expect(win.AnymuxBackStack.handleBack()).toBe(true);
+    expect(doc.getElementById('am-mobile-team-sheet')).toBeNull();
+
+    // CSS hides .am-slot-split-pair and sets 44px footer height on mobile
+    expect(orchCss).toContain('.am-slot-split-pair { display: none !important; }');
+    expect(orchCss).toContain('min-height: 44px;');
+  });
+
+  it('renders pending gate approve/reject buttons in orchestration-ui.js, exposes OrchestrationUI.open, and wires BackStack on mobile', async () => {
+    const mobileUiSrc = readFileSync(resolve('plugins/ui/client/js/mobile-ui.js'), 'utf8');
+    const backStackSrc = readFileSync(resolve('plugins/ui/client/js/mobile-back-stack.js'), 'utf8');
+    const dom = new JSDOM('<!doctype html><html><body></body></html>', {
+      url: 'https://panel.test/',
+      runScripts: 'outside-only',
+    });
+    const win = dom.window;
+    const doc = win.document;
+    cleanups.push(() => dom.window.close());
+    Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
+    win.eval(mobileUiSrc);
+    win.eval(backStackSrc);
+    win.PanelSlots = { commands: { register: () => {}, list: () => [] }, headerActions: { register: () => {} } };
+    win.Api = { activeServerId: () => 'local', nodeUrl: (_sid, p) => p };
+    win.AppShell = { toast: vi.fn() };
+    win.Blocks = {};
+    win.eval(blocksKitSrc);
+    win.Blocks.ui.currentContext = () => ({ serverId: 'local' });
+    const postSpy = vi.fn(async () => ({ ok: true }));
+    win.Blocks.ui.client = () => ({
+      get: vi.fn(async (path) => {
+        if (path === '/api/orchestration/gates?status=pending') {
+          return { gates: [{ id: 'g-99', status: 'pending', title: '危险命令审批', question: '允许删除旧表？', options: ['通过', '拒绝'] }] };
+        }
+        return { runs: [] };
+      }),
+      post: postSpy,
+    });
+    win.eval(orchUiSrc);
+
+    expect(typeof win.OrchestrationUI.open).toBe('function');
+    win.OrchestrationUI.open();
+    await new Promise((r) => setTimeout(r, 15));
+
+    const gateSection = doc.querySelector('[data-orch-gates]');
+    expect(gateSection).not.toBeNull();
+    expect(gateSection.textContent).toContain('危险命令审批');
+    gateSection.querySelector('[data-orch-gate-resolve="拒绝"]').click();
+    await new Promise((r) => setTimeout(r, 15));
+    expect(postSpy).toHaveBeenCalledWith('/api/orchestration/gates/g-99/resolve', { chosenOption: '拒绝' });
+
+    expect(win.AnymuxBackStack.handleBack()).toBe(true);
+    expect(doc.getElementById('orch-modal-backdrop')).toBeNull();
+  });
 });

@@ -65,19 +65,76 @@ describe('ServersPage real connection facts and actions', () => {
     expect(view.textContent).toContain('旧连接清理未确认');
     expect(view.textContent).not.toContain('终端 Mosh');
   });
-  it('exposes every settings category on mobile, slims server hero to 2-segment tabs, adds subpage back-bar and remote abnormal banner', () => {
+  it('renders 4-group mobile settings home & slim subpages without 8-tab nav, slims server hero to 2-segment tabs, adds subpage back-bar and remote abnormal banner', () => {
     const ctx = setup();
     ctx.win.MobileUI = { isMobile: () => true };
-    ctx.doc.getElementById('view').innerHTML = ctx.Page.renderSettings();
-    const nav = ctx.doc.querySelector('.mobile-settings-nav');
-    expect([...nav.querySelectorAll('button')].map(button => button.dataset.settingsSection)).toEqual(['appearance', 'workspace', 'management', 'security', 'about']);
-    expect(nav.querySelector('[aria-current="page"]').dataset.settingsSection).toBe('appearance');
+    ctx.win.Auth = { getToken: () => 'tok-mobile', isSignedIn: () => true };
+    ctx.win.PanelSlots.settingsSections.register({ id: 'roaming', label: '手机漫游', order: 20, render: () => '<div>roaming</div>' });
+    ctx.win.PanelSlots.settingsSections.register({ id: 'scratch-drawer', label: '便签词典', order: 25, render: () => '<div>scratch</div>' });
+    ctx.win.PanelSlots.settingsSections.register({ id: 'macos-permissions', label: 'macOS 权限', order: 28, render: () => '<div>perms</div>' });
 
-    // Mobile Workspace settings clarifies that topbar display mode targets desktop
-    ctx.Page.settingsSection = 'workspace';
-    ctx.doc.getElementById('view').innerHTML = ctx.Page.renderSettings();
+    // Mobile #/settings home abolishes .mobile-settings-nav and renders 4 grouped sections
+    ctx.doc.getElementById('view').innerHTML = ctx.Page.renderSettings({ name: 'settings', params: {} });
+    expect(ctx.doc.querySelector('.mobile-settings-nav')).toBeNull();
+    const home = ctx.doc.querySelector('.ms-mobile-settings-home');
+    expect(home).not.toBeNull();
+    const groupIds = [...home.querySelectorAll('[data-settings-group]')].map((el) => el.dataset.settingsGroup);
+    expect(groupIds).toEqual(['general', 'account', 'host-advanced', 'about']);
+
+    // General group lists appearance, terminal, workspace
+    const generalSections = [...home.querySelectorAll('[data-settings-group="general"] [data-settings-section]')].map((b) => b.dataset.settingsSection);
+    expect(generalSections).toEqual(['appearance', 'terminal', 'workspace']);
+    // Account group exposes roaming, security, and top-level logout when signed in
+    expect(home.querySelector('[data-settings-group="account"] [data-settings-section="roaming"]')).not.toBeNull();
+    expect(home.querySelector('[data-settings-group="account"] [data-settings-section="security"]')).not.toBeNull();
+    expect(home.querySelector('[data-settings-group="account"] [data-action="logout"]')).not.toBeNull();
+    // Host & Advanced group is collapsed by default with host scope cue
+    const hostFold = home.querySelector('details.ms-settings-host-fold');
+    expect(hostFold).not.toBeNull();
+    expect(hostFold.open).toBe(false);
+    expect(hostFold.textContent).toContain('以下配置作用于宿主机');
+    expect([...hostFold.querySelectorAll('[data-settings-section]')].map((b) => b.dataset.settingsSection))
+      .toEqual(['management', 'scratch-drawer', 'macos-permissions']);
+
+    // Mobile #/settings/appearance hides sidebar preview, sidebarTint, inactivePaneDim, JSON import/export, and folds advanced optics
+    ctx.win.Theme.setSurface({ mode: 'wallpaper' });
+    ctx.doc.getElementById('view').innerHTML = ctx.Page.renderSettings({ name: 'settings', params: { section: 'appearance' } });
+    expect(ctx.doc.querySelector('.mobile-settings-nav')).toBeNull();
+    expect(ctx.doc.querySelector('#appearance-live-preview .apv-sidebar')).toBeNull();
+    expect(ctx.doc.querySelector('#appearance-live-preview .apv-pane.is-inactive')).toBeNull();
+    expect(ctx.doc.querySelector('#surface-sidebarTint')).toBeNull();
+    expect(ctx.doc.querySelector('#typo-inactivePaneDim')).toBeNull();
+    expect(ctx.doc.querySelector('[data-action="toggle-import-theme"]')).toBeNull();
+    expect(ctx.doc.querySelector('[data-action="export-theme-json"]')).toBeNull();
+    const advDetails = ctx.doc.querySelector('details[data-disclosure="theme-advanced"]');
+    expect(advDetails).not.toBeNull();
+    expect(advDetails.open).toBe(false);
+    expect(advDetails.querySelector('summary').textContent).toBe('高级自定义');
+
+    // Mobile #/settings/terminal renders independent mobile terminal typography controls with device-scope note
+    ctx.doc.getElementById('view').innerHTML = ctx.Page.renderSettings({ name: 'settings', params: { section: 'terminal' } });
+    expect(ctx.doc.getElementById('view').textContent).toContain('仅作用于本移动设备，不影响桌面端');
+    expect(ctx.doc.querySelector('#typo-fontSize').value).toBe('13');
+    expect(ctx.doc.querySelector('#typo-lineHeight').value).toBe('1.24');
+    expect(ctx.doc.querySelector('#typo-inactivePaneDim')).toBeNull();
+    expect(ctx.doc.querySelector('[data-action="reset-terminal-typography"]')).not.toBeNull();
+
+    // Mobile #/settings/workspace clarifies desktop topbar copy and folds 15 providers into a disclosure
+    ctx.doc.getElementById('view').innerHTML = ctx.Page.renderSettings({ name: 'settings', params: { section: 'workspace' } });
     expect(ctx.doc.getElementById('view').textContent).toContain('桌面顶栏展示');
     expect(ctx.doc.getElementById('view').textContent).toContain('仅影响桌面端顶栏');
+    const providerFold = ctx.doc.querySelector('details.quota-providers-fold');
+    expect(providerFold).not.toBeNull();
+    expect(providerFold.open).toBe(false);
+    expect(providerFold.querySelectorAll('[data-action="toggle-agent-quota-provider"]')).toHaveLength(15);
+
+    // Mobile #/settings/security pins Logout at top and folds 6 read-only SSH policy rows
+    ctx.doc.getElementById('view').innerHTML = ctx.Page.renderSettings({ name: 'settings', params: { section: 'security' } });
+    expect(ctx.doc.querySelector('.ms-mobile-account-card [data-action="logout"]')).not.toBeNull();
+    const policyFold = ctx.doc.querySelector('details.security-policy-fold');
+    expect(policyFold).not.toBeNull();
+    expect(policyFold.open).toBe(false);
+    expect(policyFold.textContent).toContain('SSH Agent');
 
     // Mobile server hero is compact without giant workspace CTA or server-operations <details>
     const view = render(ctx, 'local', { state: 'online', checkedAt, facts: { platform: 'darwin', arch: 'arm64' }, capabilities: {} }, 'performance');

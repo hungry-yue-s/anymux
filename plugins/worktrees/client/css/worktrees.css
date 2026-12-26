@@ -16,10 +16,48 @@
   border-bottom: 1px solid var(--workspace-line, var(--border));
 }
 
+.wt-head-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
 .wt-head strong {
   font-size: 14px;
   font-weight: 600;
   color: var(--workspace-text, var(--text-primary));
+  white-space: nowrap;
+}
+
+.wt-host-pill {
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--workspace-line, var(--border));
+  font-size: 11px;
+  color: var(--workspace-muted, var(--text-secondary));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 180px;
+}
+
+.wt-context-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--workspace-line, var(--border));
+  background: var(--workspace-bg, var(--bg-primary));
+}
+
+.wt-repo-path {
+  font-family: var(--ms-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 11.5px;
+  color: var(--workspace-muted, var(--text-secondary));
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .wt-body {
@@ -161,6 +199,14 @@
 }
 
 @media (max-width: 767px) {
+  .ms-modal.wt-modal {
+    width: 100vw;
+    max-height: 92dvh;
+    border-radius: 14px 14px 0 0;
+  }
+  .wt-context-bar {
+    padding: 6px 12px;
+  }
   .wt-input {
     height: 44px;
     font-size: 16px;
@@ -168,8 +214,10 @@
   .wt-check {
     min-height: 44px;
   }
-  .wt-modal .ms-btn {
+  .wt-modal .ms-btn,
+  .wt-modal button {
     min-height: 44px;
+    min-width: 44px;
   }
   .wt-actions {
     width: 100%;

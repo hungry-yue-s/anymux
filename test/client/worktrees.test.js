@@ -112,4 +112,48 @@ describe('worktrees-ui modal browse-dir close & Tab focus trap', () => {
     doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
     expect(doc.getElementById('wt-modal-backdrop')).toBeNull();
   });
+
+  it('skips auto-focus on mobile, falls back to active workspace pane/cwd, shows host & repo path, and closes via AnymuxBackStack', async () => {
+    const mobileUiSrc = readFileSync('plugins/ui/client/js/mobile-ui.js', 'utf8');
+    const backStackSrc = readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8');
+    dom = new JSDOM('<!doctype html><html><body><button id="opener">Open</button></body></html>', {
+      url: 'http://localhost/',
+      runScripts: 'outside-only',
+    });
+    const win = dom.window;
+    const doc = win.document;
+    Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
+    loadSlots(win, { sections: false });
+    win.eval(mobileUiSrc);
+    win.eval(backStackSrc);
+    win.Api = { activeServerId: () => 'gpu-1', nodeUrl: (_sid, p) => p };
+    win.AppShell = {
+      server: () => ({ id: 'gpu-1', name: 'GPU 节点' }),
+      workspace: () => ({
+        sessions: [{ id: '$2', active: true, windows: [{ id: '@3', active: true, panes: [{ id: '%77', active: true, cwd: '/srv/project' }] }] }],
+      }),
+      toast: vi.fn(),
+    };
+    win.Blocks = {};
+    win.eval(blocksKitSrc);
+    // Simulate missing paneId/cwd from currentContext (e.g. opened outside terminal)
+    win.Blocks.ui.currentContext = () => ({ serverId: 'gpu-1' });
+    const getSpy = vi.fn(async () => ({
+      repoRoot: '/srv/project',
+      worktrees: [{ path: '/srv/project', branch: 'main', isMain: true }],
+    }));
+    win.Blocks.ui.client = () => ({ get: getSpy, post: vi.fn(async () => ({})) });
+    win.eval(worktreesSrc);
+
+    doc.getElementById('opener').focus();
+    win.PanelSlots.commands.list().find((c) => c.id === 'worktrees').run();
+    await new Promise((r) => setTimeout(r, 15));
+
+    expect(doc.activeElement).not.toBe(doc.querySelector('.wt-input'));
+    expect(getSpy).toHaveBeenCalledWith('/api/worktrees', { path: '/srv/project', paneId: '%77' });
+    expect(doc.querySelector('[data-wt-host]').textContent).toContain('GPU 节点');
+    expect(doc.querySelector('[data-wt-repo-path]').textContent).toBe('/srv/project');
+    expect(win.AnymuxBackStack.handleBack()).toBe(true);
+    expect(doc.getElementById('wt-modal-backdrop')).toBeNull();
+  });
 });

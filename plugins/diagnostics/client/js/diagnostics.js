@@ -270,8 +270,13 @@
     sampleTimer = setInterval(function () { sample(); flush(); }, 5000);
     expiryTimer = setTimeout(stop, Math.max(0, next.expires - Date.now()));
   }
+  function isDocumentHidden() {
+    var doc = global.document;
+    if (!doc) return false;
+    return doc.hidden === true || doc.visibilityState === 'hidden';
+  }
   function checkStatus() {
-    if (!nativeFetch || checking || !global.Auth || !global.Auth.headers) return;
+    if (!nativeFetch || checking || isDocumentHidden() || !global.Auth || !global.Auth.headers) return;
     checking = true;
     fetchBounded('/api/diagnostics/status', { headers: headers(), cache: 'no-store' }, function (response) {
       if (!response.ok) return null;
@@ -293,10 +298,14 @@
     heartbeatVisible = false;
     // Background rendering is throttled by the host; it is not a visible-frame delay.
     terms.forEach(function (state) { state.paint = null; state.renderMs = 0; });
-    if (global.document.visibilityState !== 'visible') { sample(); flush(true); }
+    if (isDocumentHidden()) { sample(); flush(true); }
+    else checkStatus();
   });
   global.addEventListener('authready', checkStatus);
   if (global.document.readyState === 'loading') global.document.addEventListener('DOMContentLoaded', checkStatus, { once: true });
   else checkStatus();
-  setInterval(checkStatus, 15000);
+  setInterval(function () {
+    if (isDocumentHidden()) return;
+    checkStatus();
+  }, 15000);
 })(window);

@@ -856,6 +856,31 @@ var Theme = (function () {
     };
   }
 
+  function defaultTerminalSlot(profile) {
+    var isMobile = profile === 'mobile';
+    return {
+      updatedAt: 0,
+      fontSize: isMobile ? 13 : 14,
+      lineHeight: isMobile ? 1.24 : 1.2,
+      cursorStyle: 'block',
+      cursorBlink: true,
+      panePadding: 6,
+      inactivePaneDim: 18,
+    };
+  }
+
+  function stripTerminalMeta(slot) {
+    var src = slot || defaultTerminalSlot('web');
+    return {
+      fontSize: src.fontSize,
+      lineHeight: src.lineHeight,
+      cursorStyle: src.cursorStyle,
+      cursorBlink: src.cursorBlink,
+      panePadding: src.panePadding,
+      inactivePaneDim: src.inactivePaneDim,
+    };
+  }
+
   function defaultState() {
     return {
       version: 4,
@@ -868,14 +893,12 @@ var Theme = (function () {
         web: defaultThemeSlot(),
         mobile: defaultThemeSlot(),
       },
-      terminal: {
-        fontSize: 14,
-        lineHeight: 1.2,
-        cursorStyle: 'block',
-        cursorBlink: true,
-        panePadding: 6,
-        inactivePaneDim: 18,
+      terminals: {
+        native: defaultTerminalSlot('native'),
+        web: defaultTerminalSlot('web'),
+        mobile: defaultTerminalSlot('mobile'),
       },
+      terminal: stripTerminalMeta(defaultTerminalSlot('web')),
       surfaces: {
         native: defaultSurface('native'),
         web: defaultSurface('web'),
@@ -1218,6 +1241,24 @@ var Theme = (function () {
     };
   }
 
+  function sanitizeTerminalSlot(profile, rawSlot, baseSlot) {
+    var base = baseSlot || defaultTerminalSlot(profile);
+    var input = rawSlot && typeof rawSlot === 'object' && !Array.isArray(rawSlot) ? rawSlot : {};
+    var validCursors = { block: true, bar: true, underline: true };
+    var ts = Number(input.updatedAt);
+    var padInput = 'panePadding' in input ? input.panePadding : ('padding' in input ? input.padding : undefined);
+    var dimInput = 'inactivePaneDim' in input ? input.inactivePaneDim : ('inactiveDim' in input ? input.inactiveDim : undefined);
+    return {
+      updatedAt: isFinite(ts) && ts >= 0 ? Math.round(ts) : (base.updatedAt || 0),
+      fontSize: clampInt(input.fontSize, 10, 22, base.fontSize),
+      lineHeight: clampFloat(input.lineHeight, 1.0, 1.8, 0.01, base.lineHeight),
+      cursorStyle: validCursors[input.cursorStyle] ? input.cursorStyle : base.cursorStyle,
+      cursorBlink: typeof input.cursorBlink === 'boolean' ? input.cursorBlink : base.cursorBlink,
+      panePadding: clampInt(padInput, 0, 16, base.panePadding),
+      inactivePaneDim: clampInt(dimInput, 0, 45, base.inactivePaneDim),
+    };
+  }
+
   function sanitizeState(raw, fallback) {
     var base = fallback && fallback.surfaces && fallback.themes ? fallback : defaultState();
     var input = isLegacyFlatState(raw)
@@ -1251,17 +1292,35 @@ var Theme = (function () {
       if (out.themes[tProf].updatedAt > maxThemeTs) maxThemeTs = out.themes[tProf].updatedAt;
     }
 
-    var inTerm = input.terminal && typeof input.terminal === 'object' ? input.terminal : {};
-    var baseTerm = base.terminal || out.terminal;
-    var termTs = Number(input.terminalUpdatedAt);
-    out.terminalUpdatedAt = isFinite(termTs) && termTs >= 0 ? Math.round(termTs) : (base.terminalUpdatedAt || 0);
-    var validCursors = { block: true, bar: true, underline: true };
-    out.terminal.fontSize = clampInt(inTerm.fontSize, 10, 22, baseTerm.fontSize);
-    out.terminal.lineHeight = clampFloat(inTerm.lineHeight, 1.0, 1.8, 0.05, baseTerm.lineHeight);
-    out.terminal.cursorStyle = validCursors[inTerm.cursorStyle] ? inTerm.cursorStyle : baseTerm.cursorStyle;
-    out.terminal.cursorBlink = typeof inTerm.cursorBlink === 'boolean' ? inTerm.cursorBlink : baseTerm.cursorBlink;
-    out.terminal.panePadding = clampInt(inTerm.panePadding, 0, 16, baseTerm.panePadding);
-    out.terminal.inactivePaneDim = clampInt(inTerm.inactivePaneDim, 0, 45, baseTerm.inactivePaneDim);
+    var inTerminals = input.terminals && typeof input.terminals === 'object' && !Array.isArray(input.terminals)
+      ? input.terminals
+      : null;
+    var inLegacyTerm = input.terminal && typeof input.terminal === 'object' && !Array.isArray(input.terminal)
+      ? input.terminal
+      : null;
+    var hasLegacyTermFields = Boolean(inLegacyTerm && Object.keys(inLegacyTerm).length > 0);
+    var legacyTermTs = Number(input.terminalUpdatedAt);
+    var cleanLegacyTermTs = isFinite(legacyTermTs) && legacyTermTs >= 0 ? Math.round(legacyTermTs) : (base.terminalUpdatedAt || 0);
+    var baseTerminals = base.terminals || out.terminals;
+    var maxTermTs = 0;
+    for (var k = 0; k < profiles.length; k++) {
+      var kProf = profiles[k];
+      var slotInput = inTerminals && inTerminals[kProf] && typeof inTerminals[kProf] === 'object'
+        ? inTerminals[kProf]
+        : null;
+      if (!slotInput && !inTerminals && hasLegacyTermFields && kProf !== 'mobile') {
+        slotInput = Object.assign({ updatedAt: cleanLegacyTermTs }, inLegacyTerm);
+      }
+      out.terminals[kProf] = sanitizeTerminalSlot(kProf, slotInput, baseTerminals[kProf]);
+      if (out.terminals[kProf].updatedAt > maxTermTs) maxTermTs = out.terminals[kProf].updatedAt;
+    }
+    out.terminalUpdatedAt = Math.max(
+      cleanLegacyTermTs,
+      out.terminals.native.updatedAt || 0,
+      out.terminals.web.updatedAt || 0
+    );
+    var mirrorProf = getDeviceProfileKey();
+    out.terminal = stripTerminalMeta(out.terminals[mirrorProf] || out.terminals.web);
 
     var inSurfaces = input.surfaces && typeof input.surfaces === 'object' ? input.surfaces : {};
     var baseSurfaces = base.surfaces || out.surfaces;
@@ -1278,6 +1337,7 @@ var Theme = (function () {
       base.updatedAt || 0,
       out.customThemesUpdatedAt,
       out.terminalUpdatedAt,
+      maxTermTs,
       maxThemeTs,
       maxSurfTs
     );
@@ -1345,6 +1405,23 @@ var Theme = (function () {
 
   function activeSurface() {
     return state.surfaces[getDeviceProfileKey()] || state.surfaces.web;
+  }
+
+  function resolveTerminalProfile(platform) {
+    if (platform === 'native' || platform === 'web' || platform === 'mobile') return platform;
+    return getDeviceProfileKey();
+  }
+
+  function activeTerminal(platform) {
+    var prof = resolveTerminalProfile(platform);
+    if (!state.terminals || typeof state.terminals !== 'object') {
+      state.terminals = {
+        native: defaultTerminalSlot('native'),
+        web: defaultTerminalSlot('web'),
+        mobile: defaultTerminalSlot('mobile'),
+      };
+    }
+    return state.terminals[prof] || state.terminals.web;
   }
 
   function rebuildCustomCaches() {
@@ -1624,7 +1701,7 @@ var Theme = (function () {
     var bgRgb = rgb(bgHex);
     root.style.setProperty('--native-window-background', 'rgba(' + bgRgb.join(', ') + ', ' + (1 - amount / 100) + ')');
 
-    var typo = state.terminal;
+    var typo = activeTerminal();
     var optical = (wpActive && surf.webPreset === 'matched') ? resolveMatchedSurface(targetTheme, surf) : surf;
     var combinedBrightness = Math.round((optical.wallpaperBrightness * optical.brightness) / 100);
     root.style.setProperty('--anymux-wp-blur', optical.blurRadius + 'px');
@@ -1998,25 +2075,37 @@ var Theme = (function () {
     if (Object.keys(mapped).length) setSurface(mapped);
   }
 
-  function setTerminalTypography(patch) {
+  function setTerminalTypography(patch, platform) {
     if (!patch || typeof patch !== 'object') return;
-    var typo = state.terminal;
+    var targetProf = resolveTerminalProfile(platform);
+    var activeProf = getDeviceProfileKey();
+    var typo = activeTerminal(targetProf);
     if ('fontSize' in patch) typo.fontSize = clampInt(patch.fontSize, 10, 22, typo.fontSize);
-    if ('lineHeight' in patch) typo.lineHeight = clampFloat(patch.lineHeight, 1.0, 1.8, 0.05, typo.lineHeight);
+    if ('lineHeight' in patch) typo.lineHeight = clampFloat(patch.lineHeight, 1.0, 1.8, 0.01, typo.lineHeight);
     if ({ block: true, bar: true, underline: true }[patch.cursorStyle]) typo.cursorStyle = patch.cursorStyle;
     if (typeof patch.cursorBlink === 'boolean') typo.cursorBlink = patch.cursorBlink;
     if ('panePadding' in patch) typo.panePadding = clampInt(patch.panePadding, 0, 16, typo.panePadding);
+    else if ('padding' in patch) typo.panePadding = clampInt(patch.padding, 0, 16, typo.panePadding);
     if ('inactivePaneDim' in patch) typo.inactivePaneDim = clampInt(patch.inactivePaneDim, 0, 45, typo.inactivePaneDim);
+    else if ('inactiveDim' in patch) typo.inactivePaneDim = clampInt(patch.inactiveDim, 0, 45, typo.inactivePaneDim);
 
     var now = Date.now();
-    state.terminalUpdatedAt = now;
+    typo.updatedAt = now;
+    if (targetProf !== 'mobile') {
+      state.terminalUpdatedAt = now;
+    }
+    if (targetProf === activeProf) {
+      state.terminal = stripTerminalMeta(typo);
+    }
     state.updatedAt = now;
     persistLocal();
-    document.documentElement.style.setProperty('--terminal-pane-padding', typo.panePadding + 'px');
-    document.documentElement.style.setProperty('--anymux-pane-inactive-dim', typo.inactivePaneDim + '%');
-    scheduleServerSave();
-    dispatchEventSafe('tmux-typography-change', { typography: getTerminalTypography() });
-    dispatchEventSafe('anymux-appearance-change');
+    if (targetProf === activeProf) {
+      document.documentElement.style.setProperty('--terminal-pane-padding', typo.panePadding + 'px');
+      document.documentElement.style.setProperty('--anymux-pane-inactive-dim', typo.inactivePaneDim + '%');
+      scheduleServerSave();
+      dispatchEventSafe('tmux-typography-change', { typography: getTerminalTypography() });
+      dispatchEventSafe('anymux-appearance-change');
+    }
   }
 
   function setThemeMode(mode) {
@@ -2138,15 +2227,16 @@ var Theme = (function () {
   }
 
   function resetAppearance() {
-    var fresh = defaultState();
     var now = Date.now();
     var profile = getDeviceProfileKey();
     state.themes[profile] = defaultThemeSlot();
     state.themes[profile].updatedAt = now;
-    state.terminal = fresh.terminal;
+    state.terminals[profile] = defaultTerminalSlot(profile);
+    state.terminals[profile].updatedAt = now;
+    state.terminal = stripTerminalMeta(state.terminals[profile]);
     state.surfaces[profile] = defaultSurface(profile);
     state.surfaces[profile].updatedAt = now;
-    state.terminalUpdatedAt = now;
+    if (profile !== 'mobile') state.terminalUpdatedAt = now;
     state.updatedAt = now;
     previewThemeId = null;
     rebuildCustomCaches();
@@ -2156,6 +2246,28 @@ var Theme = (function () {
     dispatchEventSafe('tmux-transparency-change');
     dispatchEventSafe('tmux-wallpaper-change', { wallpaper: getWallpaper() });
     dispatchEventSafe('tmux-typography-change', { typography: getTerminalTypography() });
+  }
+
+  function resetTerminalTypography(platform) {
+    var targetProf = resolveTerminalProfile(platform);
+    var activeProf = getDeviceProfileKey();
+    var now = Date.now();
+    state.terminals[targetProf] = defaultTerminalSlot(targetProf);
+    state.terminals[targetProf].updatedAt = now;
+    if (targetProf !== 'mobile') state.terminalUpdatedAt = now;
+    if (targetProf === activeProf) {
+      state.terminal = stripTerminalMeta(state.terminals[targetProf]);
+    }
+    state.updatedAt = now;
+    persistLocal();
+    if (targetProf === activeProf) {
+      var typo = state.terminals[targetProf];
+      document.documentElement.style.setProperty('--terminal-pane-padding', typo.panePadding + 'px');
+      document.documentElement.style.setProperty('--anymux-pane-inactive-dim', typo.inactivePaneDim + '%');
+      scheduleServerSave();
+      dispatchEventSafe('tmux-typography-change', { typography: getTerminalTypography() });
+      dispatchEventSafe('anymux-appearance-change');
+    }
   }
 
   function getSnapshot() {
@@ -2242,6 +2354,7 @@ var Theme = (function () {
 
   function getGlass() {
     var surf = activeSurface();
+    var typo = activeTerminal();
     return {
       preset: surf.webPreset,
       nativeEngine: surf.nativeEngine,
@@ -2253,12 +2366,12 @@ var Theme = (function () {
       noiseOpacity: surf.noiseOpacity,
       sidebarTint: surf.sidebarTint,
       terminalTint: surf.terminalTint,
-      inactivePaneDim: state.terminal.inactivePaneDim,
+      inactivePaneDim: typo.inactivePaneDim,
     };
   }
 
-  function getTerminalTypography() {
-    return cloneObj(state.terminal);
+  function getTerminalTypography(platform) {
+    return stripTerminalMeta(activeTerminal(platform));
   }
 
   function getBuiltInWallpapers() {
@@ -2275,18 +2388,24 @@ var Theme = (function () {
 
   function exportStateForServer() {
     var profile = getDeviceProfileKey();
+    var termSlot = cloneObj(activeTerminal(profile));
     var payload = {
       version: 4,
       updatedAt: state.updatedAt,
       customThemesUpdatedAt: state.customThemesUpdatedAt,
-      terminalUpdatedAt: state.terminalUpdatedAt,
       customThemes: JSON.parse(JSON.stringify(state.customThemes)),
-      terminal: cloneObj(state.terminal),
       themes: {},
+      terminals: {},
       surfaces: {},
     };
     payload.themes[profile] = cloneObj(state.themes[profile] || defaultThemeSlot());
+    payload.terminals[profile] = termSlot;
     payload.surfaces[profile] = cloneObj(state.surfaces[profile] || defaultSurface(profile));
+    // Mobile never writes legacy flat `terminal` so a phone can never overwrite desktop fontSize/lineHeight on the server.
+    if (profile !== 'mobile') {
+      payload.terminalUpdatedAt = termSlot.updatedAt || state.terminalUpdatedAt || 0;
+      payload.terminal = stripTerminalMeta(termSlot);
+    }
     return payload;
   }
 
@@ -2358,14 +2477,31 @@ var Theme = (function () {
           anySlotUpdated = true;
         }
 
-        if ((remote.terminalUpdatedAt || 0) > (state.terminalUpdatedAt || 0)) {
-          state.terminal = cloneObj(remote.terminal);
-          state.terminalUpdatedAt = remote.terminalUpdatedAt;
-          termChanged = true;
-          anySlotUpdated = true;
-        } else if ((state.terminalUpdatedAt || 0) > (remote.terminalUpdatedAt || 0)) {
-          pushNeeded = true;
+        var rawRemoteHasTerminals = Boolean(rawRemote.terminals && typeof rawRemote.terminals === 'object' && !Array.isArray(rawRemote.terminals));
+        for (var k = 0; k < profiles.length; k++) {
+          var kProf = profiles[k];
+          var rTermSlot = remote.terminals[kProf];
+          var lTermSlot = state.terminals[kProf];
+          var rTermTs = rTermSlot.updatedAt || 0;
+          var lTermTs = lTermSlot.updatedAt || 0;
+          if (kProf === 'mobile' && !rawRemoteHasTerminals) {
+            // Legacy flat server `terminal` belongs to desktop; never overwrite mobile slot from it.
+            continue;
+          }
+          if (rTermTs > lTermTs) {
+            state.terminals[kProf] = cloneObj(rTermSlot);
+            anySlotUpdated = true;
+            if (kProf === activeProf) termChanged = true;
+          } else if (kProf === activeProf && lTermTs > rTermTs) {
+            if (activeProf !== 'mobile' || rawRemoteHasTerminals) pushNeeded = true;
+          }
         }
+        state.terminalUpdatedAt = Math.max(
+          state.terminalUpdatedAt || 0,
+          state.terminals.native.updatedAt || 0,
+          state.terminals.web.updatedAt || 0
+        );
+        state.terminal = stripTerminalMeta(activeTerminal(activeProf));
 
         for (var i = 0; i < profiles.length; i++) {
           var prof = profiles[i];
@@ -2382,6 +2518,9 @@ var Theme = (function () {
         state.updatedAt = Math.max(
           state.customThemesUpdatedAt,
           state.terminalUpdatedAt,
+          state.terminals.native.updatedAt,
+          state.terminals.web.updatedAt,
+          state.terminals.mobile.updatedAt,
           state.themes.native.updatedAt,
           state.themes.web.updatedAt,
           state.themes.mobile.updatedAt,
@@ -2561,6 +2700,9 @@ var Theme = (function () {
     applyGlassPreset: applyWebPreset,
     getTerminalTypography: getTerminalTypography,
     setTerminalTypography: setTerminalTypography,
+    resetTerminalTypography: resetTerminalTypography,
+    getTerminal: getTerminalTypography,
+    setTerminal: setTerminalTypography,
     getSnapshot: getSnapshot,
     restoreSnapshot: restoreSnapshot,
     resetAppearance: resetAppearance,
