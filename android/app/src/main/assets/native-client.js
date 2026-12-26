@@ -1,6 +1,7 @@
 (function () {
   if (window.__tmuxAndroidInstalled || !window.TmuxAndroid) return;
   window.__tmuxAndroidInstalled = true;
+  window.__anymuxAndroidBackBridge = true;
   if (window.Theme && window.__tmuxAndroidTheme) {
     var hasSavedAppearance = false;
     try {
@@ -52,6 +53,9 @@
   settings();
 
   window.__tmuxAndroidBack = function () {
+    if (window.AnymuxBackStack && typeof window.AnymuxBackStack.handleBack === 'function' && window.AnymuxBackStack.handleBack()) {
+      return true;
+    }
     if (window.CommandPalette && CommandPalette.isOpen()) { CommandPalette.close(); return true; }
     if (typeof document.__fpActiveSvgDialogClose === 'function') { document.__fpActiveSvgDialogClose(); return true; }
     if (typeof document.__fpActiveMermaidDialogClose === 'function') { document.__fpActiveMermaidDialogClose(); return true; }
@@ -61,6 +65,8 @@
       if (typeof ContextMenu.close === 'function') ContextMenu.close();
       return true;
     }
+    var dialog = document.querySelector('.ms-modal-backdrop:not([hidden])');
+    if (dialog) { dialog.click(); return true; }
     var modalOverlay = document.querySelector('.modal-overlay');
     if (modalOverlay) { modalOverlay.click(); return true; }
     var fabForm = document.querySelector('.fab-form-overlay.show');
@@ -74,14 +80,21 @@
     var menu = document.querySelector('.fp-menu');
     if (menu) { menu.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); return true; }
     var preview = document.querySelector('.fp-overlay:not(.fp-side)');
-    if (preview && window.FilePreview) { FilePreview.closeModal(); return true; }
+    if (preview && window.FilePreview) {
+      if (typeof FilePreview.closeModal === 'function') { FilePreview.closeModal(); return true; }
+      if (typeof FilePreview.close === 'function') { FilePreview.close(); return true; }
+    }
     if (window.AppShell && AppShell.isMobileWorkspaceOpen()) { AppShell.closeMobileWorkspaceSheet(); return true; }
     var notifications = document.getElementById('notification-sheet-overlay');
     if (notifications) { notifications.click(); return true; }
     var drawer = document.querySelector('.fab-drawer-mount.open .fab-drawer-close');
     if (drawer) { drawer.click(); return true; }
-    var dialog = document.querySelector('.ms-modal-backdrop:not([hidden])');
-    if (dialog) { dialog.click(); return true; }
+    var mobilePreviewDrawer = document.querySelector('.fp-dock-mobile-drawer:not(.fp-dock-mobile-drawer-closing)');
+    if (mobilePreviewDrawer) {
+      var closeBtn = mobilePreviewDrawer.querySelector('.fp-mobile-drawer-close');
+      if (closeBtn) { closeBtn.click(); return true; }
+      if (window.FilePreview && typeof FilePreview.close === 'function') { FilePreview.close(); return true; }
+    }
     return false;
   };
 

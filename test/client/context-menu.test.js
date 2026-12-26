@@ -222,4 +222,43 @@ describe('Unified 5-zone ContextMenu', () => {
     expect(menu.getAttribute('role')).toBe('menu');
     expect(menu.hasAttribute('aria-modal')).toBe(false);
   });
+
+  it('integrates mobile action sheet and submenu drill-down with AnymuxBackStack', () => {
+    const w = setupDom();
+    Object.defineProperty(w, 'innerWidth', { value: 390, configurable: true });
+    w.MobileUI = { isMobile: () => true };
+    w.eval(source('plugins/ui/client/js/mobile-back-stack.js'));
+
+    const menu = w.ContextMenu.open({
+      label: '主机操作',
+      items: [
+        { id: 'probe', label: '立即检测', action: vi.fn() },
+        {
+          id: 'more',
+          label: '更多操作',
+          children: [
+            { id: 'edit', label: '编辑', action: vi.fn() },
+          ],
+        },
+      ],
+    });
+
+    expect(w.AnymuxBackStack.has('context-menu')).toBe(true);
+    expect(w.AnymuxBackStack.depth()).toBe(1);
+
+    // Drilling into submenu pushes a nested back entry; first back returns to root menu level
+    menu.querySelector('[data-ctx-action="more"]').click();
+    expect(w.AnymuxBackStack.has('context-menu-sub')).toBe(true);
+    expect(w.AnymuxBackStack.depth()).toBe(2);
+    expect(w.AnymuxBackStack.handleBack()).toBe(true);
+    expect(w.ContextMenu.isOpen()).toBe(true);
+    expect(menu.querySelector('.seam-ctx-sheet-title').textContent).toBe('主机操作');
+    expect(w.AnymuxBackStack.has('context-menu-sub')).toBe(false);
+    expect(w.AnymuxBackStack.has('context-menu')).toBe(true);
+
+    // Second back closes the action sheet completely
+    expect(w.AnymuxBackStack.handleBack()).toBe(true);
+    expect(w.ContextMenu.isOpen()).toBe(false);
+    expect(w.AnymuxBackStack.depth()).toBe(0);
+  });
 });

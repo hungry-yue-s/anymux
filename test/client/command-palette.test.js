@@ -487,4 +487,57 @@ describe('command palette destinations and focus', () => {
     expect([...doc.querySelectorAll('[role="option"]')].some((r) => r.textContent.includes('在下拉抽屉速查'))).toBe(false);
     palette.close();
   });
+
+  it('includes SSH Manager in destinations, filters desktop-only commands on mobile, and integrates with AnymuxBackStack', () => {
+    const { win, doc, palette } = setup();
+    win.eval(router);
+    win.eval(store);
+    win.eval(readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
+    win.PanelSlots = {
+      commands: {
+        list: () => [
+          { id: 'git', title: '打开 Git', icon: 'git', run: vi.fn() },
+          { id: 'shortcuts', title: '键盘快捷键', icon: 'keyboard', run: vi.fn() },
+          { id: 'float-block', title: 'Block：浮动 / 停靠', icon: 'float', run: vi.fn() },
+          { id: 'max-block', title: 'Block：最大化 / 还原', icon: 'max', run: vi.fn() },
+          { id: 'close-block', title: '关闭当前 block', icon: 'close', run: vi.fn() },
+        ],
+      },
+    };
+    const goSpy = vi.spyOn(win.Router, 'go');
+
+    // Desktop retains desktop-only commands and includes SSH 管理
+    win.MobileUI = { isMobile: () => false };
+    palette.open(doc.getElementById('opener'));
+    search(win, doc, '>');
+    const desktopCommands = [...doc.querySelectorAll('[role="option"]')].map((r) => r.textContent);
+    expect(desktopCommands.some((t) => t.includes('键盘快捷键'))).toBe(true);
+    expect(desktopCommands.some((t) => t.includes('Block：浮动'))).toBe(true);
+    palette.close();
+
+    // Mobile filters out desktop-only commands, surfaces SSH 管理, and wires AnymuxBackStack (level 4)
+    win.MobileUI = { isMobile: () => true };
+    palette.open(doc.getElementById('opener'));
+    expect(win.AnymuxBackStack.has('command-palette')).toBe(true);
+    expect(win.AnymuxBackStack.top().level).toBe(4);
+    search(win, doc, '>');
+    const mobileCommands = [...doc.querySelectorAll('[role="option"]')].map((r) => r.textContent);
+    expect(mobileCommands.some((t) => t.includes('打开 Git'))).toBe(true);
+    expect(mobileCommands.some((t) => t.includes('键盘快捷键'))).toBe(false);
+    expect(mobileCommands.some((t) => t.includes('Block：浮动'))).toBe(false);
+    expect(mobileCommands.some((t) => t.includes('Block：最大化'))).toBe(false);
+    expect(mobileCommands.some((t) => t.includes('关闭当前 block'))).toBe(false);
+
+    // Back stack closes CommandPalette cleanly
+    expect(win.AnymuxBackStack.handleBack()).toBe(true);
+    expect(palette.isOpen()).toBe(false);
+    expect(win.AnymuxBackStack.has('command-palette')).toBe(false);
+
+    // SSH 管理 destination navigates to #/ssh
+    palette.open(doc.getElementById('opener'));
+    const input = search(win, doc, 'SSH 管理');
+    key(win, input, 'Enter');
+    expect(goSpy).toHaveBeenCalledWith({ name: 'ssh', params: {} });
+    expect(palette.isOpen()).toBe(false);
+  });
 });

@@ -801,7 +801,7 @@ describe('MsApp mobile workspace action', () => {
     expect(menu.querySelector('[data-action]').dataset.entityName)
       .toBe(entity === 'session' ? 'Other work' : 'Build logs');
 
-    ctx.sheet.querySelector('.ms-mobile-workspace-head strong').click();
+    ctx.sheet.querySelector('.ms-mobile-workspace-head').click();
     expect(menu.hidden).toBe(true);
     expect(second.getAttribute('aria-expanded')).toBe('false');
     ctx.win.close();
@@ -3101,6 +3101,106 @@ describe('MsApp & app.js Wave 2B performance, context menu, and accessible modal
     } finally {
       ctx.win.close();
       vi.useRealTimers();
+    }
+  });
+});
+
+describe('MsApp Phase 1 mobile shell navigation, in-place host switching, settings subpages, and Quick Tools', () => {
+  it('routes Push < 终端 back to the last terminal target, supports #/settings/:section, and switches status hosts in-place', async () => {
+    const ctx = loadStatusShell();
+    try {
+      Object.defineProperty(ctx.win, 'innerWidth', { value: 390, configurable: true });
+      ctx.win.MobileUI = { isMobile: () => true };
+      ctx.win.eval(readFileSync('plugins/ui/client/js/icon-registry.js', 'utf8'));
+      ctx.win.eval(readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
+      ctx.win.eval(readFileSync('plugins/ui/client/js/context-menu.js', 'utf8'));
+      ctx.Store.setServers([
+        { id: 'local', name: '本机', kind: 'local', immutable: true, address: { host: '127.0.0.1' } },
+        { id: 'prod', name: '生产机', kind: 'remote', immutable: false, address: { host: '10.0.0.8' } },
+      ]);
+      ctx.Store.setHealth('local', { state: 'online', latencyMs: 2 });
+      ctx.Store.setHealth('prod', { state: 'online', latencyMs: 18 });
+      ctx.Store.setWorkspace('prod', { serverId: 'prod', provider: 'tmux', sessions: [] });
+
+      // Remember concrete terminal route
+      const termRoute = { name: 'terminal', params: { serverId: 'prod', sessionId: '$3', windowId: '@5', paneId: '%7' } };
+      ctx.Store.setRoute(termRoute);
+      ctx.win.AppShell.render();
+
+      const goes = [];
+      ctx.win.Router.go = (target) => {
+        goes.push(target);
+        ctx.win.location.hash = ctx.win.Router.serialize(target);
+      };
+
+      // Status page in-place host switch stays on #/servers/:id/:section instead of jumping to terminal
+      ctx.win.location.hash = '#/servers/local/performance';
+      ctx.Store.setRoute({ name: 'server', params: { serverId: 'local', section: 'performance' } });
+      await ctx.MsApp._handleAction('mobile-status-host-picker', ctx.document.createElement('button'));
+      expect(ctx.win.AppShell.isMobileHostSheetOpen()).toBe(true);
+      const prodBtn = ctx.document.querySelector('#ms-mobile-host-sheet [data-action="mobile-status-select-host"][data-server-id="prod"]');
+      expect(prodBtn).not.toBeNull();
+      await ctx.MsApp._handleAction('mobile-status-select-host', prodBtn);
+      expect(ctx.win.AppShell.isMobileHostSheetOpen()).toBe(false);
+      expect(goes.at(-1)).toEqual({ name: 'server', params: { serverId: 'prod', section: 'performance' } });
+
+      // Status page right ⋯ menu opens ContextMenu Action Sheet without desktop-only detach-status
+      const moreBtn = ctx.document.createElement('button');
+      moreBtn.dataset.serverId = 'prod';
+      await ctx.MsApp._handleAction('mobile-status-more', moreBtn);
+      expect(ctx.win.ContextMenu.isOpen()).toBe(true);
+      const menuText = ctx.document.getElementById('seam-context-menu').textContent;
+      expect(menuText).toContain('立即检测');
+      expect(menuText).toContain('编辑服务器');
+      expect(menuText).not.toContain('独立展示');
+      ctx.win.ContextMenu.close({ restoreFocus: false });
+
+      // Push < 终端 from status page returns to the remembered concrete terminal route
+      await ctx.MsApp._handleAction('mobile-back', ctx.document.createElement('button'));
+      expect(goes.at(-1)).toEqual(termRoute);
+
+      // Visiting #/settings/:section syncs ServersPage.settingsSection, and < 设置 returns to #/settings
+      ctx.win.location.hash = '#/settings/security';
+      await ctx.MsApp._onRoute({ name: 'settings', params: { section: 'security' } });
+      expect(ctx.win.ServersPage.settingsSection).toBe('security');
+      await ctx.MsApp._handleAction('mobile-back', ctx.document.createElement('button'));
+      expect(goes.at(-1)).toEqual({ name: 'settings', params: {} });
+
+      // Quick Tools Sheet launches search, ssh, scratch-drawer, and registered plugin commands
+      const openPalette = vi.fn();
+      const openScratch = vi.fn();
+      const runWorktrees = vi.fn();
+      ctx.win.CommandPalette = { open: openPalette };
+      ctx.win.ScratchDrawer = { open: openScratch };
+      ctx.win.PanelSlots.commands.register({ id: 'worktrees', title: 'Git Worktrees', run: runWorktrees });
+
+      await ctx.MsApp._handleAction('mobile-tools-sheet', ctx.document.createElement('button'));
+      expect(ctx.win.AppShell.isMobileToolsSheetOpen()).toBe(true);
+      await ctx.MsApp._handleAction('mobile-tool-launch', ctx.document.querySelector('[data-tool-id="search"]'));
+      expect(openPalette).toHaveBeenCalledOnce();
+      expect(ctx.win.AppShell.isMobileToolsSheetOpen()).toBe(false);
+
+      await ctx.MsApp._handleAction('mobile-tools-sheet', ctx.document.createElement('button'));
+      await ctx.MsApp._handleAction('mobile-tool-launch', ctx.document.querySelector('[data-tool-id="scratch-drawer"]'));
+      expect(openScratch).toHaveBeenCalledOnce();
+
+      await ctx.MsApp._handleAction('mobile-tools-sheet', ctx.document.createElement('button'));
+      await ctx.MsApp._handleAction('mobile-tool-launch', ctx.document.querySelector('[data-tool-id="worktrees"]'));
+      expect(runWorktrees).toHaveBeenCalledOnce();
+
+      await ctx.MsApp._handleAction('mobile-tools-sheet', ctx.document.createElement('button'));
+      await ctx.MsApp._handleAction('mobile-tool-launch', ctx.document.querySelector('[data-tool-id="ssh"]'));
+      expect(goes.at(-1)).toEqual({ name: 'ssh', params: {} });
+
+      // Global #ms-modal integrates with AnymuxBackStack on mobile
+      ctx.MsApp.openModal('编辑服务器', '<p>表单</p>', '');
+      expect(ctx.document.getElementById('ms-modal').hidden).toBe(false);
+      expect(ctx.win.AnymuxBackStack.has('ms-modal')).toBe(true);
+      expect(ctx.win.AnymuxBackStack.handleBack()).toBe(true);
+      expect(ctx.document.getElementById('ms-modal').hidden).toBe(true);
+      expect(ctx.win.AnymuxBackStack.has('ms-modal')).toBe(false);
+    } finally {
+      ctx.win.close();
     }
   });
 });

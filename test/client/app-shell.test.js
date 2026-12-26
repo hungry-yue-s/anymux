@@ -19,7 +19,13 @@ const SHELL_DOM = `<!DOCTYPE html><html><body>
     </aside>
     <main class="ms-main">
       <header class="mobile-header">
+        <button type="button" class="mobile-back-btn" id="ms-mobile-back" data-action="mobile-back" hidden><span id="ms-mobile-back-label">终端</span></button>
         <button class="mobile-workspace-trigger" data-action="mobile-workspace" aria-expanded="false"><span id="ms-mobile-title"></span><small id="ms-mobile-subtitle"></small></button>
+        <div class="mobile-push-center" id="ms-mobile-push-center" hidden>
+          <strong class="mobile-push-title" id="ms-mobile-push-title"></strong>
+          <button type="button" class="mobile-host-pill" id="ms-mobile-status-host" data-action="mobile-status-host-picker" aria-expanded="false" hidden></button>
+        </div>
+        <button type="button" class="mobile-header-action mobile-push-more" id="ms-mobile-status-more" data-action="mobile-status-more" hidden></button>
         <div id="ms-mobile-tools"></div>
       </header>
       <header class="ms-topbar" id="ms-topbar">
@@ -1597,10 +1603,24 @@ describe('AppShell mobile workspace sheet', () => {
     ctx.Shell.openMobileWorkspaceSheet();
     const sheet = ctx.document.getElementById('ms-mobile-workspace-sheet');
     expect(sheet).not.toBeNull();
-    expect(sheet.querySelector('[data-action="mobile-server"]').textContent).toContain('本机');
+    const hostToggle = sheet.querySelector('#ms-mobile-workspace-host-toggle');
+    expect(hostToggle).not.toBeNull();
+    expect(hostToggle.textContent).toContain('本机');
+    expect(sheet.querySelector('[data-action="mobile-server"]')).toBeNull();
     expect(trigger.getAttribute('aria-expanded')).toBe('true');
     const active = sheet.querySelector('.tree-window-row .tree-item.active');
     expect(active.dataset.route).toContain('#/terminal/local/%240/%400');
+
+    // Toggling the embedded host capsule switches to inline managed hosts list + add-server
+    ctx.Shell.toggleMobileWorkspaceHostMode();
+    expect(hostToggle.getAttribute('aria-expanded')).toBe('true');
+    expect(sheet.querySelector('#ms-mobile-workspace-hosts').hidden).toBe(false);
+    expect(sheet.querySelector('#ms-mobile-workspace-tree').hidden).toBe(true);
+    expect(sheet.querySelector('[data-action="mobile-workspace-select-host"][data-server-id="local"]')).not.toBeNull();
+    expect(sheet.querySelector('#ms-mobile-workspace-hosts [data-action="add-server"]')).not.toBeNull();
+    ctx.Shell.toggleMobileWorkspaceHostMode();
+    expect(sheet.querySelector('#ms-mobile-workspace-hosts').hidden).toBe(true);
+    expect(sheet.querySelector('#ms-mobile-workspace-tree').hidden).toBe(false);
 
     ctx.Store.setSessionExpanded('local', '$0', false);
     ctx.Shell.render();
@@ -1628,13 +1648,14 @@ describe('AppShell mobile workspace sheet', () => {
     expect(ctx.document.querySelector('#ms-mobile-tools .terminal-refresh-btn')).toBe(tool);
   });
 
-  it('keeps sessions and server switching on settings without duplicate primary navigation', () => {
+  it('keeps 4-key bottom nav and Push header across settings, status, and ssh routes without legacy dock', () => {
     const ctx = loadShell();
     Object.defineProperty(ctx.win, 'innerWidth', { value: 375, configurable: true });
     seedLocalTmux(ctx.Store);
     ctx.Shell.render();
     ctx.Shell.openMobileWorkspaceSheet();
 
+    // Settings root: Push < 终端 header, Workspace Sheet keeps always-visible 4-key nav
     ctx.Store.setRoute({ name: 'settings', params: {} });
     ctx.Shell.render();
 
@@ -1642,22 +1663,48 @@ describe('AppShell mobile workspace sheet', () => {
     expect(sheet).not.toBeNull();
     expect(sheet.classList.contains('has-terminal')).toBe(false);
     expect(sheet.querySelector('.mobile-menu-nav')).toBeNull();
-    expect(sheet.querySelector('[data-route="#/settings"]')).toBeNull();
-    expect(sheet.querySelector('[data-route="#/servers"]')).toBeNull();
-    expect(sheet.querySelector('[data-action="notifications"]')).toBeNull();
-    expect(sheet.querySelector('[data-terminal-home]')).toBeNull();
-    expect(sheet.querySelector('#ms-mobile-workspace-tree')).not.toBeNull();
-    expect(sheet.querySelector('[data-action="mobile-server"]')).not.toBeNull();
-    expect(ctx.document.querySelector('.mobile-workspace-trigger').hidden).toBe(false);
+    const navButtons = [...sheet.querySelectorAll('.ms-mobile-sheet-nav button')];
+    expect(navButtons.map((b) => b.dataset.navKey)).toEqual(['files', 'host', 'tools', 'settings']);
+    expect(sheet.querySelector('[data-nav-key="files"]').disabled).toBe(true);
+    expect(sheet.querySelector('[data-nav-key="settings"]').classList.contains('active')).toBe(true);
+    expect(sheet.querySelector('#ms-mobile-workspace-host-toggle')).not.toBeNull();
+    expect(ctx.document.querySelector('.mobile-workspace-trigger').hidden).toBe(true);
+    expect(ctx.document.getElementById('ms-mobile-back').hidden).toBe(false);
+    expect(ctx.document.getElementById('ms-mobile-back').textContent).toContain('终端');
+    expect(ctx.document.getElementById('ms-mobile-push-title').textContent).toBe('设置');
+
+    // Settings subpage: Push < 设置 header
+    ctx.Store.setRoute({ name: 'settings', params: { section: 'security' } });
+    ctx.Shell.render();
+    expect(ctx.document.getElementById('ms-mobile-back').textContent).toContain('设置');
+    expect(ctx.document.getElementById('ms-mobile-back').dataset.backTarget).toBe('settings');
+
+    // Status page: Push < 终端 + clickable host pill + right more button
+    ctx.Store.setRoute({ name: 'server', params: { serverId: 'local', section: 'performance' } });
+    ctx.Shell.render();
+    expect(ctx.document.getElementById('ms-mobile-back').textContent).toContain('终端');
+    expect(ctx.document.getElementById('ms-mobile-status-host').hidden).toBe(false);
+    expect(ctx.document.getElementById('ms-mobile-status-host').textContent).toContain('本机');
+    expect(ctx.document.getElementById('ms-mobile-status-more').hidden).toBe(false);
+
+    // SSH route: mode is 'ssh' (never 'terminal'), Push < 终端 + SSH 管理 title
+    ctx.Store.setRoute({ name: 'ssh', params: {} });
+    ctx.Shell.render();
+    expect(ctx.Shell.mode({ name: 'ssh', params: {} })).toBe('ssh');
+    expect(ctx.document.querySelector('.ms-app').classList.contains('mode-ssh')).toBe(true);
+    expect(ctx.document.querySelector('.ms-app').classList.contains('mode-terminal')).toBe(false);
+    expect(ctx.document.getElementById('ms-mobile-back').hidden).toBe(false);
+    expect(ctx.document.getElementById('ms-mobile-push-title').textContent).toBe('SSH 管理');
+    expect(ctx.document.getElementById('ms-mobile-status-more').hidden).toBe(true);
+
     ctx.Shell.closeMobileWorkspaceSheet();
-    ctx.Shell.openMobileWorkspaceSheet();
-    const reopened = ctx.document.getElementById('ms-mobile-workspace-sheet');
-    expect(reopened.querySelector('.mobile-menu-nav')).toBeNull();
-    expect(reopened.querySelector('[data-action="mobile-server"]')).not.toBeNull();
+    ctx.win.close();
   });
 
-  it('highlights and expands the active workbench session and filters mobile sheet sessions under terminal mode', () => {
+  it('highlights workbench session, gates filter bar at >6 items, and exposes L2 Quick Tools & Host sheets with BackStack coordination', () => {
     const ctx = loadShell();
+    ctx.win.eval(readFileSync('plugins/ui/client/js/icon-registry.js', 'utf8'));
+    ctx.win.eval(readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
     seedLocalTmux(ctx.Store, {
       sessions: [
         { id: '$0', name: 'DataAnt', active: true, windows: [{ id: '@0', index: 1, name: 'main-win', active: true, panes: [{ id: '%1', command: 'fish' }] }] },
@@ -1673,25 +1720,64 @@ describe('AppShell mobile workspace sheet', () => {
     expect(activeGroup.querySelector('.tree-window-row .tree-item.active')).not.toBeNull();
 
     Object.defineProperty(ctx.win, 'innerWidth', { value: 375, configurable: true });
+    ctx.win.MobileUI = { isMobile: () => true };
     ctx.Shell.openMobileWorkspaceSheet();
     const sheet = ctx.document.getElementById('ms-mobile-workspace-sheet');
-    expect(sheet.classList.contains('has-terminal')).toBe(false);
-    expect(sheet.querySelector('.ms-mobile-sheet-nav')).toBeNull();
+    expect(ctx.Shell.mode({ name: 'workbench', params: { serverId: 'local', viewId: 'v1' } })).toBe('terminal');
+    expect(sheet.classList.contains('has-terminal')).toBe(true);
+    expect(sheet.querySelectorAll('.ms-mobile-sheet-nav button')).toHaveLength(4);
+    expect(ctx.win.AnymuxBackStack.has('mobile-workspace-sheet')).toBe(true);
+
+    // 2 sessions + 2 windows = 4 items <= 6 -> filter box stays hidden to avoid clutter
+    expect(sheet.querySelector('.ms-mobile-workspace-search').hidden).toBe(true);
+
+    // Growing workspace to >6 items reveals the filter input and filters sessions cleanly
+    seedLocalTmux(ctx.Store, {
+      sessions: [
+        {
+          id: '$0', name: 'DataAnt', active: true, windows: [
+            { id: '@0', index: 1, name: 'main-win', active: true, panes: [{ id: '%1', command: 'fish' }] },
+            { id: '@10', index: 2, name: 'api-win', active: false, panes: [{ id: '%10', command: 'node' }] },
+            { id: '@11', index: 3, name: 'web-win', active: false, panes: [{ id: '%11', command: 'vite' }] },
+          ],
+        },
+        {
+          id: '$1', name: 'Infra', active: false, windows: [
+            { id: '@1', index: 1, name: 'logs-win', active: false, panes: [{ id: '%2', command: 'zsh' }] },
+            { id: '@12', index: 2, name: 'ops-win', active: false, panes: [{ id: '%12', command: 'ssh' }] },
+          ],
+        },
+      ],
+    });
+    ctx.Store.setRoute({ name: 'terminal', params: { serverId: 'local', sessionId: '$0', windowId: '@0' } });
+    ctx.Shell.render();
+    expect(sheet.querySelector('.ms-mobile-workspace-search').hidden).toBe(false);
 
     const filter = sheet.querySelector('#ms-mobile-workspace-filter');
-    expect(filter).not.toBeNull();
     filter.value = 'infra';
     filter.dispatchEvent(new ctx.win.Event('input', { bubbles: true }));
     const groups = [...sheet.querySelectorAll('#ms-mobile-workspace-tree .tree-session-group')];
     expect(groups[0].hidden).toBe(true);
     expect(groups[1].hidden).toBe(false);
 
-    // Terminal mode exposes compact quick-nav bar inside sheet since M1 hides .mobile-dock
-    ctx.Store.setRoute({ name: 'terminal', params: { serverId: 'local', sessionId: '$0', windowId: '@0' } });
-    ctx.Shell.render();
-    expect(sheet.classList.contains('has-terminal')).toBe(true);
-    expect(sheet.querySelector('.ms-mobile-sheet-nav [data-route="#/servers"]')).not.toBeNull();
-    expect(sheet.querySelector('.ms-mobile-sheet-nav [data-route="#/settings"]')).not.toBeNull();
+    // Opening L2 Quick Tools Sheet closes Workspace Sheet via Overlay Coordinator and joins BackStack
+    ctx.Shell.openMobileToolsSheet();
+    expect(ctx.Shell.isMobileWorkspaceOpen()).toBe(false);
+    expect(ctx.Shell.isMobileToolsSheetOpen()).toBe(true);
+    const toolIds = [...ctx.document.querySelectorAll('#ms-mobile-tools-sheet [data-tool-id]')].map((b) => b.dataset.toolId);
+    expect(toolIds).toEqual(['search', 'worktrees', 'session-vault', 'automations', 'orchestration', 'scratch-drawer', 'ssh']);
+    expect(ctx.win.AnymuxBackStack.has('mobile-tools-sheet')).toBe(true);
+    expect(ctx.win.AnymuxBackStack.handleBack()).toBe(true);
+    expect(ctx.Shell.isMobileToolsSheetOpen()).toBe(false);
+
+    // Opening L2 Host Sheet on status page lists managed hosts + add-server and closes via BackStack
+    ctx.Store.setRoute({ name: 'server', params: { serverId: 'local', section: 'performance' } });
+    ctx.Shell.openMobileHostSheet({ mode: 'status' });
+    expect(ctx.Shell.isMobileHostSheetOpen()).toBe(true);
+    expect(ctx.document.querySelector('#ms-mobile-host-sheet [data-action="mobile-status-select-host"][data-server-id="local"]')).not.toBeNull();
+    expect(ctx.document.querySelector('#ms-mobile-host-sheet [data-action="add-server"]')).not.toBeNull();
+    expect(ctx.win.AnymuxBackStack.handleBack()).toBe(true);
+    expect(ctx.Shell.isMobileHostSheetOpen()).toBe(false);
     ctx.win.close();
   });
 });

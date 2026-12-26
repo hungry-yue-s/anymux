@@ -677,8 +677,22 @@ var NotificationPanel = (function () {
   var _closeHandler = null;
   var _closeTimer = null;
   var _anchor = null;
+  var _overlayRegistered = false;
 
-  function _closePanel() {
+  function _ensureOverlayRegistered() {
+    if (_overlayRegistered) return;
+    if (window.AnymuxMobileOverlay && typeof window.AnymuxMobileOverlay.register === 'function') {
+      window.AnymuxMobileOverlay.register('notifications', {
+        level: 2,
+        isOpen: function () { return Boolean(_isOpen && document.getElementById('notification-panel')); },
+        close: function () { _closePanel(); },
+      });
+      _overlayRegistered = true;
+    }
+  }
+
+  function _closePanel(opts) {
+    var fromPopstate = Boolean(opts && typeof opts === 'object' && opts.fromPopstate === true);
     var panel = document.getElementById('notification-panel');
     var overlay = document.getElementById('notification-sheet-overlay');
     if (panel) panel.remove();
@@ -694,6 +708,9 @@ var NotificationPanel = (function () {
     document.removeEventListener('keydown', _onKeydown, true);
     window.removeEventListener('resize', _closePanel);
     window.removeEventListener('hashchange', _closePanel);
+    if (window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+      window.AnymuxBackStack.remove('notifications', { fromPopstate: fromPopstate });
+    }
   }
 
   function _onKeydown(event) {
@@ -795,7 +812,7 @@ var NotificationPanel = (function () {
       return;
     }
     _deferredRerender = false;
-    _renderInto(panel, false);
+    _renderInto(panel, panel.classList.contains('notification-mobile-sheet'));
   }
 
   function render(event, anchor) {
@@ -811,6 +828,11 @@ var NotificationPanel = (function () {
         return;
       }
 
+      _ensureOverlayRegistered();
+      if (window.AnymuxMobileOverlay && typeof window.AnymuxMobileOverlay.willOpen === 'function') {
+        window.AnymuxMobileOverlay.willOpen('notifications', { level: 2 });
+      }
+
       var overlay = document.createElement('div');
       overlay.id = 'notification-sheet-overlay';
       overlay.className = 'notification-sheet-overlay';
@@ -821,7 +843,7 @@ var NotificationPanel = (function () {
       panel.setAttribute('role', 'dialog');
       panel.setAttribute('aria-label', '通知');
       panel.setAttribute('aria-modal', 'true');
-      _renderInto(panel, false);
+      _renderInto(panel, true);
 
       document.body.appendChild(overlay);
       document.body.appendChild(panel);
@@ -835,6 +857,16 @@ var NotificationPanel = (function () {
       overlay.addEventListener('click', _closePanel);
       document.addEventListener('keydown', _onKeydown, true);
       window.addEventListener('hashchange', _closePanel);
+      if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+        window.AnymuxBackStack.push({
+          id: 'notifications',
+          level: 2,
+          label: '通知',
+          onBack: function (info) {
+            _closePanel({ fromPopstate: Boolean(info && info.source === 'popstate') });
+          },
+        });
+      }
       panel.tabIndex = -1;
       try { panel.focus({ preventScroll: true }); } catch (_) {}
     } else {
@@ -928,19 +960,24 @@ var NotificationPanel = (function () {
     var isEmpty = _notifications.length === 0 && waitingList.length === 0;
     var disabledAttr = isEmpty ? ' disabled' : '';
 
+    var bellIcon = (window.AnymuxIcons && typeof window.AnymuxIcons.svg === 'function')
+      ? window.AnymuxIcons.svg('bell', { size: 'sm', className: 'notification-title-icon' })
+      : '<svg class="notification-title-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>';
+    var closeIcon = (window.AnymuxIcons && typeof window.AnymuxIcons.svg === 'function')
+      ? window.AnymuxIcons.svg('x', { size: 'md' })
+      : '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 6 6 18M6 6l12 12"/></svg>';
+
     var html = '';
+    html += '<div class="notification-panel-header' + (isMobile ? ' notification-mobile-header' : '') + '">';
+    html += '<span class="notification-panel-title">' + bellIcon + ' 通知 <span class="notification-bell-count" style="' +
+      (unreadCount() > 0 ? '' : 'display:none') + '">' + unreadCount() + '</span></span>';
+    html += '<div class="notification-header-actions">';
+    html += '<button type="button" class="notification-clear-btn"' + disabledAttr + '>全部清除</button>';
     if (isMobile) {
-      html += '<div class="notification-mobile-header">';
-      html += '<button class="notification-back-btn" onclick="navigate(\'windows\')">&larr; 通知</button>';
-      html += '<button type="button" class="notification-clear-btn"' + disabledAttr + '>全部清除</button>';
-      html += '</div>';
-    } else {
-      html += '<div class="notification-panel-header">';
-      html += '<span class="notification-panel-title"><svg class="notification-title-icon" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg> 通知 <span class="notification-bell-count" style="' +
-        (unreadCount() > 0 ? '' : 'display:none') + '">' + unreadCount() + '</span></span>';
-      html += '<button type="button" class="notification-clear-btn"' + disabledAttr + '>全部清除</button>';
-      html += '</div>';
+      html += '<button type="button" class="notification-close-btn" aria-label="关闭通知">' + closeIcon + '</button>';
     }
+    html += '</div>';
+    html += '</div>';
 
     if (isEmpty) {
       html += '<div class="notification-empty">暂无通知</div>';
@@ -1017,6 +1054,13 @@ var NotificationPanel = (function () {
     container.innerHTML = html;
     var nextList = container.querySelector('.notification-list');
     if (nextList && prevScrollTop > 0) nextList.scrollTop = prevScrollTop;
+    var closeBtn = container.querySelector('.notification-close-btn');
+    if (closeBtn) {
+      closeBtn.addEventListener('click', function (event) {
+        event.stopPropagation();
+        _closePanel();
+      });
+    }
     container.querySelector('.notification-clear-btn').addEventListener('click', function (event) {
       // Rerender replaces the clicked node. Keep the outside-click listener
       // from mistaking that detached target for a click outside the panel.

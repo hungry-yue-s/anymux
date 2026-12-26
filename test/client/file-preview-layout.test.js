@@ -3089,4 +3089,58 @@ describe('Wave M4-C Mermaid lightbox a11y, directory keyboard nav, share revoke 
     preview.closeDocked();
     dom.window.close();
   });
+
+  it('registers mobile non-side modal with AnymuxBackStack and returns to parent directory before closing on back', async () => {
+    const { dom, preview } = createDirectoryPreview();
+    Object.defineProperty(dom.window, 'innerWidth', { value: 390, configurable: true });
+    const stack = [];
+    const backPush = vi.fn((entry) => {
+      const idx = stack.findIndex((e) => e.id === entry.id);
+      if (idx >= 0) stack.splice(idx, 1);
+      stack.push(entry);
+    });
+    const backRemove = vi.fn((id) => {
+      const idx = stack.findIndex((e) => e.id === id);
+      if (idx >= 0) stack.splice(idx, 1);
+    });
+    dom.window.AnymuxBackStack = { push: backPush, remove: backRemove };
+
+    // Open root directory in modal -> pushes fp-mobile-modal
+    await preview.openFile('/root', '%1');
+    await flush();
+    expect(dom.window.document.querySelector('.fp-overlay:not(.fp-side)')).not.toBeNull();
+    expect(backPush).toHaveBeenCalledWith(expect.objectContaining({ id: 'fp-mobile-modal', level: 1 }));
+
+    // Open child file from directory (sets _dirContext = '/root')
+    const noteRow = [...dom.window.document.querySelectorAll('.fp-dir-row')]
+      .find((row) => row.textContent.includes('note.txt'));
+    expect(noteRow).not.toBeNull();
+    noteRow.click();
+    await flush();
+    expect(dom.window.document.querySelector('.fp-title').textContent).toContain('note.txt');
+
+    // First system Back returns to parent directory '/root' and keeps modal open
+    let topEntry = stack.find((e) => e.id === 'fp-mobile-modal');
+    expect(topEntry).toBeTruthy();
+    topEntry.onBack({ source: 'popstate', id: 'fp-mobile-modal' });
+    await flush();
+    expect(dom.window.document.querySelector('.fp-overlay:not(.fp-side)')).not.toBeNull();
+    expect(dom.window.document.querySelector('.fp-dir-list')).not.toBeNull();
+
+    // Second system Back closes the modal with fromPopstate: true
+    backRemove.mockClear();
+    topEntry = stack.find((e) => e.id === 'fp-mobile-modal');
+    expect(topEntry).toBeTruthy();
+    topEntry.onBack({ source: 'popstate', id: 'fp-mobile-modal' });
+    expect(dom.window.document.querySelector('.fp-overlay:not(.fp-side)')).toBeNull();
+    expect(backRemove).toHaveBeenCalledWith('fp-mobile-modal', { fromPopstate: true });
+
+    // UI close removes fp-mobile-modal with fromPopstate: false
+    backRemove.mockClear();
+    await preview.openFile('/root/note.txt', '%1');
+    await flush();
+    preview.close();
+    expect(backRemove).toHaveBeenCalledWith('fp-mobile-modal', { fromPopstate: false });
+    dom.window.close();
+  });
 });

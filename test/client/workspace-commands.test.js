@@ -145,4 +145,24 @@ describe('workspace-commands P0-6 & P1 picker hardening', () => {
     input.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     expect(openAddServer).not.toHaveBeenCalled();
   });
+
+  it('registers openPicker with AnymuxBackStack on mobile and closes via handleBack', () => {
+    const { win, doc } = bootWorkspaceCommands();
+    win.MobileUI = { isMobile: () => true };
+    win.eval(readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
+    win.AppShell = {
+      servers: () => [{ id: 'local', name: '本机', kind: 'local', address: { host: '127.0.0.1' } }],
+      health: () => ({ state: 'online', latencyMs: 4 }),
+      workspace: () => null,
+      _addressOf: (s) => s.address?.host || '',
+    };
+
+    win.Blocks.openHosts();
+    expect(doc.querySelector('.blk-picker-overlay')).not.toBeNull();
+    expect(win.AnymuxBackStack.has('workspace-picker')).toBe(true);
+
+    expect(win.AnymuxBackStack.handleBack()).toBe(true);
+    expect(doc.querySelector('.blk-picker-overlay')).toBeNull();
+    expect(win.AnymuxBackStack.has('workspace-picker')).toBe(false);
+  });
 });

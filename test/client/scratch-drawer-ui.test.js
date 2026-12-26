@@ -97,6 +97,7 @@ function setupDrawer({
   hasScratchPlugin = true,
   failPut = false,
   busyRun = false,
+  beforeLoad = null,
 } = {}) {
   const { js, css } = readDrawerAssets();
   const dom = new JSDOM(`<!DOCTYPE html><html><head><style>${css}</style></head><body>
@@ -415,6 +416,7 @@ function setupDrawer({
     return {};
   });
 
+  if (typeof beforeLoad === 'function') beforeLoad(win);
   win.eval(LOOKUP_SRC);
   win.eval(SETTINGS_SRC);
   win.eval(js);
@@ -505,11 +507,11 @@ describe('ScratchDrawer Option B UI, triggers, keyboard, and page manifest', () 
     edge.dispatchEvent(mdEv);
     expect(mdEv.defaultPrevented).toBe(true);
 
-    // Desktop topbar trigger inside #ms-top-actions; mobile trigger inside .mobile-header
+    // Desktop topbar trigger inside #ms-top-actions; mobile no longer injects cryptic .sd-mobile-trigger into .mobile-header
     const topBtn = doc.querySelector('#ms-top-actions .sd-topbar-trigger');
     const mobileBtn = doc.querySelector('.mobile-header .sd-mobile-trigger');
     expect(topBtn).not.toBeNull();
-    expect(mobileBtn).not.toBeNull();
+    expect(mobileBtn).toBeNull();
 
     // Verify desktop trigger survives #ms-top-actions clear (e.g. embedTerminalChrome)
     doc.getElementById('ms-top-actions').innerHTML = '';
@@ -1898,5 +1900,94 @@ describe('ScratchDrawer Option B UI, triggers, keyboard, and page manifest', () 
     drawer.syncLayout();
     expect(drawerEl.classList.contains('is-positioned')).toBe(false);
     expect(drawerEl.style.getPropertyValue('--sd-left')).toBe('');
+  });
+
+  it('acts as an L2 mobile bottom sheet without injecting .sd-mobile-trigger, hides desktop-only controls, and integrates AnymuxBackStack + AnymuxMobileOverlay + AnymuxIcons', async () => {
+    const { css } = readDrawerAssets();
+    expect(css).toMatch(/@media\s*\(max-width:\s*767px\)[\s\S]*z-index:\s*var\(--z-mobile-sheet,\s*12500\)/);
+    expect(css).toMatch(/@media\s*\(max-width:\s*767px\)[\s\S]*border-radius:\s*16px\s+16px\s+0\s+0/);
+    expect(css).toMatch(/@media\s*\(max-width:\s*767px\)[\s\S]*min-height:\s*44px/);
+
+    const iconCalls = [];
+    const backEntries = [];
+    const backRemove = vi.fn((id) => {
+      const idx = backEntries.findIndex((e) => e.id === id);
+      if (idx >= 0) backEntries.splice(idx, 1);
+    });
+    const siblingClose = vi.fn();
+    const overlayRegs = new Map();
+    overlayRegs.set('notifications', { level: 2, isOpen: () => true, close: siblingClose });
+
+    const ctx = setupDrawer({
+      width: 390,
+      height: 844,
+      initialState: makeInitialState({
+        prefs: { activeTab: 'shell', scope: 'window', height: 340, translucent: true, pinned: true, followCwd: true },
+      }),
+      beforeLoad: (w) => {
+        w.MobileUI = { isMobile: () => true };
+        w.AnymuxIcons = {
+          svg: vi.fn((name) => {
+            iconCalls.push(name);
+            return `<svg data-icon="${name}" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"></svg>`;
+          }),
+        };
+        w.AnymuxBackStack = {
+          push: vi.fn((entry) => {
+            const idx = backEntries.findIndex((e) => e.id === entry.id);
+            if (idx >= 0) backEntries.splice(idx, 1);
+            backEntries.push(entry);
+          }),
+          remove: backRemove,
+        };
+        w.AnymuxMobileOverlay = {
+          register: vi.fn((id, cfg) => overlayRegs.set(id, cfg)),
+          willOpen: vi.fn((id, { level }) => {
+            for (const [k, cfg] of overlayRegs.entries()) {
+              if (k !== id && cfg.level === level && cfg.isOpen()) cfg.close({ reason: 'replaced', replacedBy: id });
+            }
+          }),
+        };
+      },
+    });
+    const { win, doc, drawer } = ctx;
+
+    // Never injects .sd-mobile-trigger into .mobile-header
+    expect(doc.querySelector('.mobile-header .sd-mobile-trigger')).toBeNull();
+
+    // Opening 'shell' on mobile falls back to 'scratchpad' without calling /api/scratch-drawer/shell
+    await drawer.open('shell');
+    expect(ctx.apiCalls.post.some((c) => c.path.endsWith('/api/scratch-drawer/shell'))).toBe(false);
+    expect(siblingClose).toHaveBeenCalledOnce();
+    expect(win.AnymuxMobileOverlay.willOpen).toHaveBeenCalledWith('scratch-drawer', { level: 2 });
+    expect(win.AnymuxBackStack.push).toHaveBeenCalledWith(expect.objectContaining({ id: 'scratch-drawer', level: 2 }));
+
+    const drawerEl = doc.querySelector('.sd-drawer');
+    expect(drawerEl.classList.contains('is-mobile-sheet')).toBe(true);
+    expect(drawerEl.getAttribute('aria-modal')).toBe('true');
+    expect(doc.querySelector('[data-sd-action="translucent"]').hidden).toBe(true);
+    expect(doc.querySelector('[data-sd-action="pin"]').hidden).toBe(true);
+    expect(doc.querySelector('[data-sd-tab="shell"]').hidden).toBe(true);
+    expect(doc.querySelector('[data-sd-tab="scratchpad"]').classList.contains('is-active')).toBe(true);
+    expect(doc.querySelector('.sd-resizer').hidden).toBe(true);
+    expect(doc.querySelector('.sd-mobile-brand svg[data-icon="sticky-note"]')).not.toBeNull();
+    expect(iconCalls).toEqual(expect.arrayContaining(['sticky-note', 'x']));
+
+    // Backdrop stays visible and clickable even if desktop prefs had pinned=true
+    const backdropEl = doc.querySelector('.sd-drawer-backdrop');
+    expect(backdropEl.classList.contains('is-open')).toBe(true);
+    backdropEl.click();
+    expect(drawer.isOpen()).toBe(false);
+    expect(backRemove).toHaveBeenCalledWith('scratch-drawer', { fromPopstate: false });
+
+    // Reopen and close via popstate -> forwards fromPopstate: true
+    backRemove.mockClear();
+    await drawer.open('lookup');
+    expect(drawer.isOpen()).toBe(true);
+    const entry = backEntries.find((e) => e.id === 'scratch-drawer');
+    expect(entry).toBeTruthy();
+    entry.onBack({ source: 'popstate', id: 'scratch-drawer' });
+    expect(drawer.isOpen()).toBe(false);
+    expect(backRemove).toHaveBeenCalledWith('scratch-drawer', { fromPopstate: true });
   });
 });

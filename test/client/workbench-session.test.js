@@ -5776,4 +5776,87 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     expect(doc.body.querySelector('.seam-mobile-pane-backdrop.is-closing')).toBeNull();
     f.close();
   });
+
+  it('wires .seam-mobile-pane-drawer to AnymuxMobileOverlay (L2 mutual exclusion) and AnymuxBackStack', async () => {
+    const f = fixture();
+    const doc = f.win.document;
+    const header = doc.createElement('header');
+    header.className = 'mobile-header';
+    doc.body.prepend(header);
+    f.win.MobileUI = { isMobile: () => true };
+    f.win.matchMedia = () => ({ matches: true }); // reduced motion for sync close
+
+    const siblingClose = vi.fn();
+    const overlays = new Map([['notifications', { level: 2, isOpen: () => true, close: siblingClose }]]);
+    f.win.AnymuxMobileOverlay = {
+      register: vi.fn((id, cfg) => overlays.set(id, cfg)),
+      willOpen: vi.fn((id, { level }) => {
+        for (const [k, cfg] of overlays.entries()) {
+          if (k !== id && cfg.level === level && cfg.isOpen()) cfg.close();
+        }
+      }),
+    };
+    const backStack = [];
+    const backRemove = vi.fn((id) => {
+      const idx = backStack.findIndex((e) => e.id === id);
+      if (idx >= 0) backStack.splice(idx, 1);
+    });
+    f.win.AnymuxBackStack = {
+      push: vi.fn((entry) => backStack.push(entry)),
+      remove: backRemove,
+    };
+
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    await session.ready;
+    const socket = f.sockets[0];
+    socket.readyState = 1;
+    socket.onopen?.();
+    socket.onmessage({ data: JSON.stringify({
+      type: 'ready',
+      protocol: 1,
+      instanceId: '42:123',
+      sessionId: '$1',
+      windowId: '@1',
+      windowCols: 48,
+      windowRows: 30,
+      sizeLease: 'owner',
+      inputAllowed: true,
+      parkedStage: true,
+    }) });
+    sendLayout(socket, {
+      windowCols: 48,
+      windowRows: 30,
+      activePaneId: '%1',
+      panes: [
+        { id: '%1', index: 0, active: true, width: 48, height: 30, command: 'codex' },
+        { id: '%2', index: 1, active: false, width: 48, height: 30, command: 'fish', parked: true },
+      ],
+      tree: { type: 'pane', paneId: '%1', width: 48, height: 30 },
+    });
+
+    // Opening pane drawer closes other L2 overlay and pushes mobile-pane-drawer onto BackStack
+    header.querySelector('.seam-mobile-pane-current').click();
+    const drawer = session.mobilePaneBar.querySelector('.seam-mobile-pane-drawer');
+    expect(drawer.hidden).toBe(false);
+    expect(siblingClose).toHaveBeenCalledOnce();
+    expect(f.win.AnymuxMobileOverlay.willOpen).toHaveBeenCalledWith('mobile-pane-drawer', { level: 2 });
+    expect(f.win.AnymuxBackStack.push).toHaveBeenCalledWith(expect.objectContaining({ id: 'mobile-pane-drawer', level: 2 }));
+
+    // Popstate Back closes pane drawer with fromPopstate: true
+    backRemove.mockClear();
+    backStack[backStack.length - 1].onBack({ source: 'popstate', id: 'mobile-pane-drawer' });
+    expect(drawer.hidden).toBe(true);
+    expect(backRemove).toHaveBeenCalledWith('mobile-pane-drawer', { fromPopstate: true });
+
+    // Reopen and close via backdrop click -> removes with fromPopstate: false
+    backRemove.mockClear();
+    header.querySelector('.seam-mobile-pane-current').click();
+    expect(drawer.hidden).toBe(false);
+    session.mobilePaneBar.querySelector('.seam-mobile-pane-backdrop').click();
+    expect(drawer.hidden).toBe(true);
+    expect(backRemove).toHaveBeenCalledWith('mobile-pane-drawer', { fromPopstate: false });
+
+    session.dispose();
+    f.close();
+  });
 });

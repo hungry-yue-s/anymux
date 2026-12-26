@@ -4,12 +4,16 @@
   var MENU_ID = 'seam-context-menu';
   var SUBMENU_ID = 'seam-context-submenu';
   var SCRIM_ID = 'seam-context-scrim';
+  var BACK_ID = 'context-menu';
+  var SUB_BACK_ID = 'context-menu-sub';
   var activeMenu = null;
   var activeSubmenu = null;
   var activeSubTrigger = null;
   var returnFocusEl = null;
   var activeOnClose = null;
   var cleanupListeners = null;
+  var activeMobileSheet = false;
+  var activeMobileSubmenuOpen = false;
 
   function isMobileSheet() {
     if (global.MobileUI && typeof global.MobileUI.isMobile === 'function') {
@@ -70,6 +74,11 @@
   function close(options) {
     var doc = global.document;
     var restoreFocus = !options || options.restoreFocus !== false;
+    var fromPopstate = Boolean(options && options.fromPopstate);
+    var wasMobileSheet = activeMobileSheet;
+    var hadSubmenu = activeMobileSubmenuOpen;
+    activeMobileSheet = false;
+    activeMobileSubmenuOpen = false;
     closeSubmenu({ restoreFocus: false });
     var scrim = doc.getElementById(SCRIM_ID);
     if (scrim) scrim.hidden = true;
@@ -84,6 +93,16 @@
       menu.setAttribute('role', 'menu');
       menu.removeAttribute('aria-modal');
       menu.replaceChildren();
+    }
+    if (wasMobileSheet && global.AnymuxBackStack) {
+      if (hadSubmenu && typeof global.AnymuxBackStack.removeMatching === 'function') {
+        global.AnymuxBackStack.removeMatching(function (entry) {
+          return entry && (entry.id === SUB_BACK_ID || entry.id === BACK_ID);
+        }, { fromPopstate: fromPopstate });
+      } else if (typeof global.AnymuxBackStack.remove === 'function') {
+        if (hadSubmenu) global.AnymuxBackStack.remove(SUB_BACK_ID, { fromPopstate: fromPopstate });
+        global.AnymuxBackStack.remove(BACK_ID, { fromPopstate: fromPopstate });
+      }
     }
     var target = returnFocusEl;
     var onClose = activeOnClose;
@@ -325,6 +344,12 @@
           backBtn.textContent = '‹ 返回';
           backBtn.addEventListener('click', function (event) {
             event.stopPropagation();
+            if (activeMobileSubmenuOpen) {
+              activeMobileSubmenuOpen = false;
+              if (global.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
+                global.AnymuxBackStack.remove(SUB_BACK_ID, { fromPopstate: false });
+              }
+            }
             renderSheetLevel(normalized, parentTitle, null, true);
           });
           sheetHead.appendChild(backBtn);
@@ -348,6 +373,18 @@
           isSubmenu: parentTitle != null,
           mobileSheet: true,
           onDrill: function (entry, childItems) {
+            activeMobileSubmenuOpen = true;
+            if (global.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
+              global.AnymuxBackStack.push({
+                id: SUB_BACK_ID,
+                level: 3,
+                label: entry.label || '子菜单',
+                onBack: function () {
+                  activeMobileSubmenuOpen = false;
+                  renderSheetLevel(normalized, title, null, true);
+                },
+              });
+            }
             renderSheetLevel(childItems, entry.label, title, true);
           },
         });
@@ -358,6 +395,18 @@
       };
       renderSheetLevel(normalized, opts.label || '操作', null, false);
       menu.hidden = false;
+      activeMobileSheet = true;
+      activeMobileSubmenuOpen = false;
+      if (global.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
+        global.AnymuxBackStack.push({
+          id: BACK_ID,
+          level: 3,
+          label: opts.label || '操作',
+          onBack: function (ctx) {
+            close({ restoreFocus: false, fromPopstate: Boolean(ctx && ctx.source === 'popstate') });
+          },
+        });
+      }
     } else {
       menu.setAttribute('role', 'menu');
       menu.removeAttribute('aria-modal');

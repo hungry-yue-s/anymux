@@ -9,7 +9,33 @@
     plus: '<svg class="ms-icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
     refresh: '<svg class="ms-icon" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>',
     chevron: '<svg class="ms-icon" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>',
+    'chevron-left': '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>',
+    'chevron-down': '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
+    folder: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>',
+    wrench: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76Z"/></svg>',
+    search: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>',
+    x: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+    'git-branch': '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="8" r="3"/><path d="M6 9v6M18 11a7 7 0 0 1-7 7H9"/></svg>',
+    history: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>',
+    clock: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
+    bot: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 14h.01M15 14h.01M2 13h2M20 13h2"/></svg>',
+    'sticky-note': '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5Z"/><path d="M15 3v6h6"/></svg>',
+    'key-round': '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12 20 3M17 6l2 2M15 8l2 2"/></svg>',
+    ellipsis: '<svg class="ms-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>',
+    check: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7"/></svg>',
   };
+
+  var MOBILE_QUICK_TOOLS = [
+    { id: 'search', title: '全局搜索', desc: '窗口、文件与命令', icon: 'search' },
+    { id: 'worktrees', title: 'Git Worktrees', desc: '分支与工作树', icon: 'git-branch' },
+    { id: 'session-vault', title: '对话档案', desc: '历史会话回溯', icon: 'history' },
+    { id: 'automations', title: '定时任务', desc: '巡检与自动调度', icon: 'clock' },
+    { id: 'orchestration', title: 'Agent 编排', desc: '多代理协同团队', icon: 'bot' },
+    { id: 'scratch-drawer', title: '便签抽屉', desc: '随手记与片段', icon: 'sticky-note' },
+    { id: 'ssh', title: 'SSH 管理', desc: '连接配置与凭据', icon: 'key-round' },
+  ];
+
+  var MOBILE_FILTER_THRESHOLD = 6;
 
   var TREE_BRANCH_SVG = '<svg class="tree-act-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6.5" cy="6" r="2.2"/><circle cx="6.5" cy="18" r="2.2"/><circle cx="17.5" cy="9" r="2.2"/><path d="M6.5 8.2v7.6M8.7 16c4.5 0 8.8-1.4 8.8-4.8"/></svg>';
   var TREE_PLUS_SVG = '<svg class="tree-act-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
@@ -32,6 +58,15 @@
   };
 
   function icon(name) { return ICONS[name] || ''; }
+
+  function mobileIcon(name, opts) {
+    if (global.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function'
+      && (!global.AnymuxIcons.has || global.AnymuxIcons.has(name))) {
+      var merged = Object.assign({ size: 'md', className: 'ms-icon' }, opts || {});
+      return global.AnymuxIcons.svg(name, merged);
+    }
+    return ICONS[name] || '';
+  }
 
   function esc(value) {
     return String(value === undefined || value === null ? '' : value)
@@ -75,7 +110,17 @@
     _started: false,
     _statusUnsub: null,
     _mobileWorkspaceKeydown: null,
+    _mobileWorkspaceHostMode: false,
+    _mobileToolsKeydown: null,
+    _mobileToolsOrigin: null,
+    _mobileToolsClosing: null,
+    _mobileHostKeydown: null,
+    _mobileHostOrigin: null,
+    _mobileHostClosing: null,
+    _mobileHostSheetMode: 'status',
+    _registeredOverlayCoord: null,
     _lastTerminalServerId: null,
+    _lastTerminalRoute: null,
     _lastPerfServerId: null,
     _sidebarScrollByServer: {},
     _lastSidebarServerId: null,
@@ -156,11 +201,26 @@
       return 'local';
     },
 
+    /** Most recent concrete terminal/workbench route, falling back to terminal home. */
+    lastTerminalRoute: function (route) {
+      var saved = this._lastTerminalRoute;
+      if (saved && saved.name) {
+        var sid = (saved.params && saved.params.serverId) || 'local';
+        var servers = this.servers();
+        if (!servers.length || this.server(sid)) {
+          return { name: saved.name, params: Object.assign({}, saved.params || {}) };
+        }
+      }
+      return { name: 'terminal', params: { serverId: this.terminalHomeServerId(route) } };
+    },
+
     /** The shell mode drives which sidebar is rendered and how wide it is. */
     mode: function (route) {
       var name = route && route.name ? route.name : 'terminal';
       if (name === 'servers' || name === 'server') return 'status';
       if (name === 'settings') return 'settings';
+      if (name === 'ssh') return 'ssh';
+      if (name === 'terminal' || name === 'workbench' || !!terminalView(route)) return 'terminal';
       return 'terminal';
     },
 
@@ -231,10 +291,11 @@
         });
         if (replacement) replacement.focus({ preventScroll: true });
       }
-      if (mobileLayout() || this.isMobileWorkspaceOpen()) {
+      if (mobileLayout() || this.isMobileWorkspaceOpen() || this.isMobileHostSheetOpen()) {
         this._renderMobile(route);
       }
       this._syncMobileWorkspaceSheet(route);
+      this._syncMobileHostSheet(route);
       this._syncNav(route);
       if (typeof global.NotificationPanel !== 'undefined' && global.NotificationPanel.syncAttention) {
         global.NotificationPanel.syncAttention();
@@ -242,7 +303,7 @@
       var perfMode = this.mode(route);
       var perfSid = perfMode === 'status'
         ? this.statusServerId(route)
-        : (perfMode === 'settings' ? this.terminalHomeServerId(route) : this.activeServerId());
+        : (perfMode === 'settings' || perfMode === 'ssh' ? this.terminalHomeServerId(route) : this.activeServerId());
       var perfHealth = this.health(perfSid);
       var perfNodeInstalled = !(perfHealth && perfHealth.node && perfHealth.node.installed === false);
       if (this._lastPerfServerId !== perfSid) {
@@ -278,6 +339,7 @@
       app.classList.toggle('mode-terminal', mode === 'terminal');
       app.classList.toggle('mode-status', mode === 'status');
       app.classList.toggle('mode-settings', mode === 'settings');
+      app.classList.toggle('mode-ssh', mode === 'ssh');
     },
 
     _renderSidebar: function (route) {
@@ -285,12 +347,13 @@
       if (!context) return;
       var mode = this.mode(route);
       var first = context.firstElementChild;
-      if (mode !== 'terminal') {
+      var isWorkspaceSidebar = mode === 'terminal' || mode === 'ssh';
+      if (!isWorkspaceSidebar) {
         this._renderCollapsedRadar(null, null);
         this.hideRailRadarPopover();
         this.hideAgentHoverCard();
       }
-      if (mode !== 'terminal' && context._sidebarMode === 'terminal' && first && first.classList.contains('subnav')) {
+      if (!isWorkspaceSidebar && context._sidebarMode === 'terminal' && first && first.classList.contains('subnav')) {
         this._sidebarScrollByServer[this._lastSidebarServerId || 'local'] = first.scrollTop;
       }
       var html;
@@ -1567,15 +1630,28 @@
       var subtitle = el('ms-mobile-subtitle');
       var trigger = global.document.querySelector('.mobile-workspace-trigger');
       if (!title || !subtitle || !trigger) return;
-      var serverId = this.activeServerId();
+      var mode = this.mode(route);
+      var isTerminal = mode === 'terminal';
+      var serverId = mode === 'status' ? this.statusServerId(route) : this.activeServerId();
       var server = this.server(serverId);
-      var isTerminal = route && (route.name === 'terminal' || !!terminalView(route));
-      trigger.hidden = false;
+      var backBtn = el('ms-mobile-back');
+      var backLabel = el('ms-mobile-back-label');
+      var pushCenter = el('ms-mobile-push-center');
+      var pushTitle = el('ms-mobile-push-title');
+      var statusHostBtn = el('ms-mobile-status-host');
+      var statusMoreBtn = el('ms-mobile-status-more');
+      var standalone = this.isStandaloneStatus(route);
+
       trigger.disabled = false;
       trigger.setAttribute('aria-expanded', String(this.isMobileWorkspaceOpen()));
 
       if (isTerminal) {
-        var params = route.params || {};
+        trigger.hidden = false;
+        if (backBtn) backBtn.hidden = true;
+        if (pushCenter) pushCenter.hidden = true;
+        if (statusHostBtn) statusHostBtn.hidden = true;
+        if (statusMoreBtn) statusMoreBtn.hidden = true;
+        var params = (route && route.params) || {};
         var workspace = this.workspace(serverId);
         var entry = terminalView(route);
         if (entry) {
@@ -1591,8 +1667,59 @@
           subtitle.textContent = session ? (session.sshGroup || session.name) : (server ? server.name : serverId);
         }
       } else {
-        title.textContent = this._titleFor(route);
+        var pageTitleText = this._titleFor(route);
+        if (mode === 'settings' && route && route.params && route.params.section) {
+          var secEntry = this.settingsSection(route.params.section);
+          if (secEntry && secEntry.label) pageTitleText = secEntry.label;
+        }
+        title.textContent = pageTitleText;
         subtitle.textContent = server ? server.name : serverId;
+
+        if (backBtn) {
+          trigger.hidden = true;
+          var isSettingsSubpage = Boolean(mode === 'settings' && route && route.params && route.params.section);
+          var backText = isSettingsSubpage ? '设置' : '终端';
+          backBtn.hidden = standalone;
+          backBtn.dataset.backTarget = isSettingsSubpage ? 'settings' : 'terminal';
+          backBtn.setAttribute('aria-label', isSettingsSubpage ? '返回设置' : '返回终端');
+          backBtn.innerHTML = mobileIcon('chevron-left', { size: 18 })
+            + '<span id="ms-mobile-back-label">' + esc(backText) + '</span>';
+        } else {
+          trigger.hidden = false;
+        }
+
+        if (pushCenter) {
+          pushCenter.hidden = false;
+          if (mode === 'status') {
+            if (pushTitle) pushTitle.hidden = true;
+            if (statusHostBtn) {
+              var hostHealth = this.health(serverId);
+              var hostTone = tone(hostHealth.state);
+              var hostName = server ? server.name : serverId;
+              statusHostBtn.hidden = false;
+              statusHostBtn.dataset.serverId = serverId;
+              statusHostBtn.setAttribute('aria-expanded', String(this.isMobileHostSheetOpen()));
+              statusHostBtn.setAttribute('aria-label', '切换主机，当前 ' + hostName);
+              statusHostBtn.innerHTML = '<span class="dot ' + esc(hostTone.dot) + '" aria-hidden="true"></span>'
+                + '<span class="mobile-host-pill-name">' + esc(hostName) + '</span>'
+                + mobileIcon('chevron-down', { size: 14, className: 'ms-icon mobile-host-pill-chev' });
+            }
+          } else {
+            if (statusHostBtn) statusHostBtn.hidden = true;
+            if (pushTitle) {
+              pushTitle.hidden = false;
+              pushTitle.textContent = pageTitleText;
+            }
+          }
+        }
+
+        if (statusMoreBtn) {
+          statusMoreBtn.hidden = mode !== 'status';
+          statusMoreBtn.dataset.serverId = serverId;
+          if (mode === 'status') {
+            statusMoreBtn.innerHTML = mobileIcon('ellipsis', { size: 20 });
+          }
+        }
       }
 
       trigger.title = subtitle.textContent + ' / ' + title.textContent;
@@ -1620,27 +1747,179 @@
       return params.paneId || (win && win.panes && win.panes[0] && win.panes[0].id) || null;
     },
 
+    _ensureMobileOverlayRegistration: function () {
+      var coord = global.AnymuxMobileOverlay;
+      if (!coord || typeof coord.register !== 'function') return;
+      if (this._registeredOverlayCoord === coord) return;
+      this._registeredOverlayCoord = coord;
+      var self = this;
+      coord.register('mobile-workspace-sheet', {
+        level: 2,
+        isOpen: function () { return self.isMobileWorkspaceOpen(); },
+        close: function () { self.closeMobileWorkspaceSheet({ restoreFocus: false }); },
+      });
+      coord.register('mobile-tools-sheet', {
+        level: 2,
+        isOpen: function () { return self.isMobileToolsSheetOpen(); },
+        close: function () { self.closeMobileToolsSheet({ restoreFocus: false }); },
+      });
+      coord.register('mobile-host-sheet', {
+        level: 2,
+        isOpen: function () { return self.isMobileHostSheetOpen(); },
+        close: function () { self.closeMobileHostSheet({ restoreFocus: false }); },
+      });
+    },
+
     _syncMobileTriggers: function () {
       var open = this.isMobileWorkspaceOpen();
       global.document.querySelectorAll('[data-action="mobile-workspace"]').forEach(function (button) {
         button.setAttribute('aria-expanded', String(open));
         button.setAttribute('aria-controls', 'ms-mobile-workspace-sheet');
       });
+      var statusHost = el('ms-mobile-status-host');
+      if (statusHost) {
+        statusHost.setAttribute('aria-expanded', String(this.isMobileHostSheetOpen()));
+      }
     },
 
     isMobileWorkspaceOpen: function () {
       return !!el('ms-mobile-workspace-sheet');
     },
 
+    isMobileToolsSheetOpen: function () {
+      return !!el('ms-mobile-tools-sheet');
+    },
+
+    isMobileHostSheetOpen: function () {
+      return !!el('ms-mobile-host-sheet');
+    },
+
     _mobileWorkspaceTrigger: function () {
       return global.document.querySelector('.mobile-workspace-trigger');
+    },
+
+    _countMobileWorkspaceItems: function (serverId) {
+      var workspace = this.workspace(serverId);
+      var sessions = this._visibleSessions(workspace);
+      var count = sessions.length;
+      for (var i = 0; i < sessions.length; i += 1) {
+        count += ((sessions[i] && sessions[i].windows) || []).length;
+      }
+      return count;
+    },
+
+    _renderMobileHostListHtml: function (currentServerId, itemAction) {
+      var self = this;
+      var servers = this.servers();
+      var rows = servers.map(function (server) {
+        var health = self.health(server.id);
+        var stateTone = tone(health.state);
+        var workspace = self.workspace(server.id);
+        var provider = workspace ? workspace.provider : null;
+        var summary = provider === 'tmux' ? 'tmux 工作区' : stateTone.label;
+        var latency = self._latencyOf(health);
+        var isCurrent = server.id === currentServerId;
+        return '<button type="button" class="ms-mobile-host-item' + (isCurrent ? ' is-current' : '') + '"'
+          + ' data-action="' + esc(itemAction) + '" data-server-id="' + esc(server.id) + '"'
+          + ' aria-pressed="' + (isCurrent ? 'true' : 'false') + '">'
+          + '<span class="ms-mobile-host-status" aria-hidden="true"><span class="dot ' + esc(stateTone.dot) + '"></span></span>'
+          + '<span class="ms-mobile-host-main">'
+          + '<span class="ms-mobile-host-name">' + esc(server.name || server.id) + '</span>'
+          + '<span class="ms-mobile-host-cue">' + esc(self._addressOf(server)) + ' · ' + esc(summary) + '</span>'
+          + '</span>'
+          + (latency && latency !== '—' ? '<span class="ms-mobile-host-latency">' + esc(latency) + '</span>' : '')
+          + (isCurrent ? '<span class="ms-mobile-host-check" aria-hidden="true">' + mobileIcon('check', { size: 16 }) + '</span>' : '')
+          + '</button>';
+      }).join('');
+      return '<div class="ms-mobile-host-list" role="list">'
+        + (rows || '<div class="workspace-missing">暂无受管主机</div>')
+        + '</div>'
+        + '<button type="button" class="ms-mobile-host-add" data-action="add-server">'
+        + mobileIcon('plus', { size: 16 }) + '<span>添加服务器</span></button>';
+    },
+
+    _syncMobileWorkspaceHostView: function () {
+      var sheet = el('ms-mobile-workspace-sheet');
+      if (!sheet) return;
+      var hostMode = Boolean(this._mobileWorkspaceHostMode);
+      var hostToggle = el('ms-mobile-workspace-host-toggle');
+      var tree = el('ms-mobile-workspace-tree');
+      var hosts = el('ms-mobile-workspace-hosts');
+      var searchWrap = sheet.querySelector('.ms-mobile-workspace-search');
+      var filter = el('ms-mobile-workspace-filter');
+      var tools = el('ms-mobile-workspace-tools');
+      var activeId = this.activeServerId();
+      var server = this.server(activeId);
+      var health = this.health(activeId);
+      var stateTone = tone(health.state);
+      var hostName = (server && server.name) || activeId;
+
+      sheet.classList.toggle('is-host-mode', hostMode);
+      if (hostToggle) {
+        hostToggle.setAttribute('aria-expanded', String(hostMode));
+        hostToggle.setAttribute('aria-label', '切换主机，当前 ' + hostName);
+        hostToggle.innerHTML = '<span class="dot ' + esc(stateTone.dot) + '" aria-hidden="true"></span>'
+          + '<span class="mobile-host-pill-name">' + esc(hostName) + '</span>'
+          + mobileIcon('chevron-down', { size: 14, className: 'ms-icon mobile-host-pill-chev' });
+      }
+      if (hosts) {
+        hosts.hidden = !hostMode;
+        if (hostMode) {
+          hosts.innerHTML = this._renderMobileHostListHtml(activeId, 'mobile-workspace-select-host');
+        }
+      }
+      if (tree) tree.hidden = hostMode;
+      if (tools) tools.hidden = hostMode;
+      if (searchWrap) {
+        var totalItems = this._countMobileWorkspaceItems(activeId);
+        var hasQuery = Boolean(filter && filter.value && String(filter.value).trim());
+        searchWrap.hidden = hostMode || (totalItems <= MOBILE_FILTER_THRESHOLD && !hasQuery);
+      }
+    },
+
+    setMobileWorkspaceHostMode: function (open, options) {
+      var next = Boolean(open);
+      if (!this.isMobileWorkspaceOpen()) {
+        this._mobileWorkspaceHostMode = false;
+        return;
+      }
+      if (this._mobileWorkspaceHostMode === next) {
+        this._syncMobileWorkspaceHostView();
+        return;
+      }
+      this._mobileWorkspaceHostMode = next;
+      var self = this;
+      if (next) {
+        if (global.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
+          global.AnymuxBackStack.push({
+            id: 'mobile-workspace-host-view',
+            level: 2,
+            label: '切换主机',
+            onBack: function (ctx) {
+              self.setMobileWorkspaceHostMode(false, {
+                fromPopstate: Boolean(ctx && ctx.source === 'popstate'),
+              });
+            },
+          });
+        }
+      } else if (global.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
+        global.AnymuxBackStack.remove('mobile-workspace-host-view', {
+          fromPopstate: Boolean(options && options.fromPopstate),
+        });
+      }
+      this._syncMobileWorkspaceHostView();
+    },
+
+    toggleMobileWorkspaceHostMode: function () {
+      this.setMobileWorkspaceHostMode(!this._mobileWorkspaceHostMode);
     },
 
     _renderMobileWorkspaceTree: function () {
       var tree = el('ms-mobile-workspace-tree');
       if (!tree) return;
       var route = global.Store.getState().route || {};
-      var nextHtml = this._renderTree(this.activeServerId(), route, true);
+      var activeId = this.activeServerId();
+      var nextHtml = this._renderTree(activeId, route, true);
       if (tree._lastMobileTreeHtml !== nextHtml) {
         var prevScrollTop = tree.scrollTop;
         tree._lastMobileTreeHtml = nextHtml;
@@ -1656,38 +1935,50 @@
         if (filter && filter.value) this._applyMobileWorkspaceFilter(filter.value);
       }
       var sheet = el('ms-mobile-workspace-sheet');
-      var isTerm = route.name === 'terminal' || !!terminalView(route);
+      var mode = this.mode(route);
+      var isTerm = mode === 'terminal';
       if (sheet) {
         sheet.classList.toggle('has-terminal', isTerm);
-        var existingNav = sheet.querySelector('.ms-mobile-sheet-nav');
-        if (isTerm) {
-          if (!existingNav) {
-            var nav = global.document.createElement('nav');
-            nav.className = 'ms-mobile-sheet-nav';
-            nav.setAttribute('aria-label', '工作台快捷切换');
-            nav.innerHTML = '<button type="button" data-action="mobile-files"><svg class="ms-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 3h8a2 2 0 0 1 2 2v9H3Z"/></svg><span>文件</span></button>'
-              + '<button type="button" data-route="#/servers">' + icon('gauge') + '<span>状态</span></button>'
-              + '<button type="button" data-route="#/settings">' + icon('settings') + '<span>设置</span></button>';
-            var serverBtn = sheet.querySelector('.mobile-menu-server');
-            if (serverBtn) sheet.insertBefore(nav, serverBtn);
-            else sheet.appendChild(nav);
-            var self = this;
-            var sheetFilesBtn = nav.querySelector('[data-action="mobile-files"]');
-            if (sheetFilesBtn) {
-              sheetFilesBtn.addEventListener('click', function () {
-                if (!sheetFilesBtn.disabled) self.closeMobileWorkspaceSheet({ restoreFocus: false });
-              });
-            }
+        var hostTargetRoute = global.Router.serialize({
+          name: 'server',
+          params: { serverId: activeId, section: this.defaultStatusSection() },
+        });
+        var nav = sheet.querySelector('.ms-mobile-sheet-nav');
+        if (!nav) {
+          nav = global.document.createElement('nav');
+          nav.className = 'ms-mobile-sheet-nav';
+          nav.setAttribute('aria-label', '工作台快捷切换');
+          nav.innerHTML = '<button type="button" data-action="mobile-files" data-nav-key="files">'
+            + mobileIcon('folder', { size: 18 }) + '<span>文件</span></button>'
+            + '<button type="button" data-route="' + esc(hostTargetRoute) + '" data-nav-key="host">'
+            + mobileIcon('server', { size: 18 }) + '<span>主机</span></button>'
+            + '<button type="button" data-action="mobile-tools-sheet" data-nav-key="tools">'
+            + mobileIcon('wrench', { size: 18 }) + '<span>工具</span></button>'
+            + '<button type="button" data-route="#/settings" data-nav-key="settings">'
+            + mobileIcon('settings', { size: 18 }) + '<span>设置</span></button>';
+          sheet.appendChild(nav);
+          var self = this;
+          var sheetFilesBtn = nav.querySelector('[data-action="mobile-files"]');
+          if (sheetFilesBtn) {
+            sheetFilesBtn.addEventListener('click', function () {
+              if (!sheetFilesBtn.disabled) self.closeMobileWorkspaceSheet({ restoreFocus: false });
+            });
           }
-          var navFiles = sheet.querySelector('.ms-mobile-sheet-nav [data-action="mobile-files"]');
-          if (navFiles) {
-            navFiles.disabled = !this.mobilePaneId(route);
-            navFiles.title = navFiles.disabled ? '进入终端后浏览文件' : '浏览当前窗格目录';
-          }
-        } else if (existingNav) {
-          existingNav.remove();
+        } else {
+          var hostBtn = nav.querySelector('[data-nav-key="host"]');
+          if (hostBtn) hostBtn.dataset.route = hostTargetRoute;
         }
+        var navFiles = nav.querySelector('[data-action="mobile-files"]');
+        if (navFiles) {
+          navFiles.disabled = !isTerm || !this.mobilePaneId(route);
+          navFiles.title = navFiles.disabled ? '进入终端后浏览文件' : '浏览当前窗格目录';
+        }
+        var navHost = nav.querySelector('[data-nav-key="host"]');
+        if (navHost) navHost.classList.toggle('active', mode === 'status');
+        var navSettings = nav.querySelector('[data-nav-key="settings"]');
+        if (navSettings) navSettings.classList.toggle('active', mode === 'settings');
       }
+      this._syncMobileWorkspaceHostView();
     },
 
     _applyMobileWorkspaceFilter: function (rawQuery) {
@@ -1849,11 +2140,18 @@
       var route = global.Store.getState().route || {};
       if (!mobileLayout() || this.isMobileWorkspaceOpen()) return;
       this._flushClosingMobileWorkspaceSheet();
+      this._ensureMobileOverlayRegistration();
+      if (global.AnymuxMobileOverlay && typeof global.AnymuxMobileOverlay.willOpen === 'function') {
+        global.AnymuxMobileOverlay.willOpen('mobile-workspace-sheet', { level: 2 });
+      }
+      this.closeMobileToolsSheet({ restoreFocus: false, instant: true });
+      this.closeMobileHostSheet({ restoreFocus: false, instant: true });
       this.hideServerPicker();
       if (global.NotificationPanel && global.NotificationPanel.close) global.NotificationPanel.close();
       var focused = global.document.activeElement;
       if (focused && focused.matches('.xterm-helper-textarea')) focused.blur();
       this._mobileWorkspaceOrigin = focused;
+      this._mobileWorkspaceHostMode = false;
 
       var overlay = global.document.createElement('div');
       overlay.id = 'ms-mobile-workspace-overlay';
@@ -1866,20 +2164,32 @@
       sheet.setAttribute('aria-modal', 'true');
       sheet.setAttribute('aria-label', '会话与窗口');
       var self = this;
+      var activeId = this.activeServerId();
+      var activeServer = this.server(activeId);
+      var activeTone = tone(this.health(activeId).state);
+      var activeName = (activeServer && activeServer.name) || activeId;
       sheet.innerHTML = '<div class="ms-mobile-workspace-head">'
-        + '<div><strong>会话与窗口</strong></div>'
+        + '<div class="ms-mobile-workspace-head-main">'
+        + '<button type="button" class="mobile-host-pill ms-mobile-sheet-host-btn" id="ms-mobile-workspace-host-toggle" data-action="mobile-workspace-host-toggle" aria-expanded="false" aria-label="切换主机，当前 ' + esc(activeName) + '">'
+        + '<span class="dot ' + esc(activeTone.dot) + '" aria-hidden="true"></span>'
+        + '<span class="mobile-host-pill-name">' + esc(activeName) + '</span>'
+        + mobileIcon('chevron-down', { size: 14, className: 'ms-icon mobile-host-pill-chev' })
+        + '</button>'
+        + '</div>'
         + '<div class="ms-mobile-workspace-head-actions">'
         + '<button type="button" class="icon-btn" data-action="mobile-search" aria-label="搜索窗口与命令">'
-        + '<svg class="ms-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 4 4"/></svg>'
+        + mobileIcon('search', { size: 18 })
         + '</button>'
-        + '<button type="button" class="icon-btn" data-action="mobile-workspace-close" aria-label="关闭菜单">×</button>'
+        + '<button type="button" class="icon-btn" data-action="mobile-workspace-close" aria-label="关闭菜单">'
+        + mobileIcon('x', { size: 20 })
+        + '</button>'
         + '</div>'
-        + '</div><div id="ms-mobile-workspace-tree" class="ms-mobile-workspace-tree"></div>'
+        + '</div>'
+        + '<div id="ms-mobile-workspace-tree" class="ms-mobile-workspace-tree"></div>'
+        + '<div id="ms-mobile-workspace-hosts" class="ms-mobile-workspace-hosts" hidden></div>'
         + '<div class="ms-mobile-workspace-search">'
         + '<input type="search" id="ms-mobile-workspace-filter" class="ms-mobile-workspace-filter" placeholder="筛选会话或窗口…" aria-label="筛选会话或窗口">'
-        + '</div><div id="ms-mobile-workspace-tools" class="ms-mobile-workspace-tools"></div>'
-        + '<button type="button" class="ms-btn mobile-menu-server" data-action="mobile-server">切换服务器 · '
-        + esc((this.server(this.activeServerId()) || {}).name || this.activeServerId()) + '</button>';
+        + '</div><div id="ms-mobile-workspace-tools" class="ms-mobile-workspace-tools"></div>';
 
       global.document.body.appendChild(overlay);
       global.document.body.appendChild(sheet);
@@ -1904,11 +2214,22 @@
       var trigger = this._mobileWorkspaceTrigger();
       if (trigger) trigger.setAttribute('aria-expanded', 'true');
       this._syncMobileTriggers();
+      if (global.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
+        global.AnymuxBackStack.push({
+          id: 'mobile-workspace-sheet',
+          level: 2,
+          label: '会话与窗口',
+          onBack: function (ctx) {
+            self.closeMobileWorkspaceSheet({ fromPopstate: Boolean(ctx && ctx.source === 'popstate') });
+          },
+        });
+      }
 
       overlay.addEventListener('click', function () { self.closeMobileWorkspaceSheet(); });
       this._mobileWorkspaceKeydown = function (event) {
         if (event.key === 'Tab') {
           var targets = Array.from(sheet.querySelectorAll('*')).filter(function (node) {
+            if (node.hidden || (node.closest && node.closest('[hidden]'))) return false;
             return (node.matches('button,input,select,textarea') && !node.disabled)
               || node.matches('a[href],summary,[tabindex="0"]');
           });
@@ -1924,6 +2245,10 @@
         }
         if (event.key !== 'Escape' || event.defaultPrevented) return;
         event.preventDefault();
+        if (self._mobileWorkspaceHostMode) {
+          self.setMobileWorkspaceHostMode(false);
+          return;
+        }
         self.closeMobileWorkspaceSheet();
       };
       global.document.addEventListener('keydown', this._mobileWorkspaceKeydown);
@@ -1935,6 +2260,19 @@
       var sheet = el('ms-mobile-workspace-sheet');
       var overlay = el('ms-mobile-workspace-overlay');
       if (!sheet && !overlay) return;
+      var wasHostMode = Boolean(this._mobileWorkspaceHostMode);
+      this._mobileWorkspaceHostMode = false;
+      var fromPopstate = Boolean(options && options.fromPopstate);
+      if (global.AnymuxBackStack) {
+        if (wasHostMode && typeof global.AnymuxBackStack.removeMatching === 'function') {
+          global.AnymuxBackStack.removeMatching(function (entry) {
+            return entry && (entry.id === 'mobile-workspace-host-view' || entry.id === 'mobile-workspace-sheet');
+          }, { fromPopstate: fromPopstate });
+        } else if (typeof global.AnymuxBackStack.remove === 'function') {
+          if (wasHostMode) global.AnymuxBackStack.remove('mobile-workspace-host-view', { fromPopstate: fromPopstate });
+          global.AnymuxBackStack.remove('mobile-workspace-sheet', { fromPopstate: fromPopstate });
+        }
+      }
       if (global.MsApp) global.MsApp._hideSidebarContextMenu();
       this._moveMobileToolsToStaging();
       var app = global.document.querySelector('.ms-app');
@@ -2027,6 +2365,304 @@
       else this.openMobileWorkspaceSheet();
     },
 
+    _flushClosingSimpleSheet: function (key) {
+      var closing = this[key];
+      if (!closing) return;
+      this[key] = null;
+      if (closing.done) return;
+      closing.done = true;
+      if (closing.timer) { global.clearTimeout(closing.timer); closing.timer = null; }
+      (closing.anims || []).forEach(function (anim) {
+        if (!anim) return;
+        try { anim.onfinish = null; anim.oncancel = null; anim.cancel(); } catch (_) {}
+      });
+      closing.anims = [];
+      if (closing.sheet && closing.sheet.isConnected) closing.sheet.remove();
+      if (closing.overlay && closing.overlay.isConnected) closing.overlay.remove();
+    },
+
+    _animateCloseSimpleSheet: function (key, sheet, overlay, options) {
+      var shouldAnimate = Boolean(
+        sheet
+        && (!options || !options.instant)
+        && !this._prefersReducedMotion()
+        && typeof sheet.animate === 'function'
+      );
+      if (!shouldAnimate) {
+        if (sheet) sheet.remove();
+        if (overlay) overlay.remove();
+        return;
+      }
+      this._flushClosingSimpleSheet(key);
+      sheet.removeAttribute('id');
+      Array.prototype.forEach.call(sheet.querySelectorAll('[id]'), function (node) { node.removeAttribute('id'); });
+      if (overlay) overlay.removeAttribute('id');
+      sheet.classList.add('is-closing');
+      sheet.inert = true;
+      sheet.setAttribute('aria-hidden', 'true');
+      if (overlay) {
+        overlay.classList.add('is-closing');
+        overlay.setAttribute('aria-hidden', 'true');
+      }
+      var self = this;
+      var closing = { sheet: sheet, overlay: overlay, anims: [], timer: null, done: false };
+      var cleanup = function () {
+        if (closing.done) return;
+        closing.done = true;
+        if (closing.timer) { global.clearTimeout(closing.timer); closing.timer = null; }
+        closing.anims.forEach(function (anim) {
+          if (!anim) return;
+          try { anim.onfinish = null; anim.oncancel = null; anim.cancel(); } catch (_) {}
+        });
+        closing.anims = [];
+        if (closing.sheet && closing.sheet.isConnected) closing.sheet.remove();
+        if (closing.overlay && closing.overlay.isConnected) closing.overlay.remove();
+        if (self[key] === closing) self[key] = null;
+      };
+      this[key] = closing;
+      var sheetAnim = sheet.animate(
+        [{ transform: 'translate3d(0, 0, 0)', opacity: 1 }, { transform: 'translate3d(0, 100%, 0)', opacity: 0.72 }],
+        { duration: 200, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' }
+      );
+      if (sheetAnim) {
+        closing.anims.push(sheetAnim);
+        sheetAnim.onfinish = cleanup;
+        sheetAnim.oncancel = cleanup;
+      }
+      if (overlay && typeof overlay.animate === 'function') {
+        var overlayAnim = overlay.animate(
+          [{ opacity: 1 }, { opacity: 0 }],
+          { duration: 180, easing: 'ease-out', fill: 'forwards' }
+        );
+        if (overlayAnim) closing.anims.push(overlayAnim);
+      }
+      closing.timer = global.setTimeout(cleanup, 280);
+    },
+
+    openMobileToolsSheet: function () {
+      if (!mobileLayout() || this.isMobileToolsSheetOpen()) return;
+      this._flushClosingSimpleSheet('_mobileToolsClosing');
+      this._ensureMobileOverlayRegistration();
+      if (global.AnymuxMobileOverlay && typeof global.AnymuxMobileOverlay.willOpen === 'function') {
+        global.AnymuxMobileOverlay.willOpen('mobile-tools-sheet', { level: 2 });
+      }
+      this.closeMobileWorkspaceSheet({ restoreFocus: false, instant: true });
+      this.closeMobileHostSheet({ restoreFocus: false, instant: true });
+      this.hideServerPicker();
+      if (global.NotificationPanel && global.NotificationPanel.close) global.NotificationPanel.close();
+      var focused = global.document.activeElement;
+      if (focused && focused.matches && focused.matches('.xterm-helper-textarea')) focused.blur();
+      this._mobileToolsOrigin = focused;
+
+      var overlay = global.document.createElement('div');
+      overlay.id = 'ms-mobile-tools-overlay';
+      overlay.className = 'ms-mobile-workspace-overlay ms-mobile-tools-overlay';
+
+      var sheet = global.document.createElement('section');
+      sheet.id = 'ms-mobile-tools-sheet';
+      sheet.className = 'ms-mobile-workspace-sheet ms-mobile-tools-sheet';
+      sheet.setAttribute('role', 'dialog');
+      sheet.setAttribute('aria-modal', 'true');
+      sheet.setAttribute('aria-label', '快捷工具');
+
+      var cardsHtml = MOBILE_QUICK_TOOLS.map(function (tool) {
+        return '<button type="button" class="ms-mobile-tool-card" data-action="mobile-tool-launch" data-tool-id="' + esc(tool.id) + '">'
+          + '<span class="ms-mobile-tool-icon" aria-hidden="true">' + mobileIcon(tool.icon, { size: 20 }) + '</span>'
+          + '<span class="ms-mobile-tool-copy"><strong>' + esc(tool.title) + '</strong><small>' + esc(tool.desc) + '</small></span>'
+          + '</button>';
+      }).join('');
+
+      sheet.innerHTML = '<div class="ms-mobile-workspace-head">'
+        + '<div><strong>快捷工具</strong><small>开发与运维快捷入口</small></div>'
+        + '<div class="ms-mobile-workspace-head-actions">'
+        + '<button type="button" class="icon-btn" data-action="mobile-tools-close" aria-label="关闭快捷工具">'
+        + mobileIcon('x', { size: 20 })
+        + '</button>'
+        + '</div>'
+        + '</div>'
+        + '<div class="ms-mobile-tools-grid">' + cardsHtml + '</div>';
+
+      global.document.body.appendChild(overlay);
+      global.document.body.appendChild(sheet);
+      var app = global.document.querySelector('.ms-app');
+      if (app) { this._mobileToolsAppWasInert = app.inert; app.inert = true; }
+      var self = this;
+      if (global.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
+        global.AnymuxBackStack.push({
+          id: 'mobile-tools-sheet',
+          level: 2,
+          label: '快捷工具',
+          onBack: function (ctx) {
+            self.closeMobileToolsSheet({ fromPopstate: Boolean(ctx && ctx.source === 'popstate') });
+          },
+        });
+      }
+      overlay.addEventListener('click', function () { self.closeMobileToolsSheet(); });
+      this._mobileToolsKeydown = function (event) {
+        if (event.key === 'Tab') {
+          var targets = Array.from(sheet.querySelectorAll('button:not(:disabled),[tabindex="0"]'));
+          var first = targets[0];
+          var last = targets[targets.length - 1];
+          if (!first) return;
+          if (event.shiftKey && (global.document.activeElement === first || !sheet.contains(global.document.activeElement))) {
+            event.preventDefault(); last.focus();
+          } else if (!event.shiftKey && (global.document.activeElement === last || !sheet.contains(global.document.activeElement))) {
+            event.preventDefault(); first.focus();
+          }
+          return;
+        }
+        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        event.preventDefault();
+        self.closeMobileToolsSheet();
+      };
+      global.document.addEventListener('keydown', this._mobileToolsKeydown);
+      var closeBtn = sheet.querySelector('[data-action="mobile-tools-close"]');
+      if (closeBtn) closeBtn.focus();
+    },
+
+    closeMobileToolsSheet: function (options) {
+      var sheet = el('ms-mobile-tools-sheet');
+      var overlay = el('ms-mobile-tools-overlay');
+      if (!sheet && !overlay) return;
+      if (global.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
+        global.AnymuxBackStack.remove('mobile-tools-sheet', {
+          fromPopstate: Boolean(options && options.fromPopstate),
+        });
+      }
+      var app = global.document.querySelector('.ms-app');
+      if (app) app.inert = !!this._mobileToolsAppWasInert;
+      if (this._mobileToolsKeydown) {
+        global.document.removeEventListener('keydown', this._mobileToolsKeydown);
+        this._mobileToolsKeydown = null;
+      }
+      this._animateCloseSimpleSheet('_mobileToolsClosing', sheet, overlay, options);
+      var origin = this._mobileToolsOrigin;
+      this._mobileToolsOrigin = null;
+      if ((!options || options.restoreFocus !== false) && origin && origin.isConnected && typeof origin.focus === 'function') {
+        try { origin.focus(); } catch (_) {}
+      }
+    },
+
+    _syncMobileHostSheet: function (route) {
+      if (!this.isMobileHostSheetOpen()) return;
+      if (!route || !mobileLayout()) {
+        this.closeMobileHostSheet({ restoreFocus: false, instant: true });
+        return;
+      }
+      var body = el('ms-mobile-host-sheet-body');
+      if (!body) return;
+      var isStatus = this._mobileHostSheetMode === 'status';
+      var currentId = isStatus ? this.statusServerId(route) : this.activeServerId();
+      var itemAction = isStatus ? 'mobile-status-select-host' : 'mobile-workspace-select-host';
+      body.innerHTML = this._renderMobileHostListHtml(currentId, itemAction);
+    },
+
+    openMobileHostSheet: function (options) {
+      var route = global.Store.getState().route || {};
+      if (!mobileLayout() || this.isMobileHostSheetOpen()) return;
+      this._flushClosingSimpleSheet('_mobileHostClosing');
+      this._ensureMobileOverlayRegistration();
+      if (global.AnymuxMobileOverlay && typeof global.AnymuxMobileOverlay.willOpen === 'function') {
+        global.AnymuxMobileOverlay.willOpen('mobile-host-sheet', { level: 2 });
+      }
+      this.closeMobileWorkspaceSheet({ restoreFocus: false, instant: true });
+      this.closeMobileToolsSheet({ restoreFocus: false, instant: true });
+      this.hideServerPicker();
+      if (global.NotificationPanel && global.NotificationPanel.close) global.NotificationPanel.close();
+      var focused = global.document.activeElement;
+      if (focused && focused.matches && focused.matches('.xterm-helper-textarea')) focused.blur();
+      this._mobileHostOrigin = focused;
+      this._mobileHostSheetMode = (options && options.mode) || (this.mode(route) === 'status' ? 'status' : 'workspace');
+
+      var isStatus = this._mobileHostSheetMode === 'status';
+      var currentId = isStatus ? this.statusServerId(route) : this.activeServerId();
+      var itemAction = isStatus ? 'mobile-status-select-host' : 'mobile-workspace-select-host';
+
+      var overlay = global.document.createElement('div');
+      overlay.id = 'ms-mobile-host-overlay';
+      overlay.className = 'ms-mobile-workspace-overlay ms-mobile-host-overlay';
+
+      var sheet = global.document.createElement('section');
+      sheet.id = 'ms-mobile-host-sheet';
+      sheet.className = 'ms-mobile-workspace-sheet ms-mobile-host-sheet';
+      sheet.setAttribute('role', 'dialog');
+      sheet.setAttribute('aria-modal', 'true');
+      sheet.setAttribute('aria-label', '切换主机');
+      sheet.innerHTML = '<div class="ms-mobile-workspace-head">'
+        + '<div><strong>切换主机</strong><small>' + (isStatus ? '选择要查看状态的主机' : '切换当前工作区主机') + '</small></div>'
+        + '<div class="ms-mobile-workspace-head-actions">'
+        + '<button type="button" class="icon-btn" data-action="mobile-host-close" aria-label="关闭主机切换">'
+        + mobileIcon('x', { size: 20 })
+        + '</button>'
+        + '</div>'
+        + '</div>'
+        + '<div id="ms-mobile-host-sheet-body" class="ms-mobile-workspace-hosts">'
+        + this._renderMobileHostListHtml(currentId, itemAction)
+        + '</div>';
+
+      global.document.body.appendChild(overlay);
+      global.document.body.appendChild(sheet);
+      var app = global.document.querySelector('.ms-app');
+      if (app) { this._mobileHostAppWasInert = app.inert; app.inert = true; }
+      this._syncMobileTriggers();
+      var self = this;
+      if (global.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
+        global.AnymuxBackStack.push({
+          id: 'mobile-host-sheet',
+          level: 2,
+          label: '切换主机',
+          onBack: function (ctx) {
+            self.closeMobileHostSheet({ fromPopstate: Boolean(ctx && ctx.source === 'popstate') });
+          },
+        });
+      }
+      overlay.addEventListener('click', function () { self.closeMobileHostSheet(); });
+      this._mobileHostKeydown = function (event) {
+        if (event.key === 'Tab') {
+          var targets = Array.from(sheet.querySelectorAll('button:not(:disabled),[tabindex="0"]'));
+          var first = targets[0];
+          var last = targets[targets.length - 1];
+          if (!first) return;
+          if (event.shiftKey && (global.document.activeElement === first || !sheet.contains(global.document.activeElement))) {
+            event.preventDefault(); last.focus();
+          } else if (!event.shiftKey && (global.document.activeElement === last || !sheet.contains(global.document.activeElement))) {
+            event.preventDefault(); first.focus();
+          }
+          return;
+        }
+        if (event.key !== 'Escape' || event.defaultPrevented) return;
+        event.preventDefault();
+        self.closeMobileHostSheet();
+      };
+      global.document.addEventListener('keydown', this._mobileHostKeydown);
+      var closeBtn = sheet.querySelector('[data-action="mobile-host-close"]');
+      if (closeBtn) closeBtn.focus();
+    },
+
+    closeMobileHostSheet: function (options) {
+      var sheet = el('ms-mobile-host-sheet');
+      var overlay = el('ms-mobile-host-overlay');
+      if (!sheet && !overlay) return;
+      if (global.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
+        global.AnymuxBackStack.remove('mobile-host-sheet', {
+          fromPopstate: Boolean(options && options.fromPopstate),
+        });
+      }
+      var app = global.document.querySelector('.ms-app');
+      if (app) app.inert = !!this._mobileHostAppWasInert;
+      if (this._mobileHostKeydown) {
+        global.document.removeEventListener('keydown', this._mobileHostKeydown);
+        this._mobileHostKeydown = null;
+      }
+      this._animateCloseSimpleSheet('_mobileHostClosing', sheet, overlay, options);
+      this._syncMobileTriggers();
+      var origin = this._mobileHostOrigin;
+      this._mobileHostOrigin = null;
+      if ((!options || options.restoreFocus !== false) && origin && origin.isConnected && typeof origin.focus === 'function') {
+        try { origin.focus(); } catch (_) {}
+      }
+    },
+
     _moveMobileToolsToSheet: function () {
       var staging = el('ms-mobile-tools');
       var target = el('ms-mobile-workspace-tools');
@@ -2058,8 +2694,14 @@
     _syncNav: function (route) {
       var name = route && route.name ? route.name : 'terminal';
       var isTerminal = name === 'terminal' || !!terminalView({ name: name });
-      if (isTerminal && route && route.params && route.params.serverId) {
-        this._lastTerminalServerId = route.params.serverId;
+      if (isTerminal && route && route.name) {
+        this._lastTerminalRoute = {
+          name: route.name,
+          params: Object.assign({}, route.params || {}),
+        };
+        if (route.params && route.params.serverId) {
+          this._lastTerminalServerId = route.params.serverId;
+        }
       }
       var homeRoute = global.Router.serialize({
         name: 'terminal',
@@ -3009,7 +3651,7 @@
         if (sidebar) {
           global.clearTimeout(sidebar._sbAnimTimer);
           sidebar.classList.remove('is-sb-expanding', 'is-sb-collapsing');
-          if (app.classList.contains('mode-terminal')) {
+          if (app.classList.contains('mode-terminal') || app.classList.contains('mode-ssh')) {
             sidebar.classList.add(next ? 'is-sb-collapsing' : 'is-sb-expanding');
             sidebar._sbAnimTimer = global.setTimeout(function () {
               sidebar.classList.remove('is-sb-expanding', 'is-sb-collapsing');
@@ -3551,6 +4193,7 @@
       this.setSidebarCollapsed(ui.sidebarCollapsed);
       this.syncResponsiveSidebar();
       this._syncShortcutHints();
+      this._ensureMobileOverlayRegistration();
     },
   };
 

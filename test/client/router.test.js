@@ -157,9 +157,24 @@ describe('Router.parse fallbacks', () => {
     expect(Router.parse('#/nope')).toEqual(DEFAULT);
     expect(Router.parse('#/servers/prod/bogus')).toEqual(DEFAULT);
     expect(Router.parse('#/servers/prod/overview/extra')).toEqual(DEFAULT);
-    expect(Router.parse('#/settings/extra')).toEqual(DEFAULT);
+    expect(Router.parse('#/settings/appearance/extra')).toEqual(DEFAULT);
     expect(Router.parse('#/terminal')).toEqual(DEFAULT);
     expect(Router.parse('#/terminal/a/b/c/d/e')).toEqual(DEFAULT);
+  });
+
+  it('parses, builds, and serializes #/settings/:section subpage routes', () => {
+    expect(Router.parse('#/settings')).toEqual({ name: 'settings', params: {} });
+    expect(Router.parse('#/settings/appearance')).toEqual({ name: 'settings', params: { section: 'appearance' } });
+    expect(Router.parse('#/settings/scratch-drawer')).toEqual({ name: 'settings', params: { section: 'scratch-drawer' } });
+    expect(Router.serialize({ name: 'settings', params: {} })).toBe('#/settings');
+    expect(Router.serialize({ name: 'settings', params: { section: 'security' } })).toBe('#/settings/security');
+    expect(Router.settings('workspace')).toEqual({ name: 'settings', params: { section: 'workspace' } });
+    expect(Router.settings()).toEqual({ name: 'settings', params: {} });
+    expect(Router.serialize(Router.settings('scratch-drawer'))).toBe('#/settings/scratch-drawer');
+    expect(Router.parse(Router.serialize(Router.settings('about')))).toEqual({
+      name: 'settings',
+      params: { section: 'about' },
+    });
   });
 
   it('falls back when serializing an unknown route name', () => {

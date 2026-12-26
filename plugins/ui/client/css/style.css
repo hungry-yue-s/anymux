@@ -59,6 +59,13 @@
   --z-palette: 13500;
   --z-context-menu: 14000;
   --z-toast: 14500;
+  --z-mobile-edge-handle: 32;
+  --z-mobile-drawer: 12000;
+  --z-mobile-sheet: 12500;
+  --z-mobile-action: 13000;
+  --z-mobile-palette: 13500;
+  --z-mobile-dialog: 14000;
+  --z-mobile-toast: 14500;
   --ui-scrim: rgba(5, 7, 12, 0.56);
   --ui-backdrop-scrim: var(--ui-scrim);
   --ui-shadow-lg: 0 24px 64px rgba(0, 0, 0, .44), 0 4px 14px rgba(0, 0, 0, .24);
@@ -3173,12 +3180,137 @@ html[data-color-scheme="light"] .monitor-page-toggle-track::after {
    the viewport but wheel/touch input has no scroll container to move. */
 @media (min-width: 768px) {
   .ms-app.mode-status .ms-main,
-  .ms-app.mode-settings .ms-main {
+  .ms-app.mode-settings .ms-main,
+  .ms-app.mode-ssh .ms-main {
     height: 100vh;
     min-height: 0;
     overflow-y: auto;
     overscroll-behavior-y: contain;
     scrollbar-gutter: stable;
+  }
+
+  /* Desktop parity for mode-ssh so its workspace sidebar & main grid stay identical to terminal mode. */
+  .ms-app.mode-ssh .ms-main {
+    grid-row: 2;
+    grid-column: 2;
+    position: relative;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-rows: minmax(0, 1fr);
+    min-width: 0;
+    min-height: 0;
+    height: auto;
+    overflow: hidden;
+    scrollbar-gutter: auto;
+    background: var(--workspace-bg);
+  }
+  .ms-app.mode-ssh .ms-sidebar .server-context {
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+  .ms-app.mode-ssh .subnav {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+  .ms-app.mode-ssh:not(.sidebar-collapsed) .ms-sidebar {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) 42px;
+  }
+  .ms-app.mode-ssh:not(.sidebar-collapsed) .ms-sidebar .server-context {
+    display: contents;
+  }
+  .ms-app.mode-ssh:not(.sidebar-collapsed) .ms-sidebar .subnav {
+    grid-row: 1;
+    grid-column: 1 / -1;
+    padding: 10px 10px 6px;
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+  }
+  .ms-app.mode-ssh:not(.sidebar-collapsed) .ms-sidebar .sidebar-footer {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  .ms-app.mode-ssh.sidebar-collapsed {
+    --ms-sidebar-effective-width: 54px;
+  }
+  .ms-app.mode-ssh.sidebar-collapsed .workspace-chrome .workspace-jump {
+    display: none;
+  }
+  .ms-app.mode-ssh.sidebar-collapsed .workspace-chrome .brand {
+    padding: 0;
+    justify-content: center;
+  }
+  .ms-app.mode-ssh.sidebar-collapsed .workspace-chrome .brand-mark,
+  .ms-app.mode-ssh.sidebar-collapsed .workspace-chrome .brand-copy {
+    display: none;
+  }
+  .ms-app.mode-ssh.sidebar-collapsed .ms-sidebar {
+    grid-template-columns: 54px;
+    grid-template-rows: minmax(0, 1fr);
+  }
+  .ms-app.mode-ssh.sidebar-collapsed .ms-sidebar .server-context,
+  .ms-app.mode-ssh.sidebar-collapsed .ms-sidebar .sidebar-resizer {
+    display: none;
+  }
+  .ms-app.mode-ssh.sidebar-collapsed .ms-sidebar .sidebar-footer {
+    grid-column: 1;
+    grid-row: 1;
+    height: auto;
+    flex-direction: column;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 10px;
+    padding: 12px 6px 14px;
+    border-top: 0;
+  }
+  .ms-app.mode-ssh.sidebar-collapsed .sidebar-footer .nav-rail-search {
+    display: inline-flex;
+  }
+  .ms-app.mode-ssh.sidebar-collapsed .sidebar-footer .nav-item {
+    width: 36px;
+    height: 36px;
+    min-height: 36px;
+    flex: 0 0 36px;
+    padding: 0;
+    border-radius: 8px;
+    justify-content: center;
+  }
+  .ms-app.mode-ssh.sidebar-collapsed .sidebar-footer .nav-item .ms-icon {
+    width: 18px;
+    height: 18px;
+  }
+  .ms-app.mode-ssh.sidebar-collapsed .sidebar-footer .nav-item span {
+    display: none;
+  }
+  .ms-app.mode-ssh.sidebar-collapsed .sidebar-footer .nav-item:last-child {
+    margin-top: auto;
+  }
+  .ms-app.mode-ssh.sidebar-collapsed .sidebar-footer .rail-radar {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 6px 0;
+    margin: 2px 0;
+    scrollbar-width: none;
+    border-top: 1px solid color-mix(in srgb, var(--workspace-line) 70%, transparent);
+    border-bottom: 1px solid color-mix(in srgb, var(--workspace-line) 70%, transparent);
+  }
+  .ms-app.mode-ssh.sidebar-collapsed .sidebar-footer .rail-radar::-webkit-scrollbar {
+    display: none;
+  }
+  .ms-app.mode-ssh.sidebar-collapsed .sidebar-footer .rail-radar:empty {
+    display: none;
   }
 }
 
@@ -4232,7 +4364,8 @@ html[data-color-scheme="light"] .monitor-page-toggle-track::after {
   }
 
   .ms-app.mode-status .ms-main,
-  .ms-app.mode-settings .ms-main {
+  .ms-app.mode-settings .ms-main,
+  .ms-app.mode-ssh .ms-main {
     height: calc(100dvh - env(safe-area-inset-bottom, 0px));
     min-height: 0;
     overflow-y: auto;
@@ -4498,7 +4631,7 @@ html[data-color-scheme="light"] .monitor-page-toggle-track::after {
 
 .ms-mobile-workspace-overlay {
   position: fixed;
-  z-index: calc(var(--z-sheet, 12500) - 1);
+  z-index: calc(var(--z-mobile-sheet, var(--z-sheet, 12500)) - 1);
   inset: 0;
   background: var(--ui-backdrop-scrim);
   animation: fpFadeIn 0.15s ease;
@@ -4506,7 +4639,7 @@ html[data-color-scheme="light"] .monitor-page-toggle-track::after {
 
 .ms-mobile-workspace-sheet {
   position: fixed;
-  z-index: var(--z-sheet, 12500);
+  z-index: var(--z-mobile-sheet, var(--z-sheet, 12500));
   right: 0;
   top: var(--mobile-header-height, 48px);
   left: 0;

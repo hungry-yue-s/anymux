@@ -130,7 +130,10 @@ describe('mobile workspace viewport', () => {
     const metricsCss = readFileSync('plugins/metrics/client/css/metrics.css', 'utf8');
 
     expect(mobileCss).toContain('html[data-wallpaper-active] .ms-app .mobile-header');
-    expect(mobileCss).toContain('html[data-wallpaper-active] .mobile-dock');
+    expect(mobileCss).toContain('.ms-app .mobile-dock,.mobile-dock { display:none!important; }');
+    expect(mobileCss).toContain('html[data-wallpaper-active] .ms-mobile-workspace-sheet');
+    expect(mobileCss).toContain('.ms-mobile-tools-grid');
+    expect(mobileCss).toContain('.mobile-host-pill');
     expect(mobileCss).toMatch(/@media \(max-width:480px\)[\s\S]*\.ms-app \.ah-source-grid\s*\{\s*grid-template-columns:1fr;/);
     expect(mobileCss).toContain('.ms-mobile-workspace-filter:focus-visible');
     expect(mobileCss).toContain('@media (prefers-reduced-transparency:reduce)');

@@ -34,7 +34,7 @@ describe('global UI system', () => {
   });
 
   it('lets long status pages scroll without unlocking the terminal viewport', () => {
-    expect(styles).toMatch(/\.ms-app\.mode-status \.ms-main,[\s\S]*?\.ms-app\.mode-settings \.ms-main\s*\{[\s\S]*?height:\s*100vh;[\s\S]*?overflow-y:\s*auto/);
+    expect(styles).toMatch(/\.ms-app\.mode-status \.ms-main,[\s\S]*?\.ms-app\.mode-settings \.ms-main,[\s\S]*?\.ms-app\.mode-ssh \.ms-main\s*\{[\s\S]*?height:\s*100vh;[\s\S]*?overflow-y:\s*auto/);
     expect(styles).toMatch(/@media \(max-width:\s*767px\)[\s\S]*?\.ms-app\.mode-status \.ms-main,[\s\S]*?height:\s*calc\(100dvh - env\(safe-area-inset-bottom, 0px\)\);[\s\S]*?overflow-y:\s*auto/);
     expect(styles).toMatch(/@media \(max-width:\s*767px\)[\s\S]*?\.ms-app\.mode-terminal \.ms-main\s*\{[\s\S]*?height:\s*calc\(100dvh - env\(safe-area-inset-bottom, 0px\)\);[\s\S]*?display:\s*flex;[\s\S]*?flex-direction:\s*column;[\s\S]*?overflow:\s*hidden/);
     expect(styles).toMatch(/\.ms-content\.terminal-mode\s*\{[\s\S]*?width:\s*100%;[\s\S]*?max-width:\s*100%;[\s\S]*?min-width:\s*0;[\s\S]*?flex:\s*1 1 auto/);
@@ -60,6 +60,8 @@ describe('global UI system', () => {
       '--mobile-header-height', '--z-dock', '--z-popover', '--z-menu',
       '--z-sheet', '--z-fp-popover', '--z-fp-lightbox', '--z-modal',
       '--z-block-menu', '--z-palette', '--z-context-menu', '--z-toast',
+      '--z-mobile-edge-handle', '--z-mobile-drawer', '--z-mobile-sheet',
+      '--z-mobile-action', '--z-mobile-palette', '--z-mobile-dialog', '--z-mobile-toast',
       '--ui-backdrop-scrim',
     ].forEach((token) => {
       expect(styles).toContain(token);
@@ -90,7 +92,11 @@ describe('global UI system', () => {
     expect(styles).not.toMatch(/@media \(min-width:768px\) and \(max-width:950px\)\s*\{\s*\.workspace-chrome \.ms-topbar \.crumb \{ display:none; \}/);
     expect(styles).toContain('html.tmux-native-titlebar:not(.tmux-native-fullscreen) .ms-app .mobile-header');
     expect(styles).toMatch(/\.mobile-keyboard-open \.ms-app \.mobile-header\s*\{[^}]*padding-top:\s*env\(safe-area-inset-top,\s*0px\)/);
-    expect(styles).toContain('.ms-app:not(.mode-terminal) .mobile-header { padding-right:240px; }');
+    expect(styles).toContain('.ms-app .mobile-dock,.mobile-dock { display:none!important; }');
+    expect(styles).not.toContain('.ms-app:not(.mode-terminal) .mobile-header { padding-right:240px; }');
+    expect(indexSource).toContain('id="ms-mobile-back"');
+    expect(indexSource).toContain('id="ms-mobile-status-host"');
+    expect(indexSource).toContain('id="ms-mobile-status-more"');
   });
 
   it('escapes HTML via pure strings without DOM allocation and skips FabScene matching on desktop status ticks while pruning stale panes', () => {

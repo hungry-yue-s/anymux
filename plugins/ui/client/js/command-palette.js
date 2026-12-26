@@ -299,6 +299,8 @@ var CommandPalette = (function () {
         route: { name: 'terminal', params: { serverId: current } } });
       add({ display: '运行状态', meta: '当前服务器 · 性能', keywords: 'status performance 监控', icon: 'gauge', section: 'pages',
         serverId: current, route: { name: 'server', params: { serverId: current, section: 'performance' } } });
+      add({ display: 'SSH 管理', meta: '连接配置与凭据', keywords: 'ssh host key 连接 凭据 服务器', icon: 'server', section: 'pages',
+        route: { name: 'ssh', params: {} } });
       add({ display: '设置', meta: '外观与偏好', keywords: 'settings 主题', icon: 'settings', section: 'pages', route: { name: 'settings', params: {} } });
     }
     items.forEach(function (item) { if (item.recent >= 0) item.section = 'recent'; });
@@ -310,10 +312,26 @@ var CommandPalette = (function () {
     });
   }
 
+  var MOBILE_HIDDEN_COMMANDS = {
+    shortcuts: true,
+    'float-block': true,
+    'max-block': true,
+    'close-block': true,
+  };
+
+  function isMobileLayout() {
+    return window.MobileUI ? Boolean(window.MobileUI.isMobile()) : window.innerWidth < 768;
+  }
+
   /** Every plugin's commands (PanelSlots.commands, slots.js), in their order. */
   function commandItems() {
     if (typeof PanelSlots === 'undefined') return [];
-    return PanelSlots.commands.list().map(function (c) {
+    var mobile = isMobileLayout();
+    return PanelSlots.commands.list().filter(function (c) {
+      if (!c) return false;
+      if (mobile && MOBILE_HIDDEN_COMMANDS[c.id]) return false;
+      return true;
+    }).map(function (c) {
       return {
         id: c.id, display: c.title, meta: '', keys: c.keys, keywords: c.keywords, icon: c.icon, run: c.run, kind: '命令',
         key: 'command:' + c.id,
@@ -447,7 +465,7 @@ var CommandPalette = (function () {
     _all = destinations().concat(commandItems());
     _panes = paneItems();
     _hosts = hostItems();
-    var mobile = window.MobileUI ? window.MobileUI.isMobile() : window.innerWidth < 768;
+    var mobile = isMobileLayout();
     _overlay = document.createElement('div');
     _overlay.className = 'cmd-palette-overlay' + (mobile ? ' cmd-palette-is-mobile' : '');
     var tabsHtml = CATEGORIES.map(function (cat) {
@@ -540,6 +558,16 @@ var CommandPalette = (function () {
       }
     });
     document.addEventListener('focusin', trapFocus);
+    if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+      window.AnymuxBackStack.push({
+        id: 'command-palette',
+        level: 4,
+        label: '快速切换',
+        onBack: function (ctx) {
+          close({ restoreFocus: false, fromPopstate: Boolean(ctx && ctx.source === 'popstate') });
+        },
+      });
+    }
     query = query || '';
     var prefix = MODES[query.charAt(0)];
     setMode(prefix ? prefix.mode : 'all', { fromPrefix: !!prefix });
@@ -590,6 +618,12 @@ var CommandPalette = (function () {
 
   function close(restoreFocus) {
     if (!_overlay) return;
+    var fromPopstate = false;
+    var shouldRestore = restoreFocus !== false;
+    if (restoreFocus && typeof restoreFocus === 'object') {
+      fromPopstate = Boolean(restoreFocus.fromPopstate);
+      shouldRestore = restoreFocus.restoreFocus !== false;
+    }
     var opener = _opener;
     document.removeEventListener('focusin', trapFocus);
     _overlay.remove();
@@ -602,7 +636,10 @@ var CommandPalette = (function () {
     _lastPointerY = null;
     _lastSearchState = { mode: '', query: '', poolRef: null, matches: null };
     _fileRequest++;
-    if (restoreFocus !== false && opener && opener.isConnected && !opener.disabled) opener.focus({ preventScroll: true });
+    if (window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+      window.AnymuxBackStack.remove('command-palette', { fromPopstate: fromPopstate });
+    }
+    if (shouldRestore && opener && opener.isConnected && !opener.disabled) opener.focus({ preventScroll: true });
   }
 
   /** One-way handoff to ScratchDrawer for ?lookup and !command in all mode. */

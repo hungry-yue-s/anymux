@@ -40,6 +40,10 @@ describe('PanelSlots on the composed page', () => {
     const appScripts = scripts.filter((src) => src.startsWith('/js/'));
     expect(appScripts[0]).toBe('/js/legacy-storage.js');
     expect(appScripts[1]).toBe('/js/slots.js');
+    expect(at('/js/icon-registry.js')).toBeGreaterThan(at('/js/store.js'));
+    expect(at('/js/icon-registry.js')).toBeLessThan(at('/js/agent-icons-data.js'));
+    expect(at('/js/mobile-back-stack.js')).toBeGreaterThan(at('/js/mobile-ui.js'));
+    expect(at('/js/mobile-back-stack.js')).toBeLessThan(at('/js/app.js'));
   });
 
   it('gives every page.json part a globally unique (slot, order) and keeps render-blocking scripts out of <head>', () => {

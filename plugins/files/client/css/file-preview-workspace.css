@@ -136,7 +136,7 @@ body.fp-side-resizing .fp-side-resizer::after { width: 2px; left: 5px; backgroun
   width: 100%;
   min-width: 0;
   max-width: 100vw;
-  z-index: 10000;
+  z-index: var(--z-mobile-drawer, 12000);
   border-left: 0;
   box-shadow: none;
 }
@@ -147,7 +147,7 @@ body.fp-side-resizing .fp-side-resizer::after { width: 2px; left: 5px; backgroun
   width: 100%;
   min-width: 0;
   max-width: 100vw;
-  z-index: 10000;
+  z-index: var(--z-mobile-drawer, 12000);
   border-left: 0;
   box-shadow: -12px 0 28px rgba(0, 0, 0, 0.22);
 }

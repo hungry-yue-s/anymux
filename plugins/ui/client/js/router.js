@@ -76,7 +76,11 @@
     if (head === 'terminal') return parseTerminal(rest);
     if (head === 'workbench' && rest.length === 2) return { name: 'workbench', params: { serverId: rest[0], viewId: rest[1] } };
     if (head === 'servers' || head === 'server') return parseServers(rest);
-    if (head === 'settings' && rest.length === 0) return { name: 'settings', params: {} };
+    if (head === 'settings') {
+      if (rest.length === 0) return { name: 'settings', params: {} };
+      if (rest.length === 1) return { name: 'settings', params: { section: rest[0] } };
+      return defaultRoute();
+    }
     if (head === 'ssh' && rest.length === 0) return { name: 'ssh', params: {} };
     return defaultRoute();
   }
@@ -102,7 +106,9 @@
       var section = SERVER_SECTIONS.indexOf(p.section) >= 0 ? p.section : 'performance';
       return '#/servers/' + enc(p.serverId) + '/' + section;
     }
-    if (r.name === 'settings') return '#/settings';
+    if (r.name === 'settings') {
+      return p.section ? '#/settings/' + enc(p.section) : '#/settings';
+    }
     if (r.name === 'ssh') return '#/ssh';
     return '#/terminal/' + enc(DEFAULT_SERVER_ID);
   }
@@ -206,10 +212,16 @@
     lastRoute = null;
   }
 
+  function settings(section) {
+    var s = section !== undefined && section !== null ? String(section).trim() : '';
+    return { name: 'settings', params: s ? { section: s } : {} };
+  }
+
   global.Router = {
     DEFAULT_SERVER_ID: DEFAULT_SERVER_ID,
     SERVER_SECTIONS: SERVER_SECTIONS,
     defaultRoute: defaultRoute,
+    settings: settings,
     parse: parse,
     serialize: serialize,
     isSame: isSame,

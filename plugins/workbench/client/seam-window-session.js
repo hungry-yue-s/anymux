@@ -6876,7 +6876,7 @@ export class SeamWindowSession {
     closing.nodes = [];
   }
 
-  _setMobilePaneDrawerOpen(open) {
+  _setMobilePaneDrawerOpen(open, { fromPopstate = false } = {}) {
     const wasOpen = Boolean(this._mobilePaneDrawerOpen);
     const nextOpen = Boolean(open);
     this._mobilePaneDrawerOpen = nextOpen;
@@ -6886,6 +6886,22 @@ export class SeamWindowSession {
     const reducedMotion = Boolean(this.global.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
 
     if (!wasOpen && nextOpen) {
+      if (this.global.AnymuxMobileOverlay?.register) {
+        this.global.AnymuxMobileOverlay.register('mobile-pane-drawer', {
+          level: 2,
+          isOpen: () => Boolean(this._mobilePaneDrawerOpen),
+          close: () => this._closeMobilePaneDrawer(),
+        });
+      }
+      this.global.AnymuxMobileOverlay?.willOpen?.('mobile-pane-drawer', { level: 2 });
+      this.global.AnymuxBackStack?.push?.({
+        id: 'mobile-pane-drawer',
+        level: 2,
+        label: '窗格切换',
+        onBack: (info) => {
+          this._setMobilePaneDrawerOpen(false, { fromPopstate: info?.source === 'popstate' });
+        },
+      });
       this._flushClosingMobilePaneDrawer();
       if (drawer) drawer.hidden = false;
       if (backdrop) backdrop.hidden = false;
@@ -6907,6 +6923,7 @@ export class SeamWindowSession {
     }
 
     if (wasOpen && !nextOpen) {
+      this.global.AnymuxBackStack?.remove?.('mobile-pane-drawer', { fromPopstate: Boolean(fromPopstate) });
       if (this._mobilePaneDrawerOpenTimer != null) {
         this.global.clearTimeout(this._mobilePaneDrawerOpenTimer);
         this._mobilePaneDrawerOpenTimer = null;
@@ -7007,6 +7024,9 @@ export class SeamWindowSession {
     const headerHost = (!this.parked && this.visible) ? doc.querySelector?.('.mobile-header') : null;
     const activeRich = this.isActivePaneRich();
     if (!this._isMobile() || (!headerHost && this.panes.size <= 1 && !activeRich)) {
+      if (this._mobilePaneDrawerOpen) {
+        this.global.AnymuxBackStack?.remove?.('mobile-pane-drawer', { fromPopstate: false });
+      }
       this._mobilePaneDrawerOpen = false;
       this._mobilePaneDrawerContentSig = null;
       this._removeMobileHeaderSwitcher();
@@ -7022,6 +7042,9 @@ export class SeamWindowSession {
     const activeIdx = Math.max(0, sorted.findIndex((item) => item.paneId === this.activePaneId));
     const activeEntry = sorted[activeIdx] || sorted[0];
     if (!activeEntry) {
+      if (this._mobilePaneDrawerOpen) {
+        this.global.AnymuxBackStack?.remove?.('mobile-pane-drawer', { fromPopstate: false });
+      }
       this._mobilePaneDrawerOpen = false;
       this._mobilePaneDrawerContentSig = null;
       this._removeMobileHeaderSwitcher();

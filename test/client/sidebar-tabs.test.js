@@ -1240,6 +1240,7 @@ describe('tabs in the order the user puts them', () => {
     const workspaceFilesCss = fs.readFileSync('plugins/files/client/css/file-preview-workspace.css', 'utf8');
 
     expect(workspaceFilesCss).toMatch(/\.fp-overlay\.fp-side\.fp-dock\.fp-dock-mobile-drawer\s*\{[^}]*max-width:\s*100vw/);
+    expect(workspaceFilesCss).toMatch(/\.fp-overlay\.fp-side\.fp-dock\.fp-dock-mobile-drawer\s*\{[^}]*z-index:\s*var\(--z-mobile-drawer,\s*12000\)/);
     expect(workspaceFilesCss).toMatch(/\.fp-overlay\.fp-side\.fp-dock\.fp-dock-mobile-drawer\s*\{[^}]*border-left:\s*0/);
     expect(workspaceFilesCss).toMatch(/\.fp-overlay\.fp-side\.fp-dock\.fp-dock-mobile-drawer:not\(\.fp-has-back\)\s+\.fp-header\s+\.fp-btn-back\s*\{\s*display:\s*none;\s*\}/);
     expect(workspaceFilesCss).toMatch(/\.fp-overlay\.fp-side\.fp-dock\.fp-dock-mobile-drawer\s*\{[^}]*backdrop-filter:\s*blur\(/);
@@ -1250,6 +1251,8 @@ describe('tabs in the order the user puts them', () => {
     expect(mobileFilesCss).toMatch(/\.fp-header\s+\.fp-btn-back\s*\{[^}]*white-space:\s*nowrap/);
 
     const filesCss = fs.readFileSync('plugins/files/client/css/files.css', 'utf8');
+    expect(filesCss).toMatch(/\.fp-dock\.fp-dock-mobile-drawer\s*\{[^}]*z-index:\s*var\(--z-mobile-drawer,\s*12000\)/);
+    expect(filesCss).toMatch(/\.fp-dock\.fp-dock-mobile-drawer-closing\s*\{[^}]*z-index:\s*var\(--z-mobile-drawer,\s*12000\)/);
     expect(filesCss).toContain('.fp-dock.fp-dock-mobile-drawer-closing');
     expect(filesCss).toContain('.fp-dock.fp-dock-desktop-closing');
     expect(filesCss).toContain('@keyframes fp-restore-in');
@@ -1365,5 +1368,52 @@ describe('tabs in the order the user puts them', () => {
     expect(desktopDock.classList.contains('fp-dock-desktop-closing')).toBe(false);
     expect(desktopDock.style.position).toBe('');
     expect(desktopDock.isConnected).toBe(false);
+  });
+
+  it('registers mobile dock drawer with AnymuxBackStack on open and unwinds cleanly on popstate or UI close', async () => {
+    const mobileCtx = setup({ context: null, width: 390 });
+    const { win, doc, preview } = mobileCtx;
+    const stack = [];
+    const backPush = vi.fn((entry) => {
+      const idx = stack.findIndex((e) => e.id === entry.id);
+      if (idx >= 0) stack.splice(idx, 1);
+      stack.push(entry);
+    });
+    const backRemove = vi.fn((id) => {
+      const idx = stack.findIndex((e) => e.id === id);
+      if (idx >= 0) stack.splice(idx, 1);
+    });
+    win.AnymuxBackStack = { push: backPush, remove: backRemove };
+
+    const saved = JSON.stringify({
+      version: 1,
+      tabs: [{ path: '/tmp/one.md', paneId: '%1' }],
+      activePath: '/tmp/one.md',
+      hidden: false,
+    });
+    win.localStorage.setItem(preview._test.dockStateKey('local', '@0', INSTANCE), saved);
+    await preview.switchDockContext('local', '@0', INSTANCE);
+
+    // Open mobile drawer via trigger -> pushes fp-mobile-drawer at level 1
+    doc.querySelector('.fp-mobile-dock-trigger').click();
+    expect(preview.isMobileDrawerOpen()).toBe(true);
+    expect(backPush).toHaveBeenCalledWith(expect.objectContaining({ id: 'fp-mobile-drawer', level: 1 }));
+
+    // System back (popstate) closes mobile drawer without looping history.back()
+    backRemove.mockClear();
+    const entry = stack.find((e) => e.id === 'fp-mobile-drawer');
+    expect(entry).toBeTruthy();
+    entry.onBack({ source: 'popstate', id: 'fp-mobile-drawer' });
+    expect(preview.isMobileDrawerOpen()).toBe(false);
+    expect(doc.querySelector('.fp-dock.fp-dock-mobile-drawer')).toBeNull();
+    expect(backRemove).toHaveBeenCalledWith('fp-mobile-drawer', { fromPopstate: true });
+
+    // Reopen and close via UI "< 终端" button -> removes with fromPopstate: false
+    backRemove.mockClear();
+    doc.querySelector('.fp-mobile-dock-trigger').click();
+    expect(preview.isMobileDrawerOpen()).toBe(true);
+    doc.querySelector('.fp-mobile-drawer-close').click();
+    expect(preview.isMobileDrawerOpen()).toBe(false);
+    expect(backRemove).toHaveBeenCalledWith('fp-mobile-drawer', { fromPopstate: false });
   });
 });

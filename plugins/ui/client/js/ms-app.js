@@ -380,6 +380,10 @@
       }
 
       if (route.name === 'settings') {
+        if (route.params && route.params.section && global.ServersPage) {
+          const matched = global.AppShell.settingsSection(route.params.section);
+          global.ServersPage.settingsSection = (matched && matched.id) || route.params.section;
+        }
         view.classList.remove('terminal-mode');
         view.innerHTML = global.ServersPage.renderSettings();
         const settings = global.AppShell.settingsSection(global.ServersPage.settingsSection);
@@ -1476,9 +1480,18 @@
 
         const settingsTarget = event.target.closest('[data-settings-section]');
         if (settingsTarget) {
-          global.ServersPage.settingsSection = settingsTarget.dataset.settingsSection;
-          global.AppShell.render();
-          this._onRoute(global.Router.current()).catch((err) => this._reportRouteFailure(err));
+          const section = settingsTarget.dataset.settingsSection;
+          global.ServersPage.settingsSection = section;
+          const targetRoute = typeof global.Router?.settings === 'function'
+            ? global.Router.settings(section)
+            : { name: 'settings', params: { section } };
+          const currentRoute = global.Router.current();
+          if (typeof global.Router?.isSame === 'function' && !global.Router.isSame(currentRoute, targetRoute)) {
+            global.Router.go(targetRoute);
+          } else {
+            global.AppShell.render();
+            this._onRoute(currentRoute).catch((err) => this._reportRouteFailure(err));
+          }
           return;
         }
 
@@ -1554,7 +1567,11 @@
         cancelRadarClose();
         global.AppShell?.hideRailRadarPopover?.();
         global.AppShell.hideServerPicker();
-        if (!this._isMobileLayout()) global.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
+        if (!this._isMobileLayout()) {
+          global.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
+          global.AppShell.closeMobileToolsSheet?.({ restoreFocus: false });
+          global.AppShell.closeMobileHostSheet?.({ restoreFocus: false });
+        }
       });
 
       this._bindResizer();
@@ -2068,11 +2085,168 @@
         }
         return;
       }
-      if (action === 'server-switcher' || action === 'mobile-server') {
+      if (action === 'server-switcher') {
+        global.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
+        global.AppShell.showServerPicker(node);
+        return;
+      }
+      if (action === 'mobile-server') {
+        if (this._isMobileLayout()) {
+          if (global.AppShell.isMobileWorkspaceOpen?.()) {
+            global.AppShell.toggleMobileWorkspaceHostMode?.();
+          } else {
+            global.AppShell.openMobileHostSheet?.();
+          }
+          return;
+        }
         const anchor = node.closest('#ms-mobile-workspace-sheet')
           ? global.AppShell._mobileWorkspaceTrigger() : node;
         global.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
         global.AppShell.showServerPicker(anchor);
+        return;
+      }
+      if (action === 'mobile-back') {
+        global.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
+        global.AppShell.closeMobileToolsSheet?.({ restoreFocus: false });
+        global.AppShell.closeMobileHostSheet?.({ restoreFocus: false });
+        const currentRoute = global.Router.current();
+        if (currentRoute && currentRoute.name === 'settings' && currentRoute.params && currentRoute.params.section) {
+          global.Router.go({ name: 'settings', params: {} });
+          return;
+        }
+        const target = typeof global.AppShell.lastTerminalRoute === 'function'
+          ? global.AppShell.lastTerminalRoute(currentRoute)
+          : { name: 'terminal', params: { serverId: global.AppShell.terminalHomeServerId(currentRoute) } };
+        global.Router.go(target);
+        return;
+      }
+      if (action === 'mobile-status-host-picker') {
+        global.AppShell.openMobileHostSheet?.({ mode: 'status' });
+        return;
+      }
+      if (action === 'mobile-host-close') {
+        global.AppShell.closeMobileHostSheet?.();
+        return;
+      }
+      if (action === 'mobile-status-select-host') {
+        const targetId = node.dataset.serverId || serverId;
+        const currentRoute = global.Router.current();
+        const currentSection = (currentRoute && currentRoute.name === 'server' && currentRoute.params && currentRoute.params.section)
+          || global.AppShell.defaultStatusSection();
+        const nextSection = global.AppShell.resolveStatusSection(targetId, currentSection);
+        global.AppShell.closeMobileHostSheet?.({ restoreFocus: false });
+        global.Router.go({ name: 'server', params: { serverId: targetId, section: nextSection } });
+        return;
+      }
+      if (action === 'mobile-status-more') {
+        const targetId = node.dataset.serverId || global.AppShell.statusServerId(global.Router.current());
+        const server = global.AppShell.server(targetId);
+        if (!server || !global.ContextMenu || typeof global.ContextMenu.open !== 'function') return;
+        const workspace = global.AppShell.workspace(targetId);
+        const iconOf = (name) => (global.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function'
+          ? global.AnymuxIcons.svg(name, { size: 18, className: 'ms-icon' })
+          : global.AppShell.icon(name));
+        const items = [
+          {
+            label: '立即检测',
+            icon: iconOf('refresh'),
+            action: () => this._handleAction('probe', { dataset: { serverId: targetId }, closest: () => null }),
+          },
+        ];
+        if (!server.immutable) {
+          items.push({
+            label: '编辑服务器',
+            icon: iconOf('edit') || iconOf('settings'),
+            action: () => this._handleAction('edit-server', { dataset: { serverId: targetId }, closest: () => null }),
+          });
+        }
+        if (workspace && workspace.provider !== 'unavailable') {
+          items.push({ separator: true });
+          items.push({
+            label: '打开工作区',
+            icon: iconOf('terminal'),
+            action: () => {
+              global.Router.go({ name: 'terminal', params: { serverId: targetId } });
+            },
+          });
+        }
+        global.ContextMenu.open({
+          label: (server.name || targetId) + ' · 主机操作',
+          items,
+          returnFocus: node,
+        });
+        return;
+      }
+      if (action === 'mobile-workspace-host-toggle') {
+        global.AppShell.toggleMobileWorkspaceHostMode?.();
+        return;
+      }
+      if (action === 'mobile-workspace-select-host') {
+        const targetId = node.dataset.serverId || serverId;
+        const currentRoute = global.Router.current();
+        const mode = global.AppShell.mode(currentRoute);
+        const health = global.AppShell.health(targetId);
+        const broken = ['offline', 'auth_required', 'host_key_error'].includes(health && health.state);
+        if (targetId === global.AppShell.activeServerId() && global.AppShell.isMobileWorkspaceOpen?.()) {
+          global.AppShell.setMobileWorkspaceHostMode?.(false);
+          return;
+        }
+        global.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
+        global.AppShell.closeMobileHostSheet?.({ restoreFocus: false });
+        if (mode === 'status') {
+          const section = (currentRoute && currentRoute.params && currentRoute.params.section)
+            || global.AppShell.defaultStatusSection();
+          global.Router.go({
+            name: 'server',
+            params: { serverId: targetId, section: global.AppShell.resolveStatusSection(targetId, section) },
+          });
+          return;
+        }
+        global.Router.go(broken
+          ? { name: 'server', params: { serverId: targetId, section: 'connection' } }
+          : { name: 'terminal', params: { serverId: targetId } });
+        return;
+      }
+      if (action === 'mobile-tools-sheet') {
+        global.AppShell.openMobileToolsSheet?.();
+        return;
+      }
+      if (action === 'mobile-tools-close') {
+        global.AppShell.closeMobileToolsSheet?.();
+        return;
+      }
+      if (action === 'mobile-tool-launch') {
+        const toolId = node.dataset.toolId;
+        global.AppShell.closeMobileToolsSheet?.({ restoreFocus: false });
+        if (toolId === 'search') {
+          if (global.CommandPalette && typeof global.CommandPalette.open === 'function') {
+            global.CommandPalette.open(node);
+          }
+          return;
+        }
+        if (toolId === 'ssh') {
+          global.Router.go({ name: 'ssh', params: {} });
+          return;
+        }
+        if (toolId === 'scratch-drawer') {
+          if (global.ScratchDrawer && typeof global.ScratchDrawer.open === 'function') {
+            global.ScratchDrawer.open();
+            return;
+          }
+          const sdCmd = global.PanelSlots?.commands?.get?.('scratch-drawer');
+          if (sdCmd && typeof sdCmd.run === 'function') {
+            sdCmd.run();
+            return;
+          }
+          global.AppShell.toast('便签抽屉暂不可用');
+          return;
+        }
+        const cmd = global.PanelSlots?.commands?.get?.(toolId);
+        if (cmd && typeof cmd.run === 'function') {
+          cmd.run();
+          return;
+        }
+        global.AppShell.toast('当前未启用该工具');
         return;
       }
       if (action === 'session-switcher') {
@@ -2177,6 +2351,8 @@
       }
       if (action === 'add-server') {
         global.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
+        global.AppShell.closeMobileHostSheet?.({ restoreFocus: false });
+        global.AppShell.closeMobileToolsSheet?.({ restoreFocus: false });
         this.openAddServer();
         return;
       }
@@ -3285,14 +3461,29 @@
       if (initial && typeof initial.focus === 'function') {
         try { initial.focus(); } catch (_e) { /* ignore focus errors */ }
       }
+      if (global.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
+        global.AnymuxBackStack.push({
+          id: 'ms-modal',
+          level: 4,
+          label: title || '弹窗',
+          onBack: (ctx) => {
+            this.closeModal({ fromPopstate: Boolean(ctx && ctx.source === 'popstate') });
+          },
+        });
+      }
     },
 
-    closeModal() {
+    closeModal(options = {}) {
       const backdrop = global.document.getElementById('ms-modal');
       this._teardownModalListeners();
       if (backdrop) {
         backdrop.hidden = true;
         backdrop.innerHTML = '';
+      }
+      if (global.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
+        global.AnymuxBackStack.remove('ms-modal', {
+          fromPopstate: Boolean(options && options.fromPopstate),
+        });
       }
       const prev = this._modalReturnFocus;
       this._modalReturnFocus = null;

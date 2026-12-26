@@ -118,12 +118,17 @@
     }
     var picker = {
       overlay: overlay, box: box, body: body, input: input,
-      close: function (reason) {
+      close: function (reason, closeOpts) {
         if (!overlay.isConnected) return;
         document.removeEventListener('keydown', onKeyDown, true);
         document.removeEventListener('focusin', onFocusIn);
         overlay.remove();
         _picker = null;
+        if (window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+          window.AnymuxBackStack.remove('workspace-picker', {
+            fromPopstate: Boolean(closeOpts && closeOpts.fromPopstate),
+          });
+        }
         if (options.onClose) options.onClose(reason || 'dismiss');
         if (previous && previous.focus && previous.isConnected) previous.focus({ preventScroll: true });
       },
@@ -133,6 +138,16 @@
     document.addEventListener('keydown', onKeyDown, true);
     document.addEventListener('focusin', onFocusIn);
     _picker = picker;
+    if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+      window.AnymuxBackStack.push({
+        id: 'workspace-picker',
+        level: 4,
+        label: options.title || '选择器',
+        onBack: function (ctx) {
+          picker.close('dismiss', { fromPopstate: Boolean(ctx && ctx.source === 'popstate') });
+        },
+      });
+    }
     if ((input || esc) && typeof (input || esc).focus === 'function') (input || esc).focus();
     setTimeout(function () {
       if (overlay.isConnected && !box.contains(document.activeElement)) (input || esc).focus();

@@ -146,7 +146,7 @@
     svg.setAttribute('aria-hidden', 'true');
     svg.setAttribute('fill', 'none');
     svg.setAttribute('stroke', 'currentColor');
-    svg.setAttribute('stroke-width', '1.8');
+    svg.setAttribute('stroke-width', '1.75');
     svg.setAttribute('stroke-linecap', 'round');
     svg.setAttribute('stroke-linejoin', 'round');
     paths.forEach(function (def) {
@@ -155,6 +155,25 @@
       svg.appendChild(shape);
     });
     return svg;
+  }
+
+  function registryIcon(doc, name, fallbackPaths, opts) {
+    if (global.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function') {
+      var markup = global.AnymuxIcons.svg(name, opts);
+      if (markup) {
+        var holder = doc.createElement('div');
+        holder.innerHTML = markup;
+        if (holder.firstElementChild) return holder.firstElementChild;
+      }
+    }
+    return svgIcon(doc, fallbackPaths);
+  }
+
+  function stickyNoteIcon(doc, size) {
+    return registryIcon(doc, 'sticky-note', [
+      { tag: 'path', attrs: { d: 'M15 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h9l7-7V5a2 2 0 0 0-2-2z' } },
+      { tag: 'path', attrs: { d: 'M14 21v-7h7' } },
+    ], { size: size || 'sm' });
   }
 
   function drawerTriggerSvg(doc) {
@@ -315,6 +334,9 @@
   }
 
   function isMobileViewport(doc) {
+    if (global.MobileUI && typeof global.MobileUI.isMobile === 'function') {
+      return Boolean(global.MobileUI.isMobile());
+    }
     var vw = Number(global.innerWidth) || (doc && doc.documentElement && doc.documentElement.clientWidth) || 0;
     if (vw > 0 && vw < 768) return true;
     if (typeof global.matchMedia === 'function') {
@@ -2504,32 +2526,49 @@
 
   function renderFromState(opts) {
     if (!drawerEl) return;
+    var mobile = isMobileViewport(global.document);
     var activeTab = VALID_TABS.has(state.prefs.activeTab) ? state.prefs.activeTab : 'scratchpad';
+    if (mobile && activeTab === 'shell') activeTab = 'scratchpad';
     TABS.forEach(function (t) {
       var active = t.id === activeTab;
       if (tabButtons[t.id]) {
         tabButtons[t.id].classList.toggle('is-active', active);
         tabButtons[t.id].setAttribute('aria-selected', String(active));
+        if (t.id === 'shell') tabButtons[t.id].hidden = mobile;
       }
       if (panelEls[t.id]) {
         panelEls[t.id].classList.toggle('is-active', active);
+        if (t.id === 'shell') panelEls[t.id].hidden = mobile;
       }
     });
 
     syncDrawerLayout();
 
-    var h = clampDrawerHeight(state.prefs.height || 340);
-    if (activeTab === 'shell' && h < SHELL_MIN_HEIGHT) {
-      h = clampDrawerHeight(SHELL_MIN_HEIGHT);
+    drawerEl.classList.toggle('is-mobile-sheet', mobile);
+    drawerEl.setAttribute('aria-modal', mobile ? 'true' : 'false');
+    if (mobile) {
+      drawerEl.style.height = '';
+    } else {
+      var h = clampDrawerHeight(state.prefs.height || 340);
+      if (activeTab === 'shell' && h < SHELL_MIN_HEIGHT) {
+        h = clampDrawerHeight(SHELL_MIN_HEIGHT);
+      }
+      drawerEl.style.height = h + 'px';
     }
-    drawerEl.style.height = h + 'px';
-    drawerEl.classList.toggle('is-pinned', Boolean(state.prefs.pinned));
-    drawerEl.classList.toggle('is-translucent', Boolean(state.prefs.translucent));
-    if (translucentBtn) translucentBtn.setAttribute('aria-pressed', String(Boolean(state.prefs.translucent)));
-    if (pinBtn) pinBtn.setAttribute('aria-pressed', String(Boolean(state.prefs.pinned)));
+    drawerEl.classList.toggle('is-pinned', !mobile && Boolean(state.prefs.pinned));
+    drawerEl.classList.toggle('is-translucent', !mobile && Boolean(state.prefs.translucent));
+    if (translucentBtn) {
+      translucentBtn.hidden = mobile;
+      translucentBtn.setAttribute('aria-pressed', String(!mobile && Boolean(state.prefs.translucent)));
+    }
+    if (pinBtn) {
+      pinBtn.hidden = mobile;
+      pinBtn.setAttribute('aria-pressed', String(!mobile && Boolean(state.prefs.pinned)));
+    }
+    if (resizerEl) resizerEl.hidden = mobile;
     if (shellFollowCwdBtn) shellFollowCwdBtn.setAttribute('aria-pressed', String(Boolean(state.prefs.followCwd)));
     if (backdropEl) {
-      backdropEl.classList.toggle('is-open', isOpenFlag && !state.prefs.pinned);
+      backdropEl.classList.toggle('is-open', isOpenFlag && (mobile || !state.prefs.pinned));
     }
 
     renderScratchpadPanel(opts);
@@ -2541,11 +2580,13 @@
 
   function syncOpenClasses() {
     if (!drawerEl) return;
+    var mobile = isMobileViewport(global.document);
     drawerEl.classList.toggle('is-open', isOpenFlag);
+    drawerEl.classList.toggle('is-mobile-sheet', mobile);
     drawerEl.setAttribute('aria-hidden', String(!isOpenFlag));
     if ('inert' in drawerEl) drawerEl.inert = !isOpenFlag;
     if (backdropEl) {
-      backdropEl.classList.toggle('is-open', isOpenFlag && !state.prefs.pinned);
+      backdropEl.classList.toggle('is-open', isOpenFlag && (mobile || !state.prefs.pinned));
     }
     if (edgeTriggerEl) {
       edgeTriggerEl.hidden = isOpenFlag;
@@ -2555,9 +2596,18 @@
       topbarTriggerEl.classList.toggle('is-active', isOpenFlag);
       topbarTriggerEl.setAttribute('aria-expanded', String(isOpenFlag));
     }
-    if (mobileTriggerEl) {
-      mobileTriggerEl.classList.toggle('is-active', isOpenFlag);
-      mobileTriggerEl.setAttribute('aria-expanded', String(isOpenFlag));
+  }
+
+  var mobileOverlayRegistered = false;
+  function ensureMobileOverlayRegistered() {
+    if (mobileOverlayRegistered) return;
+    if (global.AnymuxMobileOverlay && typeof global.AnymuxMobileOverlay.register === 'function') {
+      global.AnymuxMobileOverlay.register('scratch-drawer', {
+        level: 2,
+        isOpen: function () { return isOpenFlag; },
+        close: function () { close({ restoreFocus: false }); },
+      });
+      mobileOverlayRegistered = true;
     }
   }
 
@@ -2585,15 +2635,22 @@
 
   function open(tab, options) {
     ensureMounted();
+    ensureMobileOverlayRegistered();
     var opts = options || {};
+    var mobile = isMobileViewport(global.document);
     syncContextBaseline();
     if (!isOpenFlag && global.document && global.document.activeElement && !drawerEl.contains(global.document.activeElement)) {
       previousFocus = global.document.activeElement;
     }
     closeMobileFabDrawerIfOpen();
+    if (mobile && global.AnymuxMobileOverlay && typeof global.AnymuxMobileOverlay.willOpen === 'function') {
+      global.AnymuxMobileOverlay.willOpen('scratch-drawer', { level: 2 });
+    }
     var prevActiveTab = state.prefs.activeTab;
-    if (tab && VALID_TABS.has(tab)) {
-      state.prefs.activeTab = tab;
+    var requestedTab = tab;
+    if (mobile && requestedTab === 'shell') requestedTab = 'scratchpad';
+    if (requestedTab && VALID_TABS.has(requestedTab)) {
+      state.prefs.activeTab = requestedTab;
       explicitTab = true;
     }
     if (opts.scope && VALID_SCOPES.has(opts.scope)) {
@@ -2617,15 +2674,26 @@
     renderFromState();
     syncOpenClasses();
 
-    if (tab && VALID_TABS.has(tab) && !opts.skipPersistTab && (!hasServerState || tab !== prevActiveTab)) {
+    if (global.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
+      global.AnymuxBackStack.push({
+        id: 'scratch-drawer',
+        level: 2,
+        label: '便签',
+        onBack: function (info) {
+          close({ fromPopstate: Boolean(info && info.source === 'popstate') });
+        },
+      });
+    }
+
+    if (requestedTab && VALID_TABS.has(requestedTab) && !opts.skipPersistTab && (!hasServerState || requestedTab !== prevActiveTab)) {
       // Persist active tab without blocking UI open
-      commitPatch({ prefs: { activeTab: tab } });
+      commitPatch({ prefs: { activeTab: requestedTab } });
     }
 
     var p = ensureLoaded().then(function () {
       if (!isOpenFlag) return null;
       renderFromState();
-      if (state.prefs.activeTab === 'shell' && !opts.skipShellConnect) {
+      if (!isMobileViewport(global.document) && state.prefs.activeTab === 'shell' && !opts.skipShellConnect) {
         return ensureShellConnected();
       }
       return null;
@@ -2642,6 +2710,9 @@
     var opts = options || {};
     isOpenFlag = false;
     syncOpenClasses();
+    if (global.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
+      global.AnymuxBackStack.remove('scratch-drawer', { fromPopstate: Boolean(opts.fromPopstate) });
+    }
     if (shellWs && shellWs.readyState === WebSocket.OPEN) {
       shellWs.send(JSON.stringify({ type: 'visibility', visible: false }));
     }
@@ -2693,18 +2764,20 @@
   function buildDrawerDom(doc) {
     backdropEl = el(doc, 'div', 'sd-drawer-backdrop');
     backdropEl.addEventListener('click', function () {
-      if (!state.prefs.pinned) close();
+      if (isMobileViewport(doc) || !state.prefs.pinned) close();
     });
 
     drawerEl = el(doc, 'section', 'sd-drawer');
     drawerEl.setAttribute('role', 'dialog');
     drawerEl.setAttribute('aria-modal', 'false');
-    drawerEl.setAttribute('aria-label', '下拉抽屉');
+    drawerEl.setAttribute('aria-label', '便签与快捷抽屉');
     drawerEl.setAttribute('aria-hidden', 'true');
     if ('inert' in drawerEl) drawerEl.inert = true;
 
     // Header
     var header = el(doc, 'header', 'sd-header');
+    var brandEl = el(doc, 'span', 'sd-mobile-brand');
+    brandEl.append(stickyNoteIcon(doc, 'sm'));
     var tabsWrap = el(doc, 'div', 'sd-tabs');
     tabsWrap.setAttribute('role', 'tablist');
     TABS.forEach(function (t) {
@@ -2753,11 +2826,11 @@
     closeBtn.title = '收起 (Esc)';
     closeBtn.setAttribute('aria-label', '收起抽屉');
     closeBtn.dataset.sdAction = 'close';
-    closeBtn.appendChild(svgIcon(doc, [{ tag: 'path', attrs: { d: 'M18 6 6 18M6 6l12 12' } }]));
+    closeBtn.appendChild(registryIcon(doc, 'x', [{ tag: 'path', attrs: { d: 'M18 6 6 18M6 6l12 12' } }], { size: 'md' }));
     closeBtn.addEventListener('click', function () { close(); });
 
     controls.append(syncStatusEl, translucentBtn, pinBtn, closeBtn);
-    header.append(tabsWrap, controls);
+    header.append(brandEl, tabsWrap, controls);
 
     // Body
     var body = el(doc, 'div', 'sd-body');
@@ -3188,22 +3261,12 @@
       }
     }
 
-    // 3. Mobile header toggle button inside .mobile-header
-    var mobileHeader = doc.querySelector('.mobile-header');
-    if (mobileHeader && (!mobileTriggerEl || !mobileTriggerEl.isConnected)) {
-      mobileTriggerEl = el(doc, 'button', 'mobile-header-action sd-mobile-trigger');
-      mobileTriggerEl.type = 'button';
-      mobileTriggerEl.setAttribute('aria-label', '下拉抽屉');
-      mobileTriggerEl.setAttribute('aria-expanded', 'false');
-      mobileTriggerEl.appendChild(drawerTriggerSvg(doc));
-      mobileTriggerEl.addEventListener('click', function () { toggle(); });
-      var mobileTools = doc.getElementById('ms-mobile-tools');
-      if (mobileTools && mobileTools.parentElement === mobileHeader) {
-        mobileHeader.insertBefore(mobileTriggerEl, mobileTools);
-      } else {
-        mobileHeader.appendChild(mobileTriggerEl);
-      }
+    // 3. Mobile no longer injects a cryptic .sd-mobile-trigger into .mobile-header;
+    // ScratchDrawer is launched from the WorkspaceSheet Tools sheet or CommandPalette.
+    if (mobileTriggerEl && mobileTriggerEl.isConnected) {
+      mobileTriggerEl.remove();
     }
+    mobileTriggerEl = null;
   }
 
   var BLOCKING_OVERLAY_SELECTOR = [

@@ -1734,6 +1734,95 @@ var FilePreview = (function () {
     }
   }
 
+  var _modalDirTrail = [];
+
+  function _pushMobileDrawerBack() {
+    if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+      window.AnymuxBackStack.push({
+        id: 'fp-mobile-drawer',
+        level: 1,
+        label: '预览抽屉',
+        onBack: _handleMobileDrawerBack,
+      });
+    }
+  }
+
+  function _removeMobileDrawerBack(fromPopstate) {
+    if (window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+      window.AnymuxBackStack.remove('fp-mobile-drawer', { fromPopstate: Boolean(fromPopstate) });
+    }
+  }
+
+  function _handleMobileDrawerBack(info) {
+    if (_dirContext && (!_currentFile || !_currentFile.isDirectory)) {
+      var backParent = _dirContext;
+      _dirContext = null;
+      openFile(backParent, _currentPaneId, { source: _currentSource });
+      _pushMobileDrawerBack();
+      return;
+    }
+    _closeMobileDockDrawer({ fromPopstate: Boolean(info && info.source === 'popstate') });
+  }
+
+  function _pushMobileModalBack() {
+    if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+      window.AnymuxBackStack.push({
+        id: 'fp-mobile-modal',
+        level: 1,
+        label: '文件预览',
+        onBack: _handleMobileModalBack,
+      });
+    }
+  }
+
+  function _removeMobileModalBack(fromPopstate) {
+    if (window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+      window.AnymuxBackStack.remove('fp-mobile-modal', { fromPopstate: Boolean(fromPopstate) });
+    }
+  }
+
+  function _handleMobileModalBack(info) {
+    var fromPopstate = Boolean(info && info.source === 'popstate');
+    if (typeof document !== 'undefined') {
+      if (typeof document.__fpActiveSvgDialogClose === 'function') {
+        document.__fpActiveSvgDialogClose();
+        _pushMobileModalBack();
+        return;
+      }
+      if (typeof document.__fpActiveMermaidDialogClose === 'function') {
+        document.__fpActiveMermaidDialogClose();
+        _pushMobileModalBack();
+        return;
+      }
+    }
+    if (_shareDialogClose) {
+      _shareDialogClose(false);
+      _pushMobileModalBack();
+      return;
+    }
+    if (_actionMenu) {
+      _closeActionMenu();
+      _pushMobileModalBack();
+      return;
+    }
+    if (_dirContext && (!_currentFile || !_currentFile.isDirectory)) {
+      var parent = _dirContext;
+      _dirContext = null;
+      openFile(parent, _currentPaneId, { source: _currentSource });
+      return;
+    }
+    if (_modalDirTrail.length > 0 && _overlay && _placement === 'modal') {
+      var prevDir = _modalDirTrail.pop();
+      var bodyEl = _overlay.querySelector('.fp-body');
+      if (bodyEl) {
+        _navDir(bodyEl, prevDir, { fromBack: true });
+        _pushMobileModalBack();
+        return;
+      }
+    }
+    close({ fromPopstate: fromPopstate });
+  }
+
   function _openMobileDockDrawer() {
     if (!_isDockOverlayMode() || _dockTabs.length === 0) return false;
     var wasAlreadyOpen = Boolean(
@@ -1757,14 +1846,18 @@ var FilePreview = (function () {
     _activateDockTab(_activeDockTabId || _dockTabs[0].id);
     _syncMobileDrawerPromote();
     _syncMobileDockTrigger();
+    _pushMobileDrawerBack();
     if (!wasAlreadyOpen) _animateMobileDrawerIn(_dockOverlay);
     return true;
   }
 
-  function _closeMobileDockDrawer(silent) {
+  function _closeMobileDockDrawer(silentOrOpts) {
+    var silent = typeof silentOrOpts === 'boolean' ? silentOrOpts : Boolean(silentOrOpts && silentOrOpts.silent);
+    var fromPopstate = Boolean(silentOrOpts && typeof silentOrOpts === 'object' && silentOrOpts.fromPopstate === true);
     _cancelDockMotion(false);
     _overlayOpen = false;
     document.body.classList.remove('fp-mobile-drawer-open');
+    _removeMobileDrawerBack(fromPopstate);
     var canAnimateExit = Boolean(
       !silent
       && _dockOverlay
@@ -2393,10 +2486,13 @@ var FilePreview = (function () {
     _overlayOpen = false;
     _overlayDirty = false;
     document.body.classList.remove('fp-mobile-drawer-open');
+    _removeMobileDrawerBack(false);
     _removeMobileDockTrigger();
     var separateOverlay = _overlay && _overlay !== _dockOverlay ? _overlay : null;
     var keepModal = preserveModal && separateOverlay;
     if (!keepModal) {
+      _removeMobileModalBack(false);
+      _modalDirTrail = [];
       if (_shareDialogClose) _shareDialogClose(false);
       _previewGeneration++;
       _previewReady = false;
@@ -2448,6 +2544,8 @@ var FilePreview = (function () {
   function _dockCurrentPreview() {
     if (!_overlay || _placement === 'side' || (!_canDockRight() && !(_isDockOverlayMode() && _overlayOpen))) return false;
     _dockRestoreDeferred = false;
+    _removeMobileModalBack(false);
+    _modalDirTrail = [];
     var modalOverlay = _overlay;
     var modal = modalOverlay.querySelector('.fp-modal');
     if (!modal) return false;
@@ -2925,6 +3023,7 @@ var FilePreview = (function () {
         if (_dockOverlay.parentNode !== document.body) document.body.appendChild(_dockOverlay);
         _overlayOpen = true;
         document.body.classList.add('fp-mobile-drawer-open');
+        _pushMobileDrawerBack();
         _animateMobileDrawerIn(_dockOverlay);
       }
       if (!_isDockOverlayMode() && _dockOverlay && _dockHidden) {
@@ -3371,6 +3470,7 @@ var FilePreview = (function () {
     _overlayOpen = false;
     _overlayDirty = false;
     document.body.classList.remove('fp-mobile-drawer-open');
+    _removeMobileDrawerBack(false);
     _removeMobileDockTrigger();
     if (_dockOverlay) {
       _dockOverlay.style.width = '';
@@ -4151,6 +4251,7 @@ var FilePreview = (function () {
     _setPreviewTitle(title);
     _syncPlacementButton();
     _syncMaximizeButton();
+    if (!_restoringDock && !_quietOpen) _pushMobileModalBack();
 
     if (!_quietOpen) (_isMobileReader() ? btnBack : btnClose).focus();
     _overlay.addEventListener('keydown', function (e) {
@@ -6235,8 +6336,10 @@ var FilePreview = (function () {
     _refreshButton = null;
     _currentFile = null;
     _dirContext = null;
+    _modalDirTrail = [];
     _currentPaneId = null;
     _currentOpenPath = null;
+    _removeMobileModalBack(Boolean(opts && opts.fromPopstate));
     if (_dockOverlay && !_dockHidden && _dockTabs.length > 0) {
       _activateDockTab(_activeDockTabId || _dockTabs[0].id);
       document.body.classList.add('fp-side-open');
@@ -13306,10 +13409,17 @@ var FilePreview = (function () {
       + ' stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + '</svg>';
   }
 
-  function _navDir(body, dirPath) {
+  function _navDir(body, dirPath, navOpts) {
     // A directory reached from a docked preview is a new modal preview too.
     // Never replace the retained tab's directory or reading state in place.
     if (_placement === 'side') return openFile(dirPath, _currentPaneId, { source: _currentSource });
+    if (!(navOpts && navOpts.fromBack) && _currentFile && _currentFile.isDirectory && _currentFile.absPath && _currentFile.absPath !== dirPath) {
+      if (_modalDirTrail.length > 0 && _modalDirTrail[_modalDirTrail.length - 1] === dirPath) {
+        _modalDirTrail.pop();
+      } else {
+        _modalDirTrail.push(_currentFile.absPath);
+      }
+    }
     _stopAutoRefresh();
     var requestId = ++_previewGeneration;
     _previewReady = false;

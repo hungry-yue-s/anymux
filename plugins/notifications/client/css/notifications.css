@@ -71,12 +71,43 @@
 }
 
 .notification-clear-btn:focus-visible,
+.notification-close-btn:focus-visible,
 .notification-back-btn:focus-visible,
 .notification-jump-btn:focus-visible,
 .notification-dismiss-btn:focus-visible,
 .notification-reply-btn:focus-visible {
   outline: 2px solid var(--workspace-accent, var(--accent-blue));
   outline-offset: 2px;
+}
+
+.notification-header-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+}
+
+.notification-close-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text-muted);
+  cursor: pointer;
+  transition: color var(--dur-fast, 120ms) ease, background var(--dur-fast, 120ms) ease;
+}
+
+.notification-close-btn:hover,
+.notification-close-btn:active {
+  color: var(--text-primary);
+  background: var(--bg-hover);
 }
 
 .notification-clear-btn:disabled {
@@ -171,7 +202,7 @@
     position: fixed;
     inset: 0;
     background: var(--ui-scrim, var(--ui-backdrop-scrim));
-    z-index: calc(var(--z-sheet, 12500) - 1);
+    z-index: calc(var(--z-mobile-sheet, var(--z-sheet, 12500)) - 1);
     animation: modal-fade-in 0.2s ease;
   }
 
@@ -181,7 +212,7 @@
     left: 0;
     right: 0;
     top: auto;
-    z-index: var(--z-sheet, 12500);
+    z-index: var(--z-mobile-sheet, var(--z-sheet, 12500));
     width: 100%;
     max-width: 100%;
     max-height: 75vh;
@@ -189,7 +220,7 @@
     border-radius: 16px 16px 0 0;
     box-shadow: var(--ui-shadow-sheet, var(--ui-shadow-md));
     animation: sheetSlideUp 0.3s cubic-bezier(0.32, 0.72, 0, 1);
-    padding-bottom: env(safe-area-inset-bottom, 0);
+    padding-bottom: max(8px, env(safe-area-inset-bottom, 0px));
   }
 
   .notification-panel.notification-mobile-sheet::before {
@@ -205,8 +236,15 @@
   }
 
   .notification-mobile-sheet .notification-panel-header {
-    padding: 10px 16px 12px;
+    padding: 6px 8px 8px 16px;
+    background: transparent;
     border-bottom: 1px solid var(--border-subtle);
+  }
+
+  .notification-mobile-sheet .notification-clear-btn {
+    min-height: 44px;
+    padding: 0 10px;
+    font-size: 13px;
   }
 
   .notification-mobile-sheet .notification-item {

@@ -1004,4 +1004,86 @@ describe('notification real-time auto-clear & multi-server sync', () => {
     expect(win.NotificationPanel.unreadCount()).toBe(1);
     expect(win.NotificationPanel.needsYou().map((n) => n.id)).toEqual(['n-perm-5']);
   });
+
+  it('renders mobile sheet header with explicit 44x44 close button, preserves it across rerenders, and wires AnymuxBackStack + AnymuxMobileOverlay', () => {
+    const css = readFileSync('plugins/notifications/client/css/notifications.css', 'utf8');
+    expect(css).toContain('.notification-close-btn');
+    expect(css).toContain('var(--z-mobile-sheet, var(--z-sheet, 12500))');
+
+    dom = new JSDOM('<button id="bell" class="workspace-notification">通知</button>', {
+      url: 'https://panel.example/', runScripts: 'outside-only',
+    });
+    const win = dom.window;
+    win.innerWidth = 390;
+    win.MobileUI = { isMobile: () => true };
+    win.AnymuxIcons = {
+      svg: vi.fn((name) => `<svg data-icon="${name}" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.75" aria-hidden="true"></svg>`),
+    };
+    const backStack = [];
+    const backRemove = vi.fn((id) => {
+      const idx = backStack.findIndex((e) => e.id === id);
+      if (idx >= 0) backStack.splice(idx, 1);
+    });
+    win.AnymuxBackStack = {
+      push: vi.fn((entry) => backStack.push(entry)),
+      remove: backRemove,
+    };
+    const otherL2Close = vi.fn();
+    const overlays = new Map([['workspace-sheet', { level: 2, isOpen: () => true, close: otherL2Close }]]);
+    win.AnymuxMobileOverlay = {
+      register: vi.fn((id, cfg) => overlays.set(id, cfg)),
+      willOpen: vi.fn((id, { level }) => {
+        for (const [k, cfg] of overlays.entries()) {
+          if (k !== id && cfg.level === level && cfg.isOpen()) cfg.close();
+        }
+      }),
+    };
+
+    win.eval(source);
+    const bell = win.document.getElementById('bell');
+    win.NotificationPanel.render({ stopPropagation() {} }, bell);
+
+    expect(otherL2Close).toHaveBeenCalledOnce();
+    expect(win.AnymuxMobileOverlay.willOpen).toHaveBeenCalledWith('notifications', { level: 2 });
+    expect(win.AnymuxBackStack.push).toHaveBeenCalledWith(expect.objectContaining({ id: 'notifications', level: 2 }));
+
+    const panel = win.document.getElementById('notification-panel');
+    expect(panel.classList.contains('notification-mobile-sheet')).toBe(true);
+    expect(panel.querySelector('.notification-panel-header.notification-mobile-header')).not.toBeNull();
+    expect(panel.querySelector('.notification-panel-title svg[data-icon="bell"]')).not.toBeNull();
+    const closeBtn = panel.querySelector('.notification-close-btn');
+    expect(closeBtn).not.toBeNull();
+    expect(closeBtn.getAttribute('aria-label')).toBe('关闭通知');
+    expect(closeBtn.querySelector('svg[data-icon="x"]')).not.toBeNull();
+
+    // Live push rerender on mobile must retain .notification-close-btn
+    win.NotificationPanel.handleServerPush([
+      { id: 'mob-1', session: 'work', windowIndex: 0, timestamp: Date.now(), read: false },
+    ]);
+    expect(panel.querySelector('.notification-close-btn')).not.toBeNull();
+
+    // Clicking explicit close button closes sheet and removes back-stack entry with fromPopstate: false
+    panel.querySelector('.notification-close-btn').click();
+    expect(win.document.getElementById('notification-panel')).toBeNull();
+    expect(backRemove).toHaveBeenCalledWith('notifications', { fromPopstate: false });
+
+    // Reopen and simulate popstate back -> closes with fromPopstate: true
+    backRemove.mockClear();
+    win.NotificationPanel.render({ stopPropagation() {} }, bell);
+    expect(win.document.getElementById('notification-panel')).not.toBeNull();
+    backStack[backStack.length - 1].onBack({ source: 'popstate', id: 'notifications' });
+    expect(win.document.getElementById('notification-panel')).toBeNull();
+    expect(backRemove).toHaveBeenCalledWith('notifications', { fromPopstate: true });
+
+    // Desktop mode has no mobile close button and does not call AnymuxMobileOverlay.willOpen
+    win.AnymuxMobileOverlay.willOpen.mockClear();
+    win.MobileUI = { isMobile: () => false };
+    win.innerWidth = 1280;
+    bell.getBoundingClientRect = () => ({ left: 900, right: 928, top: 8, bottom: 36, width: 28, height: 28 });
+    win.NotificationPanel.render({ stopPropagation() {} }, bell);
+    const deskPanel = win.document.getElementById('notification-panel');
+    expect(deskPanel.classList.contains('notification-mobile-sheet')).toBe(false);
+    expect(deskPanel.querySelector('.notification-close-btn')).toBeNull();
+    expect(win.AnymuxMobileOverlay.willOpen).not.toHaveBeenCalled();
+  });
 });
