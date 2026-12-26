@@ -2004,43 +2004,11 @@ var FilePreview = (function () {
     return document.querySelector('.ms-app');
   }
 
-  function _parsePxVar(name, fallback) {
-    try {
-      var raw = window.getComputedStyle(document.documentElement).getPropertyValue(name);
-      var parsed = parseFloat(raw);
-      if (isFinite(parsed) && parsed > 0) return parsed;
-    } catch (_) {}
-    return fallback;
-  }
-
-  function _resolveMobileEdgeAnchor() {
-    var vw = window.innerWidth || document.documentElement.clientWidth || 390;
-    var winH = window.innerHeight || document.documentElement.clientHeight || 800;
-    var vpTop = 0;
-    try {
-      var rawTop = parseFloat(window.getComputedStyle(document.documentElement).getPropertyValue('--mobile-viewport-top'));
-      if (isFinite(rawTop) && rawTop >= 0) vpTop = rawTop;
-    } catch (_) {}
-    var vpH = _parsePxVar('--mobile-viewport-height', winH);
-    var rect = (_mobileDockTrigger && typeof _mobileDockTrigger.getBoundingClientRect === 'function')
-      ? _mobileDockTrigger.getBoundingClientRect()
-      : null;
-    var hasBox = Boolean(rect && rect.width > 0 && rect.height > 0);
-    var handleW = hasBox ? Math.round(rect.width) : (_dockTabs.length > 0 ? 32 : 24);
-    var handleH = hasBox ? Math.round(rect.height) : (_dockTabs.length > 0 ? 58 : 48);
-    var rawTopPx = hasBox ? rect.top : ((_edgeYPercent / 100) * vpH + vpTop);
-    var topPx = Math.max(0, Math.min(Math.max(0, Math.round(vpH - handleH)), Math.round(rawTopPx - vpTop)));
-    var bottomPx = Math.max(0, Math.round(vpH - (topPx + handleH)));
-    var leftPx = Math.max(0, Math.round(vw - handleW));
-    var originY = Math.round(topPx + handleH / 2);
-    return {
-      topPx: topPx,
-      bottomPx: bottomPx,
-      leftPx: leftPx,
-      originY: originY,
-      collapsedClip: 'inset(' + topPx + 'px 0px ' + bottomPx + 'px ' + leftPx + 'px round 16px 0px 0px 16px)',
-      expandedClip: 'inset(0px 0px 0px 0px round 0px 0px 0px 0px)',
-    };
+  function _resolveMobileEdgeOriginY() {
+    var vh = window.innerHeight || document.documentElement.clientHeight || 800;
+    var handleH = _dockTabs.length > 0 ? 58 : 48;
+    var topPx = Math.max(0, Math.min(Math.max(0, vh - handleH), Math.round(vh * (_edgeYPercent / 100))));
+    return Math.round(topPx + handleH / 2);
   }
 
   function _animateMobileEdgeSpringBack() {
@@ -2139,25 +2107,25 @@ var FilePreview = (function () {
 
   function _animateMobileDrawerIn(el) {
     if (!el || _prefersReducedMotion()) return;
-    var anchor = _resolveMobileEdgeAnchor();
+    var originY = _resolveMobileEdgeOriginY();
     if (typeof el.animate === 'function') {
       _runDockEnterAnim(
         el,
         [
-          { clipPath: anchor.collapsedClip, transform: 'translate3d(18px, 0, 0) scale(0.97)' },
-          { clipPath: anchor.expandedClip, transform: 'translate3d(0, 0, 0) scale(1)' },
+          { transform: 'translate3d(100%, 0, 0) scale(0.88)' },
+          { transform: 'translate3d(0, 0, 0) scale(1)' },
         ],
-        280,
+        240,
         'cubic-bezier(0.22, 1, 0.36, 1)',
-        { transformOrigin: '100% ' + anchor.originY + 'px' }
+        { transformOrigin: '100% ' + originY + 'px' }
       );
     }
     var appEl = _mobileParallaxHost();
     if (!appEl || typeof appEl.animate !== 'function') return;
     var pToken = _dockMotionToken;
     var pAnim = appEl.animate(
-      [{ transform: 'translate3d(0, 0, 0)', opacity: 1 }, { transform: 'translate3d(-18%, 0, 0)', opacity: 0.82 }],
-      { duration: 280, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
+      [{ transform: 'translate3d(0, 0, 0)' }, { transform: 'translate3d(-12%, 0, 0)' }],
+      { duration: 240, easing: 'cubic-bezier(0.22, 1, 0.36, 1)' }
     );
     if (pAnim) {
       _dockParallaxAnim = pAnim;
@@ -2355,10 +2323,10 @@ var FilePreview = (function () {
       _dockOverlay.classList.remove('fp-dock-mobile-drawer');
       if (canAnimateExit) {
         var drawerEl = _dockOverlay;
-        var anchor = _resolveMobileEdgeAnchor();
+        var originY = _resolveMobileEdgeOriginY();
         document.body.classList.add('fp-mobile-drawer-closing');
         drawerEl.classList.add('fp-dock-mobile-drawer-closing');
-        if (drawerEl.style) drawerEl.style.transformOrigin = '100% ' + anchor.originY + 'px';
+        if (drawerEl.style) drawerEl.style.transformOrigin = '100% ' + originY + 'px';
         var token = ++_dockMotionToken;
         _dockMotionMode = 'closing';
         var finishClose = function () {
@@ -2389,10 +2357,10 @@ var FilePreview = (function () {
         };
         var closeAnim = drawerEl.animate(
           [
-            { clipPath: anchor.expandedClip, transform: 'translate3d(0, 0, 0) scale(1)' },
-            { clipPath: anchor.collapsedClip, transform: 'translate3d(18px, 0, 0) scale(0.97)' },
+            { transform: 'translate3d(0, 0, 0) scale(1)' },
+            { transform: 'translate3d(100%, 0, 0) scale(0.88)' },
           ],
-          { duration: 230, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' }
+          { duration: 200, easing: 'cubic-bezier(0.32, 0.72, 0, 1)', fill: 'forwards' }
         );
         if (closeAnim) {
           _dockMotionAnim = closeAnim;
@@ -2402,8 +2370,8 @@ var FilePreview = (function () {
         var appEl = _mobileParallaxHost();
         if (appEl && typeof appEl.animate === 'function') {
           var pCloseAnim = appEl.animate(
-            [{ transform: 'translate3d(-18%, 0, 0)', opacity: 0.82 }, { transform: 'translate3d(0, 0, 0)', opacity: 1 }],
-            { duration: 230, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' }
+            [{ transform: 'translate3d(-12%, 0, 0)' }, { transform: 'translate3d(0, 0, 0)' }],
+            { duration: 200, easing: 'cubic-bezier(0.32, 0.72, 0, 1)' }
           );
           if (pCloseAnim) {
             _dockParallaxAnim = pCloseAnim;
@@ -2414,7 +2382,7 @@ var FilePreview = (function () {
             pCloseAnim.oncancel = finishParallaxClose;
           }
         }
-        _dockMotionTimer = window.setTimeout(finishClose, 300);
+        _dockMotionTimer = window.setTimeout(finishClose, 280);
       } else if (_dockOverlay.isConnected) {
         _dockOverlay.setAttribute('data-fp-parked', '1');
         _dockOverlay.remove();

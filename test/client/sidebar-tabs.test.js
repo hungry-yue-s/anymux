@@ -1266,12 +1266,16 @@ describe('tabs in the order the user puts them', () => {
     expect(filesCss).toContain('.fp-dock.fp-dock-mobile-drawer-closing');
     expect(filesCss).toContain('.fp-dock.fp-dock-desktop-closing');
     expect(filesCss).toContain('@keyframes fp-restore-in');
-    expect(filesCss).toMatch(/body\.fp-mobile-drawer-open\s+\.ms-app\s*\{[^}]*translate3d\(-18%,\s*0,\s*0\)/);
+    expect(filesCss).toMatch(/body\.fp-mobile-drawer-open\s+\.ms-app\s*\{\s*transform:\s*translate3d\(-12%,\s*0,\s*0\);\s*\}/);
+    expect(filesCss).not.toMatch(/body\.fp-mobile-drawer-open\s+\.ms-app\s*\{[^}]*opacity:\s*0\./);
+    expect(filesCss).toMatch(/\.fp-dock\.fp-dock-mobile-drawer\s*\{[^}]*contain:\s*layout style paint;/);
+    expect(filesCss).toMatch(/\.fp-dock\.fp-dock-mobile-drawer\s*\{[^}]*will-change:\s*transform;/);
+    expect(filesCss).not.toContain('will-change: clip-path');
     expect(filesCss).toMatch(/@media\s*\(prefers-reduced-motion:\s*reduce\)[\s\S]*body\.fp-mobile-drawer-open\s+\.ms-app\s*\{\s*transform:\s*none;\s*opacity:\s*1;\s*\}/);
     expect(workspaceFilesCss).toContain('.fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer-closing');
     expect(workspaceFilesCss).toContain('.fp-overlay.fp-side.fp-dock:is(.fp-dock-mobile-drawer, .fp-dock-mobile-drawer-closing) .fp-dock-tab-item.active');
     expect(workspaceFilesCss).toContain('border-radius: 999px;');
-    expect(workspaceFilesCss).toContain('var(--glass-chrome-blur, 14px)');
+    expect(workspaceFilesCss).toContain('blur(10px) saturate(145%)');
     expect(mobileFilesCss).toContain('.fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer-closing');
     expect(mobileFilesCss).toContain('.fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer.fp-mode-dir .fp-actions .fp-btn-more');
     expect(filesCss).toContain('right: env(safe-area-inset-right, 0px);');
@@ -1283,7 +1287,7 @@ describe('tabs in the order the user puts them', () => {
     expect(filesCss).toContain('body:has(.seam-mobile-pane-drawer:not([hidden])) .fp-mobile-edge-handle');
   });
 
-  it('animates mobile dock drawer from live edge handle Y with clip-path release/collapse, handle spring-back, and clean cancel on reopen', async () => {
+  it('animates mobile dock drawer with pure GPU transform anchored at cached _edgeYPercent (zero clip-path / zero forced reflow / zero .ms-app opacity), handle spring-back, and clean cancel on reopen', async () => {
     const mobileCtx = setup({ context: null, width: 390 });
     const { win: mWin, doc: mDoc, preview: mPreview } = mobileCtx;
     let mReduced = false;
@@ -1301,6 +1305,7 @@ describe('tabs in the order the user puts them', () => {
       activePath: '/tmp/one.md',
       hidden: false,
     });
+    mWin.localStorage.setItem('anymux_mobile_edge_y_v1', '30');
     mWin.localStorage.setItem(mPreview._test.dockStateKey('local', '@0', INSTANCE), mSaved);
     await mPreview.switchDockContext('local', '@0', INSTANCE);
 
@@ -1308,32 +1313,34 @@ describe('tabs in the order the user puts them', () => {
     const trigger = mDoc.querySelector('.fp-mobile-edge-handle');
     expect(trigger).not.toBeNull();
     expect(trigger.querySelector('.fp-edge-icon svg')?.getAttribute('data-icon')).toBe('file-text');
-    trigger.getBoundingClientRect = () => ({ top: 240, bottom: 298, left: 358, right: 390, width: 32, height: 58 });
+    const rectSpy = vi.fn(() => ({ top: 240, bottom: 298, left: 358, right: 390, width: 32, height: 58 }));
+    trigger.getBoundingClientRect = rectSpy;
 
+    // 768 * 0.30 = 230.4 -> round 230; originY = 230 + 29 = 259 (computed from _edgeYPercent with ZERO getBoundingClientRect reflow)
     trigger.click();
     const drawer = mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer');
     expect(drawer).not.toBeNull();
     expect(mDoc.body.classList.contains('fp-mobile-drawer-open')).toBe(true);
+    expect(rectSpy).not.toHaveBeenCalled();
     expect(mAnims).toHaveLength(2);
     expect(mAnims[0].el).toBe(drawer);
-    expect(mAnims[0].keyframes[0].clipPath).toBe('inset(240px 0px 470px 358px round 16px 0px 0px 16px)');
-    expect(mAnims[0].keyframes[1].clipPath).toBe('inset(0px 0px 0px 0px round 0px 0px 0px 0px)');
-    expect(mAnims[0].keyframes[0].transform).toBe('translate3d(18px, 0, 0) scale(0.97)');
-    expect(mAnims[0].keyframes[1].transform).toBe('translate3d(0, 0, 0) scale(1)');
+    expect(mAnims[0].keyframes[0]).toEqual({ transform: 'translate3d(100%, 0, 0) scale(0.88)' });
+    expect(mAnims[0].keyframes[1]).toEqual({ transform: 'translate3d(0, 0, 0) scale(1)' });
+    expect(mAnims[0].keyframes[0].clipPath).toBeUndefined();
     expect(mAnims[0].keyframes[0].opacity).toBeUndefined();
-    expect(mAnims[0].keyframes[1].opacity).toBeUndefined();
-    expect(drawer.style.transformOrigin).toBe('100% 269px');
+    expect(drawer.style.transformOrigin).toBe('100% 259px');
     expect(mAnims[1].el).toBe(msApp);
-    expect(mAnims[1].keyframes[0]).toEqual({ transform: 'translate3d(0, 0, 0)', opacity: 1 });
-    expect(mAnims[1].keyframes[1]).toEqual({ transform: 'translate3d(-18%, 0, 0)', opacity: 0.82 });
+    expect(mAnims[1].keyframes[0]).toEqual({ transform: 'translate3d(0, 0, 0)' });
+    expect(mAnims[1].keyframes[1]).toEqual({ transform: 'translate3d(-12%, 0, 0)' });
 
     // Switching dock tab while drawer is already open must not replay release or parallax
     const tabs = mPreview.listDockTabs();
     expect(mPreview.openDockTab(tabs[1].tabId)).toBe(true);
     expect(mAnims).toHaveLength(2);
 
-    // Closing drawer via touch < 终端 synchronously clears .fp-dock-mobile-drawer and fp-mobile-drawer-open without focusing handle
+    // Closing drawer via touch < 终端 synchronously clears .fp-dock-mobile-drawer and fp-mobile-drawer-open without focusing handle or calling getBoundingClientRect
     mDoc.querySelector('.fp-mobile-drawer-close').click();
+    expect(rectSpy).not.toHaveBeenCalled();
     expect(mDoc.activeElement).not.toBe(trigger);
     expect(mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer')).toBeNull();
     expect(mDoc.body.classList.contains('fp-mobile-drawer-open')).toBe(false);
@@ -1342,12 +1349,13 @@ describe('tabs in the order the user puts them', () => {
     expect(closingDrawer).not.toBeNull();
     expect(mAnims).toHaveLength(4);
     expect(mAnims[2].el).toBe(closingDrawer);
-    expect(mAnims[2].keyframes[0].clipPath).toBe('inset(0px 0px 0px 0px round 0px 0px 0px 0px)');
-    expect(mAnims[2].keyframes[1].clipPath).toBe('inset(240px 0px 470px 358px round 16px 0px 0px 16px)');
+    expect(mAnims[2].keyframes[0]).toEqual({ transform: 'translate3d(0, 0, 0) scale(1)' });
+    expect(mAnims[2].keyframes[1]).toEqual({ transform: 'translate3d(100%, 0, 0) scale(0.88)' });
+    expect(mAnims[2].keyframes[1].clipPath).toBeUndefined();
     expect(mAnims[2].keyframes[1].opacity).toBeUndefined();
     expect(mAnims[3].el).toBe(msApp);
-    expect(mAnims[3].keyframes[0]).toEqual({ transform: 'translate3d(-18%, 0, 0)', opacity: 0.82 });
-    expect(mAnims[3].keyframes[1]).toEqual({ transform: 'translate3d(0, 0, 0)', opacity: 1 });
+    expect(mAnims[3].keyframes[0]).toEqual({ transform: 'translate3d(-12%, 0, 0)' });
+    expect(mAnims[3].keyframes[1]).toEqual({ transform: 'translate3d(0, 0, 0)' });
     mAnims[2].onfinish();
     expect(mDoc.body.classList.contains('fp-mobile-drawer-closing')).toBe(false);
     expect(mDoc.querySelector('.fp-dock.fp-dock-mobile-drawer-closing')).toBeNull();
