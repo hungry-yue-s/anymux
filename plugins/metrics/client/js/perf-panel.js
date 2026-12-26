@@ -25,6 +25,7 @@ var PerfPanel = (function () {
     mode: null,
     mountSeq: 0,
     pendingPaint: false,
+    alertsExpanded: false,
   };
   var mountSeq = 0;
   var histReqSeq = 0;
@@ -53,6 +54,13 @@ var PerfPanel = (function () {
     return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
+  }
+
+  function isMobileViewport() {
+    if (window.MobileUI && typeof window.MobileUI.isMobile === 'function') {
+      return Boolean(window.MobileUI.isMobile());
+    }
+    return Number(window.innerWidth || 0) > 0 && Number(window.innerWidth) < 768;
   }
 
   function hasCapability(snapshot, name) {
@@ -128,6 +136,7 @@ var PerfPanel = (function () {
   }
 
   function renderTelemetryModeControl() {
+    if (isMobileViewport()) return '';
     var pt = getTelemetryApi();
     if (!pt) return '';
     var current = pt.getMode();
@@ -178,11 +187,49 @@ var PerfPanel = (function () {
 
   function renderHdrLeft(s, alerts) {
     var t = s.total;
-    var alertPill = '';
+    var mobile = isMobileViewport();
+    var hostBadge = mobile
+      ? ''
+      : '  <div class="pp-host-badge"><span class="pp-pulse" aria-hidden="true"></span><span class="pp-host">' + escapeHtml(t.hostname) + '</span><span class="pp-host-meta">' + t.cpuCount + ' 核 · 负载 ' + t.load1.toFixed(2) + ' · 运行 ' + U.fmtUptime(t.uptime) + '</span></div>';
+    var alertBlock = '';
     if (alerts.critical.length > 0) {
-      alertPill = '<div class="pp-alert"><span class="pp-alert-dot"></span>' + escapeHtml(alerts.critical.length + ' 项告警 · ' + alerts.critical[0].message) + '</div>';
+      var expanded = Boolean(state.alertsExpanded);
+      var chev = window.AnymuxIcons && typeof window.AnymuxIcons.svg === 'function'
+        ? window.AnymuxIcons.svg('chevron-down', { size: 'sm', className: 'pp-alert-chev' })
+        : '<span class="pp-alert-chev" aria-hidden="true">▾</span>';
+      var listHtml = expanded
+        ? '<ul class="pp-alert-list" role="list">' + alerts.critical.map(function (item) {
+          return '<li><span class="pp-alert-dot" aria-hidden="true"></span><span>' + escapeHtml(item.message) + '</span></li>';
+        }).join('') + '</ul>'
+        : '';
+      alertBlock = '<div class="pp-alert-wrap">'
+        + '<button type="button" class="pp-alert' + (expanded ? ' is-open' : '') + '" data-pp-alerts-toggle aria-expanded="' + (expanded ? 'true' : 'false') + '">'
+        + '<span class="pp-alert-dot" aria-hidden="true"></span>'
+        + '<span class="pp-alert-summary">' + escapeHtml(alerts.critical.length + ' 项告警 · ' + alerts.critical[0].message) + '</span>'
+        + chev
+        + '</button>'
+        + listHtml
+        + '</div>';
+    } else {
+      state.alertsExpanded = false;
     }
-    return '  <div class="pp-host-badge"><span class="pp-pulse" aria-hidden="true"></span><span class="pp-host">' + escapeHtml(t.hostname) + '</span><span class="pp-host-meta">' + t.cpuCount + ' 核 · 负载 ' + t.load1.toFixed(2) + ' · 运行 ' + U.fmtUptime(t.uptime) + '</span></div>' + alertPill;
+    return hostBadge + alertBlock;
+  }
+
+  function bindAlertToggle(root) {
+    var btn = (root || document).querySelector('[data-pp-alerts-toggle]');
+    if (!btn || btn._ppAlertBound) return;
+    btn._ppAlertBound = true;
+    btn.addEventListener('click', function () {
+      state.alertsExpanded = !state.alertsExpanded;
+      if (!state.snapshot) return;
+      var viewRoot = document.getElementById('perf-view-root');
+      var hdrL = viewRoot && viewRoot.querySelector('.pp-hdr-l');
+      if (hdrL) {
+        hdrL.innerHTML = renderHdrLeft(state.snapshot, U.detectAlerts(state.snapshot));
+        bindAlertToggle(viewRoot);
+      }
+    });
   }
 
   function renderKpisInner(s) {
@@ -371,7 +418,13 @@ var PerfPanel = (function () {
         '<div class="pp-wt-bar" data-l="内存"><div class="pp-wt-tr"><div class="pp-wt-fl" style="width:' + Math.min(100, (r.mem / maxMem) * 100) + '%;background:var(--accent-blue)"></div></div><span class="pp-wt-lbl">' + U.fmtBytes(r.mem) + '</span></div>' +
         '<div class="pp-wt-bar" data-l="IO"><div class="pp-wt-tr"><div class="pp-wt-fl" style="width:' + (processIoAvailable ? Math.min(100, (r.io / maxIO) * 100) : 0) + '%;background:var(--accent-yellow)"></div></div><span class="pp-wt-lbl">' + (processIoAvailable ? U.fmtBps(r.io) : '—') + '</span></div>' +
         '<span class="pp-wt-procs">' + r.procs + '</span>' +
-        (r.ext ? '<span class="pp-wt-arrow" aria-hidden="true"></span>' : '<span class="pp-wt-arrow" aria-hidden="true">›</span>');
+        (r.ext
+          ? '<span class="pp-wt-arrow" aria-hidden="true"></span>'
+          : '<span class="pp-wt-arrow" aria-hidden="true">'
+            + (window.AnymuxIcons && typeof window.AnymuxIcons.svg === 'function'
+              ? window.AnymuxIcons.svg('chevron-right', { size: 'sm' })
+              : '›')
+            + '</span>');
       return {
         key: r.key,
         ext: r.ext,
@@ -390,11 +443,11 @@ var PerfPanel = (function () {
     var rows = procs.map(function (p) {
       var cmdline = p.cmdline || '';
       return '<tr>' +
-        '<td class="pp-wt-pid">' + escapeHtml(p.pid) + '</td>' +
-        '<td>' + escapeHtml(p.comm || '') + '</td>' +
-        '<td class="pp-r">' + fmtPercent(p.cpuPercent || 0) + '</td>' +
-        '<td class="pp-r">' + fmtBytes(p.memBytes || 0) + '</td>' +
-        '<td class="pp-wt-cmd" title="' + escapeHtml(cmdline) + '">' + escapeHtml(cmdline) + '</td>' +
+        '<td class="pp-wt-pid" data-label="PID">' + escapeHtml(p.pid) + '</td>' +
+        '<td class="pp-wt-comm" data-label="进程">' + escapeHtml(p.comm || '') + '</td>' +
+        '<td class="pp-r pp-wt-dcpu" data-label="CPU">' + fmtPercent(p.cpuPercent || 0) + '</td>' +
+        '<td class="pp-r pp-wt-dmem" data-label="内存">' + fmtBytes(p.memBytes || 0) + '</td>' +
+        '<td class="pp-wt-cmd" data-label="命令" title="' + escapeHtml(cmdline) + '">' + escapeHtml(cmdline) + '</td>' +
       '</tr>';
     }).join('');
     return '<div class="pp-wt-drill"><div class="pp-wt-drill-scroll">' +
@@ -727,6 +780,7 @@ var PerfPanel = (function () {
 
     if (hdrL && hdrR && kpisEl && pressureList && trendEl && wtCard) {
       hdrL.innerHTML = renderHdrLeft(s, alerts);
+      bindAlertToggle(root);
       hdrR.querySelectorAll('.pp-rb[data-range]').forEach(function (btn) {
         var active = Number(btn.getAttribute('data-range')) === state.range;
         btn.classList.toggle('pp-active', active);
@@ -760,6 +814,7 @@ var PerfPanel = (function () {
     html += '</div>';
     html += '<div class="pp-card pp-wt-card"><div class="pp-card-title"><h3>窗口与系统进程</h3><span class="pp-hint">按 CPU 排序</span></div></div>';
     root.innerHTML = html;
+    bindAlertToggle(root);
     bindRangeButtons(root);
     bindTelemetryModeButtons(root);
     reconcileWindowTable(root.querySelector('.pp-wt-card'), s, focusedKey);
@@ -851,6 +906,7 @@ var PerfPanel = (function () {
     state.openDrilldowns.clear();
     drillTokens.clear();
     state.pendingPaint = false;
+    state.alertsExpanded = false;
     paintBadge('pp-badge-perf', null);
   }
 

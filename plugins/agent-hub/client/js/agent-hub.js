@@ -55,6 +55,13 @@ var AgentHub = (function () {
     return Object.prototype.hasOwnProperty.call(document, 'hidden');
   }
 
+  function isMobileViewport() {
+    if (window.MobileUI && typeof window.MobileUI.isMobile === 'function') {
+      return Boolean(window.MobileUI.isMobile());
+    }
+    return Number(window.innerWidth || 0) > 0 && Number(window.innerWidth) < 768;
+  }
+
   function esc(value) {
     if (typeof window.escapeHtml === 'function') return window.escapeHtml(value);
     return String(value == null ? '' : value).replace(/[&<>"']/g, function (char) {
@@ -647,10 +654,11 @@ var AgentHub = (function () {
 
   function renderProfiles(agent) {
     if (!agent.profiles.length) return '<div class="ah-empty">未发现可用运行身份。</div>';
+    var mobile = isMobileViewport();
     function card(profile) {
       var managed = profile.switchAction === 'activate-managed';
       var controls = [];
-      if (profile.externalApp) controls.push('<button type="button" class="ms-btn ghost compact" data-ah-action="open-enterprise-app" data-app="'
+      if (profile.externalApp && !mobile) controls.push('<button type="button" class="ms-btn ghost compact ah-desktop-only-btn" data-ah-action="open-enterprise-app" data-app="'
         + esc(profile.externalApp) + '">' + esc(profile.externalLabel || '打开应用') + '</button>');
       if (profile.configureAction) {
         controls.push('<span class="ms-badge green">当前</span><button type="button" class="ms-btn ghost compact" data-ah-action="configure-qoder">配置额度</button>');
@@ -726,12 +734,22 @@ var AgentHub = (function () {
     var lastDay = new Date(maxT * 1000).toLocaleDateString([], { month: 'numeric', day: 'numeric' });
     var seriesName = key.slice(prefix.length);
 
-    return '<article class="ah-usage-card ah-spark-card">'
-      + '<div class="ah-usage-title"><strong>14 天趋势</strong><span>' + esc(seriesName) + ' · 最近 ' + Math.round(Number(lastPt[1]) || 0) + '%</span></div>'
-      + '<svg class="ah-spark-svg" viewBox="0 0 ' + width + ' ' + height + '" preserveAspectRatio="none" aria-label="14 天余量趋势">'
+    var sparkContent = '<svg class="ah-spark-svg" viewBox="0 0 ' + width + ' ' + height + '" preserveAspectRatio="none" aria-label="14 天余量趋势">'
       + '<polyline fill="none" stroke="var(--workspace-accent, var(--accent-blue))" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" points="' + esc(coords) + '"/>'
       + '</svg>'
-      + '<div class="ah-spark-dates"><span>' + esc(firstDay) + '</span><span>' + esc(lastDay) + '</span></div>'
+      + '<div class="ah-spark-dates"><span>' + esc(firstDay) + '</span><span>' + esc(lastDay) + '</span></div>';
+
+    if (isMobileViewport()) {
+      return '<article class="ah-usage-card ah-spark-card">'
+        + '<details class="ah-mobile-fold ah-spark-fold">'
+        + '<summary><strong>14 天趋势</strong><span>' + esc(seriesName) + ' · 最近 ' + Math.round(Number(lastPt[1]) || 0) + '%</span></summary>'
+        + '<div class="ah-mobile-fold-body">' + sparkContent + '</div>'
+        + '</details></article>';
+    }
+
+    return '<article class="ah-usage-card ah-spark-card">'
+      + '<div class="ah-usage-title"><strong>14 天趋势</strong><span>' + esc(seriesName) + ' · 最近 ' + Math.round(Number(lastPt[1]) || 0) + '%</span></div>'
+      + sparkContent
       + '</article>';
   }
 
@@ -804,13 +822,16 @@ var AgentHub = (function () {
       var total = usage.totalTokens == null ? input + output + cache : Number(usage.totalTokens);
       return { name: entry[0], input: input, output: output, cache: cache, total: total };
     }).sort(function (a, b) { return b.total - a.total; });
-    var details = models.length ? '<div class="ah-model-usage"><table role="table"><caption>模型用量 · ' + esc(agent.usageScope || '本地历史会话')
+    var tableHtml = models.length ? '<div class="ah-model-usage"><table role="table"><caption>模型用量 · ' + esc(agent.usageScope || '本地历史会话')
       + '</caption><thead><tr role="row"><th scope="col">模型</th><th scope="col">非缓存输入</th><th scope="col">输出</th><th scope="col">缓存</th><th scope="col">总 Tokens</th></tr></thead><tbody role="rowgroup">'
       + models.map(function (model) {
         return '<tr role="row"><th role="rowheader" scope="row">' + esc(model.name) + '</th>'
           + '<td role="cell" data-label="非缓存输入">' + fmt(model.input) + '</td><td role="cell" data-label="输出">' + fmt(model.output)
           + '</td><td role="cell" data-label="缓存">' + fmt(model.cache) + '</td><td role="cell" data-label="总 Tokens">' + fmt(model.total) + '</td></tr>';
       }).join('') + '</tbody></table></div>' : '<div class="ah-account-message">本地日志尚未记录 Token 明细</div>';
+    var details = models.length && isMobileViewport()
+      ? '<details class="ah-mobile-fold ah-model-fold"><summary><strong>模型用量</strong><span>' + models.length + ' 个模型 · 展开明细</span></summary><div class="ah-mobile-fold-body">' + tableHtml + '</div></details>'
+      : tableHtml;
     return '<div class="ah-usage-grid">' + (sharedQuota ? '' : '<article class="ah-usage-card"><div class="ah-usage-title"><strong>' + (agent.id === 'qoder' && profile && !profile.configureAction ? 'Qoder 月额度' : '额度') + '</strong></div>' + quota + '</article>')
       + '<article class="ah-usage-card"><div class="ah-usage-title"><strong>本地消耗</strong>' + (agent.usageScope ? '<span>' + esc(agent.usageScope) + '</span>' : '') + '</div><div class="ah-consumption">'
       + agent.consumption.map(function (item) { return '<div><strong>' + esc(item.value) + '</strong><span>' + esc(item.label) + '</span></div>'; }).join('')
@@ -844,8 +865,8 @@ var AgentHub = (function () {
       return '<div class="ah-empty">暂无本地会话记录。</div>';
     }
     return '<div class="ah-activity-list">' + rows.slice(0, 8).map(function (item) {
-      return '<div class="ah-activity-row"><div><strong>' + esc(item.name) + '</strong><small title="' + esc(item.path) + '">' + esc(item.path) + '</small></div>'
-        + '<span>' + esc(item.model) + '</span><span class="ah-session-profile">' + esc(item.profile) + '</span><span>' + esc(item.detail) + '</span><time>' + esc(relative(item.at)) + '</time></div>';
+      return '<div class="ah-activity-row"><div class="ah-activity-main"><strong>' + esc(item.name) + '</strong><small title="' + esc(item.path) + '">' + esc(item.path) + '</small></div>'
+        + '<span class="ah-activity-model">' + esc(item.model) + '</span><span class="ah-session-profile">' + esc(item.profile) + '</span><span class="ah-activity-detail">' + esc(item.detail) + '</span><time class="ah-activity-time">' + esc(relative(item.at)) + '</time></div>';
     }).join('') + '</div>';
   }
 
@@ -908,17 +929,22 @@ var AgentHub = (function () {
       ['off', '隐藏'],
     ];
 
+    var mobile = isMobileViewport();
+    var modeSegHtml = mobile
+      ? ''
+      : '<div class="ah-seg ah-seg-mode" role="group" aria-label="顶栏显示模式">'
+        + modes.map(function (m) {
+          return '<button type="button" class="ms-btn compact' + (prefs.mode === m[0] ? ' primary' : ' ghost') + '" data-ah-action="set-mode" data-mode="' + m[0] + '">' + m[1] + '</button>';
+        }).join('')
+        + '</div>';
+
     root.innerHTML = '<div class="ah-actions">'
       + '<div class="ah-controls-left">'
       + '<div class="ah-seg" role="group" aria-label="百分比显示">'
       + '<button type="button" class="ms-btn compact' + (prefs.metric === 'used' ? ' primary' : ' ghost') + '" data-ah-action="set-metric" data-metric="used">已用</button>'
       + '<button type="button" class="ms-btn compact' + (prefs.metric === 'remaining' ? ' primary' : ' ghost') + '" data-ah-action="set-metric" data-metric="remaining">剩余</button>'
       + '</div>'
-      + '<div class="ah-seg" role="group" aria-label="顶栏显示模式">'
-      + modes.map(function (m) {
-        return '<button type="button" class="ms-btn compact' + (prefs.mode === m[0] ? ' primary' : ' ghost') + '" data-ah-action="set-mode" data-mode="' + m[0] + '">' + m[1] + '</button>';
-      }).join('')
-      + '</div>'
+      + modeSegHtml
       + '</div>'
       + '<div class="ah-controls-right">'
       + '<button type="button" class="ms-btn ghost compact" data-ah-action="open-key-modal">密钥配置</button>'

@@ -51,7 +51,7 @@ describe('SSH manager interactions', () => {
     await click('[data-action="retry"]');
     expect(document.querySelector('.ssh-status').textContent).toBe('');
     expect(document.querySelector('.ssh-status').classList.contains('ssh-error')).toBe(false);
-    expect(document.querySelector('.ssh-count').textContent).toBe('1 connections · 1 keychains');
+    expect(document.querySelector('.ssh-count').textContent).toBe('1 个连接 · 1 组密钥链');
     expect(document.querySelector('[data-action="add"]').disabled).toBe(false);
     expect(document.querySelector('[data-action="retry"]')).toBeNull();
     expect(document.querySelector('.ssh-connection').textContent).toContain('Build host');
@@ -77,11 +77,15 @@ describe('SSH manager interactions', () => {
     await fill('search', 'development');
     expect(document.querySelectorAll('.ssh-connection')).toHaveLength(1);
   });
-  it('requires two clicks on the same Delete button', async () => {
+  it('requires confirmation dialog before deleting a connection', async () => {
     await click('[data-action="delete-connection"]');
     expect(api.delete).not.toHaveBeenCalled();
-    expect(document.querySelector('[data-action="delete-connection"]').textContent).toContain('确认');
+    expect(document.querySelector('.ssh-confirm-dialog')).not.toBeNull();
+    await click('[data-action="confirm-cancel"]');
+    expect(api.delete).not.toHaveBeenCalled();
+
     await click('[data-action="delete-connection"]');
+    await click('[data-action="confirm-ok"]');
     expect(api.delete).toHaveBeenCalledWith('/api/ssh/connections/c1');
   });
   it('fills a selected keychain, saves it immediately, and references it in a connection', async () => {
@@ -98,12 +102,15 @@ describe('SSH manager interactions', () => {
     expect(payload.keychainId).toBe('k1');
     expect(payload).not.toHaveProperty('password');
   });
-  it('shows full-width keychain rows and requires keychain delete confirmation', async () => {
+  it('shows full-width keychain rows and requires unified confirmation dialog on keychain delete', async () => {
+    window.App = { confirm: vi.fn().mockResolvedValueOnce(false).mockResolvedValueOnce(true) };
     await click('[data-tab="keychains"]');
     expect(document.querySelector('.ssh-keychains')).not.toBeNull();
     await click('[data-action="delete-keychain"]');
+    expect(window.App.confirm).toHaveBeenCalledTimes(1);
     expect(api.delete).not.toHaveBeenCalled();
     await click('[data-action="delete-keychain"]');
+    expect(window.App.confirm).toHaveBeenCalledTimes(2);
     expect(api.delete).toHaveBeenCalledWith('/api/ssh/keychains/k1');
   });
   it('opens returned SSH session in the existing terminal view', async () => {
@@ -151,7 +158,7 @@ describe('SSH manager interactions', () => {
     await fill('keychainLabel', 'Dev account'); await fill('password', 'edited');
     await click('[data-action="save"]');
     expect(api.post.mock.calls.filter(([path]) => path === '/api/ssh/connections')).toHaveLength(0);
-    expect(document.querySelector('[role="alert"]').textContent).toContain('Save keychain');
+    expect(document.querySelector('[role="alert"]').textContent).toContain('保存密钥链');
   });
 
   it('creates a keychain immediately even if the connection form is canceled', async () => {

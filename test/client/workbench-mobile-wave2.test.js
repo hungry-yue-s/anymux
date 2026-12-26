@@ -1091,12 +1091,14 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
     dom.window.close();
   });
 
-  it('renders bundled real app icons in .fab-tool when AgentIcons and FabScene.renderIconHtml are present', async () => {
+  it('keeps .fab-tool pinned to linear layout-grid (no double brand logo), aligns Page 0 sublabels/trackpad dots, and wires FabDrawer & paste sheet into AnymuxBackStack/Overlay', async () => {
     const dom = new JSDOM('<main id="host"></main><nav class="mobile-dock"></nav>', {
       url: 'https://panel.test',
       runScripts: 'outside-only',
     });
     const win = dom.window;
+    win.eval(readFileSync('plugins/ui/client/js/icon-registry.js', 'utf8'));
+    win.eval(readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
     win.eval(readFileSync('plugins/ui/client/js/agent-icons-data.js', 'utf8'));
     win.eval(readFileSync('plugins/ui/client/js/agent-status.js', 'utf8'));
     win.eval(readFileSync('plugins/keypad/client/js/fab-scene.js', 'utf8'));
@@ -1154,49 +1156,75 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
     }
 
     const host = win.document.getElementById('host');
-    const api = createWorkbench(win, { storageScope: 'test-real-icons', Session: MockSession });
+    const api = createWorkbench(win, { storageScope: 'test-phase2-mobile', Session: MockSession });
     const view = await api.create({ serverId: 'dev', ...remote });
     await api.render('dev', view.id, { container: host });
     sessions[0].options.onContext(sessions[0].context);
 
+    // Left wing .fab-tool stays unified linear layout-grid (no brand logo collision), signals scene via dataset + dot
     const fab = host.querySelector('.fab-tool');
-    expect(fab.classList.contains('has-app-icon')).toBe(true);
-    expect(fab.querySelector('.wb-tool-icon-slot .agent-app-icon.is-kind-claude > svg')).not.toBeNull();
-    expect(fab.querySelector('.wb-tool-glyph').textContent).toBe('✦');
+    expect(fab.dataset.scene).toBe('claude');
+    expect(fab.classList.contains('has-scene')).toBe(true);
+    expect(fab.classList.contains('has-app-icon')).toBe(false);
+    expect(fab.querySelector('.wb-tool-icon-slot svg[data-icon="layout-grid"]')).not.toBeNull();
+    expect(fab.querySelector('.wb-tool-dot')).not.toBeNull();
 
-    // Switching to agy (Antigravity) swaps to PNG brand icon
+    // Right wing keyboard / keyboard-hide pair uses AnymuxIcons
+    expect(host.querySelector('.mobile-terminal-keyboard svg[data-icon="keyboard"]')).not.toBeNull();
+    expect(host.querySelector('.wb-mobile-kbd-dismiss svg[data-icon="keyboard-hide"]')).not.toBeNull();
+
+    // Page 0 sublabels strictly follow "top-right = flick-up output" + 3 micro-dots on trackpad Enter
+    const subFor = (key) => host.querySelector(`.wb-key-page[data-page="0"] button[data-wb-key="${key}"] .wb-key-sub`)?.textContent;
+    expect(subFor('esc')).toBe('×2');
+    expect(subFor('tab')).toBe('⇧T');
+    expect(subFor('ctrl-mod')).toBe('^C');
+    expect(subFor('alt-mod')).toBe('^J');
+    expect(subFor('enter')).toBe('^J');
+    expect(host.querySelectorAll('button[data-wb-key="enter"] .wb-key-trackpad-dots i')).toHaveLength(3);
+
+    // Switching agents keeps layout-grid on bottom bar while forwarding activeKind into FabDrawer when opened
     currentAgent = { agentType: 'antigravity', status: 'idle' };
     sessions[0].context.command = 'agy';
     win.dispatchEvent(new win.CustomEvent('pane-cmd-changed', {
       detail: { serverId: 'dev', paneId: '%1', cmd: 'agy' },
     }));
-    expect(fab.classList.contains('has-app-icon')).toBe(true);
-    expect(fab.querySelector('.wb-tool-icon-slot .agent-app-icon.is-kind-antigravity img.agent-app-img')?.getAttribute('src')).toMatch(/^data:image\/png;base64,/);
+    expect(fab.dataset.scene).toBe('antigravity');
+    expect(fab.classList.contains('has-app-icon')).toBe(false);
+    expect(fab.querySelector('.wb-tool-icon-slot svg[data-icon="layout-grid"]')).not.toBeNull();
 
-    // Switching between different agents under generic 'agent' scene updates icon cleanly
-    currentAgent = { agentType: 'cursor', status: 'working' };
-    sessions[0].context.command = 'cursor';
-    win.dispatchEvent(new win.CustomEvent('pane-cmd-changed', {
-      detail: { serverId: 'dev', paneId: '%1', cmd: 'cursor' },
-    }));
-    expect(fab.querySelector('.wb-tool-icon-slot .agent-app-icon.is-kind-cursor img.agent-app-img')).not.toBeNull();
+    // Opening FabDrawer coordinates with AnymuxMobileOverlay (L2 mutual exclusion) and AnymuxBackStack (L2)
+    const siblingClose = vi.fn();
+    win.AnymuxMobileOverlay.register('sibling-l2', { level: 2, isOpen: () => true, close: siblingClose });
+    fab.click();
+    expect(siblingClose).toHaveBeenCalledOnce();
+    expect(drawerApi.setActiveAgentKind).toHaveBeenLastCalledWith('antigravity');
+    expect(host.querySelector('#workbench-key-drawer').classList.contains('open')).toBe(true);
+    expect(win.AnymuxBackStack.has('fab-drawer')).toBe(true);
+    expect(win.AnymuxBackStack.handleBack()).toBe(true);
+    expect(host.querySelector('#workbench-key-drawer').classList.contains('open')).toBe(false);
+    expect(win.AnymuxBackStack.has('fab-drawer')).toBe(false);
 
-    currentAgent = { agentType: 'kimi', status: 'working' };
-    sessions[0].context.command = 'kimi';
-    win.dispatchEvent(new win.CustomEvent('pane-cmd-changed', {
-      detail: { serverId: 'dev', paneId: '%1', cmd: 'kimi' },
-    }));
-    expect(fab.querySelector('.wb-tool-icon-slot .agent-app-icon.is-kind-kimi img.agent-app-img')).not.toBeNull();
-
-    // Resetting to zsh falls back to 2x2 grid icon while preserving hidden glyph
+    // Switching back to plain zsh clears has-scene while preserving layout-grid
     currentAgent = null;
     sessions[0].context.command = 'zsh';
     win.dispatchEvent(new win.CustomEvent('pane-cmd-changed', {
       detail: { serverId: 'dev', paneId: '%1', cmd: 'zsh' },
     }));
-    expect(fab.classList.contains('has-app-icon')).toBe(false);
-    expect(fab.querySelector('.wb-tool-icon-slot svg.wb-tool-icon')).not.toBeNull();
-    expect(fab.querySelector('.wb-tool-glyph').textContent).toBe('>_');
+    expect(fab.dataset.scene).toBe('terminal');
+    expect(fab.classList.contains('has-scene')).toBe(false);
+    expect(fab.querySelector('.wb-tool-icon-slot svg[data-icon="layout-grid"]')).not.toBeNull();
+
+    // CSS contracts: baseline alignment, 6px dot track, 44px scroll-bottom + footer-slot lift, no <=420px negative margins
+    const wbCss = readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
+    const mobileCss = readFileSync('plugins/ui/client/css/mobile.css', 'utf8');
+    expect(wbCss).toContain('align-items: flex-start;');
+    expect(wbCss).toContain('.wb-key-trackpad-dots');
+    expect(wbCss).toMatch(/\.wb-page-dots\s*\{[^}]*height:\s*6px;/);
+    expect(wbCss).toMatch(/\.wb-mobile \.wb-scroll-bottom\s*\{\s*min-height:\s*44px;\s*\}/);
+    expect(wbCss).toContain('.am-footer-slot:not([hidden])) .wb-scroll-bottom');
+    expect(mobileCss).not.toContain('margin-inline:-3px');
+    expect(mobileCss).not.toContain('margin-right:-4px');
+    expect(mobileCss).not.toContain('.mobile-workspace-mark::after {\n    content:none;');
 
     api.unmount();
     dom.window.close();

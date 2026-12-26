@@ -720,4 +720,69 @@ describe('PerfPanel skeleton', () => {
     win.PerfPanel.stop();
     expect(modeListeners.size).toBe(0);
   });
+
+  it('hides desktop telemetry mode & duplicate host badge on mobile, expands multi-alert details, and uses vertical mobile drilldown', async () => {
+    const mobDom = bootDom({
+      windowStats: {
+        capabilities: { processIo: true, diskIoPerDevice: true, systemCpu: true, systemMemory: true },
+        total: {
+          cpuCount: 4, systemCpuPercent: 98, windowCpuPercent: 260,
+          systemMemTotal: 8 * 1024 ** 3, systemMemUsed: 7.8 * 1024 ** 3, systemMemCached: 0,
+          systemDiskIoBps: 2 * 1024 ** 2, hostname: 'phone-host', load1: 24, uptime: 1800,
+        },
+        windows: [{ session: 'main', windowIndex: 0, windowName: 'dev', cpuPercent: 180, memBytes: 4e9, swapBytes: 0, ioBps: 1e6, procCount: 3 }],
+        external: [],
+        disks: [{ mount: '/', percent: 96, readBps: 0, writeBps: 0 }],
+      },
+    });
+    const win = mobDom.window;
+    win.MobileUI = { isMobile: () => true };
+    win.PerfTelemetry = { getMode: () => 'standard', setMode: vi.fn(), onModeChange: () => () => {} };
+    win.AnymuxIcons = { svg: (name) => `<svg data-icon="${name}"></svg>` };
+    const origGet = win.api.get;
+    win.api.get = async (url) => {
+      if (String(url).includes('/api/perf/drilldown')) {
+        return { success: true, data: { procs: [{ pid: 99, comm: 'node', cpuPercent: 55.2, memBytes: 2e8, cmdline: 'node server.js --port 7681' }] } };
+      }
+      return origGet(url);
+    };
+
+    win.document.getElementById('root').innerHTML = win.PerfPanel.renderSkeleton('performance');
+    win.PerfPanel.start('performance');
+    await flush();
+
+    // Desktop-only telemetry mode switcher & duplicate host badge hidden on mobile
+    expect(win.document.querySelector('.pp-telemetry-mode')).toBeNull();
+    expect(win.document.querySelector('.pp-host-badge')).toBeNull();
+    expect(win.document.querySelector('.pp-kpis')).not.toBeNull();
+
+    // Expandable multi-alert pill lists all critical alerts when clicked
+    const alertBtn = win.document.querySelector('[data-pp-alerts-toggle]');
+    expect(alertBtn).not.toBeNull();
+    expect(alertBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(win.document.querySelector('.pp-alert-list')).toBeNull();
+
+    alertBtn.click();
+    const expandedBtn = win.document.querySelector('[data-pp-alerts-toggle]');
+    expect(expandedBtn.getAttribute('aria-expanded')).toBe('true');
+    const alertItems = win.document.querySelectorAll('.pp-alert-list li');
+    expect(alertItems.length).toBeGreaterThanOrEqual(2);
+
+    // Drilldown chevron uses AnymuxIcons and renders semantic cells for vertical mobile cards
+    const tmuxRow = win.document.querySelector('[data-key="main|0"]');
+    expect(tmuxRow.querySelector('.pp-wt-arrow svg[data-icon="chevron-right"]')).not.toBeNull();
+    tmuxRow.click();
+    await flush();
+    expect(tmuxRow.querySelector('.pp-wt-drill td.pp-wt-comm').textContent).toBe('node');
+    expect(tmuxRow.querySelector('.pp-wt-drill td.pp-wt-dcpu').getAttribute('data-label')).toBe('CPU');
+    expect(tmuxRow.querySelector('.pp-wt-drill td.pp-wt-dmem').getAttribute('data-label')).toBe('内存');
+
+    // metrics.css cleans dead .ss-* rules, keeps mobile arrow visible, and removes mobile 480px min-width
+    const metricsCss = fs.readFileSync('plugins/metrics/client/css/metrics.css', 'utf8');
+    expect(metricsCss).not.toContain('.ss-card');
+    expect(metricsCss).toContain('.pp-wt-arrow { display: inline-flex;');
+    expect(metricsCss).toContain('.pp-wt-drill tbody { display: block; width: 100%; min-width: 0; }');
+
+    win.PerfPanel.stop();
+  });
 });

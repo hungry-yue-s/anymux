@@ -137,7 +137,9 @@ describe('mobile workspace viewport', () => {
     expect(mobileCss).toMatch(/@media \(max-width:480px\)[\s\S]*\.ms-app \.ah-source-grid\s*\{\s*grid-template-columns:1fr;/);
     expect(mobileCss).toContain('.ms-mobile-workspace-filter:focus-visible');
     expect(mobileCss).toContain('@media (prefers-reduced-transparency:reduce)');
-    expect(metricsCss).toContain('.pp-wt-row { grid-template-columns: minmax(0, 1fr) auto;');
+    expect(mobileCss).not.toContain('.ms-app .pp-wt-spark,.ms-app .pp-wt-arrow { display:none; }');
+    expect(mobileCss).not.toContain('.ms-app .ah-activity-row time { display:none; }');
+    expect(metricsCss).toContain('.pp-wt-row { grid-template-columns: minmax(0, 1fr) auto 20px;');
     expect(styleCss).not.toContain('top: 60px !important;');
     expect(styleCss).toContain('calc(env(safe-area-inset-top, 0px) + var(--native-titlebar-h, 0px) + var(--mobile-header-height, 48px) + 8px)');
   });

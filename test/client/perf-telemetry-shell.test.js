@@ -787,11 +787,19 @@ describe('AppShell sidebar, agent rows, collapsed radar, and overlay integration
     expect(pop).not.toBeNull();
     expect(parseFloat(pop.style.left)).toBe(680); // 1020 - 340
 
-    // Shrink viewport -> resize event repositions popover inside new bounds
+    // Shrink desktop viewport -> resize event repositions popover inside new bounds
+    w.innerWidth = 820;
+    w.dispatchEvent(new w.Event('resize'));
+    expect(pop.classList.contains('is-sheet')).toBe(false);
+    expect(parseFloat(pop.style.left) + 340).toBeLessThanOrEqual(820 - 8);
+    expect(parseFloat(pop.style.left)).toBeGreaterThanOrEqual(8);
+
+    // Shrink to mobile viewport -> switches to bottom sheet without inline left/top clamp
     w.innerWidth = 420;
     w.dispatchEvent(new w.Event('resize'));
-    expect(parseFloat(pop.style.left) + 340).toBeLessThanOrEqual(420 - 8);
-    expect(parseFloat(pop.style.left)).toBeGreaterThanOrEqual(8);
+    expect(pop.classList.contains('is-sheet')).toBe(true);
+    expect(pop.style.left).toBe('');
+    expect(pop.style.top).toBe('');
 
     // hashchange closes open popover cleanly
     w.dispatchEvent(new w.Event('hashchange'));
@@ -881,5 +889,28 @@ describe('AppShell sidebar, agent rows, collapsed radar, and overlay integration
     P.setSnapshot('remote-win', { available: false, ts: 1734350002000, host: null, windows: {}, panes: {} });
     P.notifyServerChange('remote-win');
     expect(sheet.querySelector('.mobile-perf-bar[data-perf-mobile-bar]')).toBeNull();
+  });
+
+  it('opens perf-popover as mobile bottom sheet and integrates with AnymuxBackStack and AnymuxMobileOverlay', () => {
+    const { w, doc } = bootShellDom({ withAppShell: true });
+    Object.defineProperty(w, 'innerWidth', { value: 390, writable: true, configurable: true });
+    w.MobileUI = { isMobile: () => true };
+    w.eval(readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
+    const peerClose = vi.fn();
+    w.AnymuxMobileOverlay.register('notifications', { level: 2, isOpen: () => true, close: peerClose });
+
+    const P = w.PerfTelemetry;
+    P.setSnapshot('local', makeSampleFrame());
+    P.openHostPopover(null, 'local');
+
+    const pop = doc.querySelector('.blk-menu.perf-popover.is-sheet[data-perf-popover="host"]');
+    expect(pop).not.toBeNull();
+    expect(peerClose).toHaveBeenCalledWith({ reason: 'replaced', replacedBy: 'perf-popover' });
+    expect(w.AnymuxBackStack.has('perf-popover')).toBe(true);
+
+    // System back closes the perf sheet and removes its stack entry
+    expect(w.AnymuxBackStack.handleBack()).toBe(true);
+    expect(doc.querySelector('.blk-menu.perf-popover')).toBeNull();
+    expect(w.AnymuxBackStack.has('perf-popover')).toBe(false);
   });
 });

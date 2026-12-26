@@ -742,16 +742,24 @@ html[data-color-scheme="light"] :where(.wb-stage.terminal-view, .wb-history) {
   right: 12px;
   bottom: 12px;
   z-index: 9;
-  min-height: 36px;
-  padding: 0 12px;
+  min-height: 40px;
+  padding: 0 14px;
   border: 1px solid var(--workspace-line-strong, var(--border));
   border-radius: 999px;
   background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 90%, transparent);
   color: var(--workspace-text, var(--text-primary));
-  font: 600 12px/1 var(--font-ui);
+  font: 600 12.5px/1 var(--font-ui);
   box-shadow: 0 6px 20px var(--wb-shadow-mid);
   cursor: pointer;
   touch-action: manipulation;
+  transition: bottom 160ms ease;
+}
+.wb-mobile .wb-scroll-bottom {
+  min-height: 44px;
+}
+.seam-pane:has(> .am-footer-slot:not([hidden])) .wb-scroll-bottom,
+.wb-stage:has(.am-footer-slot:not([hidden])) .wb-scroll-bottom {
+  bottom: 56px;
 }
 .wb-scroll-bottom[hidden] { display: none; }
 .wb-history-pill {
@@ -850,8 +858,8 @@ html[data-color-scheme="light"] :where(.wb-stage.terminal-view, .wb-history) {
   margin-left: auto;
   color: var(--workspace-muted, var(--text-secondary));
 }
-.seam-mobile-pane-chev .icon-svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; }
-@container mobile-switcher (max-width: 132px) {
+.seam-mobile-pane-chev .icon-svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 1.75; }
+@container mobile-switcher (max-width: 104px) {
   .seam-mobile-pane-current {
     padding: 0 7px 0 8px;
     gap: 4px;
@@ -1488,9 +1496,10 @@ html:is([data-native-transparency], [data-wallpaper-active]) .seam-pane:not(.is-
 .wb-mobile .wb-icon-button, .wb-actions-mobile .wb-icon-button { width: 44px; height: 44px; }
 .wb-mobile .wb-menu-item { min-height: 44px; font-size: 13px; }
 .wb-mobile .wb-mobile-tools {
+  align-items: flex-start;
   padding: 2px max(6px, env(safe-area-inset-right, 0px)) calc(3px + env(safe-area-inset-bottom, 0px)) max(6px, env(safe-area-inset-left, 0px));
   gap: 5px;
-  min-height: 50px;
+  min-height: 52px;
 }
 html.mobile-keyboard-open .wb-mobile .wb-mobile-tools { padding-bottom: 3px; }
 .wb-mobile .wb-mobile-tools .fab-tool {
@@ -1503,13 +1512,16 @@ html.mobile-keyboard-open .wb-mobile .wb-mobile-tools { padding-bottom: 3px; }
   height: 44px;
   padding: 0;
   gap: 0;
-  color: var(--workspace-muted, var(--text-secondary));
+  color: var(--workspace-text, var(--text-primary));
+}
+.wb-mobile .wb-mobile-tools .fab-tool::before {
+  inset: 3px 0;
+  border-radius: 8.5px;
+  background: var(--kb-key-muted);
+  box-shadow: var(--kb-key-shadow);
 }
 .wb-mobile .wb-mobile-tools .fab-tool.has-scene {
   color: var(--workspace-text, var(--text-primary));
-}
-.wb-mobile .wb-mobile-tools .fab-tool.has-app-icon::before {
-  background: var(--kb-key-muted);
 }
 .wb-mobile .wb-mobile-tools .fab-tool[aria-expanded="true"]::before {
   background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 14%, var(--kb-key-muted));
@@ -1523,32 +1535,14 @@ html.mobile-keyboard-open .wb-mobile .wb-mobile-tools { padding-bottom: 3px; }
   pointer-events: none;
 }
 .wb-tool-icon {
-  width: 18px;
-  height: 18px;
-}
-.wb-tool-icon-slot > .agent-app-icon {
-  width: 19px;
-  height: 19px;
-  flex: 0 0 19px;
-  opacity: 1;
-}
-.wb-tool-icon-slot > .agent-app-icon:not(.is-agent):not(.is-img) {
-  color: var(--workspace-text, var(--text-primary));
-}
-.wb-tool-icon-slot > .agent-app-icon.is-kind-agent {
-  color: var(--workspace-accent, var(--accent-blue));
-}
-.wb-tool-icon-slot > .agent-app-icon > svg,
-.wb-tool-icon-slot > .agent-app-icon > img.agent-app-img {
-  width: 18px;
-  height: 18px;
-  border-radius: 4px;
+  width: 20px;
+  height: 20px;
 }
 .wb-tool-dot {
   display: none;
   position: absolute;
-  top: 8px;
-  right: 7px;
+  top: 7px;
+  right: 6px;
   width: 5px;
   height: 5px;
   border-radius: 50%;
@@ -1558,9 +1552,6 @@ html.mobile-keyboard-open .wb-mobile .wb-mobile-tools { padding-bottom: 3px; }
 }
 .wb-mobile .wb-mobile-tools .fab-tool.has-scene .wb-tool-dot {
   display: block;
-}
-.wb-mobile .wb-mobile-tools .fab-tool.has-app-icon .wb-tool-dot {
-  display: none;
 }
 .wb-tool-glyph {
   position: absolute;
@@ -1575,7 +1566,7 @@ html.mobile-keyboard-open .wb-mobile .wb-mobile-tools { padding-bottom: 3px; }
   flex-direction: column;
   flex: 1 1 auto;
   min-width: 0;
-  gap: 1px;
+  gap: 0;
 }
 .wb-mobile .mobile-terminal-quick-keys {
   display: flex;
@@ -1641,28 +1632,49 @@ html.mobile-keyboard-open .wb-mobile .wb-mobile-tools { padding-bottom: 3px; }
   background: var(--kb-key-muted);
 }
 .wb-key-main {
-  font-size: 12.5px;
-  font-weight: 500;
+  font-size: 13px;
+  font-weight: 550;
   line-height: 1.05;
   letter-spacing: -0.01em;
 }
 .wb-key-sub {
   position: absolute;
-  top: 6px;
-  right: 5px;
-  font-size: 8px;
-  font-weight: 500;
+  top: 5px;
+  right: 4px;
+  font-size: 9.5px;
+  font-weight: 550;
   line-height: 1;
-  opacity: 0.36;
+  opacity: 0.56;
   pointer-events: none;
   z-index: 1;
+}
+.wb-key-trackpad-dots {
+  position: absolute;
+  left: 50%;
+  bottom: 6px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  pointer-events: none;
+  z-index: 1;
+}
+.wb-key-trackpad-dots i {
+  display: block;
+  width: 2px;
+  height: 2px;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.48;
 }
 .wb-page-dots {
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 5px;
-  height: 4px;
+  height: 6px;
+  padding-top: 2px;
+  box-sizing: border-box;
   flex: none;
 }
 .wb-page-dot {
@@ -1772,7 +1784,10 @@ html.mobile-keyboard-open .wb-mobile .wb-mobile-tools { padding-bottom: 3px; }
   color: var(--workspace-accent, var(--accent-blue));
 }
 .wb-mobile .wb-mobile-tools .mobile-terminal-keyboard::before {
-  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 12%, var(--kb-key-muted));
+  inset: 3px 0;
+  border-radius: 8.5px;
+  background: var(--kb-key-muted);
+  box-shadow: var(--kb-key-shadow);
 }
 .wb-mobile .wb-mobile-tools .wb-mobile-kbd-dismiss {
   display: none;
@@ -1782,8 +1797,11 @@ html.mobile-keyboard-open .wb-mobile .wb-mobile-tools { padding-bottom: 3px; }
   min-height: 44px;
   height: 44px;
   padding: 0;
+  color: var(--workspace-text, var(--text-primary));
 }
 .wb-mobile .wb-mobile-tools .wb-mobile-kbd-dismiss::before {
+  inset: 3px 0;
+  border-radius: 8.5px;
   background: var(--kb-key-muted);
   box-shadow: var(--kb-key-shadow);
 }
@@ -1792,7 +1810,7 @@ html.mobile-keyboard-open .wb-mobile .wb-mobile-tools .wb-mobile-kbd-dismiss { d
 .wb-paste-sheet {
   position: fixed;
   inset: 0;
-  z-index: 240;
+  z-index: var(--z-mobile-action, 13000);
   display: flex;
   align-items: flex-end;
   justify-content: center;
@@ -1807,7 +1825,7 @@ html.mobile-keyboard-open .wb-mobile .wb-mobile-tools .wb-mobile-kbd-dismiss { d
   gap: 10px;
   padding: 14px;
   border: 1px solid var(--workspace-line-strong, var(--border));
-  border-radius: 16px;
+  border-radius: 20px;
   background: var(--workspace-panel, var(--bg-card));
   color: var(--workspace-text, var(--text-primary));
   box-shadow: var(--ui-shadow-sheet, 0 -12px 36px var(--wb-shadow-strong));
@@ -1905,16 +1923,21 @@ html.mobile-keyboard-open .wb-mobile .wb-mobile-tools .wb-mobile-kbd-dismiss { d
   transform: translateY(0.5px);
 }
 html[data-wallpaper-active] .wb-mobile .wb-mobile-tools {
-  background: var(--glass-float-sheen, linear-gradient(180deg, rgba(255, 255, 255, 0.06), transparent)),
-    color-mix(in srgb, var(--workspace-panel, var(--bg-card)) var(--anymux-sidebar-alpha, 62%), transparent);
+  background: linear-gradient(0deg, rgba(255, 255, 255, 0.045), transparent),
+    color-mix(in srgb, var(--workspace-sidebar, var(--bg-primary)) var(--anymux-sidebar-alpha, 28%), transparent);
   backdrop-filter: blur(var(--glass-chrome-blur, 16px)) saturate(var(--glass-chrome-sat, 165%));
   -webkit-backdrop-filter: blur(var(--glass-chrome-blur, 16px)) saturate(var(--glass-chrome-sat, 165%));
   border-top-color: var(--glass-hairline, var(--workspace-line));
+  box-shadow: inset 0 1px 0 var(--glass-specular-soft, transparent);
+}
+html[data-wallpaper-active][data-color-scheme="light"] .wb-mobile .wb-mobile-tools {
+  background: linear-gradient(0deg, rgba(255, 255, 255, 0.34), transparent),
+    color-mix(in srgb, var(--workspace-sidebar, var(--bg-primary)) var(--anymux-sidebar-alpha, 32%), transparent);
 }
 html[data-native-transparency] .wb-mobile .wb-mobile-tools {
-  background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 68%, transparent);
-  backdrop-filter: blur(14px) saturate(1.25);
-  -webkit-backdrop-filter: blur(14px) saturate(1.25);
+  background: color-mix(in srgb, var(--workspace-sidebar, var(--bg-primary)) 18%, transparent);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
   border-top-color: var(--glass-hairline, var(--workspace-line));
 }
 @media (prefers-reduced-transparency: reduce) {

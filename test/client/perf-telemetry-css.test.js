@@ -59,7 +59,10 @@ describe('perf-telemetry.css registration & theme tokens', () => {
     expect(Array.isArray(manifest.head)).toBe(true);
     expect(manifest.head).toContainEqual({ order: 50.5, style: '/css/metrics.css' });
     expect(manifest.head).toContainEqual({ order: 50.55, style: '/css/perf-telemetry.css?v=1' });
+    expect(manifest.body.some((entry) => String(entry.script || '').includes('system-stats.js'))).toBe(false);
+    expect(existsSync('plugins/metrics/client/js/system-stats.js')).toBe(false);
     expect(composedIndex()).toContain('<link rel="stylesheet" href="/css/perf-telemetry.css?v=1">');
+    expect(composedIndex()).not.toContain('system-stats.js');
   });
 
   it('defines --perf-sep, --perf-warn, --perf-hot tokens for dark and light schemes', () => {
@@ -300,6 +303,12 @@ describe('perf-telemetry.css native sibling alignment & responsive coexistence',
     expect(popRule.body).toMatch(/padding:\s*8px/);
     expect(popRule.body).toMatch(/width:\s*340px/);
     expect(popRule.body).toMatch(/max-width:\s*calc\(100vw - 16px\)/);
+
+    const mobile767 = findAtBlock(css, '@media (max-width: 767px)');
+    expect(mobile767).toContain('.blk-menu.perf-popover.is-sheet');
+    expect(mobile767).toContain('var(--z-mobile-sheet, 12500)');
+    expect(mobile767).toContain('safe-area-inset-bottom');
+    expect(mobile767).toMatch(/\.pp-telemetry-mode\s*\{[^}]*display:\s*none/);
   });
 
   it('enforces hard anti-goals: zero @keyframes, zero pulse/glow shadows, and zero card border overrides', () => {

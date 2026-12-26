@@ -11,12 +11,12 @@
     --kb-well: color-mix(in srgb, var(--workspace-bg, var(--bg-primary)) 44%, transparent);
     position: relative;
     display: flex;
-    align-items: center;
+    align-items: flex-start;
     gap: 5px;
     flex: 0 0 auto;
-    min-height: 50px;
+    min-height: 52px;
     min-width: 0;
-    padding: 3px max(6px, env(safe-area-inset-right, 0px)) calc(3px + env(safe-area-inset-bottom, 0px)) max(6px, env(safe-area-inset-left, 0px));
+    padding: 2px max(6px, env(safe-area-inset-right, 0px)) calc(3px + env(safe-area-inset-bottom, 0px)) max(6px, env(safe-area-inset-left, 0px));
     border-top: 1px solid color-mix(in srgb, var(--workspace-line, var(--border-subtle)) 60%, transparent);
     color: var(--workspace-text, var(--text-primary));
     background: var(--kb-tray);
@@ -68,18 +68,15 @@
   .mobile-terminal-controls .fab-tool::before {
     content: '';
     position: absolute;
-    inset: 4px;
-    border-radius: 10px;
-    background: transparent;
+    inset: 3px 0;
+    border-radius: 8.5px;
+    background: var(--kb-key-muted);
+    box-shadow: var(--kb-key-shadow);
     z-index: -1;
     pointer-events: none;
     transition: background 120ms ease, transform 120ms ease;
   }
-  .mobile-terminal-controls .wb-mobile-kbd-dismiss::before {
-    background: var(--kb-key-muted);
-    box-shadow: var(--kb-key-shadow);
-  }
-  .mobile-terminal-controls .wb-mobile-kbd-dismiss svg { width: 17px; height: 17px; }
+  .mobile-terminal-controls .wb-mobile-kbd-dismiss svg { width: 20px; height: 20px; }
   html.mobile-keyboard-open .mobile-terminal-controls .wb-mobile-kbd-dismiss {
     display: inline-flex;
   }
@@ -96,7 +93,7 @@
     height: 44px;
     flex: 0 0 44px;
     padding: 0;
-    color: var(--workspace-muted, var(--text-secondary));
+    color: var(--workspace-text, var(--text-primary));
     box-shadow: none;
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
@@ -105,9 +102,6 @@
   }
   .mobile-terminal-controls .fab-tool.has-scene {
     color: var(--workspace-text, var(--text-primary));
-  }
-  .mobile-terminal-controls .fab-tool.has-app-icon::before {
-    background: var(--kb-key-muted);
   }
   .mobile-terminal-controls .fab-tool[aria-expanded="true"]::before {
     background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 14%, var(--kb-key-muted));
@@ -120,29 +114,11 @@
     height: 20px;
     pointer-events: none;
   }
-  .mobile-terminal-controls .fab-tool .wb-tool-icon-slot > .agent-app-icon {
-    width: 19px;
-    height: 19px;
-    flex: 0 0 19px;
-    opacity: 1;
-  }
-  .mobile-terminal-controls .fab-tool .wb-tool-icon-slot > .agent-app-icon:not(.is-agent):not(.is-img) {
-    color: var(--workspace-text, var(--text-primary));
-  }
-  .mobile-terminal-controls .fab-tool .wb-tool-icon-slot > .agent-app-icon.is-kind-agent {
-    color: var(--workspace-accent, var(--accent-blue));
-  }
-  .mobile-terminal-controls .fab-tool .wb-tool-icon-slot > .agent-app-icon > svg,
-  .mobile-terminal-controls .fab-tool .wb-tool-icon-slot > .agent-app-icon > img.agent-app-img {
-    width: 18px;
-    height: 18px;
-    border-radius: 4px;
-  }
   .mobile-terminal-controls .fab-tool .wb-tool-dot {
     display: none;
     position: absolute;
-    top: 8px;
-    right: 7px;
+    top: 7px;
+    right: 6px;
     width: 5px;
     height: 5px;
     border-radius: 50%;
@@ -152,9 +128,6 @@
   }
   .mobile-terminal-controls .fab-tool.has-scene .wb-tool-dot {
     display: block;
-  }
-  .mobile-terminal-controls .fab-tool.has-app-icon .wb-tool-dot {
-    display: none;
   }
   .mobile-quick-wrap {
     display: flex;
@@ -255,12 +228,12 @@
   }
   .mobile-key-sub {
     position: absolute;
-    top: 6px;
-    right: 5px;
-    font-size: 8px;
+    top: 5px;
+    right: 4px;
+    font-size: 9.5px;
     line-height: 1;
-    font-weight: 500;
-    opacity: 0.36;
+    font-weight: 550;
+    opacity: 0.56;
     pointer-events: none;
     z-index: 1;
   }
@@ -268,8 +241,10 @@
     display: flex;
     justify-content: center;
     align-items: center;
-    gap: 4px;
-    height: 4px;
+    gap: 5px;
+    height: 6px;
+    padding-top: 2px;
+    box-sizing: border-box;
     pointer-events: none;
   }
   .mobile-quick-dot {
@@ -310,7 +285,8 @@
     color: var(--workspace-accent, var(--accent-blue));
   }
   .mobile-terminal-controls .mobile-terminal-keyboard::before {
-    background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 12%, var(--kb-key-muted));
+    background: var(--kb-key-muted);
+    box-shadow: var(--kb-key-shadow);
   }
   html.status-standalone:not(.mobile-keyboard-open) .mobile-terminal-controls {
     flex-basis: auto;
@@ -351,15 +327,15 @@
   }
   html[data-wallpaper-active] .mobile-terminal-controls {
     background: linear-gradient(0deg, rgba(255, 255, 255, .045), transparent),
-      color-mix(in srgb, var(--workspace-sidebar, var(--bg-primary)) var(--anymux-sidebar-alpha, 24%), transparent);
-    backdrop-filter: blur(var(--glass-chrome-blur, 18px)) saturate(var(--glass-chrome-sat, 165%)) brightness(var(--glass-chrome-bright, 1.05));
-    -webkit-backdrop-filter: blur(var(--glass-chrome-blur, 18px)) saturate(var(--glass-chrome-sat, 165%)) brightness(var(--glass-chrome-bright, 1.05));
+      color-mix(in srgb, var(--workspace-sidebar, var(--bg-primary)) var(--anymux-sidebar-alpha, 28%), transparent);
+    backdrop-filter: blur(var(--glass-chrome-blur, 16px)) saturate(var(--glass-chrome-sat, 165%));
+    -webkit-backdrop-filter: blur(var(--glass-chrome-blur, 16px)) saturate(var(--glass-chrome-sat, 165%));
     border-top-color: var(--glass-hairline, var(--workspace-line));
     box-shadow: inset 0 1px 0 var(--glass-specular-soft, transparent);
   }
   html[data-wallpaper-active][data-color-scheme="light"] .mobile-terminal-controls {
     background: linear-gradient(0deg, rgba(255, 255, 255, .34), transparent),
-      color-mix(in srgb, var(--workspace-sidebar, var(--bg-primary)) var(--anymux-sidebar-alpha, 28%), transparent);
+      color-mix(in srgb, var(--workspace-sidebar, var(--bg-primary)) var(--anymux-sidebar-alpha, 32%), transparent);
   }
   html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
     background: var(--glass-float-sheen, none),
@@ -389,10 +365,11 @@
   .mobile-paste-overlay {
     position: fixed;
     inset: 0;
-    z-index: var(--z-sheet, 12500);
+    z-index: var(--z-mobile-action, 13000);
     display: flex;
     align-items: flex-end;
-    background: var(--ui-scrim, rgba(0, 0, 0, 0.45));
+    justify-content: center;
+    background: var(--ui-scrim, var(--ui-backdrop-scrim, rgba(0, 0, 0, 0.45)));
   }
   .mobile-paste-sheet {
     width: 100%;

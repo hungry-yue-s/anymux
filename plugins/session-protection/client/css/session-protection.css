@@ -253,6 +253,9 @@
 }
 
 @media (max-width: 767px) {
+  .sp-le-card {
+    display: none;
+  }
   .sp-switch,
   .sp-choice {
     min-height: 44px;

@@ -96,4 +96,60 @@ describe('local features on the plugin workbench', () => {
       expect(sessions[0]).toMatchObject({ id: '$3', name, sshGroup: '生产 | #(literal)' });
     }
   });
+
+  it('localizes SSH manager with key-round icon, mobile overflow menu, touch/glass CSS, and exposes listQuickConnections + connectQuick', async () => {
+    const css = source('plugins/ssh-manager/client/css/ssh-manager.css');
+    expect(css).toContain('html[data-backdrop-active] .ssh-connection');
+    expect(css).toContain('.ssh-header-more');
+    expect(css).toContain('.ssh-password-input-wrap');
+    expect(css).toMatch(/@media\s*\(max-width:\s*767px\)[\s\S]*min-height:\s*44px/);
+
+    const dom = new JSDOM('<main id="content"></main>', { url: 'https://panel.test/', runScripts: 'outside-only' });
+    const win = dom.window;
+    windows.push(win);
+    win.eval(source('plugins/ui/client/js/icon-registry.js'));
+    win.state = { sessions: [] };
+    win.navigate = vi.fn();
+    win.ContextMenu = { open: vi.fn() };
+    win.api = {
+      get: vi.fn(async () => ({
+        data: {
+          connections: [{ id: 'ssh-1', label: '跳板机', group: '', host: '10.0.0.8', port: 2222, username: 'ops' }],
+          keychains: [],
+        },
+      })),
+      post: vi.fn(async () => ({ data: { session: 'ssh-jump', window: 0, pane: '%3' } })),
+    };
+    win.eval(source('plugins/ssh-manager/client/js/ssh-manager.js'));
+
+    // Quick API works even before render()
+    const quick = await win.SshManager.listQuickConnections();
+    expect(quick).toHaveLength(1);
+    expect(quick[0].label).toBe('跳板机');
+    expect(win.SshManager.getCachedQuickConnections()).toHaveLength(1);
+
+    await win.SshManager.connectQuick('ssh-1');
+    expect(win.api.post).toHaveBeenCalledWith('/api/ssh/connections/ssh-1/connect', {});
+    expect(win.navigate).toHaveBeenCalledWith('terminal', { currentSession: 'ssh-jump', currentWindow: 0, currentPane: '%3' });
+
+    // Rendered view is localized, uses key-round icon, and routes mobile ⋯ button to ContextMenu
+    await win.SshManager.render(win.document.getElementById('content'));
+    await tick();
+    const rootText = win.document.querySelector('.ssh-view').textContent;
+    expect(rootText).toContain('快捷 SSH 书签');
+    expect(rootText).toContain('连接');
+    expect(rootText).toContain('密钥链');
+    expect(rootText).toContain('+ 添加书签');
+    expect(rootText).toContain('未分组');
+    expect(win.document.querySelector('.ssh-host-mark svg')).not.toBeNull();
+
+    win.document.querySelector('[data-action="more"]').click();
+    expect(win.ContextMenu.open).toHaveBeenCalledWith(expect.objectContaining({
+      items: expect.arrayContaining([
+        expect.objectContaining({ label: '导入备份' }),
+        expect.objectContaining({ label: '导出备份' }),
+      ]),
+    }));
+    win.SshManager.cleanup();
+  });
 });

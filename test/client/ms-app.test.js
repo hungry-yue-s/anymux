@@ -1421,7 +1421,7 @@ describe('MsApp status mode routing', () => {
     ctx.MsApp._bindEvents();
     await ctx.MsApp._onRoute(ctx.Router.current());
 
-    const tab = [...ctx.document.querySelectorAll('.tabs .tab')].find(button => button.textContent === '会话');
+    const tab = [...ctx.document.querySelectorAll('.tabs .tab')].find(button => button.textContent === '快照与备份');
     tab.click();
     const route = { name: 'server', params: { serverId, section: 'sessions' } };
     expect(ctx.Router.current()).toEqual(route);
@@ -1430,8 +1430,8 @@ describe('MsApp status mode routing', () => {
     const host = ctx.document.getElementById('session-protection-host');
     expect(host).not.toBeNull();
     expect(ctx.win.SessionProtectionPage.mount).toHaveBeenCalledWith(host, serverId);
-    expect(ctx.document.querySelector('.tabs .active').textContent).toBe('会话');
-    expect(ctx.win.AppShell._titleFor(route)).toBe('会话');
+    expect(ctx.document.querySelector('.tabs .active').textContent).toBe('快照与备份');
+    expect(ctx.win.AppShell._titleFor(route)).toBe('快照与备份');
     ctx.win.close();
   });
 
@@ -1571,7 +1571,7 @@ describe('MsApp status mode routing', () => {
     for (const serverId of ['local', 'api-linux']) {
       await ctx.MsApp._onRoute({ name: 'server', params: { serverId, section: 'performance' } });
       expect([...ctx.document.querySelectorAll('.tabs .tab')].map((n) => n.textContent))
-        .toEqual(['性能', 'Agent 控制台', '会话', '连接']);
+        .toEqual(['性能', 'Agent 控制台', '快照与备份', '连接']);
     }
   });
 
@@ -3144,15 +3144,25 @@ describe('MsApp Phase 1 mobile shell navigation, in-place host switching, settin
       expect(ctx.win.AppShell.isMobileHostSheetOpen()).toBe(false);
       expect(goes.at(-1)).toEqual({ name: 'server', params: { serverId: 'prod', section: 'performance' } });
 
-      // Status page right ⋯ menu opens ContextMenu Action Sheet without desktop-only detach-status
+      // Status page right ⋯ menu opens ContextMenu Action Sheet with demoted status sections and without desktop-only detach-status
       const moreBtn = ctx.document.createElement('button');
       moreBtn.dataset.serverId = 'prod';
       await ctx.MsApp._handleAction('mobile-status-more', moreBtn);
       expect(ctx.win.ContextMenu.isOpen()).toBe(true);
-      const menuText = ctx.document.getElementById('seam-context-menu').textContent;
+      const menuEl = ctx.document.getElementById('seam-context-menu');
+      const menuText = menuEl.textContent;
+      expect(menuText).toContain('tmux 快照与备份');
+      expect(menuText).toContain('连接与组件');
       expect(menuText).toContain('立即检测');
-      expect(menuText).toContain('编辑服务器');
+      expect(menuText).toContain('编辑主机');
       expect(menuText).not.toContain('独立展示');
+      const sessionsMenuBtn = [...menuEl.querySelectorAll('button')].find((b) => b.textContent.includes('tmux 快照与备份'));
+      sessionsMenuBtn.click();
+      expect(goes.at(-1)).toEqual({ name: 'server', params: { serverId: 'prod', section: 'sessions' } });
+      await ctx.MsApp._handleAction('mobile-status-more', moreBtn);
+      const connMenuBtn = [...ctx.document.getElementById('seam-context-menu').querySelectorAll('button')].find((b) => b.textContent.includes('连接与组件'));
+      connMenuBtn.click();
+      expect(goes.at(-1)).toEqual({ name: 'server', params: { serverId: 'prod', section: 'connection' } });
       ctx.win.ContextMenu.close({ restoreFocus: false });
 
       // Push < 终端 from status page returns to the remembered concrete terminal route

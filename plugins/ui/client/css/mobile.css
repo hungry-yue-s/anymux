@@ -394,8 +394,9 @@
   .ms-app .pp-range { display:flex; }
   .ms-app .pp-rb { flex:1; min-height:44px; }
   .ms-app .pp-wt-head { display:none; }
-  .ms-app .pp-wt-row { grid-template-columns:minmax(0,1fr) auto; min-height:64px; gap:8px 10px; padding:14px 4px; }
-  .ms-app .pp-wt-spark,.ms-app .pp-wt-arrow { display:none; }
+  .ms-app .pp-wt-row { grid-template-columns:minmax(0,1fr) auto 20px; min-height:64px; gap:8px 8px; padding:12px 6px; }
+  .ms-app .pp-wt-spark { display:none; }
+  .ms-app .pp-wt-arrow { display:inline-flex; justify-self:end; }
   .ms-app .pp-wt-bar { grid-column:1/-1; }
   .ms-app .pp-wt-procs { grid-column:1/-1; }
   .ms-app .pp-wt-drill { grid-column:1/-1; overflow:auto; }
@@ -408,7 +409,7 @@
   .ms-app .ah-source-head .ah-agent-mark { display:none; }
   .ms-app .ah-source-head h3 { font-size:14px; }
   .ms-app .ah-source-head>div { min-width:0; }
-  .ms-app .ah-quota { grid-template-columns:minmax(0,1fr) 36px; gap:6px; }
+  .ms-app .ah-quota { grid-template-columns:minmax(0,1fr) minmax(52px,auto); gap:6px; }
   .ms-app .ah-quota-track { grid-row:2; grid-column:1/-1; }
   .ms-app .ah-quota>strong { grid-column:2; grid-row:1; }
   .ms-app .ah-source-stats { display:grid; grid-auto-flow:row; grid-template-columns:repeat(2,minmax(0,1fr)); gap:8px 10px; font-size:11px; }
@@ -419,9 +420,8 @@
   .ms-app .ah-current-profile strong,.ms-app .ah-card-route strong,.ms-app .ah-capability-note { overflow-wrap:anywhere; }
   .ms-app .ah-card-route { grid-template-columns:auto minmax(0,1fr); }
   .ms-app .ah-profile-card,.ms-app .ah-usage-card { padding:16px; box-shadow:none; }
-  .ms-app .ah-activity-row { grid-template-columns:minmax(0,1.4fr) minmax(0,1fr); min-height:64px; }
+  .ms-app .ah-activity-row { grid-template-columns:minmax(0,1fr) auto; gap:4px 10px; min-height:64px; }
   .ms-app .ah-session-profile { min-width:0; overflow-wrap:anywhere; }
-  .ms-app .ah-activity-row>span:not(.ah-session-profile),.ms-app .ah-activity-row time { display:none; }
   .ms-app .ah-card-controls { gap:8px; }
   .ms-app .ah-model-usage { min-width:0; overflow:visible; }
   .ms-app .ah-model-usage table { display:block; width:100%; }
@@ -474,12 +474,12 @@
   .ms-app.mode-terminal .mobile-header:has(.mobile-pane-strip:not(:empty))>.mobile-workspace-trigger {
     gap:2px; padding:0 2px 0 0;
   }
-  .ms-app.mode-terminal .mobile-workspace-mark { height:32px; padding:0 8px 0 6px; gap:4px; }
-  .ms-app.mode-terminal .mobile-workspace-mark svg { width:14px; height:14px; }
-  .ms-app.mode-terminal .mobile-workspace-mark::after { font-size:12px; }
+  .ms-app.mode-terminal .mobile-workspace-mark { height:36px; padding:0 10px 0 8px; gap:4px; }
+  .ms-app.mode-terminal .mobile-workspace-mark svg { width:16px; height:16px; }
+  .ms-app.mode-terminal .mobile-workspace-mark::after { font-size:12.5px; }
   .ms-app.mode-terminal .mobile-title { flex:1 1 0; min-width:0; padding:0 2px; }
   .ms-app.mode-terminal .mobile-title strong { font-size:13.5px; }
-  .ms-app.mode-terminal .wb-actions-mobile { gap:2px; }
+  .ms-app.mode-terminal .wb-actions-mobile { gap:0; }
   .ms-app.mode-terminal .mobile-header-action,
   .ms-app.mode-terminal .mobile-header>.terminal-refresh-btn,
   .ms-app.mode-terminal .wb-actions-mobile .wb-icon-button {
@@ -495,18 +495,6 @@
   .ms-app.mode-terminal .mobile-header .mobile-pane-strip .pane-pill,
   .ms-app.mode-terminal .mobile-header .mobile-pane-strip .pane-pill.active {
     flex:0 0 44px; min-width:44px; min-height:44px; gap:2px; padding:0 2px!important; border-radius:10px;
-  }
-  .ms-app.mode-terminal .mobile-header:has(.seam-mobile-header-switcher)>.mobile-workspace-trigger .mobile-workspace-mark {
-    width:36px; height:36px; padding:0; justify-content:center;
-  }
-  .ms-app.mode-terminal .mobile-header:has(.seam-mobile-header-switcher)>.mobile-workspace-trigger .mobile-workspace-mark::after {
-    content:none;
-  }
-  .ms-app.mode-terminal .mobile-header:has(.seam-mobile-header-switcher)>.mobile-header-action {
-    margin-inline:-3px;
-  }
-  .ms-app.mode-terminal .mobile-header:has(.seam-mobile-header-switcher)>.wb-actions-mobile {
-    margin-left:-3px; margin-right:-4px;
   }
 }
 /* Search stays inside the visible viewport when an IME or a landscape phone

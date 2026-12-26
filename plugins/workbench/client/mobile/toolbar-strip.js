@@ -553,7 +553,10 @@ export function openFallbackPasteSheet({
   closeBtn.type = 'button';
   closeBtn.className = 'wb-paste-sheet-close';
   closeBtn.setAttribute('aria-label', '关闭粘贴面板');
-  closeBtn.textContent = '×';
+  const winObj = doc.defaultView || globalThis;
+  closeBtn.innerHTML = (winObj.AnymuxIcons && typeof winObj.AnymuxIcons.svg === 'function')
+    ? winObj.AnymuxIcons.svg('x', { size: 18 })
+    : '×';
   head.append(title, closeBtn);
 
   const textarea = doc.createElement('textarea');
@@ -577,11 +580,16 @@ export function openFallbackPasteSheet({
   sheet.append(card);
 
   let closed = false;
-  const close = () => {
+  const close = (closeOpts = {}) => {
     if (closed) return;
     closed = true;
     doc.removeEventListener('keydown', onKeyDown, true);
     sheet.remove();
+    if (winObj.AnymuxBackStack && typeof winObj.AnymuxBackStack.remove === 'function') {
+      winObj.AnymuxBackStack.remove('wb-paste-sheet', {
+        fromPopstate: Boolean(closeOpts && closeOpts.fromPopstate),
+      });
+    }
     onClose();
   };
 
@@ -592,8 +600,8 @@ export function openFallbackPasteSheet({
     }
   };
 
-  closeBtn.addEventListener('click', close);
-  cancelBtn.addEventListener('click', close);
+  closeBtn.addEventListener('click', () => close());
+  cancelBtn.addEventListener('click', () => close());
   sheet.addEventListener('click', (event) => {
     if (event.target === sheet) close();
   });
@@ -609,6 +617,14 @@ export function openFallbackPasteSheet({
 
   doc.addEventListener('keydown', onKeyDown, true);
   container.append(sheet);
+  if (winObj.AnymuxBackStack && typeof winObj.AnymuxBackStack.push === 'function') {
+    winObj.AnymuxBackStack.push({
+      id: 'wb-paste-sheet',
+      level: 3,
+      label: '粘贴到终端',
+      onBack: (ctx) => close({ fromPopstate: Boolean(ctx && ctx.source === 'popstate') }),
+    });
+  }
   textarea.focus();
   return { el: sheet, textarea, close };
 }
@@ -746,6 +762,13 @@ export function createPrimaryStrip({
       subSpan.textContent = subText;
       btn.append(subSpan);
     }
+    if (def.trackpad) {
+      const trackpadDots = doc.createElement('span');
+      trackpadDots.className = 'wb-key-trackpad-dots';
+      trackpadDots.setAttribute('aria-hidden', 'true');
+      trackpadDots.innerHTML = '<i></i><i></i><i></i>';
+      btn.append(trackpadDots);
+    }
     return { btn, mainSpan, subSpan };
   };
 
@@ -784,7 +807,7 @@ export function createPrimaryStrip({
       {
         id: 'tab',
         label: 'Tab',
-        subLabel: '⇧',
+        subLabel: '⇧T',
         ariaLabel: 'Tab（上滑 ⇧Tab）',
         seq: '\t',
         popup: { label: '⇧Tab', seq: '\x1b[Z', raw: true },
@@ -808,7 +831,7 @@ export function createPrimaryStrip({
       {
         id: 'enter',
         label: '↵',
-        subLabel: '↔',
+        subLabel: '^J',
         ariaLabel: '回车 / 滑动移动光标（上滑 ^J）',
         extraClass: 'wb-trackpad-key',
         trackpad: true,

@@ -1088,12 +1088,43 @@ body.fp-side-open .topbar-perf-chip.is-off .perf-ico,
 }
 
 @media (max-width: 767px) {
+  .blk-menu.perf-popover.is-sheet {
+    left: 0;
+    right: 0;
+    bottom: 0;
+    top: auto;
+    width: 100%;
+    max-width: 100%;
+    max-height: min(82dvh, 640px);
+    z-index: var(--z-mobile-sheet, 12500);
+    border-radius: 16px 16px 0 0;
+    padding: 12px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+  }
+
+  .blk-menu.perf-popover.is-sheet .blk-btn-small.perf-pop-close {
+    width: 44px;
+    height: 44px;
+    min-width: 44px;
+    min-height: 44px;
+  }
+
+  .blk-menu.perf-popover.is-sheet .blk-menu-item.perf-pop-link,
+  .blk-menu.perf-popover.is-sheet .perf-pop-off-btn {
+    min-height: 44px;
+    height: auto;
+    padding: 8px 12px;
+  }
+
+  .blk-menu.perf-popover.is-sheet .blk-menu-list.perf-pop-list {
+    max-height: min(50dvh, 380px);
+  }
+
   .perf-popover .blk-menu-item.perf-pop-win-row {
     min-height: 44px;
   }
 
   .pp-telemetry-mode {
-    width: 100%;
+    display: none;
   }
 
   .pp-tm-btn {

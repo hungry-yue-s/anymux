@@ -434,7 +434,7 @@ const PANE_ICONS = {
   unzoom: SVG_NS + '<path d="M8 3v5H3M16 3v5h5M8 21v-5H3M16 21v-5h5"/></svg>',
   unstage: SVG_NS + '<path d="M11 20H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v6M13 14l8 7m-6 0h6v-6"/></svg>',
   reclaimDock: SVG_NS + '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16M7 12h4m0 0-2-2m2 2-2 2"/></svg>',
-  more: SVG_NS + '<circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.4" fill="currentColor" stroke="none"/></svg>',
+  more: SVG_NS + '<circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>',
   close: SVG_NS + '<path d="M18 6 6 18M6 6l12 12"/></svg>',
   device: SVG_NS + '<rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18h2"/></svg>',
   minimize: SVG_NS + '<path d="M6 12h12"/></svg>',
@@ -7123,7 +7123,9 @@ export class SeamWindowSession {
         const chev = doc.createElement('span');
         chev.className = 'seam-mobile-pane-chev';
         chev.setAttribute('aria-hidden', 'true');
-        chev.innerHTML = '<svg class="icon-svg" viewBox="0 0 24 24"><path d="m7 10 5 5 5-5"/></svg>';
+        chev.innerHTML = (this.global?.AnymuxIcons && typeof this.global.AnymuxIcons.svg === 'function')
+          ? this.global.AnymuxIcons.svg('chevron-down', { size: 14, className: 'icon-svg' })
+          : '<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
         btn.append(activeTitle, activeIdxEl, chev);
       } else {
         btn.append(activeTitle, createMobilePerfPill(activeEntry.paneId), activeIdxEl);
@@ -7216,7 +7218,9 @@ export class SeamWindowSession {
         rowMenu.type = 'button';
         rowMenu.className = 'seam-mobile-pane-row-menu';
         rowMenu.setAttribute('aria-label', '操作');
-        rowMenu.innerHTML = PANE_ICONS.more;
+        rowMenu.innerHTML = (this.global?.AnymuxIcons && typeof this.global.AnymuxIcons.svg === 'function')
+          ? this.global.AnymuxIcons.svg('ellipsis', { size: 18, className: 'icon-svg' })
+          : PANE_ICONS.more;
         rowMenu.addEventListener('click', (event) => {
           event.stopPropagation();
           this._closeMobilePaneDrawer();
@@ -11254,6 +11258,7 @@ export class SeamWindowSession {
     const scrollBottomBtn = this.global.document.createElement('button');
     scrollBottomBtn.type = 'button';
     scrollBottomBtn.className = 'wb-scroll-bottom';
+    scrollBottomBtn.setAttribute('aria-label', '回到底部');
     scrollBottomBtn.textContent = '↓ 底部';
     scrollBottomBtn.hidden = true;
 

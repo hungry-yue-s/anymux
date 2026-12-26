@@ -879,4 +879,34 @@ describe('session page', () => {
     expect(win.Api.post).toHaveBeenCalledWith('/n/box/api/session-protection/line-editor/fish/uninstall');
     dom.window.close();
   });
+
+  it('renames session-section to 快照与备份, hides line-editor on mobile, and deduplicates it on local host', async () => {
+    const withLineEditor = {
+      ...managed,
+      lineEditor: {
+        supported: true,
+        shells: [{ shell: 'zsh', label: 'zsh', status: 'not_installed', shellFound: true, compatible: true, canInstall: true, configPath: '/home/.zshrc' }],
+      },
+    };
+
+    // 1. session-section registers label '快照与备份'
+    const slotDom = new JSDOM('<!doctype html><html><body></body></html>', { runScripts: 'outside-only' });
+    slotDom.window.eval(readFileSync('plugins/ui/client/js/slots.js', 'utf8'));
+    slotDom.window.eval(readFileSync('plugins/session-protection/client/js/session-section.js', 'utf8'));
+    expect(slotDom.window.PanelSlots.serverSections.get('sessions').label).toBe('快照与备份');
+    slotDom.window.close();
+
+    // 2. Local desktop deduplicates line-editor (single source of truth in managed-resources.js)
+    const localCtx = page(withLineEditor);
+    await localCtx.win.SessionProtectionPage.mount(localCtx.root, 'local');
+    expect(localCtx.root.textContent).not.toContain('命令行原位编辑（桌面端）');
+    localCtx.dom.window.close();
+
+    // 3. Mobile hides line-editor even on remote server
+    const mobileCtx = page(withLineEditor);
+    mobileCtx.win.MobileUI = { isMobile: () => true };
+    await mobileCtx.win.SessionProtectionPage.mount(mobileCtx.root, 'box');
+    expect(mobileCtx.root.textContent).not.toContain('命令行原位编辑（桌面端）');
+    mobileCtx.dom.window.close();
+  });
 });

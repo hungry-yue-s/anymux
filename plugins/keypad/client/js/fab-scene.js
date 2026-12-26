@@ -13,7 +13,7 @@ const BUILTIN_SCENES = [
   {
     id: 'terminal',
     name: '终端',
-    icon: '>_',
+    icon: 'terminal',
     detect: [],
     builtin: true,
     createdAt: 0,
@@ -80,7 +80,7 @@ const BUILTIN_SCENES = [
   {
     id: 'claude',
     name: 'Claude',
-    icon: '✦',
+    icon: 'claude',
     detect: ['claude', 'claude-code', 'claude-agent-teams', 'openclaude'],
     builtin: true,
     createdAt: 0,
@@ -149,7 +149,7 @@ const BUILTIN_SCENES = [
   {
     id: 'codex',
     name: 'Codex',
-    icon: '◎',
+    icon: 'codex',
     detect: ['codex', 'codex-cli', 'openai-codex'],
     builtin: true,
     createdAt: 0,
@@ -217,7 +217,7 @@ const BUILTIN_SCENES = [
   {
     id: 'antigravity',
     name: 'Antigravity',
-    icon: '▲',
+    icon: 'antigravity',
     detect: ['agy', 'antigravity', 'antigravity-cli'],
     builtin: true,
     createdAt: 0,
@@ -286,7 +286,7 @@ const BUILTIN_SCENES = [
   {
     id: 'gemini',
     name: 'Gemini',
-    icon: '✧',
+    icon: 'gemini',
     detect: ['gemini', 'gemini-cli'],
     builtin: true,
     createdAt: 0,
@@ -345,7 +345,7 @@ const BUILTIN_SCENES = [
   {
     id: 'opencode',
     name: 'OpenCode',
-    icon: '◈',
+    icon: 'opencode',
     detect: ['opencode', 'opencode2', 'open-code'],
     builtin: true,
     createdAt: 0,
@@ -406,7 +406,7 @@ const BUILTIN_SCENES = [
   {
     id: 'agent',
     name: 'AI Agent',
-    icon: '⚡',
+    icon: 'bot',
     detect: [
       'aider', 'dsh', 'dsh-tui', 'qoder', 'qodercli', 'qoder-cn',
       'cursor-agent', 'goose', 'amp', 'kiro', 'kiro-cli', 'cline',
@@ -467,7 +467,7 @@ const BUILTIN_SCENES = [
   {
     id: 'tmux',
     name: 'tmux',
-    icon: '⊞',
+    icon: 'columns-3',
     detect: ['tmux'],
     builtin: true,
     createdAt: 0,
@@ -521,7 +521,7 @@ const BUILTIN_SCENES = [
   {
     id: 'vim',
     name: 'Vim',
-    icon: '⌨',
+    icon: 'edit',
     detect: ['vim', 'nvim', 'lazyvim', 'vi', 'hx', 'helix', 'nano'],
     builtin: true,
     createdAt: 0,
@@ -592,7 +592,7 @@ const BUILTIN_SCENES = [
   {
     id: 'lazygit',
     name: 'Lazygit',
-    icon: '⎇',
+    icon: 'git-branch',
     detect: ['lazygit', 'tig', 'gitui'],
     builtin: true,
     createdAt: 0,
@@ -649,7 +649,7 @@ const BUILTIN_SCENES = [
   {
     id: 'monitor',
     name: '监控/分页',
-    icon: '◔',
+    icon: 'activity',
     detect: ['less', 'more', 'man', 'htop', 'btop', 'top', 'btm', 'fzf', 'k9s', 'watch', 'glances', 'nvitop'],
     builtin: true,
     createdAt: 0,
@@ -711,7 +711,7 @@ const BUILTIN_SCENES = [
   {
     id: 'repl',
     name: 'REPL/数据库',
-    icon: 'λ',
+    icon: 'repl',
     detect: [
       'python', 'python3', 'python2', 'ipython',
       'node', 'nodejs', 'bun', 'deno',
@@ -1532,6 +1532,21 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
   });
 }
 
+const SCENE_ANYMUX_ICON = {
+  terminal: 'terminal',
+  claude: 'bot',
+  codex: 'bot',
+  antigravity: 'bot',
+  gemini: 'bot',
+  opencode: 'bot',
+  agent: 'bot',
+  tmux: 'columns-3',
+  vim: 'edit',
+  lazygit: 'git-branch',
+  monitor: 'activity',
+  repl: 'terminal',
+};
+
 const SCENE_ICON_KIND = {
   terminal: 'shell',
   claude: 'claude',
@@ -1615,6 +1630,14 @@ function renderIconHtml(sceneOrId, opts = {}) {
   const mappedKind = SCENE_ICON_KIND[sceneId];
   if (mappedKind && agentIcons && typeof agentIcons.appIcon === 'function') {
     return agentIcons.appIcon(mappedKind, uid);
+  }
+
+  const anymuxIcons = (typeof window !== 'undefined' && window.AnymuxIcons) ? window.AnymuxIcons : null;
+  const anymuxName = SCENE_ANYMUX_ICON[sceneId];
+  if (anymuxName && anymuxIcons && typeof anymuxIcons.svg === 'function') {
+    return '<span class="agent-app-icon is-kind-' + _escapeIconText(sceneId) + '" aria-hidden="true">'
+      + anymuxIcons.svg(anymuxName, { size: 16 })
+      + '</span>';
   }
 
   if (preferRealOnly) return '';

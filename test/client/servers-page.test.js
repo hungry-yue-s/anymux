@@ -65,18 +65,50 @@ describe('ServersPage real connection facts and actions', () => {
     expect(view.textContent).toContain('旧连接清理未确认');
     expect(view.textContent).not.toContain('终端 Mosh');
   });
-  it('exposes every settings category in the mobile page and folds host operations', () => {
+  it('exposes every settings category on mobile, slims server hero to 2-segment tabs, adds subpage back-bar and remote abnormal banner', () => {
     const ctx = setup();
     ctx.win.MobileUI = { isMobile: () => true };
     ctx.doc.getElementById('view').innerHTML = ctx.Page.renderSettings();
     const nav = ctx.doc.querySelector('.mobile-settings-nav');
     expect([...nav.querySelectorAll('button')].map(button => button.dataset.settingsSection)).toEqual(['appearance', 'workspace', 'management', 'security', 'about']);
     expect(nav.querySelector('[aria-current="page"]').dataset.settingsSection).toBe('appearance');
-    const view = render(ctx, 'local', { state: 'online', capabilities: {} }, 'performance');
-    const operations = view.querySelector('.mobile-server-operations');
-    expect(operations.open).toBe(false);
-    expect(operations.querySelector('[data-action="detach-status"]')).not.toBeNull();
-    expect(operations.querySelector('[data-action="probe"]')).not.toBeNull();
+
+    // Mobile Workspace settings clarifies that topbar display mode targets desktop
+    ctx.Page.settingsSection = 'workspace';
+    ctx.doc.getElementById('view').innerHTML = ctx.Page.renderSettings();
+    expect(ctx.doc.getElementById('view').textContent).toContain('桌面顶栏展示');
+    expect(ctx.doc.getElementById('view').textContent).toContain('仅影响桌面端顶栏');
+
+    // Mobile server hero is compact without giant workspace CTA or server-operations <details>
+    const view = render(ctx, 'local', { state: 'online', checkedAt, facts: { platform: 'darwin', arch: 'arm64' }, capabilities: {} }, 'performance');
+    expect(view.querySelector('.server-hero.is-mobile-compact')).not.toBeNull();
+    expect(view.querySelector('.mobile-server-operations')).toBeNull();
+    expect(view.querySelector('button[data-route="#/terminal/local"]')).toBeNull();
+    expect(view.querySelector('.ms-mobile-conn-alert')).toBeNull();
+    const mobileTabs = [...view.querySelectorAll('.tabs.is-mobile-segmented [role="tab"]')];
+    expect(mobileTabs.map(tab => tab.textContent)).toEqual(['监控', 'Agent']);
+
+    // Direct sessions/connection subpages render full content + back-to-monitor guide bar
+    const connView = render(ctx, 'local', { state: 'online', checkedAt, capabilities: {} }, 'connection');
+    expect(connView.querySelector('.tabs')).toBeNull();
+    const subBar = connView.querySelector('.ms-mobile-subpage-bar[data-mobile-subpage="connection"]');
+    expect(subBar).not.toBeNull();
+    expect(subBar.querySelector('[data-route="#/servers/local/performance"]').textContent).toContain('返回监控');
+    expect(connView.querySelector('.connection-local')).not.toBeNull();
+
+    // Abnormal remote states show prominent repair banner on performance view
+    for (const badHealth of [
+      { state: 'offline', checkedAt, capabilities: {} },
+      { state: 'auth_required', checkedAt, capabilities: {} },
+      { state: 'host_key_error', checkedAt, capabilities: {} },
+      { state: 'online', checkedAt, node: { installed: false }, capabilities: {} },
+    ]) {
+      const badView = render(ctx, 'remote', badHealth, 'performance');
+      const banner = badView.querySelector('.ms-mobile-conn-alert');
+      expect(banner).not.toBeNull();
+      expect(banner.textContent).toContain('连接异常 · 修复连接');
+      expect(banner.querySelector('[data-route="#/servers/remote/connection"]')).not.toBeNull();
+    }
   });
 
   it('keeps one action group in the server hero, including empty performance pages', () => {

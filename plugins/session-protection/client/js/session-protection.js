@@ -15,6 +15,13 @@
 
   var state = { root: null, serverId: null, status: null, snapshots: null, snapshotsError: null, busy: false, token: 0 };
 
+  function isMobileViewport() {
+    if (global.MobileUI && typeof global.MobileUI.isMobile === 'function') {
+      return Boolean(global.MobileUI.isMobile());
+    }
+    return Number(global.innerWidth || 0) > 0 && Number(global.innerWidth) < 768;
+  }
+
   function api(path) {
     return global.Api.nodeUrl(state.serverId, '/api/session-protection' + (path || ''));
   }
@@ -167,6 +174,8 @@
   }
 
   function lineEditorCard(s) {
+    // Desktop-only capability; on local host it lives in Settings -> 管理中心 (managed-resources.js).
+    if (isMobileViewport() || !state.serverId || state.serverId === 'local') return '';
     var le = s.lineEditor;
     if (!le || !le.supported || !Array.isArray(le.shells)) return '';
     var rows = le.shells.map(function (item) {
@@ -213,7 +222,7 @@
         }).join('') + '</details>';
     }
 
-    return '<div class="ms-card sp-card"><div class="capability-head"><strong>命令行原位编辑（桌面端）</strong></div>'
+    return '<div class="ms-card sp-card sp-le-card"><div class="capability-head"><strong>命令行原位编辑（桌面端）</strong></div>'
       + '<div class="sp-le-list">' + rows + '</div>' + snippets + '</div>';
   }
 

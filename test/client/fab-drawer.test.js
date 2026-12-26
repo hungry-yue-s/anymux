@@ -451,8 +451,12 @@ describe('upgraded FabDrawer features (pinning, sub-rail, flick-up, DECCKM, 120m
     api.setScene('claude');
 
     win.showConfirm = vi.fn().mockResolvedValue(true);
-    win.document.querySelector('.fab-drawer-edit-btn').click();
+    // Edit pencil is no longer permanently pinned in the header; enter Edit Mode from the scene menu
+    expect(win.document.querySelector('.fab-drawer-edit-btn')).toBeNull();
+    win.document.querySelector('.scene-inline').click();
+    win.document.querySelector('.fab-override-menu .edit-toggle').click();
     expect(win.document.querySelector('.fab-drawer.is-edit-mode')).not.toBeNull();
+    expect(win.document.querySelector('.fab-drawer-done-btn')).not.toBeNull();
 
     button(win, 'Slash', '.fab-drawer-tab').click();
     const doctorBtn = button(win, '/doctor');
@@ -478,8 +482,9 @@ describe('upgraded FabDrawer features (pinning, sub-rail, flick-up, DECCKM, 120m
     expect(macroBtn).toBeDefined();
     expect(win.FabScene.getScenePatch('claude').added.slash.some(it => it.label === 'DoubleEsc')).toBe(true);
 
-    // Exiting edit mode and tapping the new macro dispatches its writes spaced 120ms apart
-    win.document.querySelector('.fab-drawer-edit-btn').click();
+    // Exiting edit mode via header Done button and tapping the new macro dispatches its writes spaced 120ms apart
+    win.document.querySelector('.fab-drawer-done-btn').click();
+    expect(win.document.querySelector('.fab-drawer-done-btn')).toBeNull();
     vi.useFakeTimers();
     button(win, 'DoubleEsc').click();
     expect(send).toHaveBeenCalledTimes(1);
@@ -490,7 +495,8 @@ describe('upgraded FabDrawer features (pinning, sub-rail, flick-up, DECCKM, 120m
     vi.useRealTimers();
 
     // Reset patch restores /doctor
-    win.document.querySelector('.fab-drawer-edit-btn').click();
+    win.document.querySelector('.scene-inline').click();
+    win.document.querySelector('.fab-override-menu .edit-toggle').click();
     win.document.querySelector('.fab-reset-patch-btn').click();
     await new Promise((resolve) => setTimeout(resolve, 0));
     expect(win.FabScene.getScenePatch('claude').hiddenIds).toEqual([]);
@@ -548,7 +554,8 @@ describe('upgraded FabDrawer features (pinning, sub-rail, flick-up, DECCKM, 120m
 
     // Common tab edit footer on lazygit adds into 'actions' (first non-common tab), not an unreachable 'keys' bucket
     api.setScene('lazygit');
-    win.document.querySelector('.fab-drawer-edit-btn').click();
+    win.document.querySelector('.scene-inline').click();
+    win.document.querySelector('.fab-override-menu .edit-toggle').click();
     win.document.querySelector('.fab-edit-add-btn').click();
     const addModal = win.document.querySelector('.fab-form-modal');
     addModal.querySelector('input').value = 'Stage';
@@ -664,6 +671,44 @@ describe('templates and wide chip layouts', () => {
     tailTpl.click();
     expect(send).toHaveBeenLastCalledWith('tail -f ');
 
+    api.destroy();
+  });
+
+  it('uses AnymuxIcons for drawer actions, strips stray decorative Unicode icons in builtin scenes, and wires form modals to AnymuxBackStack', () => {
+    const win = boot();
+    win.MobileUI = { isMobile: () => true };
+    win.eval(readFileSync('plugins/ui/client/js/icon-registry.js', 'utf8'));
+    win.eval(readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
+
+    // Builtin scenes contain no stray decorative Unicode glyphs
+    const decorativeRe = /[✦◎▲✧◈⚡⊞⌨⎇◔λ]/;
+    for (const s of win.FabScene.getBuiltinScenes()) {
+      expect(s.icon).toBeTruthy();
+      expect(decorativeRe.test(s.icon)).toBe(false);
+    }
+    // Without AgentIcons, FabScene falls back to AnymuxIcons linear SVG instead of raw glyphs
+    expect(win.FabScene.renderIconHtml('lazygit')).toContain('<svg');
+
+    const api = win.FabDrawer.mount(win.document.getElementById('host'), {
+      sendKey: vi.fn(),
+      onUpload: vi.fn(),
+      onKeyboard: vi.fn(),
+      onClose: vi.fn(),
+    });
+    const uploadBtn = win.document.querySelector('.fab-drawer-upload-btn');
+    expect(uploadBtn.getAttribute('aria-label')).toBe('上传文件或图片');
+    expect(uploadBtn.innerHTML).toContain('data-icon="upload"');
+    expect(win.document.querySelector('.fab-drawer-kbd-btn').innerHTML).toContain('data-icon="keyboard"');
+    expect(win.document.querySelector('.fab-drawer-close').innerHTML).toContain('data-icon="x"');
+
+    // Opening add-item modal registers on AnymuxBackStack (level 3) and closes cleanly on handleBack
+    api.setEditMode(true);
+    win.document.querySelector('.fab-edit-add-btn').click();
+    expect(win.document.querySelector('.fab-form-overlay')).not.toBeNull();
+    expect(win.AnymuxBackStack.depth()).toBe(1);
+    expect(win.AnymuxBackStack.handleBack()).toBe(true);
+    expect(win.document.querySelector('.fab-form-overlay')).toBeNull();
+    expect(win.AnymuxBackStack.depth()).toBe(0);
     api.destroy();
   });
 });

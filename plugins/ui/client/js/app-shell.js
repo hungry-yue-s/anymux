@@ -1,14 +1,15 @@
 (function (global) {
   var ICONS = {
-    terminal: '<svg class="ms-icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg>',
-    gauge: '<svg class="ms-icon" viewBox="0 0 24 24"><path d="M20 13a8 8 0 1 0-16 0"/><path d="m12 13 4-4"/><path d="M5 19h14"/></svg>',
-    settings: '<svg class="ms-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .4 1.9l-2.9 2.9a1.7 1.7 0 0 0-1.9-.4 1.7 1.7 0 0 0-1 1.6h-4a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.4l-2.9-2.9a1.7 1.7 0 0 0 .4-1.9A1.7 1.7 0 0 0 3 14v-4a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.4-1.9l2.9-2.9a1.7 1.7 0 0 0 1.9.4A1.7 1.7 0 0 0 10 3h4a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.4l2.9 2.9a1.7 1.7 0 0 0-.4 1.9 1.7 1.7 0 0 0 1.6 1v4a1.7 1.7 0 0 0-1.6 1Z"/></svg>',
-    bell: '<svg class="ms-icon" viewBox="0 0 24 24"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>',
-    server: '<svg class="ms-icon" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01M17 7h1M17 17h1"/></svg>',
-    overview: '<svg class="ms-icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>',
-    plus: '<svg class="ms-icon" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>',
-    refresh: '<svg class="ms-icon" viewBox="0 0 24 24"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>',
-    chevron: '<svg class="ms-icon" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></svg>',
+    terminal: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="m7 9 3 3-3 3M13 15h4"/></svg>',
+    gauge: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 13a8 8 0 1 0-16 0"/><path d="m12 13 4-4"/><path d="M5 19h14"/></svg>',
+    settings: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .4 1.9l-2.9 2.9a1.7 1.7 0 0 0-1.9-.4 1.7 1.7 0 0 0-1 1.6h-4a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.4l-2.9-2.9a1.7 1.7 0 0 0 .4-1.9A1.7 1.7 0 0 0 3 14v-4a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.4-1.9l2.9-2.9a1.7 1.7 0 0 0 1.9.4A1.7 1.7 0 0 0 10 3h4a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.4l2.9 2.9a1.7 1.7 0 0 0-.4 1.9 1.7 1.7 0 0 0 1.6 1v4a1.7 1.7 0 0 0-1.6 1Z"/></svg>',
+    bell: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 7-3 9h18c0-2-3-2-3-9"/><path d="M10 21h4"/></svg>',
+    server: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="6" rx="2"/><rect x="3" y="14" width="18" height="6" rx="2"/><path d="M7 7h.01M7 17h.01M17 7h1M17 17h1"/></svg>',
+    layers: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 3 9 4.5-9 4.5-9-4.5Z"/><path d="m3 12 9 4.5 9-4.5"/><path d="m3 16.5 9 4.5 9-4.5"/></svg>',
+    overview: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>',
+    plus: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>',
+    refresh: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 4v7h-7"/></svg>',
+    chevron: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>',
     'chevron-left': '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>',
     'chevron-down': '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>',
     folder: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2Z"/></svg>',
@@ -17,6 +18,9 @@
     x: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>',
     'git-branch': '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="8" r="3"/><path d="M6 9v6M18 11a7 7 0 0 1-7 7H9"/></svg>',
     history: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l3 2"/></svg>',
+    archive: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="5" rx="1"/><path d="M4 9v9a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9M10 13h4"/></svg>',
+    sliders: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/></svg>',
+    edit: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg>',
     clock: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
     bot: '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3"/><path d="M12 4v4M9 14h.01M15 14h.01M2 13h2M20 13h2"/></svg>',
     'sticky-note': '<svg class="ms-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.5 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8.5Z"/><path d="M15 3v6h6"/></svg>',
@@ -32,7 +36,7 @@
     { id: 'automations', title: '定时任务', desc: '巡检与自动调度', icon: 'clock' },
     { id: 'orchestration', title: 'Agent 编排', desc: '多代理协同团队', icon: 'bot' },
     { id: 'scratch-drawer', title: '便签抽屉', desc: '随手记与片段', icon: 'sticky-note' },
-    { id: 'ssh', title: 'SSH 管理', desc: '连接配置与凭据', icon: 'key-round' },
+    { id: 'ssh', title: '快捷 SSH 书签', desc: '本机一键连接常用主机', icon: 'key-round' },
   ];
 
   var MOBILE_FILTER_THRESHOLD = 6;
@@ -118,6 +122,10 @@
     _mobileHostOrigin: null,
     _mobileHostClosing: null,
     _mobileHostSheetMode: 'status',
+    _mobileQuickSshConnections: null,
+    _mobileQuickSshLoading: false,
+    _mobileQuickSshFetched: false,
+    _mobileQuickSshSubscribed: false,
     _registeredOverlayCoord: null,
     _lastTerminalServerId: null,
     _lastTerminalRoute: null,
@@ -1644,6 +1652,10 @@
 
       trigger.disabled = false;
       trigger.setAttribute('aria-expanded', String(this.isMobileWorkspaceOpen()));
+      var workspaceMark = trigger.querySelector('.mobile-workspace-mark');
+      if (workspaceMark && global.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function') {
+        workspaceMark.innerHTML = mobileIcon('layers', { size: 20, className: 'ms-icon' });
+      }
 
       if (isTerminal) {
         trigger.hidden = false;
@@ -1808,8 +1820,162 @@
       return count;
     },
 
+    _ensureMobileQuickSshLoaded: function () {
+      var self = this;
+      if (!this._mobileQuickSshSubscribed && typeof global.addEventListener === 'function') {
+        this._mobileQuickSshSubscribed = true;
+        global.addEventListener('anymux-ssh-connections-changed', function (ev) {
+          var next = ev && ev.detail && Array.isArray(ev.detail.connections) ? ev.detail.connections.slice() : null;
+          if (next) {
+            self._mobileQuickSshConnections = next;
+            self._mobileQuickSshFetched = true;
+            self._rerenderOpenMobileHostLists();
+          }
+        });
+      }
+      var mgr = global.SshManager;
+      if (!mgr) return;
+      if (typeof mgr.getCachedQuickConnections === 'function') {
+        var cached = mgr.getCachedQuickConnections();
+        if (Array.isArray(cached)) {
+          this._mobileQuickSshConnections = cached;
+          this._mobileQuickSshFetched = true;
+          return;
+        }
+      }
+      if (this._mobileQuickSshFetched || this._mobileQuickSshLoading || typeof mgr.listQuickConnections !== 'function') return;
+      this._mobileQuickSshLoading = true;
+      Promise.resolve(mgr.listQuickConnections())
+        .then(function (list) {
+          self._mobileQuickSshConnections = Array.isArray(list) ? list.slice() : [];
+        })
+        .catch(function () {
+          if (!Array.isArray(self._mobileQuickSshConnections)) self._mobileQuickSshConnections = [];
+        })
+        .finally(function () {
+          self._mobileQuickSshLoading = false;
+          self._mobileQuickSshFetched = true;
+          self._rerenderOpenMobileHostLists();
+        });
+    },
+
+    _rerenderOpenMobileHostLists: function () {
+      if (this.isMobileWorkspaceOpen() && this._mobileWorkspaceHostMode) {
+        this._syncMobileWorkspaceHostView();
+      }
+      if (this.isMobileHostSheetOpen()) {
+        this._syncMobileHostSheet(global.Store.getState().route || {});
+      }
+    },
+
+    _bindMobileHostListEvents: function (container) {
+      if (!container || container._mobileHostEventsBound) return;
+      container._mobileHostEventsBound = true;
+      var self = this;
+      container.addEventListener('click', function (event) {
+        var manageBtn = event.target && event.target.closest && event.target.closest('[data-action="mobile-ssh-manage"]');
+        if (manageBtn) {
+          event.stopPropagation();
+          self.closeMobileWorkspaceSheet({ restoreFocus: false });
+          self.closeMobileHostSheet({ restoreFocus: false });
+          if (global.Router && typeof global.Router.go === 'function') {
+            global.Router.go({ name: 'ssh', params: {} });
+          }
+          return;
+        }
+        var sshBtn = event.target && event.target.closest && event.target.closest('[data-action="mobile-quick-ssh-connect"]');
+        if (sshBtn && !sshBtn.disabled) {
+          event.stopPropagation();
+          var sshId = sshBtn.dataset.sshId;
+          var mgr = global.SshManager;
+          if (!sshId || !mgr || typeof mgr.connectQuick !== 'function') {
+            self.toast('快捷 SSH 暂不可用');
+            return;
+          }
+          var hint = Array.isArray(self._mobileQuickSshConnections)
+            ? self._mobileQuickSshConnections.find(function (item) { return item.id === sshId; })
+            : null;
+          sshBtn.disabled = true;
+          Promise.resolve(mgr.connectQuick(sshId, hint))
+            .then(function () {
+              self.closeMobileWorkspaceSheet({ restoreFocus: false });
+              self.closeMobileHostSheet({ restoreFocus: false });
+            })
+            .catch(function (err) {
+              self.toast('SSH 连接失败：' + ((err && err.message) || '未知错误'));
+            })
+            .finally(function () {
+              if (sshBtn.isConnected) sshBtn.disabled = false;
+            });
+        }
+      });
+    },
+
+    buildMobileStatusMoreItems: function (targetId, handlers) {
+      var server = this.server(targetId);
+      if (!server) return [];
+      var workspace = this.workspace(targetId);
+      var h = handlers || {};
+      var items = [
+        {
+          id: 'sessions',
+          label: 'tmux 快照与备份',
+          icon: mobileIcon('archive', { size: 18 }),
+          action: function () {
+            if (global.Router && typeof global.Router.go === 'function') {
+              global.Router.go({ name: 'server', params: { serverId: targetId, section: 'sessions' } });
+            }
+          },
+        },
+        {
+          id: 'connection',
+          label: '连接与组件',
+          icon: mobileIcon('sliders', { size: 18 }),
+          action: function () {
+            if (global.Router && typeof global.Router.go === 'function') {
+              global.Router.go({ name: 'server', params: { serverId: targetId, section: 'connection' } });
+            }
+          },
+        },
+        { separator: true },
+        {
+          id: 'probe',
+          label: '立即检测',
+          icon: mobileIcon('refresh', { size: 18 }),
+          action: function () {
+            if (typeof h.onProbe === 'function') h.onProbe(targetId);
+          },
+        },
+      ];
+      if (!server.immutable) {
+        items.push({
+          id: 'edit-server',
+          label: '编辑主机',
+          icon: mobileIcon('edit', { size: 18 }),
+          action: function () {
+            if (typeof h.onEdit === 'function') h.onEdit(targetId);
+          },
+        });
+      }
+      if (workspace && workspace.provider !== 'unavailable') {
+        items.push({ separator: true });
+        items.push({
+          id: 'open-workspace',
+          label: '打开工作区',
+          icon: mobileIcon('terminal', { size: 18 }),
+          action: function () {
+            if (global.Router && typeof global.Router.go === 'function') {
+              global.Router.go({ name: 'terminal', params: { serverId: targetId } });
+            }
+          },
+        });
+      }
+      return items;
+    },
+
     _renderMobileHostListHtml: function (currentServerId, itemAction) {
       var self = this;
+      this._ensureMobileQuickSshLoaded();
       var servers = this.servers();
       var rows = servers.map(function (server) {
         var health = self.health(server.id);
@@ -1822,7 +1988,10 @@
         return '<button type="button" class="ms-mobile-host-item' + (isCurrent ? ' is-current' : '') + '"'
           + ' data-action="' + esc(itemAction) + '" data-server-id="' + esc(server.id) + '"'
           + ' aria-pressed="' + (isCurrent ? 'true' : 'false') + '">'
-          + '<span class="ms-mobile-host-status" aria-hidden="true"><span class="dot ' + esc(stateTone.dot) + '"></span></span>'
+          + '<span class="ms-mobile-host-status" aria-hidden="true">'
+          + mobileIcon('server', { size: 16, className: 'ms-icon ms-mobile-host-kind-icon' })
+          + '<span class="dot ' + esc(stateTone.dot) + '"></span>'
+          + '</span>'
           + '<span class="ms-mobile-host-main">'
           + '<span class="ms-mobile-host-name">' + esc(server.name || server.id) + '</span>'
           + '<span class="ms-mobile-host-cue">' + esc(self._addressOf(server)) + ' · ' + esc(summary) + '</span>'
@@ -1831,11 +2000,50 @@
           + (isCurrent ? '<span class="ms-mobile-host-check" aria-hidden="true">' + mobileIcon('check', { size: 16 }) + '</span>' : '')
           + '</button>';
       }).join('');
-      return '<div class="ms-mobile-host-list" role="list">'
+
+      var sshList = Array.isArray(this._mobileQuickSshConnections) ? this._mobileQuickSshConnections : null;
+      var sshHtml = '';
+      if (this._mobileQuickSshLoading && !sshList) {
+        sshHtml = '<div class="workspace-missing ms-mobile-ssh-empty">正在加载 SSH 书签…</div>';
+      } else if (sshList && sshList.length > 0) {
+        sshHtml = sshList.map(function (item) {
+          var hostAddr = (item.username ? (item.username + '@') : '')
+            + (item.host && item.host.indexOf(':') >= 0 ? '[' + item.host + ']' : (item.host || ''))
+            + (item.port && Number(item.port) !== 22 ? (':' + item.port) : '');
+          var groupLabel = item.group || '未分组';
+          return '<button type="button" class="ms-mobile-host-item ms-mobile-ssh-item"'
+            + ' data-action="mobile-quick-ssh-connect" data-ssh-id="' + esc(item.id) + '">'
+            + '<span class="ms-mobile-host-status" aria-hidden="true">'
+            + mobileIcon('key-round', { size: 16, className: 'ms-icon ms-mobile-host-kind-icon' })
+            + '</span>'
+            + '<span class="ms-mobile-host-main">'
+            + '<span class="ms-mobile-host-name">' + esc(item.label || item.host || item.id) + '</span>'
+            + '<span class="ms-mobile-host-cue">' + esc(hostAddr) + ' · ' + esc(groupLabel) + '</span>'
+            + '</span>'
+            + '<span class="ms-mobile-host-latency">连接</span>'
+            + '</button>';
+        }).join('');
+      } else {
+        sshHtml = '<div class="workspace-missing ms-mobile-ssh-empty">暂无快捷 SSH 书签</div>';
+      }
+
+      return '<div class="ms-mobile-host-section" data-host-section="managed">'
+        + '<div class="ms-mobile-host-section-head" style="display:flex;align-items:center;justify-content:space-between;padding:4px 4px 8px;font-size:12px;font-weight:600;color:var(--workspace-muted,var(--text-secondary));">'
+        + '<span>受管主机</span>'
+        + '</div>'
+        + '<div class="ms-mobile-host-list" role="list">'
         + (rows || '<div class="workspace-missing">暂无受管主机</div>')
         + '</div>'
         + '<button type="button" class="ms-mobile-host-add" data-action="add-server">'
-        + mobileIcon('plus', { size: 16 }) + '<span>添加服务器</span></button>';
+        + mobileIcon('plus', { size: 16 }) + '<span>添加服务器</span></button>'
+        + '</div>'
+        + '<div class="ms-mobile-host-section" data-host-section="quick-ssh" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--workspace-line,var(--border-subtle));">'
+        + '<div class="ms-mobile-host-section-head" style="display:flex;align-items:center;justify-content:space-between;padding:0 4px 8px;font-size:12px;font-weight:600;color:var(--workspace-muted,var(--text-secondary));">'
+        + '<span>快速 SSH 书签</span>'
+        + '<button type="button" class="ms-mobile-host-manage" data-action="mobile-ssh-manage" style="min-height:36px;padding:0 8px;border:0;border-radius:8px;background:transparent;color:var(--workspace-accent,var(--accent-blue));font:600 12px/1 inherit;cursor:pointer;">管理书签</button>'
+        + '</div>'
+        + '<div class="ms-mobile-host-list" role="list">' + sshHtml + '</div>'
+        + '</div>';
     },
 
     _syncMobileWorkspaceHostView: function () {
@@ -1865,6 +2073,7 @@
       if (hosts) {
         hosts.hidden = !hostMode;
         if (hostMode) {
+          this._bindMobileHostListEvents(hosts);
           hosts.innerHTML = this._renderMobileHostListHtml(activeId, 'mobile-workspace-select-host');
         }
       }
@@ -2193,6 +2402,8 @@
 
       global.document.body.appendChild(overlay);
       global.document.body.appendChild(sheet);
+      var hostSheetBody = el('ms-mobile-host-sheet-body');
+      if (hostSheetBody) this._bindMobileHostListEvents(hostSheetBody);
       var app = global.document.querySelector('.ms-app');
       if (app) { this._mobileAppWasInert = app.inert; app.inert = true; }
       this._renderMobileWorkspaceTree();
@@ -2484,6 +2695,8 @@
 
       global.document.body.appendChild(overlay);
       global.document.body.appendChild(sheet);
+      var hostSheetBody = el('ms-mobile-host-sheet-body');
+      if (hostSheetBody) this._bindMobileHostListEvents(hostSheetBody);
       var app = global.document.querySelector('.ms-app');
       if (app) { this._mobileToolsAppWasInert = app.inert; app.inert = true; }
       var self = this;
@@ -2602,6 +2815,8 @@
 
       global.document.body.appendChild(overlay);
       global.document.body.appendChild(sheet);
+      var hostSheetBody = el('ms-mobile-host-sheet-body');
+      if (hostSheetBody) this._bindMobileHostListEvents(hostSheetBody);
       var app = global.document.querySelector('.ms-app');
       if (app) { this._mobileHostAppWasInert = app.inert; app.inert = true; }
       this._syncMobileTriggers();

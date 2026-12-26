@@ -259,7 +259,7 @@
 
 .ah-quota {
   display: grid;
-  grid-template-columns: minmax(140px, 1.35fr) minmax(70px, 1fr) 48px;
+  grid-template-columns: minmax(130px, 1.35fr) minmax(64px, 1fr) minmax(52px, auto);
   align-items: center;
   gap: 10px;
   margin: 10px 0;
@@ -269,7 +269,7 @@
 
 .ah-quota small { font-size: 11px; white-space: normal; line-height: 1.35; }
 
-.ah-quota > strong { font-variant-numeric: tabular-nums; }
+.ah-quota > strong { font-variant-numeric: tabular-nums; white-space: nowrap; text-align: right; }
 
 .ah-quota .ah-quota-counts { grid-column: 1 / -1; white-space: normal; font-size: 11px; }
 
@@ -504,6 +504,46 @@
 
 .ah-model-usage caption { font-size: 12px; }
 
+.ah-mobile-fold {
+  width: 100%;
+}
+
+.ah-model-fold {
+  margin-top: 10px;
+  padding: 0 14px;
+  border: 1px solid var(--workspace-line, var(--border-subtle));
+  border-radius: 10px;
+  background: var(--workspace-panel, var(--bg-card));
+}
+
+.ah-mobile-fold > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  cursor: pointer;
+  list-style: none;
+  font-size: 13px;
+  color: var(--workspace-text, var(--text-primary));
+}
+
+.ah-mobile-fold > summary::-webkit-details-marker { display: none; }
+
+.ah-mobile-fold > summary span {
+  font-size: 11.5px;
+  color: var(--workspace-muted, var(--text-muted));
+  font-variant-numeric: tabular-nums;
+}
+
+.ah-mobile-fold-body {
+  padding-bottom: 12px;
+}
+
+.ah-model-fold .ah-model-usage {
+  margin-top: 0;
+}
+
 .ah-enterprise-status {
   min-height: 2.4em;
   margin: 0 0 12px;
@@ -590,6 +630,23 @@ html[data-backdrop-active] .ah-source-card.selected {
   .ah-actions { width: 100%; margin: 0; align-items: stretch; flex-direction: column; }
   .ah-actions > div { width: 100%; }
   .ah-actions .ms-btn { flex: 1; height: auto; min-height: 44px; font-size: 13px; }
+  .ah-seg-mode,
+  .ah-desktop-only-btn { display: none; }
+  .ah-key-grid { grid-template-columns: 1fr; }
+  .ah-key-inputs { flex-direction: column; align-items: stretch; }
+  .ah-key-input,
+  .ah-key-site {
+    flex: none;
+    width: 100%;
+    height: 44px;
+    min-height: 44px;
+    font-size: 16px;
+  }
+  .ah-key-inputs .ms-btn { min-height: 44px; }
+  .ah-quota {
+    grid-template-columns: minmax(0, 1fr) minmax(56px, 0.75fr) minmax(52px, auto);
+    gap: 8px;
+  }
   .ah-source-grid,
   .ah-profile-grid,
   .ah-managed-models,
@@ -601,7 +658,37 @@ html[data-backdrop-active] .ah-source-card.selected {
     border-top: 1px solid var(--workspace-line, var(--border-subtle));
     border-left: 0;
   }
-  .ah-activity-row { grid-template-columns: minmax(0, 1fr) auto; }
-  .ah-activity-row > span:not(.ah-session-profile),
-  .ah-activity-row time { display: none; }
+  .ah-activity-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 10px;
+  }
+  .ah-activity-row .ah-activity-main {
+    grid-column: 1;
+    grid-row: 1;
+    min-width: 0;
+  }
+  .ah-activity-row .ah-activity-model { display: none; }
+  .ah-activity-row .ah-activity-time {
+    display: block;
+    grid-column: 2;
+    grid-row: 1;
+    text-align: right;
+    color: var(--workspace-muted, var(--text-muted));
+    white-space: nowrap;
+  }
+  .ah-activity-row .ah-session-profile {
+    grid-column: 1;
+    grid-row: 2;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .ah-activity-row .ah-activity-detail {
+    display: block;
+    grid-column: 2;
+    grid-row: 2;
+    text-align: right;
+    color: var(--workspace-muted, var(--text-secondary));
+    white-space: nowrap;
+  }
 }

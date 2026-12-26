@@ -1034,9 +1034,35 @@
     }
   }
 
+  function isMobileViewport(winRef) {
+    var w = winRef || global;
+    if (w.MobileUI && typeof w.MobileUI.isMobile === 'function') {
+      return Boolean(w.MobileUI.isMobile());
+    }
+    return Number(w.innerWidth || 0) > 0 && Number(w.innerWidth) <= 767;
+  }
+
+  function registerMobileOverlay() {
+    if (global.AnymuxMobileOverlay && typeof global.AnymuxMobileOverlay.register === 'function') {
+      global.AnymuxMobileOverlay.register('perf-popover', {
+        level: 2,
+        isOpen: function () { return Boolean(_popoverState && _popoverState.el && _popoverState.el.isConnected); },
+        close: function () { closePopover(); },
+      });
+    }
+  }
+
   function positionPopover(pop, anchorEl) {
     var doc = (anchorEl && anchorEl.ownerDocument) || global.document;
     var win = (doc && doc.defaultView) || global;
+    if (isMobileViewport(win)) {
+      pop.classList.add('is-sheet');
+      pop.style.position = 'fixed';
+      pop.style.left = '';
+      pop.style.top = '';
+      return;
+    }
+    pop.classList.remove('is-sheet');
     var vw = Number(win.innerWidth) || 1024;
     var vh = Number(win.innerHeight) || 768;
     var margin = 8;
@@ -1116,6 +1142,9 @@
     }
     if (prev.el && prev.el.parentNode) {
       prev.el.parentNode.removeChild(prev.el);
+    }
+    if (global.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
+      global.AnymuxBackStack.remove('perf-popover', { fromPopstate: Boolean(opts && opts.fromPopstate) });
     }
     if (opts && opts.restoreFocus && prev.anchorEl && prev.anchorEl.isConnected && typeof prev.anchorEl.focus === 'function') {
       try {
@@ -1599,6 +1628,10 @@
       return;
     }
     closePopover();
+    registerMobileOverlay();
+    if (global.AnymuxMobileOverlay && typeof global.AnymuxMobileOverlay.willOpen === 'function') {
+      global.AnymuxMobileOverlay.willOpen('perf-popover', { level: 2 });
+    }
     if (global.AgentQuotaTelemetry && typeof global.AgentQuotaTelemetry.closePopover === 'function') {
       global.AgentQuotaTelemetry.closePopover();
     }
@@ -1638,6 +1671,16 @@
       anchorEl.setAttribute('aria-expanded', 'true');
     }
     positionPopover(pop, anchorEl);
+    if (global.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
+      global.AnymuxBackStack.push({
+        id: 'perf-popover',
+        level: 2,
+        label: '主机性能详情',
+        onBack: function (ctx) {
+          closePopover({ fromPopstate: Boolean(ctx && ctx.source === 'popstate') });
+        },
+      });
+    }
     doc.addEventListener('mousedown', onPopoverOutsideMousedown, true);
     doc.addEventListener('keydown', onPopoverKeydown, true);
     if (win && typeof win.addEventListener === 'function') {
@@ -1658,6 +1701,10 @@
       return;
     }
     closePopover();
+    registerMobileOverlay();
+    if (global.AnymuxMobileOverlay && typeof global.AnymuxMobileOverlay.willOpen === 'function') {
+      global.AnymuxMobileOverlay.willOpen('perf-popover', { level: 2 });
+    }
     if (global.AgentQuotaTelemetry && typeof global.AgentQuotaTelemetry.closePopover === 'function') {
       global.AgentQuotaTelemetry.closePopover();
     }
@@ -1699,6 +1746,16 @@
       anchorEl.setAttribute('aria-expanded', 'true');
     }
     positionPopover(pop, anchorEl);
+    if (global.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
+      global.AnymuxBackStack.push({
+        id: 'perf-popover',
+        level: 2,
+        label: '窗格进程详情',
+        onBack: function (ctx) {
+          closePopover({ fromPopstate: Boolean(ctx && ctx.source === 'popstate') });
+        },
+      });
+    }
     doc.addEventListener('mousedown', onPopoverOutsideMousedown, true);
     doc.addEventListener('keydown', onPopoverKeydown, true);
     if (win && typeof win.addEventListener === 'function') {
@@ -1774,6 +1831,7 @@
   if (typeof global.addEventListener === 'function') {
     global.addEventListener('terminal-target-server', onTerminalTargetServer);
   }
+  registerMobileOverlay();
 
   var PerfTelemetry = {
     MODE_KEY: MODE_KEY,

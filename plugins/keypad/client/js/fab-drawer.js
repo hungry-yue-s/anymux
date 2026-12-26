@@ -12,9 +12,25 @@
   var LONG_PRESS_MS = 600;
 
   var PIN_ICON_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M9.8 2.4 13.6 6.2l-1.3 1.3-1-.3-2.6 2.6.5 2-.9.9-2.8-2.8L3 12.4 2.3 13l.6-.7 2.5-2.5-2.8-2.8.9-.9 2 .5 2.6-2.6-.3-1z"/></svg>';
-  var PLUS_ICON_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M8 3.2v9.6M3.2 8h9.6"/></svg>';
   var TPL_SEND_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 8 3 11 6 14"/><path d="M13 3v5a3 3 0 0 1-3 3H3"/></svg>';
   var TPL_INSERT_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 11.5 11.5 4.5"/><polyline points="6 4.5 11.5 4.5 11.5 10"/></svg>';
+
+  var DRAWER_ICON_FALLBACKS = {
+    upload: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><path d="m17 8-5-5-5 5"/><path d="M12 3v12"/></svg>',
+    keyboard: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 16h8"/></svg>',
+    x: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18M6 6l12 12"/></svg>',
+    'chevron-down': '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
+    plus: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14M5 12h14"/></svg>',
+    edit: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>',
+  };
+
+  function drawerIcon(name, size) {
+    if (global.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function'
+      && (!global.AnymuxIcons.has || global.AnymuxIcons.has(name))) {
+      return global.AnymuxIcons.svg(name, { size: size || 18 });
+    }
+    return DRAWER_ICON_FALLBACKS[name] || '';
+  }
 
   function escapeSceneGlyph(str) {
     return String(str == null ? '' : str).replace(/[&<>"']/g, function (ch) {
@@ -295,7 +311,7 @@
       children.push(h('span', {
         class: 'scene-chevron',
         'aria-hidden': 'true',
-        html: '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="m4.5 6.25 3.5 3.5 3.5-3.5"/></svg>',
+        html: drawerIcon('chevron-down', 14),
       }));
       return h('button', {
         class: 'scene-inline' + (pinned ? ' is-pinned' : ''),
@@ -315,26 +331,26 @@
 
       headerEl.appendChild(h('div', { class: 'fab-drawer-heading' }, [renderBadge()]));
 
-      // Edit mode toggle button
-      headerEl.appendChild(h('button', {
-        class: 'fab-drawer-edit-btn' + (state.editMode ? ' is-active' : ''),
-        title: state.editMode ? '完成编辑' : '编辑快捷按键',
-        'aria-label': state.editMode ? '完成编辑' : '编辑快捷按键',
-        'aria-pressed': state.editMode ? 'true' : 'false',
-        html: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 1 1 3 3L7 19l-4 1 1-4Z"/></svg>',
-        onclick: function () {
-          state.editMode = !state.editMode;
-          state.overrideMenuOpen = false;
-          rerender();
-        },
-      }));
+      // Show concise Done action in header only while Edit Mode is active; entry lives inside scene menu.
+      if (state.editMode) {
+        headerEl.appendChild(h('button', {
+          class: 'fab-drawer-done-btn',
+          title: '完成编辑',
+          'aria-label': '完成编辑',
+          onclick: function () {
+            state.editMode = false;
+            state.overrideMenuOpen = false;
+            rerender();
+          },
+        }, ['完成']));
+      }
 
       if (typeof options.onUpload === 'function') {
         headerEl.appendChild(h('button', {
           class: 'fab-drawer-upload-btn',
-          title: '上传图片或文件',
-          'aria-label': '上传图片或文件',
-          html: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="m21 15.5-4.5-4.5L6 20"/></svg>',
+          title: '上传文件或图片',
+          'aria-label': '上传文件或图片',
+          html: drawerIcon('upload', 18),
           onclick: function () {
             options.onUpload();
           },
@@ -344,7 +360,7 @@
       headerEl.appendChild(h('button', {
         class: 'fab-drawer-kbd-btn',
         'aria-label': '切换到键盘输入',
-        html: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M6.5 9.5h.01M10 9.5h.01M14 9.5h.01M17.5 9.5h.01M6.5 12.5h.01M10 12.5h.01M14 12.5h.01M17.5 12.5h.01M8 15.5h8"/></svg>',
+        html: drawerIcon('keyboard', 18),
         onclick: function () {
           if (options.onKeyboard) options.onKeyboard();
         },
@@ -353,7 +369,7 @@
       headerEl.appendChild(h('button', {
         class: 'fab-drawer-close',
         'aria-label': '收起终端工具',
-        html: '<svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="m6 6 12 12M6 18 18 6"/></svg>',
+        html: drawerIcon('x', 18),
         onclick: function () {
           if (options.onClose) options.onClose();
         },
@@ -536,6 +552,19 @@
       ]));
 
       overrideEl.appendChild(h('button', {
+        class: 'mitem edit-toggle' + (state.editMode ? ' is-active' : ''),
+        'aria-pressed': state.editMode ? 'true' : 'false',
+        onclick: function () {
+          state.editMode = !state.editMode;
+          state.overrideMenuOpen = false;
+          rerender();
+        },
+      }, [
+        h('span', { class: 'mitem-icon', 'aria-hidden': 'true', html: drawerIcon('edit', 16) }),
+        h('span', { class: 'mitem-label' }, [state.editMode ? '完成编辑按键' : '编辑快捷按键']),
+      ]));
+
+      overrideEl.appendChild(h('button', {
         class: 'mitem add',
         onclick: function () {
           state.overrideMenuOpen = false;
@@ -549,7 +578,7 @@
           });
         },
       }, [
-        h('span', { class: 'mitem-icon', 'aria-hidden': 'true', html: PLUS_ICON_SVG }),
+        h('span', { class: 'mitem-icon', 'aria-hidden': 'true', html: drawerIcon('plus', 16) }),
         h('span', { class: 'mitem-label' }, ['添加新场景']),
       ]));
     }
@@ -568,22 +597,41 @@
 
     function registerFormOverlay(overlay, onClose) {
       var prevFocus = document.activeElement;
+      var cleaned = false;
+      var backId = 'fab-form-modal-' + (formOverlays.length + 1);
       function onKeyDown(e) {
         if (e.key === 'Escape') {
           e.preventDefault();
           cleanup();
         }
       }
-      function cleanup() {
+      function cleanup(cleanupOpts) {
+        if (cleaned) return;
+        cleaned = true;
         document.removeEventListener('keydown', onKeyDown, true);
         overlay.remove();
         formOverlays = formOverlays.filter(function (entry) { return entry.overlay !== overlay; });
+        if (global.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
+          global.AnymuxBackStack.remove(backId, {
+            fromPopstate: Boolean(cleanupOpts && cleanupOpts.fromPopstate),
+          });
+        }
         if (prevFocus && prevFocus.isConnected && typeof prevFocus.focus === 'function') prevFocus.focus();
         if (onClose) onClose();
       }
       document.addEventListener('keydown', onKeyDown, true);
       overlay.addEventListener('click', function (e) { if (e.target === overlay) cleanup(); });
       formOverlays.push({ overlay: overlay, cleanup: cleanup });
+      if (global.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
+        global.AnymuxBackStack.push({
+          id: backId,
+          level: 3,
+          label: '快捷表单',
+          onBack: function (ctx) {
+            cleanup({ fromPopstate: Boolean(ctx && ctx.source === 'popstate') });
+          },
+        });
+      }
       return cleanup;
     }
 
@@ -1546,10 +1594,19 @@
       rerender();
     });
 
+    function setEditMode(next) {
+      var val = Boolean(next);
+      if (state.editMode === val) return;
+      state.editMode = val;
+      state.overrideMenuOpen = false;
+      rerender();
+    }
+
     var api = {
       setScene: setScene,
       setPaneKey: setPaneKey,
       setActiveAgentKind: setActiveAgentKind,
+      setEditMode: setEditMode,
       syncStickyModifiers: syncStickyModifiers,
       setSmartKeys: setSmartKeys,
       getState: function () { return state; },

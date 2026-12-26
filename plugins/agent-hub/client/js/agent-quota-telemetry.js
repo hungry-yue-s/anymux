@@ -978,7 +978,17 @@
     }
   }
 
-  function closePopover() {
+  function registerMobileOverlay() {
+    if (global.AnymuxMobileOverlay && typeof global.AnymuxMobileOverlay.register === 'function') {
+      global.AnymuxMobileOverlay.register('quota-popover', {
+        level: 2,
+        isOpen: function () { return Boolean(_popoverState && _popoverState.el && _popoverState.el.isConnected); },
+        close: function () { closePopover(); },
+      });
+    }
+  }
+
+  function closePopover(opts) {
     clearCountdownTimer();
     if (!_popoverState) return;
     var st = _popoverState;
@@ -995,6 +1005,9 @@
       st.win.removeEventListener('hashchange', onPopoverHashchange);
       st.win.removeEventListener('resize', onPopoverResize);
     }
+    if (global.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
+      global.AnymuxBackStack.remove('quota-popover', { fromPopstate: Boolean(opts && opts.fromPopstate) });
+    }
   }
 
   function openPopover(anchorEl, serverId) {
@@ -1004,6 +1017,10 @@
       return;
     }
     closePopover();
+    registerMobileOverlay();
+    if (global.AnymuxMobileOverlay && typeof global.AnymuxMobileOverlay.willOpen === 'function') {
+      global.AnymuxMobileOverlay.willOpen('quota-popover', { level: 2 });
+    }
 
     // Mutual exclusion with peer topbar/rail overlays
     if (global.PerfTelemetry && typeof global.PerfTelemetry.closePopover === 'function') {
@@ -1126,6 +1143,16 @@
       anchorEl.setAttribute('aria-expanded', 'true');
     }
     positionPopover(pop, anchorEl);
+    if (global.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
+      global.AnymuxBackStack.push({
+        id: 'quota-popover',
+        level: 2,
+        label: 'Agent 余量详情',
+        onBack: function (ctx) {
+          closePopover({ fromPopstate: Boolean(ctx && ctx.source === 'popstate') });
+        },
+      });
+    }
 
     doc.addEventListener('mousedown', onPopoverOutsideMousedown, true);
     doc.addEventListener('keydown', onPopoverKeydown, true);
@@ -1304,6 +1331,7 @@
       ensurePolling(getActiveServerId());
     }
   }
+  registerMobileOverlay();
 
   var AgentQuotaTelemetry = {
     notifyServerChange: notifyServerChange,

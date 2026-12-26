@@ -8,6 +8,21 @@
 
   function esc(value) { return shell().escape(value); }
 
+  function isMobileViewport() {
+    if (global.MobileUI && typeof global.MobileUI.isMobile === 'function') {
+      return Boolean(global.MobileUI.isMobile());
+    }
+    return Number(global.innerWidth || 0) > 0 && Number(global.innerWidth) < 768;
+  }
+
+  function isRemoteConnectionAbnormal(server, health) {
+    if (!server || server.kind === 'local' || !health) return false;
+    return health.state === 'offline'
+      || health.state === 'auth_required'
+      || health.state === 'host_key_error'
+      || isBasic(health);
+  }
+
   function actionButton(label, action, primary, iconName, variant) {
     var cls = 'ms-btn' + (primary ? ' primary' : '') + (variant ? ' ' + variant : '');
     return '<button type="button" class="' + cls + '" data-action="' + action + '">'
@@ -184,7 +199,17 @@
       var section = entry ? entry.id : 'connection';
       shell().setHeader('服务器 / ' + server.name, entry ? entry.label : '连接', '');
 
-      var base = this._hero(server, health, openWorkspace, route) + this._tabs(server, section);
+      var mobile = isMobileViewport();
+      var base = this._hero(server, health, openWorkspace, route);
+      if (mobile) {
+        if (section === 'performance' || section === 'agents') {
+          base += this._tabs(server, section) + this._mobileAbnormalBanner(server, health);
+        } else {
+          base += this._mobileSubpageBar(server, section, entry);
+        }
+      } else {
+        base += this._tabs(server, section);
+      }
       if (section === 'connection') return base + this._connection(server, health, workspace);
       // Basic mode: terminals work, the machine-level pages need the panel there.
       if (isBasic(health)) return base + this._installCard(server, health);
@@ -192,10 +217,62 @@
       return base + entry.render(route);
     },
 
+    _mobileAbnormalBanner: function (server, health) {
+      if (!isRemoteConnectionAbnormal(server, health)) return '';
+      var reason = isBasic(health)
+        ? '未安装面板服务（基础模式）'
+        : ({
+          offline: '主机离线',
+          auth_required: '身份认证失败',
+          host_key_error: '主机指纹需要确认',
+        })[health.state] || '连接状态异常';
+      var connRoute = global.Router.serialize({ name: 'server', params: { serverId: server.id, section: 'connection' } });
+      return '<div class="ms-card ms-mobile-conn-alert" role="alert" style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:10px 12px;margin:0 0 12px;border-color:color-mix(in srgb, var(--accent-red) 45%, transparent);background:color-mix(in srgb, var(--accent-red) 9%, var(--workspace-panel, var(--bg-card)))">'
+        + '<div style="min-width:0"><strong style="display:block;font-size:13px;color:var(--accent-red)">连接异常 · 修复连接</strong>'
+        + '<small style="display:block;font-size:11.5px;color:var(--workspace-muted, var(--text-muted));margin-top:2px">' + esc(reason) + '</small></div>'
+        + '<button type="button" class="ms-btn primary compact" style="min-height:44px;white-space:nowrap;flex-shrink:0" data-route="' + esc(connRoute) + '">修复连接</button>'
+        + '</div>';
+    },
+
+    _mobileSubpageBar: function (server, section, entry) {
+      var primaryIds = shell().statusSections()
+        .map(function (item) { return item.id; })
+        .filter(function (id) { return id === 'performance' || id === 'agents'; });
+      var backSection = primaryIds[0] || 'performance';
+      var backRoute = global.Router.serialize({ name: 'server', params: { serverId: server.id, section: backSection } });
+      var backLabel = backSection === 'agents' ? '返回 Agent' : '返回监控';
+      var title = section === 'sessions'
+        ? '快照与备份'
+        : section === 'connection'
+          ? '连接与组件'
+          : (entry ? entry.label : section);
+      var chev = global.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function'
+        ? global.AnymuxIcons.svg('chevron-left', { size: 'sm' })
+        : '‹';
+      return '<div class="ms-mobile-subpage-bar" data-mobile-subpage="' + esc(section) + '" style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin:0 0 12px;padding:4px 0 8px;border-bottom:1px solid var(--workspace-line, var(--border-subtle))">'
+        + '<button type="button" class="ms-btn ghost compact" style="min-height:44px;display:inline-flex;align-items:center;gap:4px;white-space:nowrap" data-route="' + esc(backRoute) + '">'
+        + chev + '<span>' + esc(backLabel) + '</span></button>'
+        + '<strong style="font-size:13px;font-weight:600;color:var(--workspace-text, var(--text-primary))">' + esc(title) + '</strong>'
+        + '</div>';
+    },
+
     _hero: function (server, health, openWorkspace, route) {
       var stateTone = shell().tone(health.state);
       var facts = health.facts || {};
-      var mobile = global.MobileUI ? global.MobileUI.isMobile() : global.innerWidth < 768;
+      var mobile = isMobileViewport();
+      if (mobile) {
+        var arch = [facts.platform, facts.arch].filter(Boolean).join(' ');
+        var metaParts = [];
+        if (arch) metaParts.push(arch);
+        else if (server.kind !== 'local') metaParts.push(shell()._addressOf(server));
+        metaParts.push(shell()._latencyOf(health));
+        metaParts.push('更新于 ' + relativeTime(health.checkedAt));
+        return '<div class="ms-card server-hero is-mobile-compact" style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin:0 0 10px;padding:0 0 10px;border:0;border-bottom:1px solid var(--workspace-line, var(--border-subtle));border-radius:0;background:none">'
+          + '<span class="ms-badge ' + stateTone.tone + '"><span class="dot ' + stateTone.dot + '"></span>'
+          + esc(stateTone.label) + '</span>'
+          + '<span class="server-hero-meta-inline" style="font-size:11.5px;color:var(--workspace-muted, var(--text-muted));font-variant-numeric:tabular-nums;min-width:0">'
+          + esc(metaParts.join(' · ')) + '</span></div>';
+      }
       var operations = (shell().isStandaloneStatus(route) ? '' : actionButton('独立展示', 'detach-status', false, ''))
         + actionButton('立即检测', 'probe', false, 'refresh')
         + (server.immutable ? '' : actionButton('编辑', 'edit-server', false, ''));
@@ -207,13 +284,23 @@
         + esc([facts.platform, facts.arch].filter(Boolean).join(' ') || '—') + ' · '
         + esc(shell()._latencyOf(health)) + ' · 更新于 ' + esc(relativeTime(health.checkedAt)) + '</p></div>'
         + '<div class="hero-actions">' + openWorkspace
-        + '<details class="mobile-server-operations"' + (mobile ? '' : ' open') + '><summary>服务器操作</summary><div>' + operations + '</div></details>'
+        + '<details class="mobile-server-operations" open><summary>服务器操作</summary><div>' + operations + '</div></details>'
         + '</div></div>';
     },
 
     _tabs: function (server, section) {
-      var entries = shell().statusSections().map(function (entry) { return [entry.id, entry.label]; });
-      return '<div class="tabs" role="tablist" aria-label="服务器视图">' + entries.map(function (entry) {
+      var mobile = isMobileViewport();
+      var sections = shell().statusSections();
+      if (mobile) {
+        sections = sections.filter(function (entry) {
+          return entry.id === 'performance' || entry.id === 'agents';
+        });
+      }
+      var mobileLabels = { performance: '监控', agents: 'Agent' };
+      var entries = sections.map(function (entry) {
+        return [entry.id, mobile ? (mobileLabels[entry.id] || entry.label) : entry.label];
+      });
+      return '<div class="tabs' + (mobile ? ' is-mobile-segmented' : '') + '" role="tablist" aria-label="服务器视图">' + entries.map(function (entry) {
         var route = { name: 'server', params: { serverId: server.id, section: entry[0] } };
         var isActive = section === entry[0];
         return '<button type="button" role="tab" aria-selected="' + (isActive ? 'true' : 'false') + '"'
@@ -888,9 +975,14 @@
         ['muse', 'Muse'],
       ];
 
+      var mobile = isMobileViewport();
+      var topbarLabelHtml = mobile
+        ? '<span><strong>桌面顶栏展示</strong><small class="muted" style="display:block;font-size:11px;margin-top:2px">仅影响桌面端顶栏；移动端在工作区抽屉查看，超限自动顶栏提醒</small></span>'
+        : '<span><strong>顶栏展示</strong></span>';
+
       return '<div class="section"><div class="section-head"><h3>Agent 余量</h3></div>'
         + '<div class="ms-card monitor-page-settings agent-quota-settings">'
-        + '<div class="quota-setting-row"><span><strong>顶栏展示</strong></span><div class="quota-setting-pills" role="group" aria-label="顶栏展示模式">'
+        + '<div class="quota-setting-row">' + topbarLabelHtml + '<div class="quota-setting-pills" role="group" aria-label="顶栏展示模式">'
         + modes.map(function (m) {
           var active = mode === m[0];
           return '<button type="button" class="ms-btn compact' + (active ? ' primary' : ' ghost') + '"'

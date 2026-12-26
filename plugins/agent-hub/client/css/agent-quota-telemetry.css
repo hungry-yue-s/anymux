@@ -507,6 +507,7 @@ html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-acti
     width: 100%;
     max-width: 100%;
     max-height: min(82dvh, 640px);
+    z-index: var(--z-mobile-sheet, 12500);
     border-radius: 16px 16px 0 0;
     padding: 12px 14px calc(14px + env(safe-area-inset-bottom, 0px));
   }

@@ -892,4 +892,61 @@ describe('AgentHub', () => {
     }
     hub.stop();
   });
+
+  it('hides desktop mode/GUI buttons, collapses model table & 14-day trend, and preserves session time/detail on mobile', async () => {
+    const { win, hub } = loadHub({
+      hub: {
+        ccSwitch: {
+          providers: [
+            { id: 'cc-proxy', agent: 'claude', name: 'Local Relay', active: true, requiresNativeProxy: true, enterpriseRelay: true },
+          ],
+        },
+        codexSwitcher: { accounts: [] },
+        qoder: { installed: true, taskCount: 1 },
+        enterprise: { available: true, pools: [] },
+      },
+      claude: {
+        aggregate: { totalSessions: 2, totalMessages: 10, totalTokens: 12000 },
+        modelUsage: { 'claude-sonnet-4': { inputTokens: 8000, outputTokens: 4000 } },
+        recentSessions: [{ project_path: '/repo/app', start_time: '2026-12-26T10:00:00Z', tokens: 5500, model: 'claude-sonnet-4' }],
+      },
+      readings: {
+        series: {
+          'claude:weekly': [[1735000000, 30], [1735086400, 48]],
+        },
+      },
+    });
+    win.MobileUI = { isMobile: () => true };
+    hub.start();
+    await new Promise((resolve) => win.setTimeout(resolve, 0));
+
+    // Select Claude to inspect profiles, model usage, sparkline, and recent sessions
+    win.document.querySelector('[data-agent-id="claude"]').click();
+
+    expect(win.document.querySelector('.ah-seg-mode')).toBeNull();
+    expect(win.document.querySelector('[data-ah-action="open-enterprise-app"]')).toBeNull();
+
+    const modelFold = win.document.querySelector('details.ah-model-fold');
+    expect(modelFold).not.toBeNull();
+    expect(modelFold.open).toBe(false);
+    expect(modelFold.querySelector('table')).not.toBeNull();
+
+    const sparkFold = win.document.querySelector('details.ah-spark-fold');
+    expect(sparkFold).not.toBeNull();
+    expect(sparkFold.open).toBe(false);
+    expect(sparkFold.querySelector('.ah-spark-svg')).not.toBeNull();
+
+    const row = win.document.querySelector('.ah-activity-row');
+    expect(row.querySelector('.ah-activity-detail').textContent).toContain('5.5K tokens');
+    expect(row.querySelector('.ah-activity-time')).not.toBeNull();
+
+    const ahCss = readFileSync('plugins/agent-hub/client/css/agent-hub.css', 'utf8');
+    expect(ahCss).toContain('minmax(52px, auto)');
+    expect(ahCss).toMatch(/@media \(max-width: 767px\)[\s\S]*?\.ah-key-grid\s*\{\s*grid-template-columns:\s*1fr;/);
+    expect(ahCss).toMatch(/@media \(max-width: 767px\)[\s\S]*?\.ah-key-input,\s*\.ah-key-site[\s\S]*?height:\s*44px/);
+    expect(ahCss).toMatch(/@media \(max-width: 767px\)[\s\S]*?\.ah-activity-row\s+\.ah-activity-time[\s\S]*?display:\s*block/);
+    expect(ahCss).toMatch(/@media \(max-width: 767px\)[\s\S]*?\.ah-activity-row\s+\.ah-activity-detail[\s\S]*?display:\s*block/);
+
+    hub.stop();
+  });
 });

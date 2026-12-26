@@ -2142,34 +2142,14 @@
         const targetId = node.dataset.serverId || global.AppShell.statusServerId(global.Router.current());
         const server = global.AppShell.server(targetId);
         if (!server || !global.ContextMenu || typeof global.ContextMenu.open !== 'function') return;
-        const workspace = global.AppShell.workspace(targetId);
-        const iconOf = (name) => (global.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function'
-          ? global.AnymuxIcons.svg(name, { size: 18, className: 'ms-icon' })
-          : global.AppShell.icon(name));
-        const items = [
-          {
-            label: '立即检测',
-            icon: iconOf('refresh'),
-            action: () => this._handleAction('probe', { dataset: { serverId: targetId }, closest: () => null }),
-          },
-        ];
-        if (!server.immutable) {
-          items.push({
-            label: '编辑服务器',
-            icon: iconOf('edit') || iconOf('settings'),
-            action: () => this._handleAction('edit-server', { dataset: { serverId: targetId }, closest: () => null }),
-          });
-        }
-        if (workspace && workspace.provider !== 'unavailable') {
-          items.push({ separator: true });
-          items.push({
-            label: '打开工作区',
-            icon: iconOf('terminal'),
-            action: () => {
-              global.Router.go({ name: 'terminal', params: { serverId: targetId } });
-            },
-          });
-        }
+        const handlers = {
+          onProbe: (sid) => this._handleAction('probe', { dataset: { serverId: sid }, closest: () => null }),
+          onEdit: (sid) => this._handleAction('edit-server', { dataset: { serverId: sid }, closest: () => null }),
+        };
+        const items = typeof global.AppShell.buildMobileStatusMoreItems === 'function'
+          ? global.AppShell.buildMobileStatusMoreItems(targetId, handlers)
+          : [];
+        if (!items.length) return;
         global.ContextMenu.open({
           label: (server.name || targetId) + ' · 主机操作',
           items,

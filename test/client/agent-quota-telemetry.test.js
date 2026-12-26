@@ -375,4 +375,28 @@ describe('AgentQuotaTelemetry frontend twin telemetry layer', () => {
       expect(apiGet.mock.calls.some(([url]) => url === '/api/agent-hub?inactive=0')).toBe(true);
     });
   });
+
+  it('integrates mobile quota-popover sheet with AnymuxBackStack and AnymuxMobileOverlay L2 mutual exclusion', () => {
+    const w = createDom({ innerWidth: 390 });
+    w.MobileUI = { isMobile: () => true };
+    w.eval(readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
+    const peerClose = vi.fn();
+    w.AnymuxMobileOverlay.register('perf-popover', { level: 2, isOpen: () => true, close: peerClose });
+
+    w.AgentQuotaTelemetry.setSnapshot('local', {
+      providers: {
+        claude: { provider: 'claude', name: 'Claude', status: 'ok', tightestWindow: { usedPercent: 88 } },
+      },
+    });
+    w.AgentQuotaTelemetry.openPopover(null, 'local');
+
+    expect(w.document.querySelector('.quota-popover.is-sheet')).not.toBeNull();
+    expect(peerClose).toHaveBeenCalledWith({ reason: 'replaced', replacedBy: 'quota-popover' });
+    expect(w.AnymuxBackStack.has('quota-popover')).toBe(true);
+
+    expect(w.AnymuxBackStack.handleBack()).toBe(true);
+    expect(w.document.querySelector('.quota-popover')).toBeNull();
+    expect(w.AnymuxBackStack.has('quota-popover')).toBe(false);
+    expect(CSS_SRC).toContain('z-index: var(--z-mobile-sheet, 12500)');
+  });
 });

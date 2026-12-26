@@ -376,10 +376,25 @@ export function createWorkbench(global, options = {}) {
     const node = element('button', 'wb-button ' + className, text); node.type = 'button'; node.title = title; node.setAttribute('aria-label', title);
     node.addEventListener('click', () => { try { Promise.resolve(run()).catch(notify); } catch (error) { notify(error); } }); return node;
   }
+  const WB_ICON_FALLBACKS = {
+    'layout-grid': '<svg class="wb-tool-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg>',
+    keyboard: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="5" width="20" height="14" rx="2"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 13h.01M10 13h.01M14 13h.01M18 13h.01M8 16h8"/></svg>',
+    'keyboard-hide': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="18" height="12" rx="2"/><path d="M7 7h.01M11 7h.01M15 7h.01M7 11h.01M17 11h.01M10 11h4M9 19l3 3 3-3"/></svg>',
+    ellipsis: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>',
+    'chevron-left': '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>',
+  };
+  function wbIcon(name, opts) {
+    if (global.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function'
+      && (!global.AnymuxIcons.has || global.AnymuxIcons.has(name))) {
+      return global.AnymuxIcons.svg(name, Object.assign({ size: 20 }, opts || {}));
+    }
+    return WB_ICON_FALLBACKS[name] || '';
+  }
   function glyph(name) {
+    if (name === 'more') return wbIcon('ellipsis', { size: 20 });
     const known = global.Blocks?.icon(name); if (known) return known;
-    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">'
-      + (name === 'more' ? '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>' : '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/>') + '</svg>';
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" aria-hidden="true">'
+      + '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>';
   }
   function ensureWorkbenchInlineStyles() {
     if (!doc?.head || doc.getElementById('wb-notice-controls-style')) return;
@@ -701,20 +716,20 @@ export function createWorkbench(global, options = {}) {
   }
   function installTools(owner) {
     const SCENE_GLYPHS = {
-      terminal: '>_',
-      claude: '✦',
-      codex: '◎',
-      antigravity: '▲',
-      gemini: '◇',
-      opencode: '◈',
-      agent: '⚡',
-      tmux: '⊞',
-      vim: '⌨',
-      lazygit: '⎇',
-      monitor: '◉',
-      repl: '❯',
+      terminal: 'terminal',
+      claude: 'claude',
+      codex: 'codex',
+      antigravity: 'antigravity',
+      gemini: 'gemini',
+      opencode: 'opencode',
+      agent: 'bot',
+      tmux: 'columns-3',
+      vim: 'edit',
+      lazygit: 'git-branch',
+      monitor: 'activity',
+      repl: 'repl',
     };
-    const TOOL_GRID_SVG = '<svg class="wb-tool-icon" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="3.5" width="7" height="7" rx="2"/><rect x="13.5" y="3.5" width="7" height="7" rx="2"/><rect x="3.5" y="13.5" width="7" height="7" rx="2"/><rect x="13.5" y="13.5" width="7" height="7" rx="2"/></svg>';
+    const renderToolGridIcon = () => wbIcon('layout-grid', { size: 20, className: 'wb-tool-icon' });
     const tools = element('div', 'mobile-terminal-controls wb-mobile-tools');
     tools.setAttribute('role', 'toolbar');
     tools.setAttribute('aria-label', '移动端终端快捷键');
@@ -985,10 +1000,10 @@ export function createWorkbench(global, options = {}) {
     trigger.setAttribute('aria-label', '打开终端工具');
     const triggerIconSlot = element('span', 'wb-tool-icon-slot');
     triggerIconSlot.setAttribute('aria-hidden', 'true');
-    triggerIconSlot.innerHTML = TOOL_GRID_SVG;
+    triggerIconSlot.innerHTML = renderToolGridIcon();
     const triggerDot = element('span', 'wb-tool-dot');
     triggerDot.setAttribute('aria-hidden', 'true');
-    const triggerGlyph = element('span', 'wb-tool-glyph', '>_');
+    const triggerGlyph = element('span', 'wb-tool-glyph', 'terminal');
     triggerGlyph.setAttribute('aria-hidden', 'true');
     trigger.append(triggerIconSlot, triggerDot, triggerGlyph);
     trigger.addEventListener('mousedown', (event) => event.preventDefault());
@@ -997,20 +1012,13 @@ export function createWorkbench(global, options = {}) {
     let lastResolvedPaneKey = null;
     let lastActiveKind = null;
 
-    const applySceneVisuals = (sceneId, sceneObj = null, activeKind = null) => {
+    const applySceneVisuals = (sceneId, sceneObj = null) => {
       const resolvedId = sceneId || 'terminal';
       trigger.dataset.scene = resolvedId;
       trigger.classList.toggle('has-scene', resolvedId !== 'terminal');
-      triggerGlyph.textContent = sceneObj?.icon || SCENE_GLYPHS[resolvedId] || '>_';
-      const realIconHtml = (resolvedId !== 'terminal' && typeof global.FabScene?.renderIconHtml === 'function')
-        ? global.FabScene.renderIconHtml(sceneObj || resolvedId, {
-          agentKind: activeKind,
-          uid: 'wb-tool-' + resolvedId,
-          preferRealOnly: true,
-        })
-        : '';
-      trigger.classList.toggle('has-app-icon', Boolean(realIconHtml));
-      triggerIconSlot.innerHTML = realIconHtml || TOOL_GRID_SVG;
+      trigger.classList.remove('has-app-icon');
+      triggerGlyph.textContent = sceneObj?.icon || SCENE_GLYPHS[resolvedId] || 'terminal';
+      triggerIconSlot.innerHTML = renderToolGridIcon();
       primaryStrip.setScene(resolvedId);
     };
 
@@ -1055,12 +1063,31 @@ export function createWorkbench(global, options = {}) {
     owner.refreshSmartKeys = refreshSmartKeys;
     owner.syncActivePaneScene = (overrideCmd = null) => syncSceneIndicators(overrideCmd);
 
-    const toggleDrawer = (open) => {
+    let registeredFabOverlayCoord = null;
+    const ensureFabOverlayRegistration = () => {
+      const coord = global.AnymuxMobileOverlay;
+      if (!coord || typeof coord.register !== 'function') return;
+      if (registeredFabOverlayCoord === coord) return;
+      registeredFabOverlayCoord = coord;
+      coord.register('fab-drawer', {
+        level: 2,
+        isOpen: () => drawerOpen,
+        close: () => toggleDrawer(false),
+      });
+    };
+
+    const toggleDrawer = (open, toggleOpts = {}) => {
       if (mounted && mounted !== owner) return;
       const next = Boolean(open);
       if (next === drawerOpen) return;
       if (next && !hasPlugin('keypad', owner.serverId)) return;
       const restoreTriggerFocus = !next && drawer.contains(doc.activeElement);
+      if (next) {
+        ensureFabOverlayRegistration();
+        if (global.AnymuxMobileOverlay && typeof global.AnymuxMobileOverlay.willOpen === 'function') {
+          global.AnymuxMobileOverlay.willOpen('fab-drawer', { level: 2 });
+        }
+      }
       drawerOpen = next;
       if (open && owner.menu) owner.menu.open = false;
       if (open) doc.activeElement?.blur?.();
@@ -1081,7 +1108,7 @@ export function createWorkbench(global, options = {}) {
           onSceneChange: (manualSceneId) => {
             const scenes = global.FabScene?.loadScenes?.() || [];
             const sceneObj = scenes.find((item) => item.id === manualSceneId) || null;
-            applySceneVisuals(manualSceneId, sceneObj, null);
+            applySceneVisuals(manualSceneId, sceneObj);
           },
         });
       }
@@ -1096,12 +1123,28 @@ export function createWorkbench(global, options = {}) {
           : signal.agentInfo;
         drawerApi.setSmartKeys?.(resolveAgentSmartKeys(smartInput), sendRawSmartKey);
       }
-      drawer.classList.toggle('open', open); drawer.inert = !open;
-      drawer.setAttribute('aria-hidden', String(!open));
-      trigger.setAttribute('aria-expanded', String(open));
-      owner.root.classList.toggle('drawer-pushed', open);
-      doc.documentElement.classList.toggle('mobile-tools-open', open);
-      doc.querySelectorAll('.mobile-dock').forEach((node) => { node.inert = open; });
+      drawer.classList.toggle('open', next); drawer.inert = !next;
+      drawer.setAttribute('aria-hidden', String(!next));
+      trigger.setAttribute('aria-expanded', String(next));
+      owner.root.classList.toggle('drawer-pushed', next);
+      doc.documentElement.classList.toggle('mobile-tools-open', next);
+      doc.querySelectorAll('.mobile-dock').forEach((node) => { node.inert = next; });
+      if (next) {
+        if (global.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
+          global.AnymuxBackStack.push({
+            id: 'fab-drawer',
+            level: 2,
+            label: '快捷抽屉',
+            onBack: (ctx) => {
+              toggleDrawer(false, { fromPopstate: Boolean(ctx && ctx.source === 'popstate') });
+            },
+          });
+        }
+      } else if (global.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
+        global.AnymuxBackStack.remove('fab-drawer', {
+          fromPopstate: Boolean(toggleOpts && toggleOpts.fromPopstate),
+        });
+      }
       if (restoreTriggerFocus) trigger.focus?.({ preventScroll: true });
       global.clearTimeout(owner.fitTimer);
       owner.fitTimer = global.setTimeout(() => { if (mounted === owner) owner.session?.fit(); }, 270);
@@ -1119,7 +1162,7 @@ export function createWorkbench(global, options = {}) {
     keyboard.tabIndex = -1;
     keyboard.setAttribute('aria-label', '打开键盘输入');
     keyboard.title = '打开键盘输入';
-    keyboard.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><rect x="2.5" y="5" width="19" height="14" rx="3"/><path d="M6 9h.01M10 9h.01M14 9h.01M18 9h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 15h10"/></svg>';
+    keyboard.innerHTML = wbIcon('keyboard', { size: 20 });
     keyboard.addEventListener('mousedown', (event) => event.preventDefault());
     keyboard.addEventListener('click', focusKeyboard);
 
@@ -1128,7 +1171,7 @@ export function createWorkbench(global, options = {}) {
     dismissKbd.tabIndex = -1;
     dismissKbd.title = '收起键盘';
     dismissKbd.setAttribute('aria-label', '收起键盘');
-    dismissKbd.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>';
+    dismissKbd.innerHTML = wbIcon('keyboard-hide', { size: 20 });
     dismissKbd.addEventListener('mousedown', (event) => event.preventDefault());
     dismissKbd.addEventListener('click', () => { doc.activeElement?.blur?.(); });
 
@@ -1213,7 +1256,7 @@ export function createWorkbench(global, options = {}) {
       const targetId = findBackTerminalPaneId();
       if (targetId) owner.session?.selectPane?.(targetId);
     }, 'wb-mobile-rich-back');
-    richBack.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg><span>终端</span>';
+    richBack.innerHTML = wbIcon('chevron-left', { size: 18 }) + '<span>终端</span>';
     const richActions = element('div', 'wb-mobile-rich-actions');
     const richSwitch = button('切换', '切换终端与预览', () => owner.session?.toggleMobilePaneDrawer?.(), 'wb-mobile-rich-action');
     const richRevert = button('切回终端', '将当前窗格切回终端', () => {
@@ -1237,7 +1280,12 @@ export function createWorkbench(global, options = {}) {
       global.removeEventListener?.('anymux:mobile-viewport-changed', onMobileViewportChanged);
       global.removeEventListener?.('anymux:stage-view-updated', onRemoteStageViewUpdated);
       owner.session?.applyMobileKeyboardLift?.(0);
-      toggleDrawer(false); doc.removeEventListener('focusin', sentinel); drawerApi?.destroy();
+      toggleDrawer(false);
+      if (registeredFabOverlayCoord && typeof registeredFabOverlayCoord.unregister === 'function') {
+        registeredFabOverlayCoord.unregister('fab-drawer');
+      }
+      registeredFabOverlayCoord = null;
+      doc.removeEventListener('focusin', sentinel); drawerApi?.destroy();
     };
   }
 

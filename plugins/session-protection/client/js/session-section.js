@@ -8,7 +8,7 @@
 
   global.PanelSlots.serverSections.register({
     id: 'sessions',
-    label: '会话',
+    label: '快照与备份',
     order: 80,
     render: function () { return '<div class="section" id="session-protection-host"></div>'; },
     mount: function (route) {

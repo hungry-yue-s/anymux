@@ -1780,6 +1780,89 @@ describe('AppShell mobile workspace sheet', () => {
     expect(ctx.Shell.isMobileHostSheetOpen()).toBe(false);
     ctx.win.close();
   });
+
+  it('splits mobile host sheets into 受管主机 (server) and 快速 SSH 书签 (key-round), supports quick connect/manage, and builds complete status ⋯ menu items', async () => {
+    const ctx = loadShell();
+    ctx.win.eval(readFileSync('plugins/ui/client/js/icon-registry.js', 'utf8'));
+    ctx.win.eval(readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
+    ctx.Store.setServers([
+      { id: 'local', name: '本机', kind: 'local', immutable: true },
+      { id: 'gpu-1', name: 'GPU 节点', kind: 'remote', immutable: false },
+    ]);
+    ctx.Store.setHealth('local', { state: 'online', latencyMs: 12 });
+    ctx.Store.setHealth('gpu-1', { state: 'online', latencyMs: 28 });
+    ctx.Store.setWorkspace('gpu-1', { serverId: 'gpu-1', provider: 'tmux', sessions: [] });
+
+    const quickList = [
+      { id: 'b1', label: '生产跳板机', group: '运维', username: 'ops', host: '10.20.8.11', port: 2222 },
+    ];
+    const connectQuick = vi.fn(async () => ({ session: 'ssh-ops', window: 0, pane: '%1' }));
+    const routerGo = vi.fn();
+    ctx.win.Router.go = routerGo;
+    ctx.win.SshManager = {
+      getCachedQuickConnections: () => null,
+      listQuickConnections: vi.fn(async () => quickList),
+      connectQuick,
+    };
+
+    Object.defineProperty(ctx.win, 'innerWidth', { value: 390, configurable: true });
+    ctx.win.MobileUI = { isMobile: () => true };
+    ctx.Store.setRoute({ name: 'server', params: { serverId: 'gpu-1', section: 'performance' } });
+    ctx.Shell.render();
+
+    // Open status host sheet and await async quick SSH hydration
+    ctx.Shell.openMobileHostSheet({ mode: 'status' });
+    await new Promise((r) => setTimeout(r, 0));
+
+    const sheet = ctx.document.getElementById('ms-mobile-host-sheet');
+    expect(sheet.querySelector('[data-host-section="managed"]').textContent).toContain('受管主机');
+    expect(sheet.querySelector('[data-host-section="quick-ssh"]').textContent).toContain('快速 SSH 书签');
+    expect(sheet.querySelector('[data-host-section="managed"] .ms-mobile-host-kind-icon')).not.toBeNull();
+    const sshItem = sheet.querySelector('[data-action="mobile-quick-ssh-connect"][data-ssh-id="b1"]');
+    expect(sshItem).not.toBeNull();
+    expect(sshItem.textContent).toContain('生产跳板机');
+    expect(sshItem.textContent).toContain('ops@10.20.8.11:2222');
+    expect(sshItem.querySelector('.ms-mobile-host-kind-icon')).not.toBeNull();
+
+    // Clicking quick SSH bookmark triggers SshManager.connectQuick and closes sheet
+    sshItem.click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(connectQuick).toHaveBeenCalledWith('b1', quickList[0]);
+    expect(ctx.Shell.isMobileHostSheetOpen()).toBe(false);
+
+    // Workspace Sheet inline host mode also exposes quick SSH + "管理书签" button routing to #/ssh
+    ctx.Shell.openMobileWorkspaceSheet();
+    ctx.Shell.setMobileWorkspaceHostMode(true);
+    const manageBtn = ctx.document.querySelector('#ms-mobile-workspace-hosts [data-action="mobile-ssh-manage"]');
+    expect(manageBtn).not.toBeNull();
+    expect(manageBtn.textContent).toBe('管理书签');
+    manageBtn.click();
+    expect(ctx.Shell.isMobileWorkspaceOpen()).toBe(false);
+    expect(routerGo).toHaveBeenCalledWith({ name: 'ssh', params: {} });
+
+    // buildMobileStatusMoreItems provides demoted sessions/connection + probe/edit/workspace without desktop detach-status
+    const onProbe = vi.fn();
+    const onEdit = vi.fn();
+    const items = ctx.Shell.buildMobileStatusMoreItems('gpu-1', { onProbe, onEdit });
+    const labels = items.filter((i) => !i.separator).map((i) => i.label);
+    expect(labels).toEqual(['tmux 快照与备份', '连接与组件', '立即检测', '编辑主机', '打开工作区']);
+    items.find((i) => i.id === 'sessions').action();
+    expect(routerGo).toHaveBeenLastCalledWith({ name: 'server', params: { serverId: 'gpu-1', section: 'sessions' } });
+    items.find((i) => i.id === 'connection').action();
+    expect(routerGo).toHaveBeenLastCalledWith({ name: 'server', params: { serverId: 'gpu-1', section: 'connection' } });
+    items.find((i) => i.id === 'probe').action();
+    expect(onProbe).toHaveBeenCalledWith('gpu-1');
+    items.find((i) => i.id === 'edit-server').action();
+    expect(onEdit).toHaveBeenCalledWith('gpu-1');
+
+    // Local immutable server hides 编辑主机
+    const localLabels = ctx.Shell.buildMobileStatusMoreItems('local', { onProbe, onEdit })
+      .filter((i) => !i.separator).map((i) => i.label);
+    expect(localLabels).not.toContain('编辑主机');
+    expect(localLabels).toContain('tmux 快照与备份');
+    expect(localLabels).toContain('连接与组件');
+    ctx.win.close();
+  });
 });
 
 
