@@ -1318,4 +1318,38 @@ describe('wallpapers, glass engine, auto scheme, custom themes & typography', ()
     expect(Theme.getTerminal('mobile')).toMatchObject({ fontSize: 13, lineHeight: 1.24, panePadding: 6 });
     expect(Theme.getTerminal('native').fontSize).toBe(15);
   });
+
+  it('gives expanded floating dropdown menus frosted backdrop-filter (<=16px) and avoids trapping header menus inside Backdrop Roots', () => {
+    const workbenchCss = readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
+    const mobileCss = readFileSync('plugins/ui/client/css/mobile.css', 'utf8');
+    const workspaceCss = readFileSync('plugins/ui/client/css/workspace.css', 'utf8');
+    const contextMenuCss = readFileSync('plugins/ui/client/css/context-menu.css', 'utf8');
+    const blocksCss = readFileSync('plugins/ui/client/css/blocks.css', 'utf8');
+    const filesCss = readFileSync('plugins/files/client/css/files.css', 'utf8');
+    const keypadCss = readFileSync('plugins/keypad/client/css/keypad.css', 'utf8');
+
+    // .wb-command-menu gets crisp 16px frosted glass in both default and wallpaper backdrop modes
+    expect(workbenchCss).toMatch(/\.wb-command-menu\s*\{[^}]*backdrop-filter:\s*blur\(16px\) saturate\(160%\)/);
+    expect(workbenchCss).toMatch(/html\[data-backdrop-active\]\s+\.wb-command-menu\s*\{[^}]*backdrop-filter:\s*blur\(16px\) saturate\(160%\)/);
+
+    // Header bars place wallpaper backdrop-filter on sibling ::before so child dropdowns blur live terminal content below
+    expect(mobileCss).toMatch(/html\[data-wallpaper-active\]\s+\.ms-app\s+\.mobile-header\s*\{[^}]*backdrop-filter:\s*none/);
+    expect(mobileCss).toMatch(/html\[data-wallpaper-active\]\s+\.ms-app\s+\.mobile-header::before\s*\{[^}]*backdrop-filter:/);
+    expect(workspaceCss).toMatch(/html\[data-wallpaper-active\]\s+\.workspace-chrome\s*\{[^}]*backdrop-filter:\s*none/);
+    expect(workspaceCss).toMatch(/html\[data-wallpaper-active\]\s+\.workspace-chrome::before\s*\{[^}]*backdrop-filter:/);
+
+    // All sitewide expanded dropdown menus carry frosted glass + reduced-transparency solid fallback
+    for (const [name, css, selector] of [
+      ['context-menu.css', contextMenuCss, '.seam-context-menu'],
+      ['blocks.css (.blk-menu)', blocksCss, '.blk-menu'],
+      ['blocks.css (.git-ref-menu)', blocksCss, '.git-ref-menu'],
+      ['files.css (.fp-menu)', filesCss, '.fp-menu'],
+      ['keypad.css (.fab-override-menu)', keypadCss, '.fab-override-menu'],
+      ['workspace.css (.ms-popover)', workspaceCss, '.ms-popover'],
+    ]) {
+      expect(css, name).toContain(selector);
+      expect(css, name).toContain('backdrop-filter: blur(16px) saturate(160%)'.replace(/:\s*/, css.includes('backdrop-filter:blur(16px)') ? ':' : ': '));
+      expect(css, name).toContain('@media (prefers-reduced-transparency: reduce)'.replace(/:\s*/, css.includes('prefers-reduced-transparency:reduce') ? ':' : ': '));
+    }
+  });
 });

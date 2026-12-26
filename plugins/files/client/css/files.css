@@ -1042,8 +1042,33 @@ html[data-wallpaper-active] .fp-dock .fp-modal, html[data-wallpaper-active] .fp-
 .fp-menu {
   border-color: var(--ui-border);
   border-radius: var(--radius-float, 12px);
-  background: var(--ui-surface-raised);
+  background: color-mix(in srgb, var(--ui-surface-raised, var(--bg-card)) 84%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(160%);
   box-shadow: var(--ui-shadow-md);
+}
+html[data-color-scheme="light"] .fp-menu {
+  background: color-mix(in srgb, var(--ui-surface-raised, var(--bg-card)) 88%, rgba(255, 255, 255, 0.24));
+}
+html[data-backdrop-active] .fp-menu {
+  border-color: var(--glass-outer-stroke, var(--ui-border));
+  background: var(--glass-float-sheen, none), color-mix(in srgb, var(--ui-surface-raised, var(--bg-card)) 84%, rgba(12, 18, 22, 0.22));
+  -webkit-backdrop-filter: blur(16px) saturate(160%) brightness(var(--glass-float-bright, 1.06));
+  backdrop-filter: blur(16px) saturate(160%) brightness(var(--glass-float-bright, 1.06));
+  box-shadow: var(--glass-float-shadow, var(--ui-shadow-md)), var(--glass-scroll-specular, none);
+}
+html[data-backdrop-active][data-color-scheme="light"] .fp-menu {
+  background: var(--glass-float-sheen, none), color-mix(in srgb, var(--ui-surface-raised, var(--bg-card)) 88%, rgba(255, 255, 255, 0.28));
+}
+@media (prefers-reduced-transparency: reduce) {
+  .fp-menu,
+  html[data-color-scheme="light"] .fp-menu,
+  html[data-backdrop-active] .fp-menu,
+  html[data-backdrop-active][data-color-scheme="light"] .fp-menu {
+    background: var(--ui-surface-raised, var(--bg-card));
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 @media (min-width: 768px) {
@@ -1331,6 +1356,8 @@ body:has(.notification-mobile-sheet) .fp-mobile-edge-handle,
 body:has(.sd-drawer.is-open) .fp-mobile-edge-handle,
 body:has(#am-mobile-team-sheet:not([hidden])) .fp-mobile-edge-handle,
 body:has(.seam-mobile-pane-drawer:not([hidden])) .fp-mobile-edge-handle,
+body:has(.wb-workbench-menu[open]) .fp-mobile-edge-handle,
+body:has(.seam-context-menu:not([hidden])) .fp-mobile-edge-handle,
 body:has(.wb-sel-overlay:not([hidden])) .fp-mobile-edge-handle,
 body:has(.ms-app:not(.mode-terminal)) .fp-mobile-edge-handle {
   opacity: 0;

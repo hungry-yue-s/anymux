@@ -10,13 +10,18 @@
   padding: 5px;
   border: 1px solid var(--workspace-line-strong, var(--border));
   border-radius: var(--radius-float, 12px);
-  background: var(--workspace-panel, var(--bg-card));
+  background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 84%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(160%);
+  backdrop-filter: blur(16px) saturate(160%);
   color: var(--workspace-text, var(--text-primary));
   box-shadow: var(--ui-shadow-md, 0 12px 36px rgba(0, 0, 0, 0.34), 0 2px 8px rgba(0, 0, 0, 0.18));
   font-family: var(--font-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", sans-serif);
   font-size: 12.5px;
   line-height: 1.4;
   user-select: none;
+}
+html[data-color-scheme="light"] .seam-context-menu {
+  background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 88%, rgba(255, 255, 255, 0.24));
 }
 
 .seam-context-menu:not([hidden]):not(.is-mobile-sheet) {
@@ -257,10 +262,13 @@ html[data-native-transparency] .seam-context-menu.is-mobile-sheet {
 html[data-backdrop-active] .seam-context-menu {
   border-radius: var(--radius-float, 14px);
   border-color: var(--glass-outer-stroke);
-  background: var(--glass-float-sheen), var(--glass-float-bg);
-  -webkit-backdrop-filter: blur(var(--glass-float-blur, 14px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
-  backdrop-filter: blur(var(--glass-float-blur, 14px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
+  background: var(--glass-float-sheen), color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 84%, rgba(12, 18, 22, 0.22));
+  -webkit-backdrop-filter: blur(16px) saturate(160%) brightness(var(--glass-float-bright, 1.06));
+  backdrop-filter: blur(16px) saturate(160%) brightness(var(--glass-float-bright, 1.06));
   box-shadow: var(--glass-float-shadow), var(--glass-scroll-specular);
+}
+html[data-backdrop-active][data-color-scheme="light"] .seam-context-menu {
+  background: var(--glass-float-sheen), color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 88%, rgba(255, 255, 255, 0.28));
 }
 html[data-backdrop-active] .seam-context-menu.is-mobile-sheet {
   border-radius: 20px;
@@ -283,7 +291,10 @@ html[data-backdrop-active] .seam-ctx-item.is-submenu-open:not(:disabled) {
 }
 
 @media (prefers-reduced-transparency: reduce) {
+  .seam-context-menu,
+  html[data-color-scheme="light"] .seam-context-menu,
   html[data-backdrop-active] .seam-context-menu,
+  html[data-backdrop-active][data-color-scheme="light"] .seam-context-menu,
   html[data-native-transparency] .seam-context-menu.is-mobile-sheet {
     background: var(--workspace-panel, var(--bg-card));
     -webkit-backdrop-filter: none;

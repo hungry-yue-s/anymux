@@ -259,7 +259,8 @@ html.is-window-blurred .host-dot.is-checking {
 
 /* --- menus ------------------------------------------------------------------------- */
 
-.blk-menu { display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 1px solid var(--b-line-strong); border-radius: 11px; background: var(--b-panel); color: var(--b-text); font: 13px/1.45 var(--b-font-ui); box-shadow: var(--b-shadow); animation: blk-pop .14s var(--b-ease); }
+.blk-menu { display: flex; flex-direction: column; gap: 6px; padding: 6px; border: 1px solid var(--b-line-strong); border-radius: 11px; background: color-mix(in srgb, var(--b-panel) 84%, transparent); -webkit-backdrop-filter: blur(16px) saturate(160%); backdrop-filter: blur(16px) saturate(160%); color: var(--b-text); font: 13px/1.45 var(--b-font-ui); box-shadow: var(--b-shadow); animation: blk-pop .14s var(--b-ease); }
+html[data-color-scheme="light"] .blk-menu { background: color-mix(in srgb, var(--b-panel) 88%, rgba(255, 255, 255, 0.24)); }
 .blk-menu > .blk-input { width: 100%; }
 .blk-menu-list { max-height: 340px; overflow: auto; overscroll-behavior: contain; }
 .blk-menu-section { padding: 8px 8px 4px; color: var(--b-muted); font: 600 10.5px/1 var(--b-font-ui); letter-spacing: .06em; text-transform: uppercase; }
@@ -565,7 +566,8 @@ html.is-window-blurred .host-dot.is-checking {
 .git-log-meta { display: flex; align-items: baseline; gap: 8px; color: var(--b-muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
 .git-log-author { max-width: 90px; overflow: hidden; text-overflow: ellipsis; }
 .git-ref-more.blk-btn { padding: 0 4px; height: 22px; font: 11px var(--b-font-mono); font-variant-numeric: tabular-nums; }
-.git-ref-menu { position: fixed; inset: auto; z-index: var(--z-block-menu, 13200); margin: 0; width: min(320px, calc(100vw - 24px)); max-height: 160px; overflow: auto; padding: 8px; background: var(--b-panel); color: var(--b-text); }
+.git-ref-menu { position: fixed; inset: auto; z-index: var(--z-block-menu, 13200); margin: 0; width: min(320px, calc(100vw - 24px)); max-height: 160px; overflow: auto; padding: 8px; background: color-mix(in srgb, var(--b-panel) 84%, transparent); -webkit-backdrop-filter: blur(16px) saturate(160%); backdrop-filter: blur(16px) saturate(160%); color: var(--b-text); }
+html[data-color-scheme="light"] .git-ref-menu { background: color-mix(in srgb, var(--b-panel) 88%, rgba(255, 255, 255, 0.24)); }
 .git-ref-menu[hidden] { display: none; }
 .git-ref-menu .git-ref { display: flex; align-items: center; gap: 5px; max-width: none; white-space: normal; overflow-wrap: anywhere; margin: 3px 0; }
 .git-ref-menu .git-ref-label { white-space: normal; overflow: visible; text-overflow: clip; }
@@ -1235,12 +1237,22 @@ html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-acti
 html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-active]) .blk-diff-filehead {
   background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 94%, transparent);
 }
-html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-active]) :is(.blk-mode-float, .blk-mode-max, .blk-menu, .blk-dialog, .blk-picker) {
+html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-active]) :is(.blk-mode-float, .blk-mode-max, .blk-dialog, .blk-picker) {
   border-color: var(--glass-outer-stroke, var(--b-line-strong));
   background: var(--glass-float-sheen, none), var(--g-float);
   box-shadow: var(--glass-float-shadow, var(--b-shadow)), var(--glass-scroll-specular, inset 0 1px 0 var(--g-edge));
-  -webkit-backdrop-filter: blur(var(--glass-float-blur, 26px)) saturate(var(--glass-float-sat, 175%)) brightness(var(--glass-float-bright, 1.07));
-  backdrop-filter: blur(var(--glass-float-blur, 26px)) saturate(var(--glass-float-sat, 175%)) brightness(var(--glass-float-bright, 1.07));
+  -webkit-backdrop-filter: blur(var(--glass-float-blur, 16px)) saturate(var(--glass-float-sat, 175%)) brightness(var(--glass-float-bright, 1.07));
+  backdrop-filter: blur(var(--glass-float-blur, 16px)) saturate(var(--glass-float-sat, 175%)) brightness(var(--glass-float-bright, 1.07));
+}
+html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-active]) :is(.blk-menu, .git-ref-menu, .git-branch-menu) {
+  border-color: var(--glass-outer-stroke, var(--b-line-strong));
+  background: var(--glass-float-sheen, none), color-mix(in srgb, var(--workspace-panel, var(--b-panel)) 84%, rgba(12, 18, 22, 0.22));
+  box-shadow: var(--glass-float-shadow, var(--b-shadow)), var(--glass-scroll-specular, inset 0 1px 0 var(--g-edge));
+  -webkit-backdrop-filter: blur(16px) saturate(160%) brightness(var(--glass-float-bright, 1.06));
+  backdrop-filter: blur(16px) saturate(160%) brightness(var(--glass-float-bright, 1.06));
+}
+html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] :is(.blk-menu, .git-ref-menu, .git-branch-menu) {
+  background: var(--glass-float-sheen, none), color-mix(in srgb, var(--workspace-panel, var(--b-panel)) 88%, rgba(255, 255, 255, 0.28));
 }
 html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-active]) .git-head-jump {
   background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 92%, transparent);
@@ -1353,8 +1365,12 @@ html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-acti
     -webkit-backdrop-filter: none;
     backdrop-filter: none;
   }
-  html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-active]) :is(.blk-mode-float, .blk-mode-max, .blk-menu, .blk-dialog, .blk-picker, .blk-mode-sheet),
-  html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] :is(.blk-mode-float, .blk-mode-max, .blk-menu, .blk-dialog, .blk-picker, .blk-mode-sheet),
+  .blk-menu,
+  .git-ref-menu,
+  .git-branch-menu,
+  html[data-color-scheme="light"] :is(.blk-menu, .git-ref-menu, .git-branch-menu),
+  html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-active]) :is(.blk-mode-float, .blk-mode-max, .blk-menu, .git-ref-menu, .git-branch-menu, .blk-dialog, .blk-picker, .blk-mode-sheet),
+  html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] :is(.blk-mode-float, .blk-mode-max, .blk-menu, .git-ref-menu, .git-branch-menu, .blk-dialog, .blk-picker, .blk-mode-sheet),
   .blk-dialog-overlay,
   .blk-picker-overlay,
   .git-head-jump {

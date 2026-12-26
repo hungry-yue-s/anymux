@@ -1285,6 +1285,8 @@ describe('tabs in the order the user puts them', () => {
     expect(filesCss).toContain('body:has(#ms-mobile-workspace-sheet:not([hidden])) .fp-mobile-edge-handle');
     expect(filesCss).toContain('body:has(.notification-mobile-sheet) .fp-mobile-edge-handle');
     expect(filesCss).toContain('body:has(.seam-mobile-pane-drawer:not([hidden])) .fp-mobile-edge-handle');
+    expect(filesCss).toContain('body:has(.wb-workbench-menu[open]) .fp-mobile-edge-handle');
+    expect(filesCss).toContain('body:has(.seam-context-menu:not([hidden])) .fp-mobile-edge-handle');
   });
 
   it('animates mobile dock drawer with pure GPU transform anchored at cached _edgeYPercent (zero clip-path / zero forced reflow / zero .ms-app opacity), handle spring-back, and clean cancel on reopen', async () => {
