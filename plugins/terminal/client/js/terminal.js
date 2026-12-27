@@ -1023,6 +1023,9 @@ function _createFabPanel(container) {
         }
         ta.removeAttribute('inputmode');
       }
+      if (terminalState.term._imeController && terminalState.term._imeController.restoreDraftBeforeFocus) {
+        terminalState.term._imeController.restoreDraftBeforeFocus();
+      }
       try { terminalState.term.focus(); } catch (_e) { /* ignore */ }
     }
   }
@@ -1781,6 +1784,7 @@ function connectTerminalWs(paneId, term, nozoom, onReady) {
     try {
       var msg = JSON.parse(e.data);
       if (msg.type === 'output') {
+        term._legacyHydrated = true;
         if (term._trace) term._trace.output(msg.data);
         if (window.Diagnostics) window.Diagnostics.writeTerminal(term, msg.data, diagnosticServerId);
         else term.write(msg.data);
@@ -2352,6 +2356,14 @@ function _splitImeGraphemes(str) {
   return Array.from(str);
 }
 
+function _popLastImeGrapheme(str) {
+  if (!str) return '';
+  var units = _splitImeGraphemes(str);
+  if (units.length <= 1) return '';
+  units.pop();
+  return units.join('');
+}
+
 function _diffTextareaValue(oldValue, newValue) {
   var prev = typeof oldValue === 'string' ? oldValue : '';
   var next = typeof newValue === 'string' ? newValue : '';
@@ -2367,7 +2379,170 @@ function _diffTextareaValue(oldValue, newValue) {
   return (delCount > 0 ? '\x7f'.repeat(delCount) : '') + suffix;
 }
 
-function _installLegacyTerminalImeController(term) {
+var _LEGACY_DRAFT_KEY = 'anymux:mobile-ime-drafts:v1';
+var _LEGACY_DRAFT_MAX_ENTRIES = 32;
+var _LEGACY_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
+var _LEGACY_DRAFT_MAX_CHARS = 2000;
+var _LEGACY_BOX_RULE_RE = /^\s*[╭┌┏╔╰└┗╚]?[─━═⎯▔▁╌╍┄┅┈┉\s]+[╮┐┓╗╯┘┛╝]?\s*$/u;
+var _LEGACY_PASSWORD_RE = /^\s*(?:\[sudo\]\s*)?(?:enter\s+)?(?:[\w.-]+\s+)*(?:password|passphrase|pin|otp|passcode|密码|口令)(?:\s+for\s+[^:：]+)?\s*[:：]\s*(?:[*•·\s]*)?$/i;
+var _LEGACY_PROMPT_RE = /^(?:(?:[^\s]{1,48}\s+){0,3}?[^\s]{0,48}?[❯›>$#%➜λ](?:\s+|$)|(?:⌸\s*)[❯›>$#%➜λ](?:\s+|$))/u;
+
+function _readLegacyRowVisible(line, cols, stopAtCol, preserveSpace) {
+  if (!line) return '';
+  if (typeof line.getCell !== 'function') {
+    var raw = typeof line.translateToString === 'function' ? line.translateToString(true) : '';
+    return preserveSpace ? raw : raw.replace(/\s+$/u, '');
+  }
+  var limit = cols;
+  if (typeof stopAtCol === 'number' && stopAtCol >= 0 && stopAtCol < cols) {
+    var hasTrailing = false;
+    for (var c = stopAtCol; c < cols; c++) {
+      var tc = line.getCell(c);
+      if (!tc) break;
+      if (typeof tc.getWidth === 'function' && tc.getWidth() === 0) continue;
+      if (typeof tc.isDim === 'function' && tc.isDim()) continue;
+      var tch = typeof tc.getChars === 'function' ? tc.getChars() : '';
+      if (tch && tch.trim() && !/^[│┃║▌▎]$/.test(tch)) {
+        hasTrailing = true;
+        break;
+      }
+    }
+    if (!hasTrailing) limit = stopAtCol;
+  }
+  var out = '';
+  for (var i = 0; i < limit; i++) {
+    var cell = line.getCell(i);
+    if (!cell) break;
+    if (typeof cell.getWidth === 'function' && cell.getWidth() === 0) continue;
+    if (typeof cell.isDim === 'function' && cell.isDim()) {
+      out += ' ';
+      continue;
+    }
+    var ch = typeof cell.getChars === 'function' ? cell.getChars() : '';
+    out += ch === '' ? ' ' : ch;
+  }
+  return preserveSpace ? out : out.replace(/\s+$/u, '');
+}
+
+function _verifyLegacyDraftPresentInTerminal(term, draft) {
+  if (typeof draft !== 'string' || !draft || !draft.trim() || draft.length > _LEGACY_DRAFT_MAX_CHARS) {
+    return false;
+  }
+  var buf = term && term.buffer && term.buffer.active;
+  var rows = Number(term && term.rows) || 0;
+  var cols = Number(term && term.cols) || 0;
+  if (!buf || rows <= 0 || cols <= 0 || typeof buf.getLine !== 'function') return false;
+
+  var baseY = Math.max(0, Number(buf.baseY) || 0);
+  var cursorY = Number.isInteger(buf.cursorY) ? buf.cursorY : -1;
+  var cursorX = Number.isInteger(buf.cursorX) ? buf.cursorX : -1;
+  var cursorHidden = Boolean(term._core && term._core.coreService && term._core.coreService.isCursorHidden);
+  var cursorAbsRow = !cursorHidden && cursorY >= 0 && cursorY < rows ? baseY + cursorY : -1;
+
+  var startRow = baseY;
+  var endRow = baseY + rows - 1;
+  if (cursorAbsRow >= baseY && cursorAbsRow < baseY + rows) {
+    startRow = cursorAbsRow;
+    endRow = cursorAbsRow;
+    var climbed = 0;
+    while (startRow > baseY && climbed < 12) {
+      var cur = buf.getLine(startRow);
+      if (!cur || !cur.isWrapped) break;
+      startRow -= 1;
+      climbed += 1;
+    }
+  } else {
+    startRow = Math.max(baseY, baseY + rows - 6);
+  }
+
+  var rawRows = [];
+  for (var r = startRow; r <= endRow; r++) {
+    var line = buf.getLine(r);
+    if (!line) continue;
+    var trimmed = _readLegacyRowVisible(line, cols, null, false);
+    if (!trimmed || _LEGACY_BOX_RULE_RE.test(trimmed)) continue;
+    var isCursorRow = r === cursorAbsRow && cursorX >= 0;
+    var preserveSpace = isCursorRow && /[ \t]$/u.test(draft);
+    var txt = _readLegacyRowVisible(line, cols, isCursorRow ? cursorX : null, preserveSpace)
+      .replace(/^\s*[│┃║▌▎]\s?/u, '')
+      .replace(/\s?[│┃║▌▎]\s*$/u, '');
+    if (!preserveSpace) txt = txt.replace(/\s+$/u, '');
+    if (!txt.trim()) continue;
+    if (_LEGACY_PASSWORD_RE.test(txt)) return false;
+    rawRows.push({ text: txt, isWrapped: Boolean(line.isWrapped) });
+  }
+  if (!rawRows.length) return false;
+
+  var sliceFrom = 0;
+  for (var k = rawRows.length - 1; k >= 0; k--) {
+    if (!rawRows[k].isWrapped && _LEGACY_PROMPT_RE.test(rawRows[k].text)) {
+      sliceFrom = k;
+      break;
+    }
+  }
+  var lines = [];
+  for (var j = sliceFrom; j < rawRows.length; j++) lines.push(rawRows[j].text);
+  lines[0] = lines[0].replace(_LEGACY_PROMPT_RE, '');
+  var beforeDraft = lines[0].slice(0, Math.max(0, lines[0].length - draft.length));
+  if (_LEGACY_PASSWORD_RE.test(beforeDraft)) return false;
+
+  var candidates = [lines.join(''), lines.join(' '), lines.join('\n'), lines[lines.length - 1]];
+  for (var m = 0; m < candidates.length; m++) {
+    if (candidates[m] && candidates[m].endsWith(draft)) return true;
+  }
+  return false;
+}
+
+function _getLegacySafeStorage() {
+  try { return window.localStorage || null; } catch (_e) { return null; }
+}
+
+function _readLegacyDraftStore() {
+  var storage = _getLegacySafeStorage();
+  if (!storage) return {};
+  try {
+    var raw = storage.getItem(_LEGACY_DRAFT_KEY);
+    if (!raw) return {};
+    var parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    var now = Date.now();
+    var clean = {};
+    var keys = Object.keys(parsed);
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      var v = parsed[k];
+      if (!v || typeof v !== 'object') continue;
+      if (typeof v.draft !== 'string' || !v.draft || v.draft.length > _LEGACY_DRAFT_MAX_CHARS) continue;
+      var updatedAt = Number(v.updatedAt) || 0;
+      if (updatedAt <= 0 || now - updatedAt > _LEGACY_DRAFT_TTL_MS) continue;
+      clean[k] = { draft: v.draft, updatedAt: updatedAt };
+    }
+    return clean;
+  } catch (_e) {
+    return {};
+  }
+}
+
+function _writeLegacyDraftStore(store) {
+  var storage = _getLegacySafeStorage();
+  if (!storage) return;
+  try {
+    var keys = Object.keys(store);
+    if (!keys.length) {
+      storage.removeItem(_LEGACY_DRAFT_KEY);
+      return;
+    }
+    keys.sort(function (a, b) { return store[b].updatedAt - store[a].updatedAt; });
+    var trimmed = {};
+    for (var i = 0; i < keys.length && i < _LEGACY_DRAFT_MAX_ENTRIES; i++) {
+      trimmed[keys[i]] = store[keys[i]];
+    }
+    storage.setItem(_LEGACY_DRAFT_KEY, JSON.stringify(trimmed));
+  } catch (_e) { /* ignore storage limits */ }
+}
+
+function _installLegacyTerminalImeController(term, options) {
+  var opts = options || {};
   var area = term && term.textarea;
   var core = term && term._core;
   var helper = core && core._compositionHelper;
@@ -2377,13 +2552,17 @@ function _installLegacyTerminalImeController(term) {
       isComposing: function () { return Boolean(term._imeComposing); },
       normalizeInputData: function (d) { return d; },
       shouldSuppressData: function () { return false; },
+      restoreDraftBeforeFocus: function () { return false; },
       resetBuffer: function () {},
       dispose: function () {},
     };
   }
 
   var imeGuardMs = /Android/i.test(navigator.userAgent) ? 300 : 150;
+  var draftKey = typeof opts.draftKey === 'string' ? opts.draftKey.trim() : '';
+  var isHydrated = typeof opts.isHydrated === 'function' ? opts.isHydrated : function () { return term._legacyHydrated !== false; };
   var syncedValue = area.value || '';
+  var suspendedDraft = '';
   var resetGen = 0;
   var pendingFlushTimer = null;
   var pendingFromComposition = false;
@@ -2393,8 +2572,89 @@ function _installLegacyTerminalImeController(term) {
   var imeSent = false;
   var mobileLineBreakUntil = 0;
   var mobileLineBreakTimer = null;
-  var lastDirectBackspaceAt = 0;
+  var persistTimer = null;
+  var directBackspaceInTask = false;
+  var directBackspaceTimer = null;
   var disposed = false;
+
+  function isMobileNow() {
+    return window.MobileUI ? window.MobileUI.isMobile() : window.innerWidth < 768;
+  }
+
+  function loadPersistedDraft() {
+    if (!draftKey) return '';
+    var store = _readLegacyDraftStore();
+    return (store[draftKey] && store[draftKey].draft) || '';
+  }
+
+  function deletePersistedDraft() {
+    if (!draftKey) return;
+    var store = _readLegacyDraftStore();
+    if (!Object.prototype.hasOwnProperty.call(store, draftKey)) return;
+    delete store[draftKey];
+    _writeLegacyDraftStore(store);
+  }
+
+  function savePersistedDraft(text) {
+    if (!draftKey) return;
+    if (!text || !text.trim() || text.length > _LEGACY_DRAFT_MAX_CHARS) {
+      deletePersistedDraft();
+      return;
+    }
+    var store = _readLegacyDraftStore();
+    store[draftKey] = { draft: text, updatedAt: Date.now() };
+    _writeLegacyDraftStore(store);
+  }
+
+  function clearPersistTimer() {
+    if (persistTimer !== null) {
+      clearTimeout(persistTimer);
+      persistTimer = null;
+    }
+  }
+
+  function persistDraftNow(candidate) {
+    clearPersistTimer();
+    if (!draftKey || !isMobileNow()) return;
+    var text = typeof candidate === 'string' ? candidate : (syncedValue || suspendedDraft);
+    if (!text || !text.trim() || text.length > _LEGACY_DRAFT_MAX_CHARS) {
+      deletePersistedDraft();
+      return;
+    }
+    if (!isHydrated()) return;
+    if (_verifyLegacyDraftPresentInTerminal(term, text)) savePersistedDraft(text);
+    else deletePersistedDraft();
+  }
+
+  function schedulePersistDraft() {
+    if (!draftKey || !isMobileNow()) return;
+    clearPersistTimer();
+    if (!syncedValue || !syncedValue.trim() || syncedValue.length > _LEGACY_DRAFT_MAX_CHARS) {
+      deletePersistedDraft();
+      return;
+    }
+    persistTimer = setTimeout(function () {
+      persistTimer = null;
+      if (!disposed && !term._imeComposing) persistDraftNow(syncedValue || suspendedDraft);
+    }, 150);
+  }
+
+  function clearDirectBackspaceTask() {
+    directBackspaceInTask = false;
+    if (directBackspaceTimer !== null) {
+      clearTimeout(directBackspaceTimer);
+      directBackspaceTimer = null;
+    }
+  }
+
+  function armDirectBackspaceInTask() {
+    clearDirectBackspaceTask();
+    directBackspaceInTask = true;
+    directBackspaceTimer = setTimeout(function () {
+      directBackspaceTimer = null;
+      directBackspaceInTask = false;
+    }, 0);
+  }
 
   function clearPendingFlush() {
     if (pendingFlushTimer !== null) {
@@ -2410,6 +2670,13 @@ function _installLegacyTerminalImeController(term) {
       clearTimeout(mobileLineBreakTimer);
       mobileLineBreakTimer = null;
     }
+  }
+
+  function moveCaretToEnd() {
+    var len = area.value.length;
+    try {
+      if (typeof area.setSelectionRange === 'function') area.setSelectionRange(len, len);
+    } catch (_e) { /* ignore */ }
   }
 
   function syncHelperPositions() {
@@ -2436,19 +2703,25 @@ function _installLegacyTerminalImeController(term) {
     else _sendTermData('\r');
   }
 
-  function sendBackspace() {
-    if (term._core && term._core.coreService) term._core.coreService.triggerDataEvent('\x7f', true);
-    else _sendTermData('\x7f');
+  function sendSeq(seq) {
+    if (term._core && term._core.coreService) term._core.coreService.triggerDataEvent(seq, true);
+    else _sendTermData(seq);
   }
 
-  function resetBuffer(opts) {
-    var force = opts && opts.force;
-    var clearDom = !opts || opts.clearDom !== false;
+  function resetBuffer(optsReset) {
+    var force = optsReset && optsReset.force;
+    var clearDom = !optsReset || optsReset.clearDom !== false;
+    var clearDraft = !optsReset || optsReset.clearDraft !== false;
     if (!force && term._imeComposing) return;
     clearPendingFlush();
     clearMobileLineBreak();
+    clearPersistTimer();
     resetGen += 1;
     syncedValue = '';
+    if (clearDraft) {
+      suspendedDraft = '';
+      deletePersistedDraft();
+    }
     if (clearDom && area.value !== '') {
       area.value = '';
     }
@@ -2458,13 +2731,44 @@ function _installLegacyTerminalImeController(term) {
     }
   }
 
-  function flushTextareaDiff(opts) {
-    var fromComposition = Boolean(opts && opts.fromComposition);
+  function restoreDraftBeforeFocus() {
+    if (disposed || !isMobileNow() || term._imeComposing) return false;
+    if (area.value !== '') return false;
+    if (!isHydrated()) return false;
+    var candidate = suspendedDraft || loadPersistedDraft();
+    if (!candidate || !candidate.trim() || candidate.length > _LEGACY_DRAFT_MAX_CHARS) {
+      suspendedDraft = '';
+      deletePersistedDraft();
+      return false;
+    }
+    if (!_verifyLegacyDraftPresentInTerminal(term, candidate)) {
+      suspendedDraft = '';
+      deletePersistedDraft();
+      return false;
+    }
+    suspendedDraft = candidate;
+    area.value = candidate;
+    syncedValue = candidate;
+    moveCaretToEnd();
+    syncHelperPositions();
+    return true;
+  }
+
+  function flushTextareaDiff(optsFlush) {
+    var fromComposition = Boolean(optsFlush && optsFlush.fromComposition);
     if (disposed || term._imeComposing) return '';
     var currentValue = area.value;
     var delta = _diffTextareaValue(syncedValue, currentValue);
     syncedValue = currentValue;
     syncHelperPositions();
+    if (currentValue && currentValue.trim() && currentValue.length <= _LEGACY_DRAFT_MAX_CHARS) {
+      suspendedDraft = currentValue;
+      schedulePersistDraft();
+    } else {
+      suspendedDraft = '';
+      clearPersistTimer();
+      deletePersistedDraft();
+    }
     if (!delta) return '';
     if (fromComposition && imeText) {
       imeSent = true;
@@ -2478,6 +2782,14 @@ function _installLegacyTerminalImeController(term) {
       inDiffEmit = false;
     }
     return delta;
+  }
+
+  function flushPending() {
+    if (pendingFlushTimer === null && !(helper && helper._isSendingComposition)) return '';
+    var fromComp = pendingFromComposition || Boolean(helper && helper._isSendingComposition);
+    clearPendingFlush();
+    if (helper) helper._isSendingComposition = false;
+    return flushTextareaDiff({ fromComposition: fromComp });
   }
 
   function scheduleFlush(opts) {
@@ -2655,10 +2967,32 @@ function _installLegacyTerminalImeController(term) {
   if (core && typeof core._keyDown === 'function') {
     var origKeyDown = core._keyDown;
     var patchedKeyDown = function (e) {
+      if (!term._imeComposing && !(helper && helper._isComposing) && (!e || (e.keyCode !== 229 && e.key !== 'Process'))) {
+        flushPending();
+      }
       var result = origKeyDown.call(this, e);
       if (!term._imeComposing && !(helper && helper._isComposing) && (!e || (e.keyCode !== 229 && e.key !== 'Process'))) {
-        if (e && (e.key === 'Backspace' || e.keyCode === 8) && (e.defaultPrevented || result === false)) {
-          lastDirectBackspaceAt = Date.now();
+        var isPlainBackspace = e && (e.key === 'Backspace' || e.keyCode === 8) && !e.ctrlKey && !e.altKey && !e.metaKey;
+        if (isPlainBackspace && (e.defaultPrevented || result === false)) {
+          armDirectBackspaceInTask();
+          if (area.value !== '' || syncedValue !== '') {
+            var nextVal = _popLastImeGrapheme(area.value);
+            clearPendingFlush();
+            if (helper) helper._isSendingComposition = false;
+            area.value = nextVal;
+            syncedValue = nextVal;
+            moveCaretToEnd();
+            syncHelperPositions();
+            if (nextVal && nextVal.trim()) {
+              suspendedDraft = nextVal;
+              schedulePersistDraft();
+            } else {
+              suspendedDraft = '';
+              clearPersistTimer();
+              deletePersistedDraft();
+            }
+          }
+          return result;
         }
         if ((e && e.defaultPrevented) || result === false || area.value === '') {
           if (area.value !== '' || syncedValue !== '') {
@@ -2704,13 +3038,21 @@ function _installLegacyTerminalImeController(term) {
       helper._isComposing = false;
       if (helper._compositionView) helper._compositionView.classList.remove('active');
     }
-    resetBuffer({ force: true });
+    var snapshot = syncedValue || (area.value && area.value === syncedValue ? area.value : '');
+    if (snapshot && snapshot.trim() && snapshot.length <= _LEGACY_DRAFT_MAX_CHARS) {
+      suspendedDraft = snapshot;
+      persistDraftNow(snapshot);
+    }
+    resetBuffer({ force: true, clearDraft: false });
   }
 
   function onFocus() {
-    if (!term._imeComposing && area.value === '' && syncedValue !== '') {
-      syncedValue = '';
-      syncHelperPositions();
+    if (term._imeComposing) return;
+    if (area.value === '') {
+      if (!restoreDraftBeforeFocus() && syncedValue !== '') {
+        syncedValue = '';
+        syncHelperPositions();
+      }
     }
   }
 
@@ -2780,13 +3122,22 @@ function _installLegacyTerminalImeController(term) {
       return;
     }
 
+    if (directBackspaceInTask && (inputType === 'deleteContentBackward' || inputType === 'deleteWordBackward' || inputType === 'deleteSoftLineBackward' || inputType === 'deleteByCut' || inputType === 'deleteContent')) {
+      if (e.cancelable) e.preventDefault();
+      return;
+    }
+
     if ((inputType === 'deleteContentBackward' || inputType === 'deleteWordBackward' || inputType === 'deleteSoftLineBackward')
       && area.value === ''
-      && syncedValue === ''
-      && Date.now() - lastDirectBackspaceAt > 50) {
+      && syncedValue === '') {
       if (e.cancelable) e.preventDefault();
       clearPendingFlush();
-      sendBackspace();
+      suspendedDraft = '';
+      clearPersistTimer();
+      deletePersistedDraft();
+      if (inputType === 'deleteSoftLineBackward') sendSeq('\x15');
+      else if (inputType === 'deleteWordBackward') sendSeq('\x17');
+      else sendSeq('\x7f');
     }
   }
 
@@ -2801,6 +3152,14 @@ function _installLegacyTerminalImeController(term) {
     }
   }
 
+  function onVisibilityChange() {
+    if (document.visibilityState === 'hidden') persistDraftNow();
+  }
+
+  function onPageHide() {
+    persistDraftNow();
+  }
+
   area.addEventListener('blur', onBlur);
   area.addEventListener('focus', onFocus);
   area.addEventListener('paste', onPaste);
@@ -2808,17 +3167,22 @@ function _installLegacyTerminalImeController(term) {
   area.addEventListener('compositionend', onEnd);
   area.addEventListener('beforeinput', onBeforeInput);
   area.addEventListener('keydown', onKeyDown, true);
+  document.addEventListener('visibilitychange', onVisibilityChange);
+  window.addEventListener('pagehide', onPageHide);
 
   return {
     isComposing: function () { return Boolean(term._imeComposing); },
     normalizeInputData: normalizeInputData,
     shouldSuppressData: shouldSuppressData,
+    restoreDraftBeforeFocus: restoreDraftBeforeFocus,
     resetBuffer: resetBuffer,
     dispose: function () {
       if (disposed) return;
       disposed = true;
       clearPendingFlush();
       clearMobileLineBreak();
+      clearPersistTimer();
+      clearDirectBackspaceTask();
       area.removeEventListener('blur', onBlur);
       area.removeEventListener('focus', onFocus);
       area.removeEventListener('paste', onPaste);
@@ -2826,6 +3190,8 @@ function _installLegacyTerminalImeController(term) {
       area.removeEventListener('compositionend', onEnd);
       area.removeEventListener('beforeinput', onBeforeInput);
       area.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+      window.removeEventListener('pagehide', onPageHide);
       for (var i = patchedCleanups.length - 1; i >= 0; i--) {
         patchedCleanups[i]();
       }
@@ -2894,7 +3260,16 @@ function _mountTerminal(termContainer, nozoom) {
     // Use enterkeyhint="enter" (never "send"): Android IMEs gray out IME_ACTION_SEND
     // when xterm's hidden textarea is empty (e.g. after closing & reopening the keyboard).
     term.textarea.setAttribute('enterkeyhint', 'enter');
-    term._imeController = _installLegacyTerminalImeController(term);
+    var legacyDraftKey = [
+      typeof TerminalTarget !== 'undefined' ? (TerminalTarget.serverId || 'local') : 'local',
+      typeof TerminalTarget !== 'undefined' ? (TerminalTarget.instanceId || '') : '',
+      paneId || (typeof TerminalTarget !== 'undefined' ? (TerminalTarget.paneId || '') : ''),
+    ].filter(Boolean).join('|');
+    term._legacyHydrated = false;
+    term._imeController = _installLegacyTerminalImeController(term, {
+      draftKey: legacyDraftKey,
+      isHydrated: function () { return Boolean(term._legacyHydrated); },
+    });
   }
 
   // Whatever decides the cell size settles before the socket opens, because the

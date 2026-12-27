@@ -11119,6 +11119,7 @@ export class SeamWindowSession {
       }
       ta.removeAttribute('inputmode');
     }
+    target.imeController?.restoreDraftBeforeFocus?.();
     target.term.focus();
     return true;
   }
@@ -11213,6 +11214,9 @@ export class SeamWindowSession {
       isDisposed: () => this.disposed,
       getComposing: () => Boolean(entry.composing),
       setComposing: (val) => { entry.composing = Boolean(val); },
+      draftKey: [this.target.serverId, this.target.instanceId, entry.paneId].filter(Boolean).join('|'),
+      getAgentKind: () => this._resolvePaneAgentVisual(entry)?.resolvedKind || '',
+      isHydrated: () => Boolean(entry.hydrated),
     });
     entry.imeController = imeController;
     const onMobileBlur = () => {

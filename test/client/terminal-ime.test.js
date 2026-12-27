@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
-import { diffTextareaValue, installTerminalImeController, splitGraphemes } from '../../plugins/workbench/client/terminal/ime.js';
+import { diffTextareaValue, installTerminalImeController, popLastGrapheme, splitGraphemes, verifyDraftPresentInTerminal } from '../../plugins/workbench/client/terminal/ime.js';
 import { SeamWindowSession } from '../../plugins/workbench/client/seam-window-session.js';
 
 const XTERM_SOURCE = readFileSync(new URL('../../plugins/terminal/client/vendor/xterm/xterm.js', import.meta.url), 'utf8');
@@ -69,9 +69,26 @@ function encodeSnapshotBinary({ paneId = '%1', seq = 0, cols = 48, rows = 35, te
   return frame.buffer;
 }
 
-function createSeamWithRealXterm({ userAgent } = {}) {
+function encodeOutputBinary({ paneId = '%1', seq = 1, text = '' }) {
+  const paneNum = Number(String(paneId).replace('%', ''));
+  const body = new TextEncoder().encode(text);
+  const frame = new Uint8Array(9 + body.length);
+  const view = new DataView(frame.buffer);
+  view.setUint8(0, 0x01);
+  view.setUint32(1, paneNum, false);
+  view.setUint32(5, seq, false);
+  frame.set(body, 9);
+  return frame.buffer;
+}
+
+function createSeamWithRealXterm({ userAgent, initialStorage = null, snapshotText = '> ' } = {}) {
   const env = createRealXtermEnv({ userAgent, mobile: true });
   const { win, host } = env;
+  if (initialStorage) {
+    for (const [k, v] of Object.entries(initialStorage)) {
+      win.localStorage.setItem(k, v);
+    }
+  }
   const sockets = [];
   class Socket {
     constructor(url) { this.url = url; this.readyState = 0; this.sent = []; sockets.push(this); }
@@ -94,7 +111,7 @@ function createSeamWithRealXterm({ userAgent } = {}) {
     sockets,
     session,
     sentInputs,
-    async connect() {
+    async connect({ hydrate = true } = {}) {
       await session.ready;
       const socket = sockets[0];
       socket.readyState = 1;
@@ -119,10 +136,12 @@ function createSeamWithRealXterm({ userAgent } = {}) {
         panes: [{ id: '%1', index: 0, active: true, width: 48, height: 35, command: 'agy' }],
         tree: { type: 'pane', paneId: '%1', width: 48, height: 35 },
       });
-      socket.onmessage({ data: encodeSnapshotBinary({ paneId: '%1', seq: 0, text: '> ' }) });
-      vi.advanceTimersByTime(50);
+      if (hydrate) {
+        socket.onmessage({ data: encodeSnapshotBinary({ paneId: '%1', seq: 0, text: snapshotText }) });
+        vi.advanceTimersByTime(50);
+      }
       const entry = session.panes.get('%1');
-      expect(entry.hydrated).toBe(true);
+      if (hydrate) expect(entry.hydrated).toBe(true);
       return { socket, entry, term: entry.term, ta: entry.term.textarea };
     },
   };
@@ -164,6 +183,51 @@ describe('IME grapheme diff helper', () => {
     expect(diffTextareaValue('优化全域', '')).toBe('\x7f\x7f\x7f\x7f');
     expect(diffTextareaValue('好😀', '好😁')).toBe('\x7f😁');
     expect(splitGraphemes('好😀')).toEqual(['好', '😀']);
+    expect(popLastGrapheme('好😀')).toBe('好');
+    expect(popLastGrapheme('优化')).toBe('优');
+    expect(popLastGrapheme('优')).toBe('');
+    expect(popLastGrapheme('')).toBe('');
+  });
+
+  it('verifies drafts strictly inside active composer box while skipping dim placeholders, passwords, history, and bare prompts', async () => {
+    const env = createRealXtermEnv({ mobile: true });
+    try {
+      const term = new env.win.Terminal({ cols: 36, rows: 14 });
+      term.open(env.host);
+
+      // 1. agy dual-rule box with wrapped text, history above, and dim placeholder inside box
+      const agyOutput = [
+        'history: 全部优化一下\r\n',
+        '────────────────────────────────────\r\n',
+        '> 全部优化\r\n',
+        '一下\x1b[2mplaceholder\x1b[0m\r\n',
+        '────────────────────────────────────\r\n',
+        'ctx 44%',
+      ].join('');
+      await new Promise((r) => term.write(agyOutput, r));
+      expect(verifyDraftPresentInTerminal(term, '全部优化一下', { agentKind: 'agy' })).toBe(true);
+      expect(verifyDraftPresentInTerminal(term, 'placeholder', { agentKind: 'agy' })).toBe(false);
+      expect(verifyDraftPresentInTerminal(term, 'history: 全部优化一下', { agentKind: 'agy' })).toBe(false);
+
+      // 2. Empty composer box with earlier history must not match
+      await new Promise((r) => term.write('\x1b[2J\x1b[H> 全部优化一下\r\n────────────────────────────────────\r\n> \x1b[2m输入消息...\x1b[0m\r\n────────────────────────────────────', r));
+      expect(verifyDraftPresentInTerminal(term, '全部优化一下', { agentKind: 'agy' })).toBe(false);
+
+      // 3. Password prompt blocks verification even if characters exist
+      await new Promise((r) => term.write('\x1b[2J\x1b[HPassword: ', r));
+      expect(verifyDraftPresentInTerminal(term, 'secret')).toBe(false);
+      await new Promise((r) => term.write('\x1b[2J\x1b[H请输入密码：', r));
+      expect(verifyDraftPresentInTerminal(term, '1234')).toBe(false);
+
+      // 4. Bare shell prompt `mac% ` must not mistake `%` for single-char draft `%`
+      await new Promise((r) => term.write('\x1b[2J\x1b[Hmac% 全部优化一下\r\nmac% ', r));
+      expect(verifyDraftPresentInTerminal(term, '%')).toBe(false);
+      expect(verifyDraftPresentInTerminal(term, '全部优化一下')).toBe(false);
+      await new Promise((r) => term.write('a', r));
+      expect(verifyDraftPresentInTerminal(term, 'a')).toBe(true);
+    } finally {
+      env.close();
+    }
   });
 });
 
@@ -400,10 +464,178 @@ describe('Mobile IME integration with real vendored xterm.js & SeamWindowSession
       ctx.close();
     }
   });
+
+  it('supports swipe-up clear (both bulk delete and iOS loop backspace), swipe-down undo, and semantic empty-box deletes', async () => {
+    vi.useFakeTimers();
+    const ctx = createSeamWithRealXterm();
+    try {
+      const { socket, ta } = await ctx.connect();
+
+      // 1. Bulk swipe-up clear + swipe-down undo
+      ta.dispatchEvent(new ctx.win.Event('compositionstart'));
+      ta.value = '全部优化一下';
+      ta.dispatchEvent(new ctx.win.CompositionEvent('compositionend', { data: '全部优化一下' }));
+      vi.advanceTimersByTime(10);
+      expect(ctx.sentInputs(socket)).toEqual(['全部优化一下']);
+
+      socket.sent.length = 0;
+      const bulkBefore = dispatchBeforeInput(ctx.win, ta, { inputType: 'deleteContentBackward', cancelable: true });
+      expect(bulkBefore.defaultPrevented).toBe(false);
+      ta.value = '';
+      dispatchInput(ctx.win, ta, { inputType: 'deleteContentBackward', data: null });
+      expect(ctx.sentInputs(socket)).toEqual(['\x7f\x7f\x7f\x7f\x7f\x7f']);
+
+      // Swipe-down undo restores the cleared text
+      socket.sent.length = 0;
+      ta.value = '全部优化一下';
+      dispatchInput(ctx.win, ta, { inputType: 'historyUndo', data: null });
+      expect(ctx.sentInputs(socket)).toEqual(['全部优化一下']);
+
+      // 2. iOS WeChat/Sogou loop deleteBackward (6 rapid keydown Backspace events) pops 1 grapheme at a time
+      socket.sent.length = 0;
+      for (let i = 0; i < 6; i++) {
+        dispatchKeydown(ctx.win, ta, { key: 'Backspace', keyCode: 8 });
+        // Same-tick follow-up beforeinput must be suppressed without double deleting
+        const dup = dispatchBeforeInput(ctx.win, ta, { inputType: 'deleteContentBackward', cancelable: true });
+        expect(dup.defaultPrevented).toBe(true);
+      }
+      expect(ta.value).toBe('');
+      expect(ctx.sentInputs(socket)).toEqual(['\x7f', '\x7f', '\x7f', '\x7f', '\x7f', '\x7f']);
+
+      // Let single-tick task guard expire, then verify semantic deletes on empty textarea
+      vi.advanceTimersByTime(1);
+      socket.sent.length = 0;
+      const lineDel = dispatchBeforeInput(ctx.win, ta, { inputType: 'deleteSoftLineBackward', cancelable: true });
+      expect(lineDel.defaultPrevented).toBe(true);
+      const wordDel = dispatchBeforeInput(ctx.win, ta, { inputType: 'deleteWordBackward', cancelable: true });
+      expect(wordDel.defaultPrevented).toBe(true);
+      const charDel = dispatchBeforeInput(ctx.win, ta, { inputType: 'deleteContentBackward', cancelable: true });
+      expect(charDel.defaultPrevented).toBe(true);
+      expect(ctx.sentInputs(socket)).toEqual(['\x15', '\x17', '\x7f']);
+    } finally {
+      ctx.session.dispose();
+      ctx.close();
+    }
+  });
+
+  it('restores verified draft on keyboard reopen (blur -> focus) and across app restart, and discards stale/password drafts', async () => {
+    vi.useFakeTimers();
+    let savedStorage = {};
+    const draftBoxScreen = [
+      '────────────────────────────────────────────────',
+      '> 全部优化一下',
+      '────────────────────────────────────────────────',
+    ].join('\r\n');
+
+    // Session 1: type text, echo into terminal, close keyboard (blur), reopen keyboard -> draft restored & swipe-cleared
+    const ctx1 = createSeamWithRealXterm({ snapshotText: draftBoxScreen });
+    try {
+      const { socket, ta } = await ctx1.connect();
+      ta.dispatchEvent(new ctx1.win.Event('compositionstart'));
+      ta.value = '全部优化一下';
+      ta.dispatchEvent(new ctx1.win.CompositionEvent('compositionend', { data: '全部优化一下' }));
+      vi.advanceTimersByTime(10);
+      socket.sent.length = 0;
+
+      // Close keyboard (blur saves suspendedDraft + localStorage and clears DOM)
+      ta.dispatchEvent(new ctx1.win.Event('blur'));
+      expect(ta.value).toBe('');
+      expect(ctx1.win.localStorage.getItem('anymux:mobile-ime-drafts:v1')).toContain('全部优化一下');
+
+      // Reopen keyboard -> draft restores synchronously BEFORE focus without resending text
+      ctx1.session.focus('%1');
+      expect(ta.value).toBe('全部优化一下');
+      expect(ctx1.sentInputs(socket)).toEqual([]);
+
+      // Swipe-clear via loop backspace works immediately after reopening keyboard
+      for (let i = 0; i < 6; i++) {
+        dispatchKeydown(ctx1.win, ta, { key: 'Backspace', keyCode: 8 });
+      }
+      expect(ta.value).toBe('');
+      expect(ctx1.sentInputs(socket)).toEqual(['\x7f', '\x7f', '\x7f', '\x7f', '\x7f', '\x7f']);
+      expect(ctx1.win.localStorage.getItem('anymux:mobile-ime-drafts:v1')).toBeNull();
+
+      // Re-type draft and simulate app kill/background via blur + pagehide
+      ta.dispatchEvent(new ctx1.win.Event('compositionstart'));
+      ta.value = '全部优化一下';
+      ta.dispatchEvent(new ctx1.win.CompositionEvent('compositionend', { data: '全部优化一下' }));
+      vi.advanceTimersByTime(10);
+      ta.dispatchEvent(new ctx1.win.Event('blur'));
+      ctx1.win.dispatchEvent(new ctx1.win.Event('pagehide'));
+      savedStorage = { 'anymux:mobile-ime-drafts:v1': ctx1.win.localStorage.getItem('anymux:mobile-ime-drafts:v1') };
+      expect(savedStorage['anymux:mobile-ime-drafts:v1']).toContain('全部优化一下');
+    } finally {
+      ctx1.session.dispose();
+      ctx1.close();
+    }
+
+    // Session 2 (cold app restart): tap before hydration must NOT wipe persisted draft; after hydration, focus restores it
+    const ctx2 = createSeamWithRealXterm({ initialStorage: savedStorage, snapshotText: draftBoxScreen });
+    try {
+      const { socket, ta, entry } = await ctx2.connect({ hydrate: false });
+      expect(entry.hydrated).toBe(false);
+      ctx2.session.focus('%1');
+      expect(ta.value).toBe('');
+      expect(ctx2.win.localStorage.getItem('anymux:mobile-ime-drafts:v1')).toContain('全部优化一下');
+
+      // Now hydrate snapshot containing `> 全部优化一下`
+      socket.onmessage({ data: encodeSnapshotBinary({ paneId: '%1', seq: 0, text: draftBoxScreen }) });
+      vi.advanceTimersByTime(50);
+      expect(entry.hydrated).toBe(true);
+      socket.sent.length = 0;
+
+      ctx2.session.focus('%1');
+      expect(ta.value).toBe('全部优化一下');
+      expect(ctx2.sentInputs(socket)).toEqual([]);
+
+      // Swipe-up bulk clear works right after cold restart restore
+      ta.value = '';
+      dispatchInput(ctx2.win, ta, { inputType: 'deleteContentBackward', data: null });
+      expect(ctx2.sentInputs(socket)).toEqual(['\x7f\x7f\x7f\x7f\x7f\x7f']);
+      expect(ctx2.win.localStorage.getItem('anymux:mobile-ime-drafts:v1')).toBeNull();
+    } finally {
+      ctx2.session.dispose();
+      ctx2.close();
+    }
+
+    // Session 3: if desktop already sent the line (now in history, composer box is empty), stale draft is discarded
+    const staleScreen = [
+      '> 全部优化一下',
+      '────────────────────────────────────────────────',
+      '> ',
+      '────────────────────────────────────────────────',
+    ].join('\r\n');
+    const ctx3 = createSeamWithRealXterm({ initialStorage: savedStorage, snapshotText: staleScreen });
+    try {
+      const { ta } = await ctx3.connect();
+      ctx3.session.focus('%1');
+      expect(ta.value).toBe('');
+      expect(ctx3.win.localStorage.getItem('anymux:mobile-ime-drafts:v1')).toBeNull();
+    } finally {
+      ctx3.session.dispose();
+      ctx3.close();
+    }
+
+    // Session 4: un-echoed password prompt never writes or restores localStorage
+    const ctx4 = createSeamWithRealXterm({ snapshotText: 'Password: ' });
+    try {
+      const { ta } = await ctx4.connect();
+      ta.value = 'secret123';
+      dispatchInput(ctx4.win, ta, { inputType: 'insertText', data: 'secret123' });
+      vi.advanceTimersByTime(200);
+      ta.dispatchEvent(new ctx4.win.Event('blur'));
+      expect(ctx4.win.localStorage.getItem('anymux:mobile-ime-drafts:v1')).toBeNull();
+      ctx4.session.focus('%1');
+      expect(ta.value).toBe('');
+    } finally {
+      ctx4.session.dispose();
+      ctx4.close();
+    }
+  });
 });
 
 describe('Legacy terminal.js mobile IME controller parity', () => {
-  it('replaces xterm _handleAnyTextareaChanges with grapheme diffing and clears textarea on mobile Enter', () => {
+  it('replaces xterm _handleAnyTextareaChanges with grapheme diffing, incremental backspace, and draft restore', async () => {
     vi.useFakeTimers();
     const env = createRealXtermEnv({ mobile: true });
     const { win, host } = env;
@@ -422,8 +654,10 @@ describe('Legacy terminal.js mobile IME controller parity', () => {
 
       const term = new win.Terminal({ cols: 40, rows: 12 });
       term.open(host);
+      term.write('> ');
+      vi.advanceTimersByTime(50);
       win.terminalState.term = term;
-      term._imeController = win._installLegacyTerminalImeController(term);
+      term._imeController = win._installLegacyTerminalImeController(term, { draftKey: 'local|1|%1' });
       term.onData((data) => {
         const ime = term._imeController;
         const payload = ime.normalizeInputData(data);
@@ -446,11 +680,33 @@ describe('Legacy terminal.js mobile IME controller parity', () => {
       vi.advanceTimersByTime(10);
       expect(sent).toEqual(['\x7f部']);
 
+      // Echo into buffer, blur, restoreDraftBeforeFocus, then incremental backspace clear
+      term.write('优化全部');
+      vi.advanceTimersByTime(50);
+      ta.dispatchEvent(new win.Event('blur'));
+      expect(ta.value).toBe('');
+      expect(term._imeController.restoreDraftBeforeFocus()).toBe(true);
+      expect(ta.value).toBe('优化全部');
+
+      sent.length = 0;
+      for (let i = 0; i < 4; i++) {
+        dispatchKeydown(win, ta, { key: 'Backspace', keyCode: 8 });
+      }
+      expect(ta.value).toBe('');
+      expect(sent).toEqual(['\x7f', '\x7f', '\x7f', '\x7f']);
+
+      // Empty textarea deleteSoftLineBackward emits Ctrl+U (\x15)
+      vi.advanceTimersByTime(1);
+      sent.length = 0;
+      dispatchBeforeInput(win, ta, { inputType: 'deleteSoftLineBackward', cancelable: true });
+      expect(sent).toEqual(['\x15']);
+
       // Mobile cancelable Enter sends \r and clears textarea
       sent.length = 0;
+      ta.value = 'hi';
       dispatchBeforeInput(win, ta, { inputType: 'insertLineBreak', cancelable: true });
       expect(ta.value).toBe('');
-      expect(sent).toEqual(['\r']);
+      expect(sent).toEqual(['hi', '\r']);
 
       term._imeController.dispose();
       term.dispose();
