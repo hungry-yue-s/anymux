@@ -77,6 +77,334 @@
     });
   }
 
+  var COMMIT_MD_MAX_CHARS = 65536;
+  var COMMIT_MD_MAX_LINES = 1000;
+  var COMMIT_MD_MAX_LINE_LEN = 4000;
+  var COMMIT_TRAILER_KEYS = new Set([
+    'co-authored-by', 'signed-off-by', 'reviewed-by', 'acked-by', 'tested-by',
+    'reported-by', 'suggested-by', 'helped-by', 'mentored-by', 'merged-by',
+    'approved-by', 'change-id', 'fixes', 'closes', 'resolves', 'refs',
+    'related', 'cherry-picked-from', 'revert', 'bug', 'issue', 'pr',
+    'pull-request', 'see-also', 'link',
+  ]);
+  var _commitMdLoader = null;
+  var _commitMdInstance = null;
+
+  function commitMarkdownFits(text) {
+    var s = String(text || '');
+    if (!s || s.length > COMMIT_MD_MAX_CHARS) return false;
+    var lines = s.split(/\r?\n/);
+    if (lines.length > COMMIT_MD_MAX_LINES) return false;
+    for (var i = 0; i < lines.length; i += 1) {
+      if (lines[i].length > COMMIT_MD_MAX_LINE_LEN) return false;
+    }
+    return true;
+  }
+
+  function renderCommitSubject(headingEl, subject) {
+    var text = String(subject || '');
+    headingEl.replaceChildren();
+    var re = /`([^`\n]+)`/g;
+    var last = 0;
+    var match;
+    while ((match = re.exec(text))) {
+      if (match.index > last) {
+        headingEl.appendChild(document.createTextNode(text.slice(last, match.index)));
+      }
+      var codeEl = document.createElement('code');
+      codeEl.className = 'git-commit-subject-code';
+      codeEl.textContent = match[1];
+      headingEl.appendChild(codeEl);
+      last = match.index + match[0].length;
+    }
+    if (last === 0) {
+      headingEl.textContent = text;
+    } else if (last < text.length) {
+      headingEl.appendChild(document.createTextNode(text.slice(last)));
+    }
+  }
+
+  function commitPreviewText(text) {
+    var lines = String(text || '').split(/\r?\n/);
+    var out = [];
+    for (var i = 0; i < lines.length && out.length < 4; i += 1) {
+      var line = lines[i];
+      if (/^\s*(?:```|~~~)/.test(line)) continue;
+      line = line.trim();
+      if (!line) continue;
+      line = line
+        .replace(/^#{1,6}\s+/, '')
+        .replace(/^(?:>\s?)+/, '')
+        .replace(/^[-*+]\s+\[[xX]\]\s+/, '☑ ')
+        .replace(/^[-*+]\s+\[\s\]\s+/, '☐ ')
+        .replace(/^[-*+]\s+/, '• ')
+        .replace(/!\[([^\]]*)\]\([^)]+\)/g, function (_m, alt) { return alt ? ('[' + alt + ']') : '[图片]'; })
+        .replace(/\[([^\]]+)\]\([^)]+\)/g, '$1')
+        .replace(/\*\*([^*\n]+)\*\*/g, '$1')
+        .replace(/~~([^~\n]+)~~/g, '$1')
+        .replace(/`([^`\n]+)`/g, '$1')
+        .trim();
+      if (line) out.push(line);
+    }
+    return out.join('\n');
+  }
+
+  function isShortCommitMessage(text) {
+    var s = String(text || '').trim();
+    if (!s || s.length > 320) return false;
+    var lines = s.split(/\r?\n/);
+    if (lines.length > 4) return false;
+    if (/(?:^|\n)\s*(?:```|~~~|\|.*\|)/.test(s)) return false;
+    return true;
+  }
+
+  function isCommitTrailerKey(key) {
+    var lower = String(key || '').toLowerCase();
+    return COMMIT_TRAILER_KEYS.has(lower) || /-(?:by|id)$/i.test(lower);
+  }
+
+  function splitCommitBodyAndTrailers(text) {
+    var s = String(text || '').replace(/\r\n/g, '\n').trim();
+    if (!s) return { body: '', trailers: [] };
+    var lines = s.split('\n');
+    var end = lines.length;
+    while (end > 0 && !lines[end - 1].trim()) end -= 1;
+    var start = end;
+    while (start > 0 && lines[start - 1].trim()) start -= 1;
+    var block = lines.slice(start, end);
+    if (!block.length) return { body: s, trailers: [] };
+    var parsed = [];
+    for (var i = 0; i < block.length; i += 1) {
+      var m = /^([A-Za-z][A-Za-z0-9-]{1,40}):[ \t]+(.+)$/.exec(block[i]);
+      if (!m || !isCommitTrailerKey(m[1])) {
+        return { body: s, trailers: [] };
+      }
+      parsed.push({ key: m[1], value: m[2].trim() });
+    }
+    return { body: lines.slice(0, start).join('\n').trim(), trailers: parsed };
+  }
+
+  function ensureCommitMarkdownReady() {
+    if (typeof window.markdownit === 'function') return Promise.resolve(true);
+    if (_commitMdLoader) return _commitMdLoader;
+    var mdVendor = window.AnymuxMarkdown && window.AnymuxMarkdown.VENDOR;
+    var loadMd = (mdVendor && mdVendor.markdownIt)
+      ? ui.loadScript(mdVendor.markdownIt).catch(function () { return ui.loadScript(ui.CDN.markdownIt); })
+      : ui.loadScript(ui.CDN.markdownIt);
+    var loadHljs = typeof window.hljs !== 'undefined'
+      ? Promise.resolve()
+      : (mdVendor && mdVendor.hljs
+        ? ui.loadScript(mdVendor.hljs).catch(function () { return ui.loadScript(ui.CDN.hljs); })
+        : ui.loadScript(ui.CDN.hljs)
+      ).catch(function () {});
+    _commitMdLoader = Promise.all([loadMd, loadHljs]).then(function () {
+      return typeof window.markdownit === 'function';
+    }, function () {
+      _commitMdLoader = null;
+      return false;
+    });
+    return _commitMdLoader;
+  }
+
+  function getCommitMd() {
+    if (_commitMdInstance) return _commitMdInstance;
+    if (typeof window.markdownit !== 'function') return null;
+    var md = window.markdownit({
+      html: false,
+      linkify: true,
+      breaks: true,
+      typographer: false,
+      highlight: function (str, lang) {
+        if (window.hljs && lang && window.hljs.getLanguage(lang) && str.length <= 16384) {
+          try {
+            return window.hljs.highlight(str, { language: lang, ignoreIllegals: true }).value;
+          } catch (_) { /* fallback */ }
+        }
+        return '';
+      },
+    });
+    if (window.AnymuxMarkdown && typeof window.AnymuxMarkdown.installMarkdownExtensions === 'function') {
+      window.AnymuxMarkdown.installMarkdownExtensions(md);
+    }
+    _commitMdInstance = md;
+    return md;
+  }
+
+  function appendTrailerValue(parent, value) {
+    var text = String(value || '');
+    var tokenRe = /(https?:\/\/[^\s<>()]+|<[^<>\s@]+@[^<>\s@]+>)/g;
+    var last = 0;
+    var match;
+    while ((match = tokenRe.exec(text))) {
+      if (match.index > last) {
+        parent.appendChild(document.createTextNode(text.slice(last, match.index)));
+      }
+      var token = match[0];
+      if (token.charAt(0) === '<') {
+        var email = token.slice(1, -1);
+        parent.appendChild(document.createTextNode('<'));
+        var mailLink = document.createElement('a');
+        mailLink.href = 'mailto:' + email;
+        mailLink.textContent = email;
+        mailLink.addEventListener('click', function (ev) { ev.stopPropagation(); });
+        parent.appendChild(mailLink);
+        parent.appendChild(document.createTextNode('>'));
+      } else {
+        var cleanUrl = token;
+        var trailing = '';
+        var trailMatch = /[.,;:!?]+$/.exec(cleanUrl);
+        if (trailMatch) {
+          trailing = trailMatch[0];
+          cleanUrl = cleanUrl.slice(0, -trailing.length);
+        }
+        var urlLink = document.createElement('a');
+        urlLink.href = cleanUrl;
+        urlLink.textContent = cleanUrl;
+        urlLink.target = '_blank';
+        urlLink.rel = 'noopener noreferrer';
+        urlLink.addEventListener('click', function (ev) { ev.stopPropagation(); });
+        parent.appendChild(urlLink);
+        if (trailing) parent.appendChild(document.createTextNode(trailing));
+      }
+      last = match.index + token.length;
+    }
+    if (last === 0) {
+      parent.textContent = text;
+    } else if (last < text.length) {
+      parent.appendChild(document.createTextNode(text.slice(last)));
+    }
+  }
+
+  function renderCommitTrailers(trailers) {
+    var box = el('div', 'git-commit-trailers');
+    trailers.forEach(function (t) {
+      var row = el('div', 'git-commit-trailer');
+      row.appendChild(el('span', 'git-commit-trailer-key', t.key + ':'));
+      var val = el('span', 'git-commit-trailer-val');
+      appendTrailerValue(val, t.value);
+      row.appendChild(val);
+      box.appendChild(row);
+    });
+    return box;
+  }
+
+  function upgradeCommitCallouts(container) {
+    container.querySelectorAll('blockquote').forEach(function (bq) {
+      if (bq.classList.contains('fp-callout')) return;
+      var first = bq.firstElementChild;
+      if (!first || first.tagName !== 'P') return;
+      var m = /^\s*\[!([\w-]+)\]([+-]?)\s*([^\n]*)/.exec(first.textContent);
+      if (!m) return;
+      var type = m[1].toLowerCase();
+      var defTitle = type.charAt(0).toUpperCase() + type.slice(1);
+      bq.classList.add('fp-callout', 'fp-callout-' + type);
+      if (m[2]) bq.setAttribute('data-fp-callout-fold', m[2]);
+      var html = first.innerHTML;
+      var br = html.search(/<br\s*\/?>|\n/i);
+      var titleHtml = (br >= 0 ? html.slice(0, br) : html).replace(/^\s*\[![\w-]+\][+-]?[ \t]*/, '').trim();
+      var restHtml = br >= 0 ? html.slice(br).replace(/^(?:<br\s*\/?>|\n)+/i, '') : '';
+      var titleEl = document.createElement('div');
+      titleEl.className = 'fp-callout-title';
+      var iconSpan = document.createElement('span');
+      iconSpan.className = 'fp-callout-icon';
+      iconSpan.innerHTML = icon('conflict');
+      var titleText = document.createElement('span');
+      titleText.className = 'fp-callout-titletext';
+      if (titleHtml) titleText.innerHTML = titleHtml;
+      else titleText.textContent = defTitle;
+      titleEl.append(iconSpan, titleText);
+      if (restHtml.trim()) first.innerHTML = restHtml;
+      else first.remove();
+      bq.insertBefore(titleEl, bq.firstChild);
+    });
+  }
+
+  function renderCommitMarkdownInto(container, bodyText, trailers) {
+    if (bodyText) {
+      var md = getCommitMd();
+      if (!md) return false;
+      var env = {};
+      var src = String(bodyText);
+      var reconciler = window.AnymuxMarkdownReconciler;
+      if (reconciler && typeof reconciler.preprocessCjkBold === 'function') {
+        src = reconciler.preprocessCjkBold(src);
+        env.anymuxCjkPreprocessed = true;
+      }
+      container.innerHTML = md.render(src, env);
+
+      container.querySelectorAll('li').forEach(function (item) {
+        var walker = document.createTreeWalker(item, 4);
+        var textNode = null;
+        var match = null;
+        while ((textNode = walker.nextNode())) {
+          if (textNode.parentElement && textNode.parentElement.closest('li') !== item) continue;
+          match = /^\[([ xX])\][ \t]+/.exec(textNode.nodeValue);
+          if (match) break;
+          if (textNode.nodeValue && textNode.nodeValue.trim()) break;
+        }
+        if (!match || !textNode || !textNode.parentNode) return;
+        var checked = match[1].toLowerCase() === 'x';
+        var checkbox = document.createElement('input');
+        checkbox.type = 'checkbox';
+        checkbox.className = 'fp-task-checkbox';
+        checkbox.checked = checked;
+        checkbox.disabled = true;
+        checkbox.setAttribute('aria-label', '只读任务项');
+        textNode.parentNode.insertBefore(checkbox, textNode);
+        textNode.nodeValue = textNode.nodeValue.slice(match[0].length);
+        item.classList.add('fp-task-item');
+        if (checked) item.classList.add('is-done');
+      });
+
+      upgradeCommitCallouts(container);
+
+      container.querySelectorAll('a[href]').forEach(function (link) {
+        var href = String(link.getAttribute('href') || '').trim();
+        if (!href) {
+          link.removeAttribute('href');
+          return;
+        }
+        if (href.charAt(0) === '#') return;
+        if (/^https?:/i.test(href)) {
+          link.setAttribute('target', '_blank');
+          link.setAttribute('rel', 'noopener noreferrer');
+          link.addEventListener('click', function (ev) { ev.stopPropagation(); });
+          return;
+        }
+        if (/^mailto:/i.test(href)) {
+          link.addEventListener('click', function (ev) { ev.stopPropagation(); });
+          return;
+        }
+        link.removeAttribute('href');
+      });
+
+      container.querySelectorAll('img').forEach(function (img) {
+        var srcAttr = String(img.getAttribute('src') || '').trim();
+        if (!/^https?:\/\//i.test(srcAttr)) {
+          var alt = (img.getAttribute('alt') || '').trim();
+          var fallback = document.createElement('span');
+          fallback.className = 'git-commit-img-alt';
+          fallback.textContent = alt ? ('[图片: ' + alt + ']') : '[图片]';
+          img.replaceWith(fallback);
+          return;
+        }
+        img.setAttribute('loading', 'lazy');
+        img.referrerPolicy = 'no-referrer';
+      });
+
+      if (window.AnymuxMarkdown && typeof window.AnymuxMarkdown.enhanceFragment === 'function') {
+        window.AnymuxMarkdown.enhanceFragment(container, { readOnly: true });
+      }
+      container.querySelectorAll('.fp-task-checkbox').forEach(function (cb) {
+        cb.disabled = true;
+      });
+    }
+    if (Array.isArray(trailers) && trailers.length) {
+      container.appendChild(renderCommitTrailers(trailers));
+    }
+    return true;
+  }
+
   // ===========================================================================
   // Git block
   // ===========================================================================
@@ -3418,7 +3746,9 @@
           var card = el('header', 'git-commit-card');
           var bodyText = lines.slice(4).join('\n').trim();
           var subject = bodyText.split('\n')[0] || commit.subject;
-          card.appendChild(el('h3', '', subject));
+          var heading = el('h3');
+          renderCommitSubject(heading, subject);
+          card.appendChild(heading);
           var rest = bodyText.split('\n').slice(1).join('\n').trim();
           var metaRow = el('div', 'git-commit-meta');
           metaRow.appendChild(el('span', '', lines[1] || commit.author));
@@ -3489,12 +3819,65 @@
             card.appendChild(pRow);
           }
 
+          var startCommitMarkdown = null;
           if (rest) {
             var messageDetails = el('details', 'git-commit-message');
+            if (isShortCommitMessage(rest)) messageDetails.open = true;
             var summary = el('summary');
-            summary.append(el('span', 'git-message-preview', rest), el('span', 'git-message-expand', '展开说明'), el('span', 'git-message-collapse', '收起说明'));
-            messageDetails.append(summary, el('pre', 'git-commit-body', rest));
+            var previewSpan = el('span', 'git-message-preview', commitPreviewText(rest));
+            var expandSpan = el('span', 'git-message-expand', '展开说明');
+            var collapseSpan = el('span', 'git-message-collapse', '收起说明');
+            var rawToggle = button('原文', null, {
+              className: 'blk-btn-ghost blk-btn-small git-commit-raw-toggle',
+              title: '在 Markdown 排版与原始文本之间切换',
+            });
+            rawToggle.hidden = true;
+            summary.append(previewSpan, expandSpan, collapseSpan, rawToggle);
+
+            var rawPre = el('pre', 'git-commit-body', rest);
+            messageDetails.append(summary, rawPre);
             card.appendChild(messageDetails);
+
+            if (commitMarkdownFits(rest)) {
+              var parts = splitCommitBodyAndTrailers(rest);
+              var showRaw = false;
+              var mdNode = null;
+              rawToggle.addEventListener('click', function (e) {
+                e.preventDefault();
+                e.stopPropagation();
+                if (!mdNode) return;
+                showRaw = !showRaw;
+                mdNode.hidden = showRaw;
+                rawPre.hidden = !showRaw;
+                var lbl = rawToggle.querySelector('.blk-btn-label');
+                if (lbl) lbl.textContent = showRaw ? 'Markdown' : '原文';
+                else rawToggle.textContent = showRaw ? 'Markdown' : '原文';
+                rawToggle.setAttribute('aria-pressed', String(showRaw));
+              });
+
+              var applyMarkdown = function () {
+                if (disposed || detail.__commit !== asked || !detail.contains(messageDetails) || mdNode) return;
+                var box = el('div', 'git-commit-body git-commit-md fp-md-wrap');
+                if (!renderCommitMarkdownInto(box, parts.body, parts.trailers)) return;
+                mdNode = box;
+                rawPre.classList.add('is-raw');
+                rawPre.hidden = true;
+                messageDetails.classList.add('has-markdown');
+                messageDetails.insertBefore(mdNode, rawPre);
+                rawToggle.hidden = false;
+                rawToggle.setAttribute('aria-pressed', 'false');
+              };
+
+              startCommitMarkdown = function () {
+                if (typeof window.markdownit === 'function' || (!parts.body && parts.trailers.length)) {
+                  applyMarkdown();
+                } else {
+                  ensureCommitMarkdownReady().then(function (ok) {
+                    if (ok) applyMarkdown();
+                  });
+                }
+              };
+            }
           }
 
           var fileDiffs = {};
@@ -3513,6 +3896,7 @@
               after: file.status === 'D' ? null : { rev: commit.hash, path: file.path },
             };
           });
+          if (startCommitMarkdown) startCommitMarkdown();
           acknowledgeCommit();
         }).catch(function (err) {
           if (!disposed && detail.__commit === asked) {

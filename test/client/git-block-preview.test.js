@@ -2394,3 +2394,251 @@ describe('mobile Git Master-Detail, narrow-screen actions, icon alignment & fall
     expect(context.win.AnymuxBackStack.list().some((e) => e.id.startsWith('git-mobile-detail:'))).toBe(false);
   });
 });
+
+describe('commit message Markdown rendering', () => {
+  const MD_IT_JS = fs.readFileSync('plugins/markdown/client/vendor/markdown/markdown-it.min.js', 'utf8');
+  const MD_RECONCILER_JS = fs.readFileSync('plugins/markdown/client/js/markdown-reconciler.js', 'utf8');
+  const MD_ENHANCE_JS = fs.readFileSync('plugins/markdown/client/js/markdown-enhance.js', 'utf8');
+
+  function loadMarkdownSupport(win) {
+    win.eval(MD_IT_JS);
+    win.eval(MD_RECONCILER_JS);
+    win.eval(MD_ENHANCE_JS);
+  }
+
+  it('renders inline code in commit subject safely without XSS', async () => {
+    const subject = 'fix `POST /merge` & <img src=x onerror=alert(1)>';
+    const context = setup({
+      '/api/git/show': () => ({
+        diff: COMMIT + '\nAuthor <a@b.c>\nnow\n\n' + subject + '\n\n' + NOTES_DIFF,
+        files: [{ path: 'notes.md', status: 'M', added: 1, removed: 1 }],
+      }),
+    });
+    loadMarkdownSupport(context.win);
+    await settled();
+    context.press('历史');
+    await settled();
+    context.frame().querySelector('.git-log-row.has-commit').click();
+    await settled();
+
+    const h3 = context.frame().querySelector('.git-commit-card h3');
+    expect(h3.querySelector('.git-commit-subject-code').textContent).toBe('POST /merge');
+    expect(h3.querySelector('img')).toBeNull();
+    expect(h3.textContent).toContain('<img src=x onerror=alert(1)>');
+  });
+
+  it('auto-expands short bodies, renders CJK bold & read-only tasks, filters unsafe URLs/images, and preserves technical syntax', async () => {
+    const body = [
+      '- [x] **「中文」** 已完成 [文档](https://example.com) [危险](javascript:alert(1)) [FTP](ftp://example.com/a)',
+      '- [ ] 处理 [[nodiscard]] 与 %%s 及 --no-ff',
+      '![本地图](./local.png)',
+      '![外链图](https://example.com/a.png)',
+    ].join('\n');
+    const context = setup({
+      '/api/git/show': () => ({
+        diff: COMMIT + '\nAuthor <a@b.c>\nnow\n\nShort body commit\n\n' + body + '\n\n' + NOTES_DIFF,
+        files: [{ path: 'notes.md', status: 'M', added: 1, removed: 1 }],
+      }),
+    });
+    loadMarkdownSupport(context.win);
+    await settled();
+    context.press('历史');
+    await settled();
+    context.frame().querySelector('.git-log-row.has-commit').click();
+    await settled();
+
+    const frame = context.frame();
+    const details = frame.querySelector('.git-commit-message');
+    const mdBox = details.querySelector('.git-commit-md');
+    const rawPre = details.querySelector('pre.is-raw');
+    expect(details.open).toBe(true);
+    expect(mdBox).not.toBeNull();
+    expect(rawPre.hidden).toBe(true);
+
+    // CJK bold adjacent to quotes
+    const strongs = [...mdBox.querySelectorAll('strong')].map((n) => n.textContent);
+    expect(strongs).toContain('「中文」');
+
+    // Read-only task checkboxes
+    const checkboxes = [...mdBox.querySelectorAll('.fp-task-checkbox')];
+    expect(checkboxes).toHaveLength(2);
+    expect(checkboxes[0].checked).toBe(true);
+    expect(checkboxes[1].checked).toBe(false);
+    expect(checkboxes.every((cb) => cb.disabled)).toBe(true);
+
+    // Safe external link, javascript: neutralized by parser, non-whitelisted ftp: href stripped
+    const links = [...mdBox.querySelectorAll('a')];
+    const safeLink = links.find((a) => a.textContent === '文档');
+    expect(safeLink.getAttribute('href')).toBe('https://example.com');
+    expect(safeLink.getAttribute('target')).toBe('_blank');
+    expect(safeLink.getAttribute('rel')).toBe('noopener noreferrer');
+    expect(mdBox.querySelector('a[href^="javascript:"]')).toBeNull();
+    const ftpLink = links.find((a) => a.textContent === 'FTP');
+    expect(ftpLink).toBeDefined();
+    expect(ftpLink.hasAttribute('href')).toBe(false);
+
+    // Relative image replaced, https image kept with lazy/no-referrer
+    expect(mdBox.querySelector('img[src="./local.png"]')).toBeNull();
+    expect(mdBox.querySelector('.git-commit-img-alt').textContent).toBe('[图片: 本地图]');
+    const remoteImg = mdBox.querySelector('img[src="https://example.com/a.png"]');
+    expect(remoteImg).not.toBeNull();
+    expect(remoteImg.getAttribute('loading')).toBe('lazy');
+    expect(remoteImg.referrerPolicy).toBe('no-referrer');
+
+    // Technical text [[nodiscard]], %%s, --no-ff not mangled by Obsidian/typographer rules
+    expect(mdBox.querySelector('.fp-wikilink')).toBeNull();
+    expect(mdBox.querySelector('.fp-tag')).toBeNull();
+    expect(mdBox.textContent).toContain('[[nodiscard]]');
+    expect(mdBox.textContent).toContain('%%s');
+    expect(mdBox.textContent).toContain('--no-ff');
+  });
+
+  it('folds long messages with cleaned preview, enhances code/table/callouts, splits trailers, and toggles raw view', async () => {
+    const body = [
+      '## 变更说明',
+      '',
+      '> [!NOTE] 提示标题',
+      '> 注意 **兼容性**',
+      '',
+      '```js',
+      'const x = 1;',
+      '```',
+      '',
+      '| A | B |',
+      '| --- | --- |',
+      '| 1 | 2 |',
+      '',
+      'Co-authored-by: Alice <alice@example.com>',
+      'Signed-off-by: Bob https://example.com/bob',
+    ].join('\n');
+    const context = setup({
+      '/api/git/show': () => ({
+        diff: COMMIT + '\nAuthor <a@b.c>\nnow\n\nLong rich commit\n\n' + body + '\n\n' + NOTES_DIFF,
+        files: [{ path: 'notes.md', status: 'M', added: 1, removed: 1 }],
+      }),
+    });
+    loadMarkdownSupport(context.win);
+    await settled();
+    context.press('历史');
+    await settled();
+    context.frame().querySelector('.git-log-row.has-commit').click();
+    await settled();
+
+    const frame = context.frame();
+    const details = frame.querySelector('.git-commit-message');
+    expect(details.open).toBe(false);
+
+    // Preview strips markdown markers
+    const preview = details.querySelector('.git-message-preview').textContent;
+    expect(preview).toContain('变更说明');
+    expect(preview).toContain('提示标题');
+    expect(preview).not.toContain('##');
+    expect(preview).not.toContain('**');
+
+    // Expand details and verify Callout, Code block wrapper, Table wrapper, Trailers
+    details.open = true;
+    const mdBox = details.querySelector('.git-commit-md');
+    expect(mdBox.querySelector('.fp-callout.fp-callout-note')).not.toBeNull();
+    expect(mdBox.querySelector('.fp-md-code-block .fp-md-code-lang').textContent).toBe('js');
+    expect(mdBox.querySelector('.fp-md-table-wrap table')).not.toBeNull();
+
+    const trailers = [...mdBox.querySelectorAll('.git-commit-trailer')];
+    expect(trailers).toHaveLength(2);
+    expect(trailers[0].querySelector('.git-commit-trailer-key').textContent).toBe('Co-authored-by:');
+    expect(trailers[0].querySelector('a').getAttribute('href')).toBe('mailto:alice@example.com');
+    expect(trailers[1].querySelector('a').getAttribute('href')).toBe('https://example.com/bob');
+
+    // Toggle raw <-> Markdown without closing details
+    const toggle = details.querySelector('.git-commit-raw-toggle');
+    const rawPre = details.querySelector('pre.is-raw');
+    expect(toggle.hidden).toBe(false);
+    expect(toggle.textContent.trim()).toBe('原文');
+    toggle.click();
+    expect(details.open).toBe(true);
+    expect(mdBox.hidden).toBe(true);
+    expect(rawPre.hidden).toBe(false);
+    expect(toggle.textContent.trim()).toBe('Markdown');
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+
+    toggle.click();
+    expect(details.open).toBe(true);
+    expect(mdBox.hidden).toBe(false);
+    expect(rawPre.hidden).toBe(true);
+    expect(toggle.textContent.trim()).toBe('原文');
+  });
+
+  it('falls back to plain pre past 64K budget and ignores stale async markdown loader callbacks', async () => {
+    const COMMIT_A = 'aaaaaaaaaaaaaaaa';
+    const COMMIT_B = 'bbbbbbbbbbbbbbbb';
+    const hugeBody = 'line of commit detail\n'.repeat(3500); // > 65536 chars
+    let currentCommit = COMMIT_A;
+    const context = setup({
+      '/api/git/log': () => ({
+        rows: [
+          { graph: '* ', commit: { hash: COMMIT_A, short: 'aaaaaaa', parents: [COMMIT_B], refs: ['HEAD -> main'], subject: 'huge', author: 'T', date: 'now' } },
+          { graph: '* ', commit: { hash: COMMIT_B, short: 'bbbbbbb', parents: [], refs: [], subject: 'async', author: 'T', date: 'now' } },
+        ],
+      }),
+      '/api/git/show': (q) => {
+        if (q.commit === COMMIT_A) {
+          return {
+            diff: COMMIT_A + '\nT\nnow\n\nhuge\n\n' + hugeBody + '\n\n' + NOTES_DIFF,
+            files: [{ path: 'notes.md', status: 'M', added: 1, removed: 1 }],
+          };
+        }
+        return {
+          diff: COMMIT_B + '\nT\nnow\n\nasync\n\n- **item** on commit B\n\n' + NOTES_DIFF,
+          files: [{ path: 'notes.md', status: 'M', added: 1, removed: 1 }],
+        };
+      },
+    });
+    // First test >64K budget fallback with markdownit already loaded
+    loadMarkdownSupport(context.win);
+    await settled();
+    context.press('历史');
+    await settled();
+    const rows = context.frame().querySelectorAll('.git-log-row.has-commit');
+    rows[0].click();
+    await settled();
+    const detailsA = context.frame().querySelector('.git-commit-message');
+    expect(detailsA.querySelector('.git-commit-md')).toBeNull();
+    expect(detailsA.querySelector('pre.git-commit-body').hidden).toBe(false);
+
+    // Now test stale async markdown loader guard on a fresh window without markdownit
+    const C2 = setup({
+      '/api/git/log': () => ({
+        rows: [
+          { graph: '* ', commit: { hash: COMMIT_B, short: 'bbbbbbb', parents: [COMMIT_A], refs: ['HEAD -> main'], subject: 'async', author: 'T', date: 'now' } },
+          { graph: '* ', commit: { hash: COMMIT_A, short: 'aaaaaaa', parents: [], refs: [], subject: 'next', author: 'T', date: 'now' } },
+        ],
+      }),
+      '/api/git/show': (q) => ({
+        diff: q.commit + '\nT\nnow\n\n' + (q.commit === COMMIT_B ? 'async\n\n- **old**' : 'next\n\nplain next') + '\n\n' + NOTES_DIFF,
+        files: [{ path: 'notes.md', status: 'M', added: 1, removed: 1 }],
+      }),
+    });
+    let resolveMd;
+    C2.win.Blocks.ui.loadScript = vi.fn(() => new Promise((resolve) => { resolveMd = resolve; }));
+    await settled();
+    C2.press('历史');
+    await settled();
+    const rows2 = C2.frame().querySelectorAll('.git-log-row.has-commit');
+    rows2[0].click();
+    await settled();
+    expect(resolveMd).toBeTypeOf('function');
+
+    // Switch to commit A before markdownit finishes loading
+    rows2[1].click();
+    await settled();
+    const preBefore = C2.frame().querySelector('.git-commit-message pre.git-commit-body');
+    expect(preBefore.textContent).toBe('plain next');
+
+    // Load markdownit late and resolve -> old commit B callback must NOT mutate commit A
+    C2.win.eval(MD_IT_JS);
+    resolveMd();
+    await settled();
+    expect(C2.frame().querySelector('.git-commit-card h3').textContent).toBe('next');
+    expect(C2.frame().querySelector('.git-commit-message pre.git-commit-body').textContent).toBe('plain next');
+    expect(C2.frame().querySelector('.git-commit-md')).toBeNull();
+  });
+});
