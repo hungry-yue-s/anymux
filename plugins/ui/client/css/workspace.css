@@ -516,6 +516,7 @@ html[data-color-scheme="light"] .needs-you-pill:hover {
 .sb-live-item.is-attention .sb-live-cue { color:var(--agent-permission); background:color-mix(in srgb,var(--agent-permission) 16%,transparent); }
 .sb-live-item.is-failed .sb-live-cue { color:var(--agent-failed); background:color-mix(in srgb,var(--agent-failed) 16%,transparent); }
 .sb-live-item.is-working .sb-live-cue { color:var(--agent-working); background:color-mix(in srgb,var(--agent-working) 15%,transparent); }
+.sb-live-item.is-working .sb-live-cue.is-waiting-child { color:color-mix(in srgb,var(--agent-working) 64%,var(--workspace-muted)); background:color-mix(in srgb,var(--workspace-text) 8%,transparent); }
 .sb-live-item.is-monitoring .sb-live-cue { color:var(--agent-monitoring); background:color-mix(in srgb,var(--agent-monitoring) 15%,transparent); }
 .sb-live-item.is-done-unread .sb-live-cue { color:var(--agent-done); background:color-mix(in srgb,var(--agent-done) 15%,transparent); }
 .sb-live-time { flex:0 0 auto; font-size:10px; color:var(--workspace-muted); font-variant-numeric:tabular-nums; }
@@ -1613,6 +1614,65 @@ html[data-backdrop-active] .agent-hover-card {
 .ahc-jump-btn:hover, .ahc-jump-btn:focus-visible {
   background: var(--workspace-hover, var(--bg-hover));
   outline: none;
+}
+.ahc-action {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--workspace-bg, var(--bg-primary)) 48%, transparent);
+  border: 1px solid var(--workspace-line, var(--border-subtle));
+}
+.ahc-action-verb {
+  flex: 0 0 auto;
+  padding: 1px 6px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: var(--agent-working, var(--accent-blue));
+  background: color-mix(in srgb, var(--agent-working, var(--accent-blue)) 14%, transparent);
+}
+.ahc-action-verb.is-waiting-child {
+  color: color-mix(in srgb, var(--agent-working, var(--accent-blue)) 64%, var(--workspace-muted, var(--text-secondary)));
+  background: color-mix(in srgb, var(--workspace-text, var(--text-primary)) 8%, transparent);
+}
+.ahc-action-target {
+  min-width: 0;
+  flex: 1 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--ms-mono, ui-monospace, monospace);
+  font-size: 11px;
+  line-height: 1.35;
+  color: color-mix(in srgb, var(--workspace-text, var(--text-primary)) 84%, transparent);
+}
+html[data-color-scheme="light"] .ahc-action {
+  background: color-mix(in srgb, var(--workspace-sidebar, var(--bg-deep)) 54%, var(--workspace-bg, var(--bg-primary)));
+  border-color: color-mix(in srgb, var(--workspace-line-strong, var(--border)) 70%, transparent);
+}
+html[data-color-scheme="light"] .ahc-action-verb.is-waiting-child {
+  color: color-mix(in srgb, var(--agent-working, var(--accent-blue)) 68%, var(--workspace-muted, var(--text-secondary)));
+  background: color-mix(in srgb, var(--workspace-text, var(--text-primary)) 7%, transparent);
+}
+html[data-backdrop-active] .ahc-action {
+  background: var(--glass-well-bg, color-mix(in srgb, var(--workspace-bg, var(--bg-primary)) 46%, transparent));
+  border-color: var(--glass-hairline-soft, var(--workspace-line, var(--border-subtle)));
+}
+html[data-backdrop-active] .ahc-action-verb.is-waiting-child {
+  color: color-mix(in srgb, var(--agent-working, var(--accent-blue)) 68%, var(--workspace-text, var(--text-primary)));
+  background: color-mix(in srgb, var(--workspace-text, var(--text-primary)) 11%, transparent);
+}
+html[data-backdrop-active][data-color-scheme="light"] .ahc-action {
+  background: rgba(15, 23, 42, 0.05);
+  border-color: rgba(15, 23, 42, 0.1);
+}
+html[data-backdrop-active][data-color-scheme="light"] .ahc-action-verb.is-waiting-child {
+  color: color-mix(in srgb, var(--agent-working, var(--accent-blue)) 72%, var(--workspace-text, var(--text-primary)));
+  background: rgba(15, 23, 42, 0.08);
 }
 .ahc-children {
   padding: 6px 8px;

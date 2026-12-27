@@ -266,21 +266,152 @@ export function parseInteractivePromptMeta(info, rawStatusHint = '') {
   };
 }
 
+const MAIN_ACTION_TOOL_VERBS = {
+  edit: '编辑',
+  edit_file: '编辑',
+  write: '编辑',
+  write_file: '编辑',
+  write_to_file: '编辑',
+  replace_file_content: '编辑',
+  multi_replace_file_content: '编辑',
+  multiedit: '编辑',
+  notebookedit: '编辑',
+  bash: '执行',
+  run_command: '执行',
+  terminal: '执行',
+  shell: '执行',
+  run_shell_command: '执行',
+  exec_command: '执行',
+  read: '读取',
+  read_file: '读取',
+  view_file: '读取',
+  search: '检索',
+  grep: '检索',
+  grep_search: '检索',
+  rg: '检索',
+  find: '检索',
+  find_by_name: '检索',
+  search_web: '检索',
+  glob: '检索',
+  swarm: '协作',
+  invoke_subagent: '派发',
+  run_workflow: '工作流',
+  post_message: '汇报',
+  send_message: '汇报',
+};
+
+const ACTION_VERB_PREFIX_SYNONYMS = {
+  读取: ['读取', '查看'],
+  编辑: ['编辑', '写入', '修改'],
+  写入: ['写入', '编辑'],
+  执行: ['执行', '运行'],
+  检索: ['检索', '搜索', '查找'],
+  派发: ['派发', '派发子任务'],
+  结束: ['结束'],
+  协作: ['协作', '协调团队'],
+  汇报: ['汇报'],
+  工作流: ['工作流'],
+};
+
+const DONE_SUBAGENT_STATES = new Set(['done', 'idle', 'ended', 'stopped', 'completed', 'agent_stopped']);
+const TRIVIAL_EDGE_PUNCT_RE = /^[\s.,!?;:~`'"()\[\]{}<>—–\-_+=/\\|，。！？；：、（）【】《》「」『』“”‘’·…~～]+|[\s.,!?;:~`'"()\[\]{}<>—–\-_+=/\\|，。！？；：、（）【】《》「」『』“”‘’·…~～]+$/g;
+const TRIVIAL_NUMERIC_OPTION_RE = /^(?:选\s*)?\d{1,2}(?:[\s,，、./·-]+(?:全部|都做|都要|一起|一起做|确认|继续|开始|开干|开工|好|好的|可以|行|ok|yes|all))?$/i;
+const TRIVIAL_EN_ACK_RE = /^(?:(?:ok|okay|yes|yep|yeah|yup|y|k|kk|sure|fine|lgtm)(?:\s+(?:go|go\s+ahead|do\s+it|proceed|continue|start|please))?|(?:go|go\s+ahead|do\s+it|proceed|continue|start|confirm|confirmed|approve|approved))$/i;
+const TRIVIAL_ZH_ACK_TOKEN_RE = /^(?:好|好的|好呀|好啊|好吧|好嘞|行|行吧|可以|可以的|可以呀|可以啊|嗯|嗯嗯|嗯好|是的|是|对|对的|要|没问题|确认|同意|批准|通过|收到|明白|了解|知道了|ok|okay|yes|yep|yeah|yup|sure|fine|lgtm|y)$/;
+const TRIVIAL_ZH_ACTION_TOKEN_RE = /^(?:好|好的|可以|行|嗯|确认)?(?:直接|先|就|那就|都|全部|一起|全)?(?:开干|开工|开始|干|做|搞|继续|执行|推进|动手|上|改|修|来|走起|冲)(?:吧|呀|啊|呗|咯|了)?$/;
+
+function isActiveSubagentEntry(sub) {
+  if (!sub) return false;
+  if (typeof sub === 'string') return Boolean(sub.trim());
+  if (typeof sub !== 'object') return false;
+  const st = String(sub.status || sub.state || 'working').trim().toLowerCase();
+  return !DONE_SUBAGENT_STATES.has(st);
+}
+
+function hasActiveSubagents(info) {
+  if (!info || typeof info !== 'object') return false;
+  return (Array.isArray(info.subagents) && info.subagents.some(isActiveSubagentEntry))
+    || Number(info.subagentCount || 0) > 0;
+}
+
+function cleanSingleLineDetail(raw, status = 'working') {
+  if (typeof raw !== 'string') return '';
+  const cleaned = sanitizeCardText(stripAnsi(raw), { status });
+  if (!cleaned) return '';
+  return cleaned.replace(/\s+/g, ' ').trim();
+}
+
+function escapeRegExp(value) {
+  return String(value).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+export function isWaitingForChildWork(info, status) {
+  const normStatus = normalizeStatus(status ?? info?.status);
+  if (normStatus !== 'working' || !info || typeof info !== 'object') return false;
+  return Boolean(info.heldByChildWork) && String(info.mainStatus || '').trim().toLowerCase() === 'done';
+}
+
+export function isTrivialAckPrompt(text) {
+  if (typeof text !== 'string') return false;
+  const trimmed = text.trim();
+  if (!trimmed || /[\r\n]/.test(trimmed)) return false;
+  const core = trimmed.replace(TRIVIAL_EDGE_PUNCT_RE, '').trim();
+  if (!core || [...core].length > 10) return false;
+  const lower = core.toLowerCase();
+  if (TRIVIAL_NUMERIC_OPTION_RE.test(lower)) return true;
+  const enNorm = lower.replace(/[\s,，、.;；!！~～]+/g, ' ').trim();
+  if (TRIVIAL_EN_ACK_RE.test(enNorm)) return true;
+  const parts = lower.split(/[\s,，、.;；!！~～]+/).filter(Boolean);
+  if (parts.length === 1 || parts.length === 2) {
+    return parts.every((part) => TRIVIAL_ZH_ACK_TOKEN_RE.test(part) || TRIVIAL_ZH_ACTION_TOKEN_RE.test(part));
+  }
+  return false;
+}
+
 export function actionVerbFor(info, status) {
-  if (status === 'needs_you') {
+  const normStatus = normalizeStatus(status ?? info?.status);
+  if (normStatus === 'needs_you') {
     return parseInteractivePromptMeta(info).verb;
   }
   // Tool preview belongs strictly to live working; monitoring/unconfirmed/done must not show stale last tools.
-  if (status !== 'working' || !info?.toolName) return '';
+  if (normStatus !== 'working') return '';
+  if (isWaitingForChildWork(info, normStatus)) {
+    if (hasActiveSubagents(info)) return '等待子任务';
+    if (Array.isArray(info?.backgroundCommands) && info.backgroundCommands.length > 0) return '后台等待';
+    return '等待子任务';
+  }
+  if (!info?.toolName) return '';
   const tool = String(info.toolName).trim();
+  if (!tool) return '';
   const normalized = tool.toLowerCase().replace(/[\s-]+/g, '_');
-  const verbs = {
-    edit: '编辑', edit_file: '编辑', write: '编辑', write_file: '编辑',
-    bash: '执行', run_command: '执行', terminal: '执行',
-    read: '读取', read_file: '读取',
-    search: '检索', grep: '检索', rg: '检索', find: '检索',
-  };
-  return verbs[normalized] || tool;
+  return MAIN_ACTION_TOOL_VERBS[normalized] || tool;
+}
+
+export function actionTargetFor(info, status, verb) {
+  const normStatus = normalizeStatus(status ?? info?.status);
+  if (normStatus !== 'working' || isWaitingForChildWork(info, normStatus)) return '';
+  let detail = cleanSingleLineDetail(info?.toolDetail, 'working');
+  if (!detail) return '';
+  const resolvedVerb = typeof verb === 'string'
+    ? verb.trim()
+    : (verb === undefined ? actionVerbFor(info, normStatus) : '');
+  if (resolvedVerb) {
+    const prefixes = Array.from(new Set([
+      resolvedVerb,
+      ...(ACTION_VERB_PREFIX_SYNONYMS[resolvedVerb] || []),
+    ])).filter(Boolean).sort((a, b) => b.length - a.length);
+    const detailLower = detail.toLowerCase();
+    for (const prefix of prefixes) {
+      if (detailLower === prefix.toLowerCase()) return '';
+      const re = new RegExp(`^${escapeRegExp(prefix)}(?:\\s+|[:：]\\s*)`, 'i');
+      if (re.test(detail)) {
+        detail = detail.replace(re, '').trim();
+        break;
+      }
+    }
+    if (!detail || detail.toLowerCase() === resolvedVerb.toLowerCase()) return '';
+  }
+  return detail;
 }
 
 function basename(path) {
@@ -380,6 +511,7 @@ export function buildPaneCardModel(entry, ctx = {}) {
   const interactivePrompt = typeof info?.interactivePrompt === 'string' ? info.interactivePrompt : '';
   const agentType = String(info?.agentType || meta.agentType || '').trim();
   const toolName = String(info?.toolName || '').trim();
+  const toolDetail = cleanSingleLineDetail(info?.toolDetail, status);
   const asyncAttention = Boolean(info?.asyncAttention);
   const serverId = String(ctx.serverId || '');
   const summary = ctx.serverSummary;
@@ -391,12 +523,23 @@ export function buildPaneCardModel(entry, ctx = {}) {
   const terminal = isSqueezedTerminal ? [] : cleanLines(rawTerminal, SCAN_LINES);
   const terminalText = excerptText(terminal.slice(-2)).join('\n');
   const lastMessage = cleanTerminalLines(sanitizeCardText(info?.lastMessage, { status }), SCAN_LINES).join('\n');
-  const prompt = cleanTerminalLines(sanitizeCardText(info?.prompt, { status }), SCAN_LINES).join('\n');
+  const sanitizedPrompt = sanitizeCardText(info?.prompt, { status });
+  const cleanedPrompt = cleanTerminalLines(sanitizedPrompt, SCAN_LINES).join('\n');
+  const shortPromptFallback = (!cleanedPrompt && sanitizedPrompt && !/[\r\n]/.test(sanitizedPrompt))
+    ? (() => {
+        const plain = stripAnsi(sanitizedPrompt).trim();
+        if (!plain || isTuiChromeLine(plain) || BARE_PROMPT.test(plain) || PURE_RULE_OR_SYMBOL.test(plain)) return '';
+        return excerptText([plain])[0];
+      })()
+    : '';
+  const prompt = cleanedPrompt || shortPromptFallback;
   const isAgent = Boolean(info?.agentType || meta.agentType || icons?.isAgentKind?.(kind));
   const agentMeta = [shortModel, subagents, branch || shortCwd];
   const interactiveMeta = status === 'needs_you' ? parseInteractivePromptMeta(info, rawStatusInput) : { kind: '', verb: '', summary: '' };
   const isQuestionKind = interactiveMeta.kind === 'question' || interactiveMeta.kind === 'plan';
+  const waitingChildWork = isWaitingForChildWork(info, status);
   const actionVerb = status === 'needs_you' ? interactiveMeta.verb : actionVerbFor(info, status);
+  const actionTarget = status === 'needs_you' ? '' : actionTargetFor(info, status, actionVerb);
   const rawContextPct = info?.contextPct ?? summary?.contextPct;
   const parsedContextPct = (rawContextPct != null
     ? rawContextPct
@@ -440,9 +583,36 @@ export function buildPaneCardModel(entry, ctx = {}) {
   } else if (status === 'working') {
     scenario = 'agent_working';
     const checkpoint = cleanTerminalLines(sanitizeCardText(ctx.teamWorker?.checkpoint_text, { status }), SCAN_LINES).join('\n');
-    const activity = checkpoint || prompt || lastMessage || summaryText || terminalText;
+    const liveContext = lastMessage || summaryText || terminalText;
+    const promptIsTrivial = Boolean(prompt) && isTrivialAckPrompt(prompt);
+    const orderedCandidates = [];
+    const pushCandidate = (value) => {
+      if (value && !orderedCandidates.includes(value)) orderedCandidates.push(value);
+    };
+    if (checkpoint) pushCandidate(checkpoint);
+    if (prompt && !promptIsTrivial) pushCandidate(prompt);
+    pushCandidate(lastMessage);
+    pushCandidate(summaryText);
+    pushCandidate(terminalText);
+    if (prompt && promptIsTrivial) pushCandidate(prompt);
+    const normSingle = (value) => String(value || '').replace(/\s+/g, ' ').trim();
+    const activeActionTexts = !waitingChildWork
+      ? [normSingle(actionTarget), normSingle(toolDetail)].filter(Boolean)
+      : [];
+    const matchesLiveAction = (value) => {
+      const normalized = normSingle(value);
+      return Boolean(normalized) && activeActionTexts.includes(normalized);
+    };
+    let activity = checkpoint
+      || (prompt && !promptIsTrivial ? prompt : '')
+      || liveContext
+      || prompt;
+    if (activity && matchesLiveAction(activity)) {
+      const nonTrivialAlt = orderedCandidates.find((cand) => !(promptIsTrivial && cand === prompt) && !matchesLiveAction(cand));
+      if (nonTrivialAlt) activity = nonTrivialAlt;
+    }
     if (Number.isFinite(info?.progress) && info.progress >= 0 && info.progress <= 100) progress = info.progress;
-    compact = !activity && !actionVerb && progress === null && !hasChildRows;
+    compact = !activity && !actionVerb && !actionTarget && progress === null && !hasChildRows;
     primaryText = activity;
     metaItems = agentMeta;
   } else if (status === 'monitoring') {
@@ -526,8 +696,8 @@ export function buildPaneCardModel(entry, ctx = {}) {
   ];
   return {
     paneId, index, title, status, scenario, compact, staleDone, unread: Boolean(info?.unread), iconSvg,
-    actionVerb, interactiveKind: interactiveMeta.kind || info?.interactiveKind || '', interactivePrompt,
-    agentType, toolName, asyncAttention, serverId,
+    actionVerb, actionTarget, waitingChildWork, interactiveKind: interactiveMeta.kind || info?.interactiveKind || '', interactivePrompt,
+    agentType, toolName, toolDetail, asyncAttention, serverId,
     subagents: subagentsList, backgroundCommands,
     primaryText, primaryTone, progress, metaItems, metaLeft: [...metaItems], metaRight,
     contextPct, contextLevel, updatedAt, startedAt, stateStartedAt, lastFocusedAt, spineSnippet, openUrl,

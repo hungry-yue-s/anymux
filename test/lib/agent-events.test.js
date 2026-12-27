@@ -2121,4 +2121,304 @@ describe('agent events API', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('tracks main-pane toolDetail across PreToolUse/PostToolUse, clears on boundaries & child-held done, and persists/restores backward-compatibly', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'anymux-main-tooldetail-'));
+    const filePath = join(dir, 'agent-states.json');
+    const rootUuid = '1796007f-0445-4ef3-8c34-bcf28d92cc38';
+    const childUuid = 'dfec22e6-1866-44d6-b39e-a76cc8ec5297';
+    try {
+      let now = 1_760_000_000_000;
+      const service = new AgentEventService({ now: () => now, filePath, persistDebounceMs: 0 });
+
+      // 1. PreToolUse extracts main-pane toolDetail; same-tool PostToolUse without toolDetail preserves it
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreInvocation',
+        paneId: '%70',
+        conversationId: rootUuid,
+        lastUserInput: 'Fix backend toolDetail',
+      });
+      expect(service.getPaneState('%70')).toMatchObject({ toolName: '', toolDetail: '' });
+
+      now += 200;
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%70',
+        conversationId: rootUuid,
+        toolCall: { name: 'read_file', args: { Path: '/repo/lib/monitor.js' } },
+      });
+      expect(service.getPaneState('%70')).toMatchObject({
+        status: 'working',
+        toolName: 'read_file',
+        toolDetail: '读取 monitor.js',
+      });
+
+      now += 200;
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PostToolUse',
+        paneId: '%70',
+        conversationId: rootUuid,
+        toolCall: { name: 'read_file', args: {} },
+      });
+      expect(service.getPaneState('%70')).toMatchObject({
+        toolName: 'read_file',
+        toolDetail: '读取 monitor.js',
+      });
+
+      // Same-tool PostToolUse carrying an explicit new toolDetail updates it
+      now += 200;
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PostToolUse',
+        paneId: '%70',
+        conversationId: rootUuid,
+        toolName: 'read_file',
+        toolDetail: '读取 monitor.js (cached)',
+      });
+      expect(service.getPaneState('%70')).toMatchObject({
+        toolName: 'read_file',
+        toolDetail: '读取 monitor.js (cached)',
+      });
+
+      // 2. Switching to another file on PreToolUse overwrites; switching to a tool with empty toolDetail clears stale detail
+      now += 200;
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%70',
+        conversationId: rootUuid,
+        toolCall: { name: 'read_file', args: { Path: '/repo/lib/agent-status.js' } },
+      });
+      expect(service.getPaneState('%70')).toMatchObject({
+        toolName: 'read_file',
+        toolDetail: '读取 agent-status.js',
+      });
+
+      now += 200;
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%70',
+        conversationId: rootUuid,
+        toolCall: { name: 'read_board', args: {} },
+      });
+      expect(service.getPaneState('%70')).toMatchObject({
+        toolName: 'read_board',
+        toolDetail: '',
+      });
+
+      // PostToolUse for a different tool without toolDetail clears prior toolDetail instead of leaking across tools
+      now += 200;
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%70',
+        conversationId: rootUuid,
+        toolCall: { name: 'write_file', args: { Path: '/repo/lib/agent-events.js' } },
+      });
+      expect(service.getPaneState('%70')).toMatchObject({
+        toolName: 'write_file',
+        toolDetail: '写入 agent-events.js',
+      });
+
+      now += 200;
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PostToolUse',
+        paneId: '%70',
+        conversationId: rootUuid,
+        toolCall: { name: 'run_command', args: {} },
+      });
+      expect(service.getPaneState('%70')).toMatchObject({
+        toolName: 'run_command',
+        toolDetail: '',
+      });
+
+      // 3. openFeedbackTools preserves toolDetail across concurrent unrelated tool calls
+      now += 200;
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%70',
+        conversationId: rootUuid,
+        stepIdx: 12,
+        toolCall: { id: 'fb-q', name: 'ask_question', args: { questions: [{ question: 'Ship now?' }] } },
+        toolDetail: '确认发布时机',
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PostToolUse',
+        paneId: '%70',
+        conversationId: rootUuid,
+        stepIdx: 12,
+        toolCall: { name: 'read_file', args: { Path: '/repo/README.md' } },
+      });
+      expect(service.getPaneState('%70')).toMatchObject({
+        status: 'permission',
+        toolName: 'ask_question',
+        toolDetail: '确认发布时机',
+      });
+
+      // Persist & reload verifies toolDetail and openFeedbackTools.toolDetail survive restarts
+      expect(service.flush()).toBe(true);
+      const reloaded = new AgentEventService({ now: () => now + 500, filePath });
+      expect(reloaded.getPaneState('%70')).toMatchObject({
+        status: 'permission',
+        toolName: 'ask_question',
+        toolDetail: '确认发布时机',
+      });
+
+      // 4. isPromptSubmit clears previous turn's toolName and toolDetail
+      now += 1_000;
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%70',
+        conversationId: rootUuid,
+        stepIdx: 13,
+        toolCall: { name: 'write_file', args: { Path: '/repo/lib/agent-events.js' } },
+      });
+      expect(service.getPaneState('%70')).toMatchObject({
+        status: 'working',
+        toolName: 'write_file',
+        toolDetail: '写入 agent-events.js',
+      });
+      now += 200;
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreInvocation',
+        paneId: '%70',
+        conversationId: rootUuid,
+        lastUserInput: 'Next turn prompt',
+      });
+      expect(service.getPaneState('%70')).toMatchObject({
+        status: 'working',
+        toolName: '',
+        toolDetail: '',
+      });
+
+      // 5. Antigravity Stop(fullyIdle=false) entering heldByChildWork && mainStatus === 'done' clears stale write_file toolName/toolDetail
+      now += 200;
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%70',
+        conversationId: rootUuid,
+        toolCall: { name: 'write_file', args: { Path: '/repo/lib/agent-events.js' } },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%70',
+        conversationId: childUuid,
+        parentConversationId: rootUuid,
+        toolCall: { name: 'edit_file', args: { Path: '/repo/stage-view.js' } },
+      });
+      expect(service.getPaneState('%70')).toMatchObject({
+        status: 'working',
+        mainStatus: 'working',
+        toolName: 'write_file',
+        toolDetail: '写入 agent-events.js',
+        subagentCount: 1,
+      });
+
+      now += 200;
+      service.ingest({
+        agent: 'antigravity',
+        event: 'Stop',
+        paneId: '%70',
+        conversationId: rootUuid,
+        fullyIdle: false,
+      });
+      expect(service.getPaneState('%70')).toMatchObject({
+        status: 'working',
+        mainStatus: 'done',
+        heldByChildWork: true,
+        subagentCount: 1,
+        toolName: '',
+        toolDetail: '',
+      });
+
+      // 6. Terminal & boundary events (agent_stopped, failed, session_started, manual PostCompact, session_ended) clear toolName/toolDetail
+      service.ingest({
+        agent: 'claude',
+        event: 'PreToolUse',
+        paneId: '%71',
+        tool_name: 'Edit',
+        tool_input: { file_path: '/repo/a.js' },
+      });
+      expect(service.getPaneState('%71')).toMatchObject({ toolName: 'Edit', toolDetail: '编辑 a.js' });
+      service.ingest({ agent: 'claude', event: 'UserPromptSubmit', paneId: '%71', prompt: 'New turn' });
+      expect(service.getPaneState('%71')).toMatchObject({ toolName: '', toolDetail: '' });
+
+      service.ingest({ agent: 'claude', event: 'PreToolUse', paneId: '%71', tool_name: 'Edit', tool_input: { file_path: '/repo/b.js' } });
+      service.ingest({ agent: 'claude', event: 'PostCompact', trigger: 'manual', paneId: '%71' });
+      expect(service.getPaneState('%71')).toMatchObject({ status: 'done', toolName: '', toolDetail: '' });
+
+      service.ingest({ agent: 'claude', event: 'PreToolUse', paneId: '%71', tool_name: 'Bash', tool_input: { command: 'npm test' } });
+      service.ingest({ agent: 'claude', event: 'Stop', paneId: '%71' });
+      expect(service.getPaneState('%71')).toMatchObject({ status: 'done', toolName: '', toolDetail: '' });
+
+      service.ingest({ agent: 'claude', event: 'PreToolUse', paneId: '%71', tool_name: 'Bash', tool_input: { command: 'npm test' } });
+      service.ingest({ agent: 'claude', event: 'StopFailure', paneId: '%71', error: 'boom' });
+      expect(service.getPaneState('%71')).toMatchObject({ status: 'failed', toolName: '', toolDetail: '' });
+
+      service.ingest({ agent: 'claude', event: 'PreToolUse', paneId: '%71', tool_name: 'Bash', tool_input: { command: 'npm test' } });
+      service.ingest({ agent: 'claude', event: 'SessionStart', paneId: '%71' });
+      expect(service.getPaneState('%71')).toMatchObject({ status: 'idle', toolName: '', toolDetail: '' });
+
+      service.ingest({ agent: 'claude', event: 'PreToolUse', paneId: '%71', tool_name: 'Bash', tool_input: { command: 'npm test' } });
+      service.ingest({ agent: 'claude', event: 'SessionEnd', paneId: '%71' });
+      expect(service.getPaneState('%71')).toMatchObject({ status: 'session_ended', toolName: '', toolDetail: '' });
+
+      const tuiNextUuid = '22222222-3333-4444-5555-666666666666';
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%73',
+        conversationId: rootUuid,
+        toolCall: { name: 'edit_file', args: { Path: '/repo/c.js' } },
+      });
+      expect(service.getPaneState('%73')).toMatchObject({ toolName: 'edit_file', toolDetail: '编辑 c.js' });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'TuiConversationChanged',
+        paneId: '%73',
+        conversationId: tuiNextUuid,
+        agentState: 'idle',
+      });
+      expect(service.getPaneState('%73')).toMatchObject({ status: 'idle', toolName: '', toolDetail: '' });
+
+      // 7. Backward compatibility: legacy persisted entry missing toolDetail loads with toolDetail: ''
+      writeFileSync(filePath, JSON.stringify({
+        version: 1,
+        savedAt: now + 1_000,
+        panes: {
+          '%72': {
+            paneId: '%72',
+            agentType: 'claude',
+            source: 'claude',
+            origin: 'hook',
+            state: 'agent_running',
+            status: 'working',
+            mainStatus: 'working',
+            event: 'PreToolUse',
+            toolName: 'Read',
+            updatedAt: now + 1_000,
+          },
+        },
+      }), 'utf8');
+      const legacySvc = new AgentEventService({ now: () => now + 2_000, filePath });
+      expect(legacySvc.getPaneState('%72')).toMatchObject({
+        status: 'working',
+        toolName: 'Read',
+        toolDetail: '',
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

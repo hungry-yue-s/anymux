@@ -2723,6 +2723,37 @@ html[data-color-scheme="light"] .seam-wing-card.is-pane-group.is-active .seam-gr
   color: var(--agent-working, var(--accent-blue, #38bdf8));
   background: color-mix(in srgb, var(--agent-working, var(--accent-blue, #38bdf8)) 14%, transparent);
 }
+.seam-wing-action-row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.seam-wing-action-row .seam-wing-verb {
+  flex: none;
+  align-self: center;
+}
+.seam-wing-action-target {
+  flex: none;
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--ms-mono, ui-monospace, monospace);
+  font-size: 11px;
+  line-height: 1.3;
+  color: color-mix(in srgb, var(--workspace-text, var(--text-primary)) 82%, transparent);
+}
+.seam-wing-action-row .seam-wing-action-target {
+  flex: 1 1 auto;
+}
+.seam-wing-verb.is-waiting-child {
+  color: color-mix(in srgb, var(--agent-working, var(--accent-blue, #38bdf8)) 64%, var(--workspace-muted, var(--text-secondary)));
+  background: color-mix(in srgb, var(--workspace-text, var(--text-primary)) 8%, transparent);
+}
 [data-status="needs_you"] .seam-wing-verb {
   color: var(--agent-permission, var(--accent-yellow, #e0af68));
   background: color-mix(in srgb, var(--agent-permission, var(--accent-yellow, #e0af68)) 16%, transparent);
@@ -2994,6 +3025,13 @@ button.seam-wing-child-more:focus-visible {
 .seam-wing-actions .seam-wing-opt-more:hover:not(:disabled),
 .seam-wing-actions .seam-wing-opt-custom:hover:not(:disabled) {
   color: var(--workspace-text, var(--text-primary));
+}
+html[data-color-scheme="light"] .seam-wing-action-target {
+  color: color-mix(in srgb, var(--workspace-text, var(--text-primary)) 84%, transparent);
+}
+html[data-color-scheme="light"] .seam-wing-verb.is-waiting-child {
+  color: color-mix(in srgb, var(--agent-working, var(--accent-blue, #0284c7)) 68%, var(--workspace-muted, var(--text-secondary)));
+  background: color-mix(in srgb, var(--workspace-text, var(--text-primary)) 7%, transparent);
 }
 html[data-color-scheme="light"] .seam-wing-children {
   background: color-mix(in srgb, var(--workspace-sidebar, var(--bg-deep)) 56%, var(--workspace-bg, var(--bg-primary)));
@@ -3436,6 +3474,13 @@ html[data-backdrop-active] .seam-group-members {
   background: var(--glass-well-bg);
   box-shadow: inset 0 1px 0 var(--wb-shadow-soft), 0 1px 0 var(--glass-hairline-soft);
 }
+html[data-backdrop-active] .seam-wing-action-target {
+  color: color-mix(in srgb, var(--workspace-text, var(--text-primary)) 88%, transparent);
+}
+html[data-backdrop-active] .seam-wing-verb.is-waiting-child {
+  color: color-mix(in srgb, var(--agent-working, var(--accent-blue, #38bdf8)) 68%, var(--workspace-text, var(--text-primary)));
+  background: color-mix(in srgb, var(--workspace-text, var(--text-primary)) 11%, transparent);
+}
 html[data-backdrop-active] .seam-wing-children {
   background: var(--glass-well-bg);
   border-color: var(--glass-hairline-soft);
@@ -3471,6 +3516,10 @@ html[data-backdrop-active] .seam-wing-actions .am-btn.is-deny:hover:not(:disable
   border-color: var(--agent-failed, var(--accent-red));
   color: var(--agent-failed, var(--accent-red));
   background: color-mix(in srgb, var(--agent-failed, var(--accent-red)) 14%, var(--glass-pill-bg, transparent));
+}
+html[data-backdrop-active][data-color-scheme="light"] .seam-wing-verb.is-waiting-child {
+  color: color-mix(in srgb, var(--agent-working, var(--accent-blue, #0284c7)) 72%, var(--workspace-text, var(--text-primary)));
+  background: rgba(15, 23, 42, 0.08);
 }
 html[data-backdrop-active][data-color-scheme="light"] .seam-wing-children {
   background: rgba(15, 23, 42, 0.055);

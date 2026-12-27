@@ -516,10 +516,21 @@
     if (!t || !Number.isFinite(t)) return '';
     var ref = Number.isFinite(now) ? now : Date.now();
     var diffSec = Math.max(0, Math.floor((ref - t) / 1000));
-    if (diffSec < 45) return 'now';
-    if (diffSec < 3600) return Math.floor(diffSec / 60) + 'm';
+    if (diffSec < 45) return '刚刚';
+    if (diffSec < 3600) return Math.max(1, Math.floor(diffSec / 60)) + 'm';
     if (diffSec < 86400) return Math.floor(diffSec / 3600) + 'h';
     return Math.floor(diffSec / 86400) + 'd';
+  }
+
+  function formatRelativeTimeZh(ts, now) {
+    var t = Number(ts || 0);
+    if (!t || !Number.isFinite(t)) return '';
+    var ref = Number.isFinite(now) ? now : Date.now();
+    var age = Math.max(0, ref - t);
+    if (age < 60000) return '刚刚';
+    if (age < 3600000) return Math.floor(age / 60000) + ' 分钟';
+    if (age < 86400000) return Math.floor(age / 3600000) + ' 小时';
+    return Math.floor(age / 86400000) + ' 天';
   }
 
   var SAFE_MENU_KEY_RE = /^(?:\x1b\[[AB])*\r$/;
@@ -613,6 +624,144 @@
     if (wrapped) s = wrapped[1].trim();
     if (!s || isOpaqueSubagentId(s)) return '';
     return s;
+  }
+
+  var MAIN_ACTION_TOOL_VERBS = {
+    edit: '编辑',
+    edit_file: '编辑',
+    write: '编辑',
+    write_file: '编辑',
+    write_to_file: '编辑',
+    replace_file_content: '编辑',
+    multi_replace_file_content: '编辑',
+    multiedit: '编辑',
+    notebookedit: '编辑',
+    bash: '执行',
+    run_command: '执行',
+    terminal: '执行',
+    shell: '执行',
+    run_shell_command: '执行',
+    exec_command: '执行',
+    read: '读取',
+    read_file: '读取',
+    view_file: '读取',
+    search: '检索',
+    grep: '检索',
+    grep_search: '检索',
+    rg: '检索',
+    find: '检索',
+    find_by_name: '检索',
+    search_web: '检索',
+    glob: '检索',
+    swarm: '协作',
+    invoke_subagent: '派发',
+    run_workflow: '工作流',
+    post_message: '汇报',
+    send_message: '汇报',
+  };
+
+  var ACTION_VERB_PREFIX_SYNONYMS = {
+    '读取': ['读取', '查看'],
+    '编辑': ['编辑', '写入', '修改'],
+    '写入': ['写入', '编辑'],
+    '执行': ['执行', '运行'],
+    '检索': ['检索', '搜索', '查找'],
+    '派发': ['派发', '派发子任务'],
+    '结束': ['结束'],
+    '协作': ['协作', '协调团队'],
+    '汇报': ['汇报'],
+    '工作流': ['工作流'],
+  };
+
+  var TRIVIAL_EDGE_PUNCT_RE = /^[\s.,!?;:~`'"()\[\]{}<>—–\-_+=/\\|，。！？；：、（）【】《》「」『』“”‘’·…~～]+|[\s.,!?;:~`'"()\[\]{}<>—–\-_+=/\\|，。！？；：、（）【】《》「」『』“”‘’·…~～]+$/g;
+  var TRIVIAL_NUMERIC_OPTION_RE = /^(?:选\s*)?\d{1,2}(?:[\s,，、./·-]+(?:全部|都做|都要|一起|一起做|确认|继续|开始|开干|开工|好|好的|可以|行|ok|yes|all))?$/i;
+  var TRIVIAL_EN_ACK_RE = /^(?:(?:ok|okay|yes|yep|yeah|yup|y|k|kk|sure|fine|lgtm)(?:\s+(?:go|go\s+ahead|do\s+it|proceed|continue|start|please))?|(?:go|go\s+ahead|do\s+it|proceed|continue|start|confirm|confirmed|approve|approved))$/i;
+  var TRIVIAL_ZH_ACK_TOKEN_RE = /^(?:好|好的|好呀|好啊|好吧|好嘞|行|行吧|可以|可以的|可以呀|可以啊|嗯|嗯嗯|嗯好|是的|是|对|对的|要|没问题|确认|同意|批准|通过|收到|明白|了解|知道了|ok|okay|yes|yep|yeah|yup|sure|fine|lgtm|y)$/;
+  var TRIVIAL_ZH_ACTION_TOKEN_RE = /^(?:好|好的|可以|行|嗯|确认)?(?:直接|先|就|那就|都|全部|一起|全)?(?:开干|开工|开始|干|做|搞|继续|执行|推进|动手|上|改|修|来|走起|冲)(?:吧|呀|啊|呗|咯|了)?$/;
+
+  function _escapeRegExp(str) {
+    return String(str).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  }
+
+  function _hasActiveSubagents(info) {
+    if (!info || typeof info !== 'object') return false;
+    if (Array.isArray(info.subagents)) {
+      for (var i = 0; i < info.subagents.length; i += 1) {
+        var sub = info.subagents[i];
+        if (!sub) continue;
+        if (typeof sub === 'string' && sub.trim()) return true;
+        if (typeof sub === 'object' && normalizeChildStatus(sub.status || sub.state) !== 'done') return true;
+      }
+    }
+    return Number(info.subagentCount || 0) > 0;
+  }
+
+  function isTrivialAckPrompt(text) {
+    if (typeof text !== 'string') return false;
+    var trimmed = text.trim();
+    if (!trimmed || /[\r\n]/.test(trimmed)) return false;
+    var core = trimmed.replace(TRIVIAL_EDGE_PUNCT_RE, '').trim();
+    if (!core || Array.from(core).length > 10) return false;
+    var lower = core.toLowerCase();
+    if (TRIVIAL_NUMERIC_OPTION_RE.test(lower)) return true;
+    var enNorm = lower.replace(/[\s,，、.;；!！~～]+/g, ' ').trim();
+    if (TRIVIAL_EN_ACK_RE.test(enNorm)) return true;
+    var parts = lower.split(/[\s,，、.;；!！~～]+/).filter(Boolean);
+    if (parts.length === 1 || parts.length === 2) {
+      for (var i = 0; i < parts.length; i += 1) {
+        if (!TRIVIAL_ZH_ACK_TOKEN_RE.test(parts[i]) && !TRIVIAL_ZH_ACTION_TOKEN_RE.test(parts[i])) {
+          return false;
+        }
+      }
+      return true;
+    }
+    return false;
+  }
+
+  function formatLiveAction(info) {
+    var empty = { verb: '', target: '', text: '', waitingChildWork: false };
+    if (!info || typeof info !== 'object') return empty;
+    var st = String(info.status || '').trim().toLowerCase();
+    var isWorking = st === 'working' || st === 'running' || st === 'busy' || st === 'agent_running' || st === 'starting';
+    if (!isWorking) return empty;
+    var waitingChildWork = Boolean(info.heldByChildWork) && String(info.mainStatus || '').trim().toLowerCase() === 'done';
+    if (waitingChildWork) {
+      var waitVerb = _hasActiveSubagents(info)
+        ? '等待子任务'
+        : ((Array.isArray(info.backgroundCommands) && info.backgroundCommands.length > 0) ? '后台等待' : '等待子任务');
+      return { verb: waitVerb, target: '', text: waitVerb, waitingChildWork: true };
+    }
+    var rawTool = typeof info.toolName === 'string' ? info.toolName.trim() : '';
+    var normTool = rawTool ? rawTool.toLowerCase().replace(/[\s-]+/g, '_') : '';
+    var verb = rawTool ? (MAIN_ACTION_TOOL_VERBS[normTool] || rawTool) : '';
+    var detail = '';
+    if (typeof info.toolDetail === 'string' && info.toolDetail.trim()) {
+      detail = sanitizePreviewText(info.toolDetail, 'working').replace(/\s+/g, ' ').trim();
+    }
+    if (detail && verb) {
+      var syns = ACTION_VERB_PREFIX_SYNONYMS[verb] || [];
+      var prefixes = [verb];
+      for (var i = 0; i < syns.length; i += 1) {
+        if (prefixes.indexOf(syns[i]) < 0) prefixes.push(syns[i]);
+      }
+      prefixes.sort(function (a, b) { return b.length - a.length; });
+      var detailLower = detail.toLowerCase();
+      for (var p = 0; p < prefixes.length; p += 1) {
+        var prefix = prefixes[p];
+        if (detailLower === prefix.toLowerCase()) {
+          detail = '';
+          break;
+        }
+        var re = new RegExp('^' + _escapeRegExp(prefix) + '(?:\\s+|[:：]\\s*)', 'i');
+        if (re.test(detail)) {
+          detail = detail.replace(re, '').trim();
+          break;
+        }
+      }
+      if (!detail || detail.toLowerCase() === verb.toLowerCase()) detail = '';
+    }
+    var text = (verb && detail) ? (verb + ' ' + detail) : (verb || detail || '');
+    return { verb: verb, target: detail, text: text, waitingChildWork: false };
   }
 
   function formatSubagentToolVerb(toolName) {
@@ -1639,7 +1788,10 @@
       for (var i = 0; i < nodes.length; i += 1) {
         var el = nodes[i];
         var ts = Number(el.getAttribute('data-ts') || 0);
-        if (ts > 0) el.textContent = formatRelativeTime(ts, now);
+        if (ts > 0) {
+          var isWingTime = Boolean(el.classList && el.classList.contains('seam-wing-time'));
+          el.textContent = isWingTime ? formatRelativeTimeZh(ts, now) : formatRelativeTime(ts, now);
+        }
       }
       var timerNodes = global.document.querySelectorAll('[data-expires-at].agent-child-time');
       for (var t = 0; t < timerNodes.length; t += 1) {
@@ -2117,6 +2269,8 @@
     isOpaqueSubagentId: isOpaqueSubagentId,
     cleanSubagentName: cleanSubagentName,
     formatSubagentToolVerb: formatSubagentToolVerb,
+    isTrivialAckPrompt: isTrivialAckPrompt,
+    formatLiveAction: formatLiveAction,
     formatChildRows: formatChildRows,
     parseInteractivePrompt: parseInteractivePrompt,
     mountInteractivePrompt: mountInteractivePrompt,
@@ -2124,6 +2278,7 @@
     formatInteractivePrompt: formatInteractivePrompt,
     formatShortModel: formatShortModel,
     formatRelativeTime: formatRelativeTime,
+    formatRelativeTimeZh: formatRelativeTimeZh,
     detectFromPane: detectFromPane,
   };
   global.AgentStatus = AgentStatus;

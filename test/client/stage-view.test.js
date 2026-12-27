@@ -6997,6 +6997,137 @@ describe('Stage cards full parity (team wing, group dedup & children, compact, h
     dom.window.close();
   });
 
+  it('renders side-by-side action verb + target rows and calm waiting-child badges across wing, team, deck, and workplane cards, and invalidates wing cache on target/waiting changes', () => {
+    const dom = new JSDOM('<div id="host"></div>', { url: 'https://panel.test' });
+    const doc = dom.window.document;
+    const host = doc.getElementById('host');
+    const onSelect = vi.fn();
+
+    // 1. Wing card with verb + target renders .seam-wing-action-row
+    const active = makeMockEntry(doc, '%1', 0, 'Main');
+    const bg = makeMockEntry(doc, '%2', 1, 'Agent');
+    let bgModel = {
+      paneId: '%2', index: 1, title: 'Agent', status: 'working', compact: false, serverId: 'local', agentType: 'antigravity',
+      actionVerb: '读取', actionTarget: 'stage-view.js', waitingChildWork: false,
+      primaryText: '分析驾驶舱渲染结构', subagents: [], backgroundCommands: [], metaItems: [],
+    };
+    renderCockpitView({
+      doc, host, activeEntry: active, bgEntries: [bg], cockpitLayout: 'right',
+      getStatus: () => bgModel.status,
+      getCardModel: () => bgModel,
+      onSelect,
+    });
+    const card0 = host.querySelector('.seam-wing-card[data-pane-id="%2"]');
+    expect(card0.querySelector('.seam-wing-action-row .seam-wing-verb')?.textContent).toBe('读取');
+    const target0 = card0.querySelector('.seam-wing-action-row .seam-wing-action-target');
+    expect(target0?.textContent).toBe('stage-view.js');
+    expect(target0?.title).toBe('stage-view.js');
+
+    // Updating actionTarget invalidates buildWingCardSignature cache and repaints immediately
+    bgModel = { ...bgModel, actionVerb: '编辑', actionTarget: 'workbench.css' };
+    refreshWingContainer(host, { bgEntries: [bg] });
+    const card1 = host.querySelector('.seam-wing-card[data-pane-id="%2"]');
+    expect(card1).not.toBe(card0);
+    expect(card1.querySelector('.seam-wing-action-row .seam-wing-verb')?.textContent).toBe('编辑');
+    expect(card1.querySelector('.seam-wing-action-row .seam-wing-action-target')?.textContent).toBe('workbench.css');
+
+    // Transitioning to waitingChildWork invalidates cache and renders calm .seam-wing-verb.is-waiting-child without target row
+    bgModel = { ...bgModel, actionVerb: '等待子任务', actionTarget: '', waitingChildWork: true };
+    refreshWingContainer(host, { bgEntries: [bg] });
+    const card2 = host.querySelector('.seam-wing-card[data-pane-id="%2"]');
+    expect(card2).not.toBe(card1);
+    expect(card2.querySelector('.seam-wing-action-row')).toBeNull();
+    const waitVerb = card2.querySelector('.seam-wing-verb.is-waiting-child');
+    expect(waitVerb?.textContent).toBe('等待子任务');
+
+    // Target-only card still marks summary body present (not is-perf-only)
+    const targetOnlyCard = createWingCard(doc, makeMockEntry(doc, '%9', 2, 'TargetOnly'), {
+      status: 'working',
+      cardModel: {
+        paneId: '%9', index: 2, title: 'TargetOnly', status: 'working', compact: false,
+        actionVerb: '', actionTarget: 'plan.json', waitingChildWork: false, primaryText: '', metaItems: [],
+      },
+      onSelect,
+    });
+    expect(targetOnlyCard.querySelector('.seam-wing-summary')?.classList.contains('is-perf-only')).toBe(false);
+    expect(targetOnlyCard.querySelector('.seam-wing-action-target')?.textContent).toBe('plan.json');
+
+    // 2. Team wing card renders action row and waiting-child badge cleanly
+    const teamHost = doc.createElement('div');
+    renderCockpitView({
+      doc, host: teamHost, activeEntry: makeMockEntry(doc, '%1', 0, 'Main'), bgEntries: [], cockpitLayout: 'right',
+      onSelect,
+      teamWorkers: [
+        {
+          id: 'tw-edit', name: 'lead-ui', parent_pane_id: '%1', pane_id: '%31', worktree_path: '/wt/ui', state: 'running',
+          agentStatus: { status: 'working', toolName: 'edit_file', toolDetail: '编辑 workbench.css', lastMessage: '调整徽标间距' },
+        },
+        {
+          id: 'tw-wait', name: 'lead-coord', parent_pane_id: '%1', pane_id: '%32', worktree_path: '/wt/coord', state: 'running',
+          agentStatus: {
+            status: 'working', heldByChildWork: true, mainStatus: 'done', toolName: 'edit_file', toolDetail: '编辑 stale.js',
+            subagents: [{ id: 's1', name: 'worker-a', status: 'working' }],
+          },
+        },
+      ],
+      pendingGates: [],
+      onTeamAction: vi.fn(),
+    });
+    const twEditCard = teamHost.querySelector('.seam-wing-card.is-team[data-worker-id="tw-edit"]');
+    expect(twEditCard.querySelector('.seam-wing-action-row .seam-wing-verb')?.textContent).toBe('编辑');
+    expect(twEditCard.querySelector('.seam-wing-action-row .seam-wing-action-target')?.textContent).toBe('workbench.css');
+    const twWaitCard = teamHost.querySelector('.seam-wing-card.is-team[data-worker-id="tw-wait"]');
+    expect(twWaitCard.querySelector('.seam-wing-action-row')).toBeNull();
+    expect(twWaitCard.querySelector('.seam-wing-verb.is-waiting-child')?.textContent).toBe('等待子任务');
+
+    // 3. Deck & Workplane views reuse appendStageActionBadge cleanly
+    const deckHost = doc.createElement('div');
+    const deckPane = makeMockEntry(doc, '%4', 1, 'DeckAgent');
+    const deckModel = {
+      paneId: '%4', index: 1, title: 'DeckAgent', status: 'working', compact: false,
+      actionVerb: '执行', actionTarget: 'pnpm test', waitingChildWork: false,
+      primaryText: '运行前端回归测试', spineSnippet: '运行前端回归测试', metaItems: [],
+    };
+    renderDeckView({
+      doc, host: deckHost, activeEntry: makeMockEntry(doc, '%1', 0, 'Main'), bgEntries: [deckPane], viewportWidth: 900,
+      getStatus: () => 'working', getCardModel: () => deckModel, onSelect,
+    });
+    const deckBack = deckHost.querySelector('.seam-deck-back[data-pane-id="%4"]');
+    expect(deckBack.querySelector('.seam-deck-body .seam-wing-action-row .seam-wing-verb')?.textContent).toBe('执行');
+    expect(deckBack.querySelector('.seam-deck-body .seam-wing-action-row .seam-wing-action-target')?.textContent).toBe('pnpm test');
+
+    const wpHost = doc.createElement('div');
+    renderWorkplaneView({
+      doc, host: wpHost, entries: [makeMockEntry(doc, '%1', 0, 'Main'), deckPane], activePaneId: '%1',
+      workplaneState: { panX: 0, panY: 0, zoom: 1, positions: new Map() },
+      getStatus: (e) => (e.paneId === '%4' ? 'working' : 'idle'),
+      getCardModel: (e) => (e.paneId === '%4' ? deckModel : undefined),
+      onZoomPane: vi.fn(), onZoomChange: vi.fn(), onReset: vi.fn(),
+      teamWorkers: [{
+        id: 'wp-wait', name: 'coord', parent_pane_id: '%1', worktree_path: '/wt/c', state: 'running',
+        agentStatus: { status: 'working', heldByChildWork: true, mainStatus: 'done', subagentCount: 1, toolName: 'read_file' },
+      }],
+    });
+    const wpSheet = wpHost.querySelector('.seam-wp-sheet[data-pane-id="%4"]');
+    expect(wpSheet.querySelector('.seam-wp-tail .seam-wing-action-row .seam-wing-verb')?.textContent).toBe('执行');
+    expect(wpSheet.querySelector('.seam-wp-tail .seam-wing-action-row .seam-wing-action-target')?.textContent).toBe('pnpm test');
+    const wpWorker = wpHost.querySelector('.seam-wp-sheet.is-team-worker[data-worker-id="wp-wait"]');
+    expect(wpWorker.querySelector('.seam-wp-tail .seam-wing-verb.is-waiting-child')?.textContent).toBe('等待子任务');
+
+    // 4. CSS contracts for action row, waiting-child badge, and no hover transform regression on .seam-wing-card
+    const css = readFileSync(new URL('../../plugins/workbench/client/css/workbench.css', import.meta.url), 'utf8');
+    expect(css).toContain('.seam-wing-action-row {');
+    expect(css).toContain('.seam-wing-action-target {');
+    expect(css).toContain('.seam-wing-verb.is-waiting-child {');
+    expect(css).toContain('html[data-color-scheme="light"] .seam-wing-verb.is-waiting-child');
+    expect(css).toContain('html[data-backdrop-active] .seam-wing-verb.is-waiting-child');
+    expect(css).toContain('html[data-backdrop-active][data-color-scheme="light"] .seam-wing-verb.is-waiting-child');
+    const wingHoverRule = css.match(/\.seam-wing-card:is\(:hover,\s*:focus-within\)\s*\{[^}]*\}/)?.[0] || '';
+    expect(wingHoverRule).not.toContain('transform');
+
+    dom.window.close();
+  });
+
   it('routes 5-zone dock-tab drops on spatial cockpit stage to promote-dock-tab', async () => {
     const f = createSessionFixture();
     const onAction = vi.fn();

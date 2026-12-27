@@ -925,14 +925,43 @@
                 : item.status === 'unconfirmed' ? '待确认'
                   : item.status === 'done' ? '已完成' : '';
         var promptCue = item.status === 'permission' ? selfLive._decodedInteractiveCue(info) : '';
-        var allowTool = item.status === 'working' || item.status === 'permission';
+        var liveAction = item.status === 'working' && typeof global.AgentIcons.formatLiveAction === 'function'
+          ? global.AgentIcons.formatLiveAction(info)
+          : { verb: '', target: '', text: '', waitingChildWork: false };
+        var waitingChildWork = Boolean(liveAction && liveAction.waitingChildWork);
+        var allowTool = (item.status === 'working' && !waitingChildWork) || item.status === 'permission';
         var liveTool = allowTool ? (info.toolName || '') : '';
         var customLabel = pane.label && String(pane.label).trim();
+        var cleanLastMsg = typeof global.AgentIcons.sanitizePreviewText === 'function'
+          ? global.AgentIcons.sanitizePreviewText(info.lastMessage, item.status)
+          : (info.lastMessage || '');
+        var cleanPrompt = typeof global.AgentIcons.sanitizePreviewText === 'function'
+          ? global.AgentIcons.sanitizePreviewText(info.prompt, item.status)
+          : (info.prompt || '');
+        var isTrivialPrompt = Boolean(
+          item.status === 'working'
+          && (cleanPrompt || info.prompt)
+          && typeof global.AgentIcons.isTrivialAckPrompt === 'function'
+          && global.AgentIcons.isTrivialAckPrompt(cleanPrompt || info.prompt)
+        );
+        var workingTitle = '';
+        if (item.status === 'working') {
+          if (isTrivialPrompt) {
+            workingTitle = liveAction.text || cleanLastMsg || info.label || liveTool || pane.command || cleanPrompt || info.prompt || '';
+          } else if (cleanPrompt) {
+            workingTitle = cleanPrompt;
+          } else if (waitingChildWork) {
+            workingTitle = liveAction.text || cleanLastMsg || info.reason || info.label || pane.command || '';
+          } else {
+            workingTitle = info.reason || cleanLastMsg || liveAction.text || info.label || liveTool || pane.command || '';
+          }
+        }
         var paneTitle = customLabel
           || (item.status === 'permission' ? (promptCue || info.prompt || info.reason || info.lastMessage || info.label || liveTool || pane.command || '')
             : item.status === 'monitoring' ? ((Array.isArray(info.backgroundCommands) && info.backgroundCommands[0] && (typeof info.backgroundCommands[0] === 'string' ? info.backgroundCommands[0] : (info.backgroundCommands[0].label || info.backgroundCommands[0].name || info.backgroundCommands[0].command))) || info.lastMessage || info.prompt || info.label || '后台监控中')
               : item.status === 'unconfirmed' ? (info.reason || info.prompt || '待确认状态')
-                : (info.prompt || info.reason || info.lastMessage || info.label || liveTool || pane.command || ''));
+                : item.status === 'working' ? workingTitle
+                  : (info.prompt || info.reason || info.lastMessage || info.label || liveTool || pane.command || ''));
         paneTitle = String(paneTitle).replace(/\s+/g, ' ').trim();
         var target = { name: 'terminal', params: {
           serverId: serverId, sessionId: item.session.id, windowId: item.win.id, paneId: pane.id,
@@ -960,14 +989,26 @@
           ? '<strong>' + esc(paneTitle) + '</strong><span> · ' + esc(item.win.name) + '</span>'
           : '<strong>' + esc(item.win.name) + '</strong>';
         var rightHtml = isWorkingItem
-          ? ''
+          ? (waitingChildWork && liveAction.verb && paneTitle !== liveAction.verb
+            ? '<span class="sb-live-cue is-waiting-child">' + esc(liveAction.verb) + '</span>'
+            : '')
           : ((cue ? '<span class="sb-live-cue">' + cue + '</span>' : '')
-            + (relTime && relTime !== 'now'
+            + (relTime && relTime !== 'now' && relTime !== '刚刚'
               ? '<span class="sb-live-time" data-ts="' + esc(String(tsBucket)) + '">' + esc(relTime) + '</span>'
               : ''));
-        var tooltip = promptCue && customLabel && promptCue !== customLabel
-          ? (customLabel + '：' + promptCue + ' · ' + item.win.name)
-          : ((paneTitle ? paneTitle + ' · ' : '') + item.win.name);
+        var liveActionText = (liveAction && liveAction.text) ? String(liveAction.text).trim() : '';
+        var tooltip;
+        if (promptCue && customLabel && promptCue !== customLabel) {
+          tooltip = customLabel + '：' + promptCue + ' · ' + item.win.name;
+        } else {
+          var tipParts = [];
+          if (paneTitle) tipParts.push(paneTitle);
+          if (liveActionText && liveActionText !== paneTitle && (!paneTitle || paneTitle.indexOf(liveActionText) < 0)) {
+            tipParts.push(liveActionText);
+          }
+          if (item.win.name) tipParts.push(item.win.name);
+          tooltip = tipParts.join(' · ');
+        }
         var itemCls = isQuestion ? 'question'
           : (item.status === 'permission' ? 'attention' : item.status === 'done' ? 'done-unread' : item.status);
         var isCurrent = Boolean(
@@ -1516,7 +1557,7 @@
         var relTime = (tsBucket && hasIcons && typeof global.AgentIcons.formatRelativeTime === 'function')
           ? global.AgentIcons.formatRelativeTime(tsBucket)
           : '';
-        if (relTime === 'now') relTime = '';
+        if (relTime === 'now' || relTime === '刚刚') relTime = '';
         var metaHtml = (cue || relTime)
           ? '<span class="agent-row-meta">'
             + (cue ? '<span class="tree-pane-cue">' + esc(cue) + '</span>' : '')
@@ -4235,9 +4276,18 @@
         ? global.AgentIcons.sanitizePreviewText(info.reason, info.status)
         : (info.reason || '');
 
+      var liveAction = info.status === 'working' && typeof global.AgentIcons.formatLiveAction === 'function'
+        ? global.AgentIcons.formatLiveAction(info)
+        : null;
+      var hasLiveAction = Boolean(liveAction && (liveAction.verb || liveAction.target));
       var summaryText = '';
       if (info.status === 'working') {
-        summaryText = cleanPrompt || cleanLastMsg;
+        var isTrivialHoverPrompt = Boolean(
+          cleanPrompt
+          && typeof global.AgentIcons.isTrivialAckPrompt === 'function'
+          && global.AgentIcons.isTrivialAckPrompt(cleanPrompt)
+        );
+        summaryText = isTrivialHoverPrompt ? (cleanLastMsg || cleanPrompt) : (cleanPrompt || cleanLastMsg);
       } else if (info.status === 'failed' || info.status === 'unconfirmed' || info.status === 'interrupted') {
         summaryText = cleanReason || cleanLastMsg || cleanPrompt;
       } else if (isPermission) {
@@ -4293,6 +4343,25 @@
       headRight.appendChild(jumpBtn);
       head.appendChild(headRight);
       card.appendChild(head);
+
+      if (hasLiveAction) {
+        var actionRow = doc.createElement('div');
+        actionRow.className = 'ahc-action' + (liveAction.waitingChildWork ? ' is-waiting-child' : '');
+        if (liveAction.verb) {
+          var verbEl = doc.createElement('span');
+          verbEl.className = 'ahc-action-verb' + (liveAction.waitingChildWork ? ' is-waiting-child' : '');
+          verbEl.textContent = liveAction.verb;
+          actionRow.appendChild(verbEl);
+        }
+        if (liveAction.target) {
+          var targetEl = doc.createElement('span');
+          targetEl.className = 'ahc-action-target';
+          targetEl.textContent = liveAction.target;
+          targetEl.title = liveAction.target;
+          actionRow.appendChild(targetEl);
+        }
+        card.appendChild(actionRow);
+      }
 
       if (childrenHtml) {
         var childWrap = doc.createElement('div');

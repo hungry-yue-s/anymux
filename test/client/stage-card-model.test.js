@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
-  buildPaneCardModel, buildPaneGroupCardModel, cleanTerminalLines, createStableOrderController,
-  DONE_FRESH_MS, parseInteractivePromptMeta, resolveWorkerSummary,
+  actionTargetFor, actionVerbFor, buildPaneCardModel, buildPaneGroupCardModel, cleanTerminalLines,
+  createStableOrderController, DONE_FRESH_MS, isTrivialAckPrompt, isWaitingForChildWork,
+  parseInteractivePromptMeta, resolveWorkerSummary,
 } from '../../plugins/workbench/client/stage-card-model.js';
 
 const entry = (meta = {}) => ({ paneId: '%3', meta: { index: 2, command: 'zsh', cwd: '/work/anymux', ...meta } });
@@ -874,5 +875,171 @@ describe('semantic card enhancements, chrome stripping, context & dedup', () => 
       ]),
     });
     expect(paneOnlyAttnGroup.primaryAttentionMember?.key).toBe('pane:%2');
+  });
+
+  it('derives waitingChildWork labels, extended tool verbs, deduplicated actionTarget, and filters trivial ack prompts in working cards', () => {
+    // 1. Extended actionVerbFor mappings
+    expect(actionVerbFor({ toolName: 'view_file' }, 'working')).toBe('读取');
+    expect(actionVerbFor({ toolName: 'replace_file_content' }, 'working')).toBe('编辑');
+    expect(actionVerbFor({ toolName: 'multi_replace_file_content' }, 'working')).toBe('编辑');
+    expect(actionVerbFor({ toolName: 'MultiEdit' }, 'working')).toBe('编辑');
+    expect(actionVerbFor({ toolName: 'NotebookEdit' }, 'working')).toBe('编辑');
+    expect(actionVerbFor({ toolName: 'shell' }, 'working')).toBe('执行');
+    expect(actionVerbFor({ toolName: 'run_shell_command' }, 'working')).toBe('执行');
+    expect(actionVerbFor({ toolName: 'exec_command' }, 'working')).toBe('执行');
+    expect(actionTargetFor({ toolName: 'exec_command', toolDetail: '执行 git status' }, 'working', '执行')).toBe('git status');
+    expect(actionTargetFor({ toolName: 'MultiEdit', toolDetail: '编辑 stage-view.js' }, 'working', '编辑')).toBe('stage-view.js');
+    expect(actionVerbFor({ toolName: 'grep_search' }, 'working')).toBe('检索');
+    expect(actionVerbFor({ toolName: 'find_by_name' }, 'working')).toBe('检索');
+    expect(actionVerbFor({ toolName: 'search_web' }, 'working')).toBe('检索');
+    expect(actionVerbFor({ toolName: 'glob' }, 'working')).toBe('检索');
+    expect(actionVerbFor({ toolName: 'swarm' }, 'working')).toBe('协作');
+    expect(actionVerbFor({ toolName: 'invoke_subagent' }, 'working')).toBe('派发');
+    expect(actionVerbFor({ toolName: 'run_workflow' }, 'working')).toBe('工作流');
+    expect(actionVerbFor({ toolName: 'post_message' }, 'working')).toBe('汇报');
+    expect(actionVerbFor({ toolName: 'send_message' }, 'working')).toBe('汇报');
+
+    // 2. Waiting-for-child-work suppresses stale toolName/toolDetail
+    const heldSub = {
+      status: 'working',
+      heldByChildWork: true,
+      mainStatus: 'done',
+      toolName: 'edit_file',
+      toolDetail: '编辑 old-file.js',
+      subagents: [{ id: 's1', name: 'lead-ui', status: 'working' }],
+    };
+    expect(isWaitingForChildWork(heldSub, 'working')).toBe(true);
+    expect(actionVerbFor(heldSub, 'working')).toBe('等待子任务');
+    expect(actionTargetFor(heldSub, 'working', '等待子任务')).toBe('');
+
+    const heldCountOnly = {
+      status: 'working',
+      heldByChildWork: true,
+      mainStatus: 'done',
+      toolName: 'run_command',
+      subagentCount: 2,
+    };
+    expect(actionVerbFor(heldCountOnly, 'working')).toBe('等待子任务');
+    expect(actionTargetFor(heldCountOnly, 'working')).toBe('');
+
+    const heldBg = {
+      status: 'working',
+      heldByChildWork: true,
+      mainStatus: 'done',
+      toolName: 'run_command',
+      toolDetail: '执行 npm test',
+      subagents: [],
+      backgroundCommands: ['25m timer'],
+    };
+    expect(isWaitingForChildWork(heldBg, 'working')).toBe(true);
+    expect(actionVerbFor(heldBg, 'working')).toBe('后台等待');
+    expect(actionTargetFor(heldBg, 'working', '后台等待')).toBe('');
+
+    // 3. actionTargetFor strips matching/synonymous Chinese verb prefixes and returns '' outside working
+    expect(actionTargetFor({ toolName: 'read_file', toolDetail: '读取 stage-view.js' }, 'working', '读取')).toBe('stage-view.js');
+    expect(actionTargetFor({ toolName: 'write_file', toolDetail: '写入 plan.json' }, 'working', '编辑')).toBe('plan.json');
+    expect(actionTargetFor({ toolName: 'edit_file', toolDetail: '编辑 workbench.css' }, 'working', '编辑')).toBe('workbench.css');
+    expect(actionTargetFor({ toolName: 'run_command', toolDetail: '执行 pnpm build' }, 'working', '执行')).toBe('pnpm build');
+    expect(actionTargetFor({ toolName: 'grep_search', toolDetail: '检索 actionVerbFor' }, 'working', '检索')).toBe('actionVerbFor');
+    expect(actionTargetFor({ toolName: 'invoke_subagent', toolDetail: '派发 lead-ui' }, 'working', '派发')).toBe('lead-ui');
+    expect(actionTargetFor({ toolName: 'swarm', toolDetail: '结束 lead-ui' }, 'working', '结束')).toBe('lead-ui');
+    expect(actionTargetFor({ toolName: 'read_file', toolDetail: '读取' }, 'working', '读取')).toBe('');
+    expect(actionTargetFor({ toolName: 'edit_file', toolDetail: '写入 ' }, 'working', '编辑')).toBe('');
+    expect(actionTargetFor({ toolName: 'edit_file', toolDetail: '编辑 stage-view.js' }, 'done', '')).toBe('');
+
+    // 4. isTrivialAckPrompt matches only ultra-short confirmations / option picks and preserves real tasks
+    for (const trivial of [
+      '确认', '好的', '好', '可以', '行', '嗯', '要', '开干', '开工', '开始', '开始吧', '继续', '一起做',
+      '可以，开干', '可以，开干！', '直接开工吧', '直接做', '做吧',
+      'ok', 'OK!', 'yes', 'yep', 'sure', 'go', 'do it', 'proceed', 'continue', 'lgtm', 'y',
+      '1', '2', '1 全部',
+    ]) {
+      expect(isTrivialAckPrompt(trivial), `expected trivial: ${trivial}`).toBe(true);
+    }
+    for (const real of [
+      '', '修复移动端输入法', '优化驾驶舱卡片', '开始重构卡片', '继续修 bug',
+      '确认删除旧文件', '好的，改一下样式', '1. 修复移动端输入法', '确认\n第二行',
+    ]) {
+      expect(isTrivialAckPrompt(real), `expected non-trivial: ${real}`).toBe(false);
+    }
+
+    // 5. buildPaneCardModel skips trivial ack prompts in favor of liveContext, avoids duplicating actionTarget/toolDetail, and sets compact properly
+    const trivialWithLive = buildPaneCardModel(entry({ command: 'agy' }), {
+      agentInfo: {
+        agentType: 'antigravity',
+        status: 'working',
+        toolName: 'edit_file',
+        toolDetail: '编辑 stage-view.js',
+        prompt: '可以，开干',
+        lastMessage: '正在更新驾驶舱卡片渲染逻辑',
+      },
+    });
+    expect(trivialWithLive).toMatchObject({
+      status: 'working',
+      actionVerb: '编辑',
+      actionTarget: 'stage-view.js',
+      toolDetail: '编辑 stage-view.js',
+      waitingChildWork: false,
+      primaryText: '正在更新驾驶舱卡片渲染逻辑',
+      compact: false,
+    });
+
+    // When lastMessage repeats toolDetail, prefer non-duplicate summaryText
+    const dedupModel = buildPaneCardModel(entry({ command: 'agy' }), {
+      agentInfo: {
+        agentType: 'antigravity',
+        status: 'working',
+        toolName: 'edit_file',
+        toolDetail: '编辑 stage-view.js',
+        prompt: '确认',
+        lastMessage: '编辑 stage-view.js',
+      },
+      serverSummary: { text: '同步纵深卡与画布卡片动作行' },
+    });
+    expect(dedupModel.actionTarget).toBe('stage-view.js');
+    expect(dedupModel.primaryText).toBe('同步纵深卡与画布卡片动作行');
+
+    // Trivial prompt with no liveContext still falls back to prompt (never blank)
+    const trivialFallback = buildPaneCardModel(entry({ command: 'agy' }), {
+      agentInfo: {
+        agentType: 'antigravity',
+        status: 'working',
+        prompt: '确认',
+      },
+    });
+    expect(trivialFallback.primaryText).toBe('确认');
+    expect(trivialFallback.compact).toBe(false);
+
+    // Target-only working card is non-compact
+    const targetOnly = buildPaneCardModel(entry({ command: 'agy' }), {
+      agentInfo: {
+        agentType: 'antigravity',
+        status: 'working',
+        toolDetail: 'stage-view.js',
+      },
+    });
+    expect(targetOnly).toMatchObject({ actionVerb: '', actionTarget: 'stage-view.js', compact: false });
+
+    // Waiting-for-child card propagates waitingChildWork and suppresses stale toolDetail
+    const waitingCard = buildPaneCardModel(entry({ command: 'agy' }), {
+      agentInfo: {
+        agentType: 'antigravity',
+        status: 'working',
+        heldByChildWork: true,
+        mainStatus: 'done',
+        toolName: 'edit_file',
+        toolDetail: '编辑 stale.js',
+        subagents: [{ id: 'sub-1', name: 'lead-ui', status: 'working' }],
+        prompt: '可以，开干',
+        lastMessage: '已派发前后端并行改造',
+      },
+    });
+    expect(waitingCard).toMatchObject({
+      waitingChildWork: true,
+      actionVerb: '等待子任务',
+      actionTarget: '',
+      primaryText: '已派发前后端并行改造',
+      compact: false,
+    });
   });
 });

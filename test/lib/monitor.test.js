@@ -2298,5 +2298,137 @@ describe('StatusMonitor', () => {
         h.cleanup();
       }
     });
+
+    it('broadcasts agent-status snapshots when main pane changes toolDetail under the same toolName or shifts mainStatus into/out of child-held done', async () => {
+      const nowRef = { now: 1_700_000_600_000 };
+      vi.setSystemTime(nowRef.now);
+      const h = makeMonitorHarness({ nowRef });
+      const rootUuid = '1796007f-0445-4ef3-8c34-bcf28d92cc38';
+      const childUuid = 'dfec22e6-1866-44d6-b39e-a76cc8ec5297';
+      try {
+        h.setTopology({
+          panes: new Map([
+            ['$1', [{ windowIndex: 0, paneId: '%5', command: 'agy', title: 'agy', path: '/repo', pid: 500 }]],
+          ]),
+        });
+        h.agentEvents.ingest({
+          agent: 'antigravity',
+          event: 'PreInvocation',
+          paneId: '%5',
+          tmuxServerPid: '500',
+          serverInstance: '500:1700000000',
+          conversationId: rootUuid,
+          lastUserInput: 'Review backend pipeline',
+        });
+        h.agentEvents.ingest({
+          agent: 'antigravity',
+          event: 'PreToolUse',
+          paneId: '%5',
+          tmuxServerPid: '500',
+          serverInstance: '500:1700000000',
+          conversationId: rootUuid,
+          toolCall: { name: 'read_file', args: { Path: '/repo/lib/agent-events.js' } },
+        });
+        await h.m.poll();
+
+        const agentStatusMsgs = () => h.ws.send.mock.calls
+          .map(([raw]) => JSON.parse(raw))
+          .filter((msg) => msg.type === 'agent-status');
+        expect(agentStatusMsgs().at(-1)?.data?.panes?.['%5']).toMatchObject({
+          status: 'working',
+          mainStatus: 'working',
+          heldByChildWork: false,
+          toolName: 'read_file',
+          toolDetail: '读取 agent-events.js',
+        });
+
+        // 1. Same toolName ('read_file'), different toolDetail ('读取 monitor.js') -> MUST trigger a fresh WS broadcast
+        h.ws.send.mockClear();
+        nowRef.now += 1_000;
+        vi.setSystemTime(nowRef.now);
+        h.agentEvents.ingest({
+          agent: 'antigravity',
+          event: 'PreToolUse',
+          paneId: '%5',
+          tmuxServerPid: '500',
+          serverInstance: '500:1700000000',
+          conversationId: rootUuid,
+          toolCall: { name: 'read_file', args: { Path: '/repo/lib/monitor.js' } },
+        });
+        await h.m.poll();
+        const afterMainDetailChange = agentStatusMsgs();
+        expect(afterMainDetailChange).toHaveLength(1);
+        expect(afterMainDetailChange[0].data.panes['%5']).toMatchObject({
+          status: 'working',
+          mainStatus: 'working',
+          toolName: 'read_file',
+          toolDetail: '读取 monitor.js',
+        });
+
+        // 2. Spawn active subagent, then main emits Stop(fullyIdle=false) -> status stays 'working', mainStatus becomes 'done', heldByChildWork becomes true, toolName/toolDetail cleared -> MUST broadcast
+        nowRef.now += 1_000;
+        vi.setSystemTime(nowRef.now);
+        h.agentEvents.ingest({
+          agent: 'antigravity',
+          event: 'PreToolUse',
+          paneId: '%5',
+          tmuxServerPid: '500',
+          serverInstance: '500:1700000000',
+          conversationId: childUuid,
+          parentConversationId: rootUuid,
+          toolCall: { name: 'edit_file', args: { Path: '/repo/stage-view.js' } },
+        });
+        await h.m.poll();
+
+        h.ws.send.mockClear();
+        nowRef.now += 1_000;
+        vi.setSystemTime(nowRef.now);
+        h.agentEvents.ingest({
+          agent: 'antigravity',
+          event: 'Stop',
+          paneId: '%5',
+          tmuxServerPid: '500',
+          serverInstance: '500:1700000000',
+          conversationId: rootUuid,
+          fullyIdle: false,
+        });
+        await h.m.poll();
+        const afterChildHold = agentStatusMsgs();
+        expect(afterChildHold).toHaveLength(1);
+        expect(afterChildHold[0].data.panes['%5']).toMatchObject({
+          status: 'working',
+          mainStatus: 'done',
+          heldByChildWork: true,
+          toolName: '',
+          toolDetail: '',
+        });
+
+        // 3. Main wakes back up via PreInvocation while child is still active (status/toolName/toolDetail stay unchanged; mainStatus shifts 'done' -> 'working') -> MUST broadcast
+        h.ws.send.mockClear();
+        nowRef.now += 1_000;
+        vi.setSystemTime(nowRef.now);
+        h.agentEvents.ingest({
+          agent: 'antigravity',
+          event: 'PreInvocation',
+          paneId: '%5',
+          tmuxServerPid: '500',
+          serverInstance: '500:1700000000',
+          conversationId: rootUuid,
+          lastUserInput: 'Review backend pipeline',
+        });
+        await h.m.poll();
+        const afterMainResume = agentStatusMsgs();
+        expect(afterMainResume).toHaveLength(1);
+        expect(afterMainResume[0].data.panes['%5']).toMatchObject({
+          status: 'working',
+          mainStatus: 'working',
+          heldByChildWork: false,
+          toolName: '',
+          toolDetail: '',
+        });
+      } finally {
+        h.cleanup();
+      }
+    });
   });
 });

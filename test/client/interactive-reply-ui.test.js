@@ -1601,4 +1601,92 @@ describe('Stage cards child rows & interactive quick-reply (Option 1B)', () => {
     expect(hoverCard.hidden).toBe(false);
     expect(onTeamAction).not.toHaveBeenCalled();
   });
+
+  it('renders live .ahc-action row in #ms-agent-hover-card for working agents, prefers cleanLastMsg over trivial ack prompts, and switches to waiting-child badge', () => {
+    const w = bootUiDom({ withNotifications: false });
+    const now = Date.now();
+    const winObj = {
+      id: '@1',
+      index: 0,
+      name: 'cockpit',
+      panes: [
+        { id: '%10', index: 0, command: 'agy', label: '前端优化', active: true },
+        { id: '%11', index: 1, command: 'claude', label: '总控编排', active: false },
+      ],
+    };
+    w.Store.setWorkspace('local', {
+      provider: 'tmux',
+      instanceId: '10:10',
+      actions: {},
+      sessions: [{ id: '$1', name: 'work', windows: [winObj] }],
+    });
+    w.AgentStatus.setSnapshot('local', {
+      hasAgents: true,
+      serverInstance: '10:10',
+      updatedAt: now,
+      panes: {
+        '%10': {
+          paneId: '%10',
+          agentType: 'antigravity',
+          appKind: 'antigravity',
+          status: 'working',
+          toolName: 'edit_file',
+          toolDetail: '编辑 stage-view.js',
+          prompt: '可以，开干',
+          lastMessage: '正在补齐动作目标并排显示与签名失效',
+          subagents: [{ id: 's1', name: 'ui-check', status: 'working', prompt: '核对亮暗色对比度' }],
+          updatedAt: now - 15_000,
+        },
+        '%11': {
+          paneId: '%11',
+          agentType: 'claude',
+          appKind: 'claude',
+          status: 'working',
+          heldByChildWork: true,
+          mainStatus: 'done',
+          toolName: 'edit_file',
+          toolDetail: '编辑 stale.js',
+          prompt: '直接开工吧',
+          lastMessage: '已将任务分发给两个子代理',
+          subagents: [{ id: 's2', name: 'lead-ui', status: 'working', toolDetail: '编辑 workbench.css' }],
+          updatedAt: now - 120_000,
+        },
+      },
+      windows: {},
+      sessions: {},
+    });
+
+    const anchor = w.document.createElement('button');
+    anchor.getBoundingClientRect = () => ({ left: 10, right: 200, top: 60, bottom: 90, width: 190, height: 30 });
+    w.document.body.appendChild(anchor);
+
+    // 1. Working pane with toolDetail + trivial prompt -> .ahc-action placed between .ahc-head and .ahc-children, summary shows lastMessage
+    expect(w.AppShell.showAgentHoverCard(anchor, { serverId: 'local', sessionId: '$1', windowId: '@1', paneId: '%10' })).toBe(true);
+    const card = w.document.getElementById('ms-agent-hover-card');
+    const sections = [...card.children].map((el) => el.className.split(' ')[0]);
+    expect(sections).toEqual(['ahc-head', 'ahc-action', 'ahc-children', 'ahc-summary']);
+    expect(card.querySelector('.ahc-action-verb')?.textContent).toBe('编辑');
+    expect(card.querySelector('.ahc-action-verb')?.classList.contains('is-waiting-child')).toBe(false);
+    expect(card.querySelector('.ahc-action-target')?.textContent).toBe('stage-view.js');
+    expect(card.querySelector('.ahc-action-target')?.title).toBe('stage-view.js');
+    expect(card.querySelector('.ahc-summary')?.textContent).toBe('正在补齐动作目标并排显示与签名失效');
+    expect(card.querySelector('.ahc-time')?.textContent).toBe('刚刚');
+
+    // 2. Waiting-for-child-work pane -> .ahc-action-verb.is-waiting-child with 等待子任务 and no stale target
+    expect(w.AppShell.showAgentHoverCard(anchor, { serverId: 'local', sessionId: '$1', windowId: '@1', paneId: '%11' })).toBe(true);
+    expect(card.querySelector('.ahc-action-verb.is-waiting-child')?.textContent).toBe('等待子任务');
+    expect(card.querySelector('.ahc-action-target')).toBeNull();
+    expect(card.querySelector('.ahc-summary')?.textContent).toBe('已将任务分发给两个子代理');
+    expect(card.querySelector('.ahc-time')?.textContent).toBe('2m');
+
+    // 3. CSS contracts in workspace.css cover dark, light, and glass backdrop
+    const workspaceCss = read('plugins/ui/client/css/workspace.css');
+    expect(workspaceCss).toContain('.ahc-action {');
+    expect(workspaceCss).toContain('.ahc-action-verb {');
+    expect(workspaceCss).toContain('.ahc-action-target {');
+    expect(workspaceCss).toContain('.ahc-action-verb.is-waiting-child {');
+    expect(workspaceCss).toContain('html[data-color-scheme="light"] .ahc-action');
+    expect(workspaceCss).toContain('html[data-backdrop-active] .ahc-action');
+    expect(workspaceCss).toContain('html[data-backdrop-active][data-color-scheme="light"] .ahc-action');
+  });
 });

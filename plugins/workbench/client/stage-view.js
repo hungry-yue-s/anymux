@@ -1,9 +1,11 @@
 // Spatial Stage View Engine: 5 stage modes, 3-tier Spatial Zoom, and 60fps WAAPI FLIP transitions.
 
 import {
+  actionTargetFor,
   actionVerbFor,
   buildPaneCardModel,
   cleanTerminalLines,
+  isWaitingForChildWork,
   parseInteractivePromptMeta,
   resolveWorkerSummary,
 } from './stage-card-model.js';
@@ -2058,6 +2060,39 @@ function collectGroupMemberPaneIds(groupModel) {
   return ids;
 }
 
+function appendStageActionBadge(doc, container, { verb = '', target = '', waitingChildWork = false } = {}) {
+  const cleanVerb = typeof verb === 'string' ? verb.trim() : '';
+  const cleanTarget = typeof target === 'string' ? target.trim() : '';
+  if (!cleanVerb && !cleanTarget) return null;
+  if (cleanVerb && cleanTarget) {
+    const row = doc.createElement('div');
+    row.className = 'seam-wing-action-row';
+    const verbEl = doc.createElement('span');
+    verbEl.className = 'seam-wing-verb' + (waitingChildWork ? ' is-waiting-child' : '');
+    verbEl.textContent = cleanVerb;
+    const targetEl = doc.createElement('span');
+    targetEl.className = 'seam-wing-action-target';
+    targetEl.textContent = cleanTarget;
+    targetEl.title = cleanTarget;
+    row.append(verbEl, targetEl);
+    container.append(row);
+    return row;
+  }
+  if (cleanVerb) {
+    const verbEl = doc.createElement('span');
+    verbEl.className = 'seam-wing-verb' + (waitingChildWork ? ' is-waiting-child' : '');
+    verbEl.textContent = cleanVerb;
+    container.append(verbEl);
+    return verbEl;
+  }
+  const targetEl = doc.createElement('span');
+  targetEl.className = 'seam-wing-action-target';
+  targetEl.textContent = cleanTarget;
+  targetEl.title = cleanTarget;
+  container.append(targetEl);
+  return targetEl;
+}
+
 export function createWingCard(doc, entry, { status, cardModel, onSelect, onSplitIn, onOpenUrl, onClosePane, enableDrag = false, isActive = false, getDragPayload = null } = {}) {
   const model = cardModel || buildPaneCardModel(entry, { status });
   status = normalizeStageStatus(status ?? model.status);
@@ -2140,17 +2175,16 @@ export function createWingCard(doc, entry, { status, cardModel, onSelect, onSpli
     head.append(compactMeta);
   }
   if (!model.compact) {
-    const hasSummaryBody = Boolean(model.actionVerb || model.primaryText || hasProgress);
+    const hasSummaryBody = Boolean(model.actionVerb || model.actionTarget || model.primaryText || hasProgress);
     const { meta, hasMetaOther } = createCardMetaRow(doc, { model, status, paneId: entry.paneId });
     const summary = doc.createElement('div');
     summary.className = 'seam-wing-summary is-' + (model.primaryTone || 'default')
       + (!hasSummaryBody && !hasMetaOther ? ' is-perf-only' : '');
-    if (model.actionVerb) {
-      const verb = doc.createElement('span');
-      verb.className = 'seam-wing-verb';
-      verb.textContent = model.actionVerb;
-      summary.append(verb);
-    }
+    appendStageActionBadge(doc, summary, {
+      verb: model.actionVerb,
+      target: model.actionTarget,
+      waitingChildWork: Boolean(model.waitingChildWork),
+    });
     if (model.primaryText) {
       const text = doc.createElement('span');
       text.className = 'seam-wing-tail-text';
@@ -2260,9 +2294,13 @@ function resolveWorkerVisualMeta(win, worker, matchedGate, status) {
     ? (matchedGate ? 'approval' : (interactiveMeta.kind || String(info.interactiveKind || '')))
     : '';
   const isQuestion = effectiveStatus === 'needs_you' && isQuestionInteractiveKind(interactiveKind);
+  const waitingChildWork = effectiveStatus === 'needs_you' ? false : isWaitingForChildWork(info, effectiveStatus);
   const actionVerb = effectiveStatus === 'needs_you'
     ? (matchedGate ? '待确认' : interactiveMeta.verb)
     : actionVerbFor(info, effectiveStatus);
+  const actionTarget = effectiveStatus === 'needs_you'
+    ? ''
+    : actionTargetFor(info, effectiveStatus, actionVerb);
   let primaryTone = 'default';
   if (effectiveStatus === 'needs_you') primaryTone = isQuestion ? 'question' : 'attention';
   else if (effectiveStatus === 'failed') primaryTone = 'danger';
@@ -2295,6 +2333,8 @@ function resolveWorkerVisualMeta(win, worker, matchedGate, status) {
     interactiveKind,
     isQuestion,
     actionVerb,
+    actionTarget,
+    waitingChildWork,
     primaryTone,
     summary,
     iconSvg,
@@ -2382,6 +2422,8 @@ function createTeamWingCard(doc, worker, { gates = [], onTeamAction, targetPaneI
     interactiveKind,
     isQuestion,
     actionVerb,
+    actionTarget,
+    waitingChildWork,
     primaryTone,
     summary,
     iconSvg,
@@ -2422,18 +2464,17 @@ function createTeamWingCard(doc, worker, { gates = [], onTeamAction, targetPaneI
 
   card.append(head);
   const { meta, hasMetaOther } = createCardMetaRow(doc, { model: metaModel, status: effectiveStatus, paneId: worker.pane_id || '' });
-  const hasSummaryBody = Boolean(actionVerb || summary);
+  const hasSummaryBody = Boolean(actionVerb || actionTarget || summary);
   const hasMetaRow = Boolean(worker.pane_id || hasMetaOther);
   if (hasSummaryBody || hasMetaRow) {
     const summaryEl = doc.createElement('div');
     summaryEl.className = 'seam-wing-summary is-' + primaryTone
       + (!hasSummaryBody && !hasMetaOther ? ' is-perf-only' : '');
-    if (actionVerb) {
-      const verb = doc.createElement('span');
-      verb.className = 'seam-wing-verb';
-      verb.textContent = actionVerb;
-      summaryEl.append(verb);
-    }
+    appendStageActionBadge(doc, summaryEl, {
+      verb: actionVerb,
+      target: actionTarget,
+      waitingChildWork,
+    });
     if (summary) {
       const text = doc.createElement('span');
       text.className = 'seam-wing-tail-text';
@@ -2975,6 +3016,8 @@ function buildWingCardSignature(entry, { model, status, isActive, enableDrag, ha
     model.contextLevel || '',
     model.contextLevel ? Math.round(model.contextPct) : null,
     model.actionVerb || '',
+    model.actionTarget || '',
+    model.waitingChildWork ? 1 : 0,
     model.primaryText || '',
     model.primaryTone || '',
     showTime ? stageRelativeTime(telemetryAt) : '',
@@ -3836,6 +3879,8 @@ export function refreshDeckBackCards(host, opts = {}) {
     const isQuestion = effectiveStatus === 'needs_you' && isQuestionInteractiveKind(interactiveKind);
     const label = worker ? worker.name || worker.id : model.title;
     const actionVerb = worker ? workerMeta.actionVerb : (model?.actionVerb || '');
+    const actionTarget = worker ? workerMeta.actionTarget : (model?.actionTarget || '');
+    const waitingChildWork = worker ? Boolean(workerMeta.waitingChildWork) : Boolean(model?.waitingChildWork);
     const summary = (worker ? workerMeta.summary : '') || model?.primaryText || '';
     const snippet = worker ? summary.replace(/\s+/g, ' ') || shortWorktreeBadge(worker.worktree_path) : model.spineSnippet;
     const backServerId = worker ? String(worker.server_id || '') : (model?.serverId || '');
@@ -3903,12 +3948,11 @@ export function refreshDeckBackCards(host, opts = {}) {
 
     const body = doc.createElement('div');
     body.className = 'seam-deck-body';
-    if (actionVerb) {
-      const verb = doc.createElement('span');
-      verb.className = 'seam-wing-verb';
-      verb.textContent = actionVerb;
-      body.append(verb);
-    }
+    appendStageActionBadge(doc, body, {
+      verb: actionVerb,
+      target: actionTarget,
+      waitingChildWork,
+    });
     if (summary) {
       const text = doc.createElement('span');
       text.className = 'seam-deck-summary';
@@ -4344,12 +4388,11 @@ export function renderWorkplaneView({ doc, host, entries, activePaneId, workplan
 
     const tail = doc.createElement('div');
     tail.className = 'seam-wp-tail';
-    if (model.actionVerb) {
-      const verb = doc.createElement('span');
-      verb.className = 'seam-wing-verb';
-      verb.textContent = model.actionVerb;
-      tail.append(verb);
-    }
+    appendStageActionBadge(doc, tail, {
+      verb: model.actionVerb,
+      target: model.actionTarget,
+      waitingChildWork: Boolean(model.waitingChildWork),
+    });
     if (model.primaryText) {
       const text = doc.createElement('span');
       text.className = 'seam-wing-tail-text';
@@ -4443,6 +4486,8 @@ export function renderWorkplaneView({ doc, host, entries, activePaneId, workplan
             interactiveKind: workerInteractiveKind,
             isQuestion: workerIsQuestion,
             actionVerb: workerVerb,
+            actionTarget: workerTarget,
+            waitingChildWork: workerWaitingChild,
             summary: workerSummaryText,
             iconSvg: workerIconSvg,
             metaModel: workerMetaModel,
@@ -4474,12 +4519,11 @@ export function renderWorkplaneView({ doc, host, entries, activePaneId, workplan
 
           const wTail = doc.createElement('div');
           wTail.className = 'seam-wp-tail';
-          if (workerVerb) {
-            const verb = doc.createElement('span');
-            verb.className = 'seam-wing-verb';
-            verb.textContent = workerVerb;
-            wTail.append(verb);
-          }
+          appendStageActionBadge(doc, wTail, {
+            verb: workerVerb,
+            target: workerTarget,
+            waitingChildWork: workerWaitingChild,
+          });
           if (workerSummaryText) {
             const text = doc.createElement('span');
             text.className = 'seam-wing-tail-text';

@@ -839,4 +839,220 @@ describe('AgentIcons & AgentStatus UI integration', () => {
     expect(rowAura.querySelector('.agent-state-ico.is-working.is-aura .agent-aura-glow')).not.toBeNull();
     expect(rowAura.querySelector('.agent-app-icon.is-kind-claude')).not.toBeNull();
   });
+
+  it('unifies Chinese relative time formatting across formatRelativeTime, formatRelativeTimeZh, refreshRelativeTimes, and Live Strip', () => {
+    const w = bootSidebarDom();
+    const now = Date.now();
+    // formatRelativeTime returns 刚刚 for < 45s and compact m/h/d afterwards
+    expect(w.AgentIcons.formatRelativeTime(now - 10_000, now)).toBe('刚刚');
+    expect(w.AgentIcons.formatRelativeTime(now - 50_000, now)).toBe('1m');
+    expect(w.AgentIcons.formatRelativeTime(now - 125_000, now)).toBe('2m');
+    expect(w.AgentIcons.formatRelativeTime(now - 2 * 3600_000, now)).toBe('2h');
+    expect(w.AgentIcons.formatRelativeTime(now - 3 * 86400_000, now)).toBe('3d');
+
+    // formatRelativeTimeZh mirrors stageRelativeTime (刚刚 / N 分钟 / N 小时 / N 天)
+    expect(w.AgentIcons.formatRelativeTimeZh(now - 15_000, now)).toBe('刚刚');
+    expect(w.AgentIcons.formatRelativeTimeZh(now - 125_000, now)).toBe('2 分钟');
+    expect(w.AgentIcons.formatRelativeTimeZh(now - 2 * 3600_000, now)).toBe('2 小时');
+    expect(w.AgentIcons.formatRelativeTimeZh(now - 3 * 86400_000, now)).toBe('3 天');
+
+    // refreshRelativeTimes keeps .seam-wing-time in Chinese while updating compact time nodes cleanly
+    const wingJustNow = w.document.createElement('span');
+    wingJustNow.className = 'seam-wing-time';
+    wingJustNow.setAttribute('data-ts', String(now - 10_000));
+    const wingTwoMin = w.document.createElement('span');
+    wingTwoMin.className = 'seam-wing-time';
+    wingTwoMin.setAttribute('data-ts', String(now - 125_000));
+    const liveJustNow = w.document.createElement('span');
+    liveJustNow.className = 'sb-live-time';
+    liveJustNow.setAttribute('data-ts', String(now - 10_000));
+    const liveTwoMin = w.document.createElement('span');
+    liveTwoMin.className = 'sb-live-time';
+    liveTwoMin.setAttribute('data-ts', String(now - 125_000));
+    w.document.body.append(wingJustNow, wingTwoMin, liveJustNow, liveTwoMin);
+
+    w.AgentStatus.refreshRelativeTimes();
+    expect(wingJustNow.textContent).toBe('刚刚');
+    expect(wingTwoMin.textContent).toBe('2 分钟');
+    expect(liveJustNow.textContent).toBe('刚刚');
+    expect(liveTwoMin.textContent).toBe('2m');
+
+    // AgentIcons.isTrivialAckPrompt & AgentIcons.formatLiveAction
+    expect(w.AgentIcons.isTrivialAckPrompt('可以，开干')).toBe(true);
+    expect(w.AgentIcons.isTrivialAckPrompt('1 全部')).toBe(true);
+    expect(w.AgentIcons.isTrivialAckPrompt('修复移动端输入法')).toBe(false);
+    expect(w.AgentIcons.formatLiveAction({
+      status: 'working',
+      toolName: 'read_file',
+      toolDetail: '读取 stage-view.js',
+    })).toEqual({ verb: '读取', target: 'stage-view.js', text: '读取 stage-view.js', waitingChildWork: false });
+    expect(w.AgentIcons.formatLiveAction({
+      status: 'working',
+      toolName: 'exec_command',
+      toolDetail: '执行 git status',
+    })).toEqual({ verb: '执行', target: 'git status', text: '执行 git status', waitingChildWork: false });
+    expect(w.AgentIcons.formatLiveAction({
+      status: 'working',
+      toolName: 'MultiEdit',
+      toolDetail: '编辑 app-shell.js',
+    })).toEqual({ verb: '编辑', target: 'app-shell.js', text: '编辑 app-shell.js', waitingChildWork: false });
+    expect(w.AgentIcons.formatLiveAction({
+      status: 'working',
+      heldByChildWork: true,
+      mainStatus: 'done',
+      toolName: 'edit_file',
+      toolDetail: '编辑 old.js',
+      subagents: [{ id: 's1', name: 'lead-ui', status: 'working' }],
+    })).toEqual({ verb: '等待子任务', target: '', text: '等待子任务', waitingChildWork: true });
+    expect(w.AgentIcons.formatLiveAction({
+      status: 'working',
+      heldByChildWork: true,
+      mainStatus: 'done',
+      toolName: 'run_command',
+      subagents: [],
+      backgroundCommands: ['25m timer'],
+    })).toEqual({ verb: '后台等待', target: '', text: '后台等待', waitingChildWork: true });
+
+    // Live Strip avoids trivial ack prompt, shows waiting-child cue instead of stale tool, includes liveAction in tooltip, and hides 刚刚 time pill
+    w.Store.setWorkspace('local', {
+      provider: 'tmux',
+      instanceId: '1:1',
+      actions: {},
+      sessions: [{
+        id: '$1',
+        name: 'work',
+        windows: [
+          {
+            id: '@1',
+            index: 0,
+            name: 'stage-ui',
+            panes: [
+              { id: '%1', index: 0, command: 'agy', active: true },
+              { id: '%2', index: 1, command: 'claude', label: '主控任务', active: false },
+              { id: '%3', index: 2, command: 'codex', active: false },
+            ],
+          },
+        ],
+      }],
+    });
+    w.AgentStatus.setSnapshot('local', {
+      hasAgents: true,
+      serverInstance: '1:1',
+      updatedAt: now,
+      panes: {
+        '%1': {
+          paneId: '%1', agentType: 'antigravity', appKind: 'antigravity', status: 'working',
+          prompt: '可以，开干', toolName: 'edit_file', toolDetail: '编辑 stage-view.js',
+          lastMessage: '准备修改卡片模型', updatedAt: now - 5_000,
+        },
+        '%2': {
+          paneId: '%2', agentType: 'claude', appKind: 'claude', status: 'working',
+          heldByChildWork: true, mainStatus: 'done', toolName: 'edit_file', toolDetail: '编辑 stale.js',
+          subagents: [{ id: 's1', name: 'worker-1', status: 'working' }],
+          prompt: '并行推进改造', updatedAt: now - 8_000,
+        },
+        '%3': {
+          paneId: '%3', agentType: 'codex', appKind: 'codex', status: 'done',
+          unread: true, prompt: '补齐单测', updatedAt: now - 5_000,
+        },
+      },
+      windows: {},
+      sessions: {},
+    });
+
+    const tree = w.document.getElementById('tree');
+    tree.innerHTML = w.AppShell._renderTree('local', { name: 'terminal', params: { serverId: 'local', sessionId: '$1', windowId: '@1' } });
+    const item1 = tree.querySelector('.sb-live-item[data-pane="%1"]');
+    expect(item1.querySelector('.sb-live-title strong')?.textContent).toBe('编辑 stage-view.js');
+    expect(item1.title).toContain('编辑 stage-view.js');
+
+    const item2 = tree.querySelector('.sb-live-item[data-pane="%2"]');
+    expect(item2.querySelector('.sb-live-title strong')?.textContent).toBe('主控任务');
+    expect(item2.querySelector('.sb-live-cue.is-waiting-child')?.textContent).toBe('等待子任务');
+    expect(item2.title).toContain('等待子任务');
+    expect(item2.title).not.toContain('stale.js');
+
+    // Done-unread item updated < 45s ago omits redundant 刚刚 time pill in Live Strip
+    const item3 = tree.querySelector('.sb-live-item[data-pane="%3"]');
+    expect(item3.querySelector('.sb-live-cue')?.textContent).toBe('已完成');
+    expect(item3.querySelector('.sb-live-time')).toBeNull();
+  });
+
+  it('invalidates AgentStatus _snapshotSignature when toolDetail, mainStatus, heldByChildWork, or subagent toolDetail/task changes while ignoring pure updatedAt ticks', () => {
+    const w = bootSidebarDom();
+    const now = Date.now();
+    const onChanged = vi.fn();
+    const renderSpy = vi.spyOn(w.AppShell, 'render').mockImplementation(() => {});
+    w.addEventListener('agent-status-changed', onChanged);
+
+    const makeSnap = (panePatch = {}, ts = now) => ({
+      hasAgents: true,
+      serverInstance: '1:1',
+      updatedAt: ts,
+      panes: {
+        '%1': {
+          paneId: '%1',
+          agentType: 'antigravity',
+          appKind: 'antigravity',
+          status: 'working',
+          mainStatus: 'working',
+          heldByChildWork: false,
+          toolName: 'read_file',
+          toolDetail: '读取 a.js',
+          subagentCount: 1,
+          subagents: [{ id: 's1', name: 'lead-ui', status: 'working', task: '初始任务', toolName: 'read_file', toolDetail: '读取 x.js', updatedAt: ts }],
+          updatedAt: ts,
+          ...panePatch,
+        },
+      },
+      windows: { '@1': { windowId: '@1', status: 'working', appKind: 'antigravity', agentCount: 1, updatedAt: ts } },
+      sessions: { '$1': { sessionId: '$1', sessionName: 'work', status: 'working', appKind: 'antigravity', agentCount: 1, updatedAt: ts } },
+    });
+
+    w.AgentStatus.setSnapshot('local', makeSnap({}, now));
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(renderSpy).toHaveBeenCalledTimes(1);
+
+    // Pure updatedAt tick must NOT trigger redundant UI updates
+    w.AgentStatus.setSnapshot('local', makeSnap({}, now + 5_000));
+    expect(onChanged).toHaveBeenCalledTimes(1);
+    expect(renderSpy).toHaveBeenCalledTimes(1);
+
+    // Same toolName with updated toolDetail MUST trigger UI update
+    w.AgentStatus.setSnapshot('local', makeSnap({ toolDetail: '读取 b.js' }, now + 6_000));
+    expect(onChanged).toHaveBeenCalledTimes(2);
+    expect(renderSpy).toHaveBeenCalledTimes(2);
+
+    // Same status='working' shifting mainStatus/heldByChildWork into waiting-child-work MUST trigger UI update
+    w.AgentStatus.setSnapshot('local', makeSnap({
+      mainStatus: 'done',
+      heldByChildWork: true,
+      toolName: '',
+      toolDetail: '',
+    }, now + 7_000));
+    expect(onChanged).toHaveBeenCalledTimes(3);
+    expect(renderSpy).toHaveBeenCalledTimes(3);
+
+    // Subagent toolDetail update MUST trigger UI update
+    w.AgentStatus.setSnapshot('local', makeSnap({
+      mainStatus: 'done',
+      heldByChildWork: true,
+      toolName: '',
+      toolDetail: '',
+      subagents: [{ id: 's1', name: 'lead-ui', status: 'working', task: '初始任务', toolName: 'edit_file', toolDetail: '编辑 stage-view.js', updatedAt: now + 8_000 }],
+    }, now + 8_000));
+    expect(onChanged).toHaveBeenCalledTimes(4);
+    expect(renderSpy).toHaveBeenCalledTimes(4);
+
+    // Subagent task update MUST trigger UI update
+    w.AgentStatus.setSnapshot('local', makeSnap({
+      mainStatus: 'done',
+      heldByChildWork: true,
+      toolName: '',
+      toolDetail: '',
+      subagents: [{ id: 's1', name: 'lead-ui', status: 'working', task: '补充悬停卡测试', toolName: 'edit_file', toolDetail: '编辑 stage-view.js', updatedAt: now + 9_000 }],
+    }, now + 9_000));
+    expect(onChanged).toHaveBeenCalledTimes(5);
+    expect(renderSpy).toHaveBeenCalledTimes(5);
+  });
 });

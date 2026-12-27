@@ -1241,4 +1241,180 @@ describe('agent-status core detection and fusion', () => {
     expect(fusedFallback.subagents).toEqual([richSubagent]);
     expect(fusedFallback.subagents[0]).not.toBe(fusedRich.subagents[0]);
   });
+
+  it('forwards main-pane toolDetail, prevents cross-tool leakage, and forces empty toolName/toolDetail when waiting on child work', () => {
+    const now = 10_000_000;
+    const pane = { id: '%64', command: 'agy', title: 'agy', path: '/repo', windowId: '@6' };
+    const proc = { agentType: 'antigravity', pid: 604, command: 'agy' };
+
+    // 1. Working hook forwards toolName and toolDetail
+    const reading = fusePaneAgentStatus({
+      pane,
+      processMatch: proc,
+      hookState: {
+        origin: 'hook',
+        status: 'working',
+        mainStatus: 'working',
+        agentType: 'antigravity',
+        toolName: 'read_file',
+        toolDetail: '读取 stage-view.js',
+        updatedAt: now,
+      },
+      now,
+    });
+    expect(reading).toMatchObject({
+      status: 'working',
+      mainStatus: 'working',
+      heldByChildWork: false,
+      toolName: 'read_file',
+      toolDetail: '读取 stage-view.js',
+    });
+
+    // 2. Same toolName with omitted toolDetail or non-hook screen poll preserves prevStatus.toolDetail
+    const sameToolOmitted = fusePaneAgentStatus({
+      pane,
+      processMatch: proc,
+      hookState: {
+        origin: 'hook',
+        status: 'working',
+        mainStatus: 'working',
+        agentType: 'antigravity',
+        toolName: 'read_file',
+        updatedAt: now + 500,
+      },
+      prevStatus: reading,
+      now: now + 500,
+    });
+    expect(sameToolOmitted).toMatchObject({
+      toolName: 'read_file',
+      toolDetail: '读取 stage-view.js',
+    });
+
+    const nonHookPoll = fusePaneAgentStatus({
+      pane,
+      processMatch: proc,
+      hookState: null,
+      screenMatch: { status: 'working', model: '', source: 'screen' },
+      prevStatus: reading,
+      now: now + 1_000,
+    });
+    expect(nonHookPoll).toMatchObject({
+      status: 'working',
+      toolName: 'read_file',
+      toolDetail: '读取 stage-view.js',
+    });
+
+    // 3. Switching toolName without toolDetail clears stale prevStatus.toolDetail (no cross-tool leakage)
+    const switchedTool = fusePaneAgentStatus({
+      pane,
+      processMatch: proc,
+      hookState: {
+        origin: 'hook',
+        status: 'working',
+        mainStatus: 'working',
+        agentType: 'antigravity',
+        toolName: 'run_command',
+        updatedAt: now + 1_500,
+      },
+      prevStatus: reading,
+      now: now + 1_500,
+    });
+    expect(switchedTool).toMatchObject({
+      status: 'working',
+      toolName: 'run_command',
+      toolDetail: '',
+    });
+
+    // 4. Explicit empty toolDetail with empty toolName (e.g. after UserPromptSubmit) clears both stale toolName and toolDetail
+    const clearedDetail = fusePaneAgentStatus({
+      pane,
+      processMatch: proc,
+      hookState: {
+        origin: 'hook',
+        status: 'working',
+        mainStatus: 'working',
+        agentType: 'antigravity',
+        toolName: '',
+        toolDetail: '',
+        updatedAt: now + 2_000,
+      },
+      prevStatus: reading,
+      now: now + 2_000,
+    });
+    expect(clearedDetail.toolName).toBe('');
+    expect(clearedDetail.toolDetail).toBe('');
+
+    // 5. Pending approval debounce preserves prior toolName and toolDetail
+    const debouncedApproval = fusePaneAgentStatus({
+      pane,
+      processMatch: proc,
+      hookState: {
+        origin: 'hook',
+        status: 'permission',
+        pendingApprovalDebounce: true,
+        agentType: 'antigravity',
+        toolName: 'ask_permission',
+        toolDetail: '允许执行 rm',
+        updatedAt: now + 2_500,
+      },
+      prevStatus: reading,
+      now: now + 2_500,
+    });
+    expect(debouncedApproval).toMatchObject({
+      status: 'working',
+      mainStatus: 'working',
+      toolName: 'read_file',
+      toolDetail: '读取 stage-view.js',
+    });
+
+    // 6. Defense-in-depth: heldByChildWork && mainStatus === 'done' forces empty toolName and toolDetail even with stale hook/prevStatus
+    const waitingChildren = fusePaneAgentStatus({
+      pane,
+      processMatch: proc,
+      hookState: {
+        origin: 'hook',
+        status: 'working',
+        mainStatus: 'done',
+        heldByChildWork: true,
+        agentType: 'antigravity',
+        toolName: 'write_file',
+        toolDetail: '写入 stale.js',
+        subagentCount: 1,
+        subagents: [{ id: 'child-1', state: 'working', status: 'working', name: 'worker-1' }],
+        updatedAt: now + 3_000,
+      },
+      prevStatus: reading,
+      now: now + 3_000,
+    });
+    expect(waitingChildren).toMatchObject({
+      status: 'working',
+      mainStatus: 'done',
+      heldByChildWork: true,
+      toolName: '',
+      toolDetail: '',
+      subagentCount: 1,
+    });
+
+    // 7. Non-working/non-permission terminal status clears toolDetail
+    const doneState = fusePaneAgentStatus({
+      pane,
+      processMatch: proc,
+      hookState: {
+        origin: 'hook',
+        status: 'done',
+        mainStatus: 'done',
+        agentType: 'antigravity',
+        toolName: 'read_file',
+        toolDetail: '读取 stage-view.js',
+        updatedAt: now + 4_000,
+      },
+      prevStatus: reading,
+      now: now + 4_000,
+    });
+    expect(doneState).toMatchObject({
+      status: 'done',
+      toolName: '',
+      toolDetail: '',
+    });
+  });
 });
