@@ -1299,4 +1299,149 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
     api.unmount();
     dom.window.close();
   });
+
+  it('switches mobile view to the newly created pane from header "..." -> "新建 / 打开…" and handles mobile PanePicker rich kinds cleanly', async () => {
+    const dom = new JSDOM('<header class="mobile-header"></header><main id="host"></main>', {
+      url: 'https://panel.test',
+      runScripts: 'outside-only',
+    });
+    const win = dom.window;
+    win.eval(readFileSync('plugins/ui/client/js/icon-registry.js', 'utf8'));
+    win.eval(readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
+
+    const remote = { instanceId: '42:123', sessionId: '$1', windowId: '@3', paneId: '%15' };
+    const postSpy = vi.fn(async (_url, body) => ({
+      id: body?.mode === 'standalone' ? '%99' : '%100',
+      parked: body?.mode === 'standalone',
+      physicalWindowId: body?.mode === 'standalone' ? '@44' : '@3',
+    }));
+    win.Api = {
+      nodeUrl: (server, path) => '/n/' + server + path,
+      workspaceUrl: (server, path) => '/n/' + server + '/api/workspace' + path,
+      get: vi.fn(async (url) => {
+        if (url.includes('/api/files/info')) return { success: true, data: { absPath: '/srv/repo', isDirectory: true } };
+        if (url.includes('/api/files/index')) return { root: '/srv/repo', files: ['README.md'] };
+        if (url.includes('/api/git/status')) return { root: '/srv/repo' };
+        return { available: true, protocol: 1 };
+      }),
+      post: postSpy,
+      del: vi.fn(),
+    };
+    win.Router = { go: vi.fn() };
+    win.MobileUI = { isMobile: () => true };
+
+    const openMobileDirInDock = vi.fn(async () => 'activated');
+    const openDocked = vi.fn(async () => 'activated');
+    const blockOpen = vi.fn(() => ({ id: 'blk-1' }));
+    win.FilePreview = { openMobileDirInDock, openDocked };
+    win.BlockHost = { open: blockOpen };
+
+    const events = [];
+    const sessions = [];
+    class MockSession {
+      constructor(globalObj, options) {
+        this.options = options;
+        this.target = options.target;
+        this.status = 'live';
+        this.activePaneId = '%15';
+        this.parkedStageSupported = true;
+        this.context = { ...options.target, paneId: '%15', command: 'agy', cwd: '/srv/repo' };
+        this.term = { options: { fontSize: 14 }, textarea: globalObj.document.createElement('textarea'), getSelection: () => '' };
+        options.container.append(this.term.textarea);
+        this.ready = Promise.resolve();
+        this.focusSpy = vi.fn();
+        sessions.push(this);
+      }
+      requestContext() { return Promise.resolve(this.context); }
+      getPaneMeta() { return { command: 'agy', cwd: '/srv/repo' }; }
+      measureStageTargetGrid() { return { cols: 57, rows: 39 }; }
+      recordStageNewPaneIntent(intent) { events.push(['record', intent]); }
+      confirmStageNewPane(paneId, intent) { events.push(['confirm', paneId, intent]); }
+      setStickyModifier() {}
+      applyMobileKeyboardLift() {}
+      fit() {}
+      setVisible() {}
+      focus() { this.focusSpy(); }
+      paste() { return true; }
+      send() { return true; }
+      dispose() { this.disposed = true; }
+    }
+
+    const host = win.document.getElementById('host');
+    const api = createWorkbench(win, { storageScope: 'test-mobile-new-pane', Session: MockSession });
+    const view = await api.create({ serverId: 'local', ...remote });
+    await api.render('local', view.id, { container: host });
+    sessions[0].options.onContext(sessions[0].context);
+
+    // 1. Entry B: "..." menu -> "新建 / 打开…" -> PanePicker -> "创建终端" records intent before POST and confirms created id
+    const wbMenu = win.document.querySelector('.wb-workbench-menu');
+    const newItem = [...wbMenu.querySelectorAll('.wb-menu-item')].find((b) => b.dataset.wbRole === 'new-or-split');
+    expect(newItem.textContent.trim()).toBe('新建 / 打开…');
+    newItem.click();
+    await new Promise((r) => setTimeout(r, 10));
+    expect(win.document.querySelector('.wb-pane-picker-title')?.textContent).toBe('新建 / 打开');
+    win.document.querySelector('.wb-pane-picker-confirm').click();
+    await vi.waitFor(() => {
+      expect(events).toContainEqual(['confirm', '%99', { mode: 'standalone' }]);
+    });
+    expect(events[0]).toEqual(['record', { mode: 'standalone' }]);
+    expect(postSpy).toHaveBeenCalledWith(
+      expect.stringContaining('/windows/%403/panes'),
+      expect.objectContaining({ paneId: '%15', direction: 'horizontal', mode: 'standalone', keepStage: true, cols: 57, rows: 39 }),
+    );
+
+    // 2. Cancelling PanePicker on mobile never steals focus / pops soft keyboard
+    const cancelPromise = api.split('horizontal', '%15', { interactive: true, allowStandalone: true });
+    await new Promise((r) => setTimeout(r, 10));
+    win.document.querySelector('.wb-pane-picker-cancel').click();
+    await expect(cancelPromise).resolves.toBeNull();
+    expect(sessions[0].focusSpy).not.toHaveBeenCalled();
+
+    // 3. Legacy non-parked fallback split on mobile STILL records & confirms the created pane so preserveLocalPane yields
+    events.length = 0;
+    sessions[0].parkedStageSupported = false;
+    await api.split('horizontal', '%15', { skipPicker: true });
+    expect(events).toEqual([
+      ['record', { mode: 'split' }],
+      ['confirm', '%100', { mode: 'split' }],
+    ]);
+    sessions[0].parkedStageSupported = true;
+
+    // 4. Mobile PanePicker -> "doc" with directory defaultCwd routes to openMobileDirInDock (not openDocked)
+    const suspendSpy = vi.spyOn(win.AnymuxBackStack, 'suspendRecycle');
+    const resumeSpy = vi.spyOn(win.AnymuxBackStack, 'resumeRecycle');
+    const docPromise = api.split('horizontal', '%15', { interactive: true, allowStandalone: true });
+    await new Promise((r) => setTimeout(r, 10));
+    win.document.querySelector('[data-picker-kind="doc"]').click();
+    expect(win.document.querySelector('.wb-pane-picker-param').value).toBe('/srv/repo');
+    win.document.querySelector('.wb-pane-picker-confirm').click();
+    await docPromise;
+    expect(openMobileDirInDock).toHaveBeenCalledWith('/srv/repo', '%15', { source: { serverId: 'local', paneId: '%15' } });
+    expect(openDocked).not.toHaveBeenCalled();
+    expect(suspendSpy).toHaveBeenCalled();
+    expect(resumeSpy).toHaveBeenCalled();
+
+    // 5. Mobile PanePicker -> "diff" respects explicit path input
+    const diffPromise = api.split('horizontal', '%15', { interactive: true, allowStandalone: true });
+    await new Promise((r) => setTimeout(r, 10));
+    win.document.querySelector('[data-picker-kind="diff"]').click();
+    win.document.querySelector('.wb-pane-picker-param').value = '/srv/custom-repo';
+    win.document.querySelector('.wb-pane-picker-confirm').click();
+    await diffPromise;
+    expect(blockOpen).toHaveBeenCalledWith('git', { path: '/srv/custom-repo', paneId: '%15' }, { mode: 'dock' });
+
+    // 6. Mobile PanePicker -> "browser" with empty URL opens browser start page directly without re-opening PanePicker
+    blockOpen.mockClear();
+    const browserPromise = api.split('horizontal', '%15', { interactive: true, allowStandalone: true });
+    await new Promise((r) => setTimeout(r, 10));
+    win.document.querySelector('[data-picker-kind="browser"]').click();
+    win.document.querySelector('.wb-pane-picker-param').value = '';
+    win.document.querySelector('.wb-pane-picker-confirm').click();
+    await browserPromise;
+    expect(win.document.querySelector('.wb-pane-picker-overlay')).toBeNull();
+    expect(blockOpen).toHaveBeenCalledWith('browser', { paneId: '%15' }, { mode: 'dock' });
+
+    api.unmount();
+    dom.window.close();
+  });
 });

@@ -337,7 +337,7 @@ export function createWorkbench(global, options = {}) {
         maxLabelLen: PANE_LABEL_MAX_LEN,
       });
       if (choice === null) {
-        mounted?.session?.focus?.();
+        if (!mobile()) mounted?.session?.focus?.();
         return null;
       }
       return choice;
@@ -361,7 +361,7 @@ export function createWorkbench(global, options = {}) {
         maxLength: PANE_LABEL_MAX_LEN,
       });
       if (raw === null) {
-        mounted?.session?.focus?.();
+        if (!mobile()) mounted?.session?.focus?.();
         return null;
       }
       return String(raw).trim().slice(0, PANE_LABEL_MAX_LEN);
@@ -593,64 +593,81 @@ export function createWorkbench(global, options = {}) {
     }
     syncMobileMenuItems(owner);
   }
-  async function openMobilePreview(kind, { paneId = null, payload = null } = {}) {
+  async function openMobilePreview(kind, { paneId = null, payload = null, fromPicker = false } = {}) {
     const current = context();
     const targetPane = paneId || current.paneId;
     if (!current.serverId || !targetPane) return null;
-    if (kind === 'doc') {
-      const rawPath = typeof payload?.path === 'string' ? payload.path.trim() : '';
-      if (!rawPath || rawPath === '.') {
-        if (typeof global.FilePreview?.openMobileDirInDock === 'function') {
-          return global.FilePreview.openMobileDirInDock('.', targetPane, { source: { serverId: current.serverId, paneId: targetPane } });
+    const backStack = global.AnymuxBackStack;
+    const suspended = Boolean(backStack && typeof backStack.suspendRecycle === 'function' && typeof backStack.resumeRecycle === 'function');
+    if (suspended) backStack.suspendRecycle();
+    try {
+      if (kind === 'doc') {
+        const rawPath = typeof payload?.path === 'string' ? payload.path.trim() : '';
+        if (!rawPath || rawPath === '.') {
+          if (typeof global.FilePreview?.openMobileDirInDock === 'function') {
+            return global.FilePreview.openMobileDirInDock('.', targetPane, { source: { serverId: current.serverId, paneId: targetPane } });
+          }
+          if (typeof global.FilePreview?.openFile === 'function') {
+            return global.FilePreview.openFile('.', targetPane, { source: { serverId: current.serverId, paneId: targetPane } });
+          }
+          return null;
+        }
+        let absPath = rawPath;
+        let isDirectory = false;
+        if (typeof global.Api?.get === 'function') {
+          try {
+            const qs = '?path=' + encodeURIComponent(rawPath) + '&paneId=' + encodeURIComponent(targetPane);
+            const info = await global.Api.get(nodeUrl(current.serverId, '/api/files/info' + qs));
+            const resolved = info?.data && typeof info.data === 'object' ? info.data : info;
+            if (resolved?.absPath || resolved?.path) absPath = resolved.absPath || resolved.path;
+            isDirectory = Boolean(resolved?.isDirectory);
+          } catch { /* fall back to rawPath */ }
+        }
+        if (isDirectory && typeof global.FilePreview?.openMobileDirInDock === 'function') {
+          return global.FilePreview.openMobileDirInDock(absPath, targetPane, { source: { serverId: current.serverId, paneId: targetPane } });
+        }
+        if (typeof global.FilePreview?.openDocked === 'function') {
+          const res = await global.FilePreview.openDocked(absPath, targetPane, {
+            ...(payload?.fragment ? { fragment: payload.fragment } : {}),
+            activate: true,
+            revealOverlay: true,
+            source: { serverId: current.serverId, paneId: targetPane },
+          });
+          if (res && res !== 'busy' && res !== 'unavailable') return res;
         }
         if (typeof global.FilePreview?.openFile === 'function') {
-          return global.FilePreview.openFile('.', targetPane, { source: { serverId: current.serverId, paneId: targetPane } });
+          return global.FilePreview.openFile(absPath, targetPane, { source: { serverId: current.serverId, paneId: targetPane } });
         }
         return null;
       }
-      let absPath = rawPath;
-      if (!rawPath.startsWith('/') && typeof global.Api?.get === 'function') {
-        try {
-          const qs = '?path=' + encodeURIComponent(rawPath) + '&paneId=' + encodeURIComponent(targetPane);
-          const info = await global.Api.get(nodeUrl(current.serverId, '/api/files/info' + qs));
-          absPath = info?.absPath || info?.path || rawPath;
-        } catch { /* fall back to rawPath */ }
+      if (kind === 'diff') {
+        const explicitPath = typeof payload?.path === 'string' ? payload.path.trim() : '';
+        if (explicitPath && explicitPath !== '.' && typeof global.BlockHost?.open === 'function') {
+          return global.BlockHost.open('git', { path: explicitPath, paneId: targetPane }, { mode: 'dock' });
+        }
+        return api.openGitPreview({ paneId: targetPane, mode: 'sidebar' });
       }
-      if (typeof global.FilePreview?.openDocked === 'function') {
-        const res = await global.FilePreview.openDocked(absPath, targetPane, {
-          ...(payload?.fragment ? { fragment: payload.fragment } : {}),
-          activate: true,
-          revealOverlay: true,
-          source: { serverId: current.serverId, paneId: targetPane },
-        });
-        if (res && res !== 'busy' && res !== 'unavailable') return res;
-      }
-      if (typeof global.FilePreview?.openFile === 'function') {
-        return global.FilePreview.openFile(absPath, targetPane, { source: { serverId: current.serverId, paneId: targetPane } });
+      if (kind === 'browser') {
+        let url = typeof payload?.url === 'string' ? payload.url.trim() : '';
+        if (!url && !fromPicker) {
+          const choice = await promptPaneChoice({
+            title: '打开网页预览',
+            defaultKind: 'browser',
+            hidePlacement: true,
+            paneId: targetPane,
+          });
+          if (!choice) return null;
+          url = typeof choice.payload?.url === 'string' ? choice.payload.url.trim() : '';
+        }
+        if (typeof global.BlockHost?.open !== 'function') {
+          throw new Error('当前环境未加载网页预览');
+        }
+        return global.BlockHost.open('browser', { ...(url ? { url } : {}), paneId: targetPane }, { mode: 'dock' });
       }
       return null;
+    } finally {
+      if (suspended) backStack.resumeRecycle();
     }
-    if (kind === 'diff') {
-      return api.openGitPreview({ paneId: targetPane, mode: 'sidebar' });
-    }
-    if (kind === 'browser') {
-      let url = typeof payload?.url === 'string' ? payload.url.trim() : '';
-      if (!url) {
-        const choice = await promptPaneChoice({
-          title: '打开网页预览',
-          defaultKind: 'browser',
-          hidePlacement: true,
-          paneId: targetPane,
-        });
-        if (!choice) return null;
-        url = typeof choice.payload?.url === 'string' ? choice.payload.url.trim() : '';
-      }
-      if (typeof global.BlockHost?.open !== 'function') {
-        throw new Error('当前环境未加载网页预览');
-      }
-      return global.BlockHost.open('browser', { ...(url ? { url } : {}), paneId: targetPane }, { mode: 'dock' });
-    }
-    return null;
   }
   function placeToolbar(owner) {
     const topbar = doc.getElementById('ms-topbar');
@@ -1411,7 +1428,7 @@ export function createWorkbench(global, options = {}) {
               resolvedDirection = choice.direction;
             }
             if (mobile() && kind && kind !== 'terminal') {
-              return openMobilePreview(kind, { paneId, payload });
+              return openMobilePreview(kind, { paneId, payload, fromPicker: uiInteractive });
             }
             const useStandaloneParked = Boolean(owner.session?.parkedStageSupported)
               && (resolvedDirection === 'standalone' || (!resolvedDirection && mode === 'standalone'));
@@ -2334,7 +2351,7 @@ export function createWorkbench(global, options = {}) {
       }
       if (resolvedKind !== 'terminal') {
         if (mobile()) {
-          return openMobilePreview(resolvedKind, { paneId: targetPaneId, payload });
+          return openMobilePreview(resolvedKind, { paneId: targetPaneId, payload, fromPicker: shouldPick });
         }
         const splitDir = resolvedDirection === 'vertical' ? 'vertical' : 'horizontal';
         const standaloneOpts = resolvedDirection === 'standalone' && mounted?.session?.parkedStageSupported
@@ -2371,13 +2388,19 @@ export function createWorkbench(global, options = {}) {
       }
       const selected = await api.focusedContext();
       if (context().key !== selected.key) throw new Error('工作台焦点已变化，请重新分窗');
-      const standaloneOpts = resolvedDirection === 'standalone' && mounted?.session?.parkedStageSupported
-        ? buildStandalonePaneOpts(mounted)
+      const owner = mounted;
+      const standaloneOpts = resolvedDirection === 'standalone' && owner?.session?.parkedStageSupported
+        ? buildStandalonePaneOpts(owner)
         : {};
+      const effectiveMode = (standaloneOpts.mode || options?.mode) === 'standalone' ? 'standalone' : 'split';
+      const shouldFocusNewPane = effectiveMode === 'standalone' || mobile();
       if (resolvedDirection !== 'standalone') options?.onBeforeRequest?.();
+      if (shouldFocusNewPane) {
+        owner?.session?.recordStageNewPaneIntent?.({ mode: effectiveMode });
+      }
       const postDir = resolvedDirection === 'vertical' ? 'vertical' : 'horizontal';
       const path = '/windows/' + encodeURIComponent(selected.windowId) + '/panes';
-      return global.Api.post(workspaceApiUrl(selected.serverId, path), {
+      const created = await global.Api.post(workspaceApiUrl(selected.serverId, path), {
         paneId: targetPaneId || selected.paneId,
         direction: postDir,
         ...(standaloneOpts.mode || options?.mode ? { mode: standaloneOpts.mode || options.mode } : {}),
@@ -2388,6 +2411,10 @@ export function createWorkbench(global, options = {}) {
         ...(options?.command ? { command: options.command } : {}),
         ...(label ? { label } : {}),
       });
+      if (created?.id && shouldFocusNewPane && mounted === owner) {
+        owner?.session?.confirmStageNewPane?.(created.id, { mode: effectiveMode });
+      }
+      return created;
     },
     async splitRich({ direction = 'horizontal', paneId = null, kind = 'browser', payload = '', label, mode, keepStage, cols, rows, cwd, command, skipPicker = false, onBeforeRequest } = {}) {
       if (!['horizontal', 'vertical'].includes(direction)) throw new Error('无效分割方向');
@@ -2397,9 +2424,15 @@ export function createWorkbench(global, options = {}) {
       if (resolvedLabel === null) return null;
       const selected = await api.focusedContext();
       if (context().key !== selected.key) throw new Error('工作台焦点已变化，请重新分窗');
+      const owner = mounted;
+      const effectiveMode = mode === 'standalone' ? 'standalone' : 'split';
+      const shouldFocusNewPane = effectiveMode === 'standalone' || mobile();
       onBeforeRequest?.();
+      if (shouldFocusNewPane) {
+        owner?.session?.recordStageNewPaneIntent?.({ mode: effectiveMode });
+      }
       const path = '/windows/' + encodeURIComponent(selected.windowId) + '/panes';
-      return global.Api.post(workspaceApiUrl(selected.serverId, path), {
+      const created = await global.Api.post(workspaceApiUrl(selected.serverId, path), {
         paneId: paneId || selected.paneId,
         direction,
         kind,
@@ -2412,6 +2445,10 @@ export function createWorkbench(global, options = {}) {
         ...(payload ? { payload } : {}),
         ...(resolvedLabel ? { label: resolvedLabel } : {}),
       });
+      if (created?.id && shouldFocusNewPane && mounted === owner) {
+        owner?.session?.confirmStageNewPane?.(created.id, { mode: effectiveMode });
+      }
+      return created;
     },
     async setPaneKind({ paneId = null, kind, payload, label } = {}) {
       const current = context();

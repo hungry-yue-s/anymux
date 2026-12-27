@@ -36,6 +36,9 @@ export function apply(ctx, config = {}) {
     ctx.on('status/tmux-restarted', (info) => {
       if (info?.nextInstance) stageViewStore.setServerInstance(info.nextInstance).catch(() => {});
     });
+    ctx.on('workspace/pane-created', ({ windowId } = {}) => {
+      if (windowId) pool.reconcileWindow?.(windowId)?.catch?.(() => {});
+    });
     ctx.on('workspace/window-closed', ({ windowId } = {}) => {
       if (windowId) stageViewStore.forgetWindow(windowId).catch(() => {});
     });

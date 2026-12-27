@@ -12,6 +12,7 @@ import {
   createTmuxApi,
 } from '../../lib/tmux.js';
 import { WorkspaceService } from '../../lib/workspace/service.js';
+import { ControlPool } from '../../lib/terminal/control-pool.js';
 import { SessionProtection } from '../../lib/session-protection/service.js';
 import { parseSnapshot } from '../../lib/session-protection/snapshot.js';
 import { restoreSession } from '../../lib/session-protection/restore.js';
@@ -485,6 +486,69 @@ describe('Option C2 parked-stage real isolated tmux integration', () => {
     expect(sess2.windows).toHaveLength(1);
     expect(sess2.windows[0].panes).toHaveLength(6);
     expect(sess2.windows[0].stagePaneIds).toEqual(expect.arrayContaining([stagePaneId, stageSplit.id]));
+
+    // (e) Real WorkspaceService onChange emits createdWindowId/createdPaneId/createdParked for mobile standalone keepStage creation;
+    // when patched tmux snapshots are available, also verify ControlPool.reconcileWindow pushes the parked pane over live WS.
+    const onChangeEvents = [];
+    const prevOnChange = wsSvc._onChange;
+    const pool = new ControlPool({
+      tmux: api,
+      workspace: wsSvc,
+      args: ['-L', SOCKET_NAME],
+      env: CLEAN_ENV,
+      outputBatchMs: 10,
+      zoomSettleMaxMs: 250,
+    });
+    const cap = await pool.windowStreamCapability();
+    wsSvc._onChange = (_rev, meta) => {
+      onChangeEvents.push(meta);
+      if (meta?.createdWindowId && cap.available) {
+        pool.reconcileWindow(meta.createdWindowId).catch(() => {});
+      }
+      prevOnChange?.(_rev, meta);
+    };
+    const layouts = [];
+    let lease = null;
+    if (cap.available) {
+      const instanceId = await api.getServerInstance();
+      lease = await pool.subscribeWindow({ instanceId, sessionId, windowId: hostWinId }, (frame) => {
+        if (frame && frame.type === 'layout') layouts.push(frame);
+      });
+    }
+    try {
+      layouts.length = 0;
+      const mobileCreated = await wsSvc.splitPane(hostWinId, {
+        paneId: stagePaneId,
+        mode: 'standalone',
+        keepStage: true,
+        cols: 57,
+        rows: 37,
+        label: '手机新建实测',
+      });
+      expect(mobileCreated.parked).toBe(true);
+      expect(onChangeEvents.at(-1)).toMatchObject({
+        paneLabelChanged: true,
+        createdPaneId: mobileCreated.id,
+        createdWindowId: hostWinId,
+        createdParked: true,
+      });
+      if (cap.available) {
+        await waitFor(
+          () => layouts.some((l) => l.panes.some((p) => p.id === mobileCreated.id && p.parked === true)),
+          { timeoutMs: 4000 },
+        );
+        const latest = layouts.at(-1);
+        expect(latest.panes.find((p) => p.id === mobileCreated.id)).toMatchObject({
+          id: mobileCreated.id,
+          parked: true,
+          physicalWindowId: mobileCreated.physicalWindowId,
+          label: '手机新建实测',
+        });
+      }
+    } finally {
+      lease?.close();
+      pool.dispose();
+    }
 
     await rawTmux(['kill-session', '-t', sessionId]);
   }, 30000);

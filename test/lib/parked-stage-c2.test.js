@@ -982,5 +982,135 @@ describe('Option C2 parked-stage unit tests', () => {
       leaseNoBorder.close();
       noBorder.pool.dispose();
     });
+
+    it('reconciles open window stream via pool.reconcileWindow() after WorkspaceService.splitPane creates a parked pane (eliminates %window-add vs set-option race)', async () => {
+      const FIELD_SEP = '=:=';
+      const withChecksum = (body) => `${tmuxLayoutChecksum(body)},${body}`;
+      const panes = [
+        { id: '%54', winId: '@0', parked: false, tagged: true, width: 148, height: 40, winCols: 148, winRows: 40, command: 'agy', label: '主终端', active: true, order: 0 },
+        { id: '%69', winId: '@26', parked: true, tagged: true, width: 57, height: 39, winCols: 57, winRows: 39, command: 'codex', label: '移动端', active: true, order: 1 },
+      ];
+      const buildQuery = () => {
+        const lines = [];
+        for (const p of panes) {
+          const layout = withChecksum(`${p.winCols}x${p.winRows},0,0,${p.id.slice(1)}`);
+          lines.push([
+            'P', '100:1700000000', '$0', p.winId, '0', String(p.winCols), String(p.winRows), '0', layout,
+            p.id, '0', '0', '0', String(p.width), String(p.height), p.active ? '1' : '0', p.command, p.label || '',
+          ].join(FIELD_SEP));
+        }
+        for (const p of panes) {
+          lines.push([
+            'O', p.id, (p.parked && p.tagged) ? '1' : '0', p.tagged ? '@0' : '', p.tagged ? String(p.order) : '', '1700000000', '100', '0',
+          ].join(FIELD_SEP));
+        }
+        return lines.join('\n') + '\n';
+      };
+
+      let mockControl;
+      class RaceMockControl extends EventEmitter {
+        constructor() {
+          super();
+          this.child = { pid: 999 };
+          mockControl = this;
+        }
+        dispose() {}
+        async command(text, { onResult, blocks = 1, collect = false } = {}) {
+          if (text.includes('#{client_pid}')) {
+            const bytes = Buffer.from('100:1700000000|$0|441');
+            onResult?.(bytes);
+            return bytes;
+          }
+          if (text.includes('capture-pane -Q -p -t ')) {
+            const m = /capture-pane -Q -p -t (%\d+)/.exec(text);
+            const p = panes.find((item) => item.id === m[1]) || panes[0];
+            const snap = Buffer.from(JSON.stringify({
+              version: 1,
+              instanceId: '100:1700000000',
+              windowId: p.winId,
+              paneId: p.id,
+              cols: p.width,
+              rows: p.height,
+              historyLines: 1,
+              historyTotal: 1,
+              dataBase64: Buffer.from(`SNAP-${p.id}`).toString('base64'),
+            }));
+            const value = collect ? [Buffer.alloc(0), snap].slice(0, blocks) : snap;
+            onResult?.(value);
+            return value;
+          }
+          return Buffer.alloc(0);
+        }
+      }
+
+      const pool = new ControlPool({
+        tmux: {
+          run: async (argv) => {
+            if (argv[0] === 'list-panes') return buildQuery();
+            if (argv[0] === 'list-clients') return '';
+            if (argv[0] === 'display-message') return '1';
+            return '';
+          },
+        },
+        workspace: { invalidate: () => {} },
+        outputBatchMs: 0,
+        zoomSettleMaxMs: 20,
+        createControl: () => new RaceMockControl(),
+      });
+
+      const received = [];
+      const target = { instanceId: '100:1700000000', sessionId: '$0', windowId: '@0' };
+      const lease = await pool.subscribeWindow(target, (frame) => {
+        if (frame && typeof frame === 'object') received.push(frame);
+      });
+      received.length = 0;
+
+      // Step 1: simulate tmux `new-window` firing `%window-add @44` BEFORE `set-option @anymux_parked 1` finishes
+      panes.push({
+        id: '%77', winId: '@44', parked: true, tagged: false,
+        width: 57, height: 39, winCols: 57, winRows: 39,
+        command: 'zsh', label: '新建窗格', active: true, order: 2,
+      });
+      mockControl.emit('notification', '%window-add @44');
+      await new Promise((r) => setTimeout(r, 20));
+      // Because %77 wasn't tagged yet during %window-add, no layout frame included %77
+      expect(received.some((m) => m.type === 'layout' && m.panes?.some((p) => p.id === '%77'))).toBe(false);
+
+      // Step 2: `set-option` completes & WorkspaceService.splitPane emits `workspace/pane-created` -> pool.reconcileWindow('@0')
+      const events = [];
+      const wsService = new WorkspaceService({
+        tmux: {
+          readTree: async () => [{
+            id: '$0', name: 'main', attached: true, createdAt: 1, lastActivity: 1,
+            windowList: [{ id: '@0', index: 0, name: 'win', active: true, width: 148, height: 40, parked: false, panes: [{ id: '%54', index: 0, active: true, width: 148, height: 40, cwd: '/repo', hostWindowId: '@0', logicalOrder: 0 }] }],
+          }],
+          createParkedPane: async () => {
+            panes[2].tagged = true;
+            return { windowId: '@44', paneId: '%77' };
+          },
+          armHostWindowProtection: async () => {},
+          run: async () => '',
+        },
+        onChange: (_rev, meta) => events.push(meta),
+      });
+      const created = await wsService.splitPane('@0', { paneId: '%54', mode: 'standalone', keepStage: true, cols: 57, rows: 39 });
+      expect(created).toEqual({ id: '%77', parked: true, physicalWindowId: '@44' });
+      expect(events).toEqual([{ createdPaneId: '%77', createdWindowId: '@0', createdParked: true }]);
+
+      // Reconcile via host windowId immediately broadcasts layout with %77
+      const reconciled = await pool.reconcileWindow(events[0].createdWindowId);
+      expect(reconciled).toBe(true);
+      const layoutWith77 = received.find((m) => m.type === 'layout' && m.panes?.some((p) => p.id === '%77'));
+      expect(layoutWith77).toBeDefined();
+      expect(layoutWith77.panes.find((p) => p.id === '%77')).toMatchObject({
+        id: '%77', parked: true, physicalWindowId: '@44', label: '新建窗格',
+      });
+
+      // Reconciling via a parked backing windowId (@26) also resolves to host @0 cleanly
+      expect(await pool.reconcileWindow('@26')).toBe(true);
+
+      lease.close();
+      pool.dispose();
+    });
   });
 });

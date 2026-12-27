@@ -5995,4 +5995,100 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     session.dispose();
     f.close();
   });
+
+  it('switches mobile immediately to newly created parked panes across arrival orders, closes pane drawer, stays idempotent, and resyncs if layout is delayed', async () => {
+    const f = fixture();
+    const doc = f.win.document;
+    const header = doc.createElement('header');
+    header.className = 'mobile-header';
+    doc.body.prepend(header);
+    f.win.MobileUI = { isMobile: () => true };
+
+    const session = new SeamWindowSession(f.win, {
+      container: f.host,
+      target,
+      onAction: () => {},
+    });
+    await session.ready;
+    const socket = f.sockets[0];
+    socket.readyState = 1;
+    socket.onopen?.();
+    socket.onmessage({ data: JSON.stringify({
+      type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+      windowCols: 148, windowRows: 40, sizeLease: 'follower', inputAllowed: true, soloClient: false,
+      parkedStage: true, multiClientLayout: true,
+    }) });
+
+    const basePanes = [
+      { id: '%1', index: 0, logicalOrder: 0, active: true, width: 148, height: 40, command: 'agy', parked: false, physicalWindowId: '@1' },
+      { id: '%2', index: 1, logicalOrder: 1, active: false, width: 57, height: 36, command: 'fish', parked: true, physicalWindowId: '@42' },
+    ];
+    sendLayout(socket, {
+      windowCols: 148, windowRows: 40, activePaneId: '%1', stagePaneIds: ['%1'],
+      panes: basePanes,
+      tree: { type: 'pane', paneId: '%1', width: 148, height: 40 },
+    });
+    socket.onmessage({ data: encodeSnapshotBinary({ paneId: '%1', seq: 0, cols: 148, rows: 40, text: 'pane1' }) });
+    socket.onmessage({ data: encodeSnapshotBinary({ paneId: '%2', seq: 0, cols: 57, rows: 36, text: 'pane2' }) });
+    expect(session.status).toBe('live');
+
+    // Mobile user selects parked pane %2 (pins _localActivePaneId = '%2') and opens drawer
+    session.selectPane('%2');
+    expect(session.activePaneId).toBe('%2');
+    session._setMobilePaneDrawerOpen(true);
+    expect(session._mobilePaneDrawerOpen).toBe(true);
+    socket.sent.length = 0;
+
+    // Case 1 (layout-first, no pending intent — e.g. header "..." -> api.split before REST resolves):
+    // layout adds parked %3 while server activePaneId stays '%1'; confirmStageNewPane('%3') must switch immediately & close drawer
+    const withPane3 = [
+      ...basePanes,
+      { id: '%3', index: 2, logicalOrder: 2, active: false, width: 57, height: 36, command: 'zsh', label: '新终端3', parked: true, physicalWindowId: '@43' },
+    ];
+    sendLayout(socket, {
+      windowCols: 148, windowRows: 40, activePaneId: '%1', stagePaneIds: ['%1'],
+      panes: withPane3,
+      tree: { type: 'pane', paneId: '%1', width: 148, height: 40 },
+    });
+    expect(session.activePaneId).toBe('%2'); // preserveLocalPane kept %2 until confirmed
+
+    session.confirmStageNewPane('%3', { mode: 'standalone' });
+    expect(session.activePaneId).toBe('%3');
+    expect(session._localActivePaneId).toBe('%3');
+    expect(session._mobilePaneDrawerOpen).toBe(false);
+    expect(header.querySelector('.seam-mobile-pane-current-name').textContent).toBe('新终端3');
+    expect(header.querySelector('.seam-mobile-pane-current-idx').textContent).toBe('3/3');
+    expect(socket.sent.some((m) => m.type === 'pane-focus' && m.paneId === '%3')).toBe(true);
+    expect(socket.sent.some((m) => m.type === 'select-pane')).toBe(false);
+    expect(socket.sent.some((m) => m.type === 'stage-switch')).toBe(false);
+
+    // Calling confirmStageNewPane('%3') a second time is idempotent (no duplicate pane-focus burst)
+    const sentBeforeRepeat = socket.sent.length;
+    session.confirmStageNewPane('%3', { mode: 'standalone' });
+    expect(socket.sent.length).toBe(sentBeforeRepeat);
+
+    // Case 2 (REST-first with delayed WS layout): arms 250ms requestResync safety fallback, then switches when layout arrives
+    socket.sent.length = 0;
+    session.confirmStageNewPane('%4', { mode: 'standalone' });
+    expect(socket.sent.some((m) => m.type === 'resync')).toBe(false);
+    await new Promise((r) => setTimeout(r, 290));
+    expect(socket.sent.some((m) => m.type === 'resync')).toBe(true);
+
+    const withPane4 = [
+      ...withPane3,
+      { id: '%4', index: 3, logicalOrder: 3, active: false, width: 57, height: 36, command: 'zsh', label: '自愈终端4', parked: true, physicalWindowId: '@44' },
+    ];
+    sendLayout(socket, {
+      windowCols: 148, windowRows: 40, activePaneId: '%1', stagePaneIds: ['%1'],
+      panes: withPane4,
+      tree: { type: 'pane', paneId: '%1', width: 148, height: 40 },
+    });
+    expect(session.activePaneId).toBe('%4');
+    expect(session._localActivePaneId).toBe('%4');
+    expect(header.querySelector('.seam-mobile-pane-current-name').textContent).toBe('自愈终端4');
+    expect(header.querySelector('.seam-mobile-pane-current-idx').textContent).toBe('4/4');
+
+    session.dispose();
+    f.close();
+  });
 });
