@@ -60,6 +60,7 @@ import {
   createImeDeferredNewlineTracker,
   createTerminalKeyHandler,
 } from './terminal/keyboard.js';
+import { installTerminalImeController } from './terminal/ime.js';
 import { createPaneSearchController } from './terminal/search.js';
 import { createWindowSocket } from './terminal/local-stream.js';
 import { installLineEditor } from './terminal/line-editor.js';
@@ -3885,16 +3886,9 @@ export class SeamWindowSession {
           if (this._sendInput(paneId, entry.lineEditor?.input(data) ?? data, false)) entry._programmaticPasteSent = true;
           return;
         }
-        let payload = data;
-        if (payload === '\n' && entry.mobileLineBreakUntil > Date.now()) {
-          entry.mobileLineBreakUntil = 0;
-          this.global.clearTimeout(entry.mobileLineBreakTimer);
-          entry.mobileLineBreakTimer = null;
-          if (entry.term?.textarea) entry.term.textarea.value = '';
-          payload = '\r';
-        }
+        const payload = entry.imeController ? entry.imeController.normalizeInputData(data) : data;
         if (!entry.composing && !this._duplicateComposition(entry, payload)) {
-          this.send(entry.lineEditor?.input(payload) ?? payload, !entry.pointerDispatch, paneId);
+          this.send(entry.lineEditor?.input(payload) ?? payload, !entry.pointerDispatch, paneId, { fromTerminal: true });
         }
       } else if (
         isTerminalFocusReport(data)
@@ -9360,6 +9354,9 @@ export class SeamWindowSession {
     }
     if (trackIntent) this.inputVersion++;
     const sent = this._sendInput(targetPaneId, data, false);
+    if (sent && opts.fromTerminal !== true) {
+      entry.imeController?.resetBuffer();
+    }
     if (sent && trackIntent && data.length <= 32 && entry.webglAddon
       && this.global.__anymuxNativeTerminal === false && !this._lastMobileMode) {
       entry.echoUntil = this.global.performance.now() + 80;
@@ -9403,6 +9400,7 @@ export class SeamWindowSession {
       if (usesTermData && entry._hasInputHandler && text.length > 0 && !entry._programmaticPasteSent) {
         return false;
       }
+      entry.imeController?.resetBuffer();
       return true;
     } finally {
       entry._programmaticPaste = Math.max(0, (entry._programmaticPaste || 1) - 1);
@@ -11109,12 +11107,6 @@ export class SeamWindowSession {
   _installCompositionGuard(entry) {
     const area = entry.term.textarea;
     if (!area) return;
-    // Use enterkeyhint="enter" (never "send"): xterm keeps its hidden textarea empty
-    // between commits and on blur/reopen, and Android IMEs gray out IME_ACTION_SEND
-    // whenever the input box is empty.
-    for (const [key, value] of Object.entries({ autocapitalize: 'off', autocomplete: 'off', autocorrect: 'off', spellcheck: 'false', enterkeyhint: 'enter' })) {
-      area.setAttribute(key, value);
-    }
     if (this._isMobile() && this.global.document?.activeElement !== area) {
       area.setAttribute('inputmode', 'none');
     }
@@ -11122,91 +11114,35 @@ export class SeamWindowSession {
       globalObj: this.global,
       getKittyFlags: () => entry.kittyTracker?.flags || 0,
       getModifyOtherKeys: () => entry.kittyTracker?.modifyOtherKeys || 0,
-      sendInput: (seq) => this.send(seq, true, entry.paneId),
+      sendInput: (seq) => {
+        entry.imeController?.flushPending();
+        this.send(seq, true, entry.paneId);
+      },
     });
-    const clearMobileLineBreak = () => {
-      entry.mobileLineBreakUntil = 0;
-      this.global.clearTimeout(entry.mobileLineBreakTimer);
-      entry.mobileLineBreakTimer = null;
-    };
-    const onBlur = () => {
-      entry.composing = false;
-      clearMobileLineBreak();
+    const imeController = installTerminalImeController(entry.term, {
+      globalObj: this.global,
+      isMobile: () => this._isMobile(),
+      sendInput: (seq) => this.send(seq, true, entry.paneId),
+      deferredNewline,
+      isDisposed: () => this.disposed,
+      getComposing: () => Boolean(entry.composing),
+      setComposing: (val) => { entry.composing = Boolean(val); },
+    });
+    entry.imeController = imeController;
+    const onMobileBlur = () => {
       if (this._isMobile()) area.setAttribute('inputmode', 'none');
     };
-    const onStart = () => {
-      entry.composing = true;
-      entry.imeSent = false;
-      entry.imeText = '';
-      clearMobileLineBreak();
-    };
-    const onEnd = (event) => {
-      entry.composing = false;
-      entry.imeText = event.data || '';
-      entry.imeSent = false;
-      entry.imeUntil = Date.now() + (/Android/i.test(this.global.navigator.userAgent) ? 300 : 150);
-      deferredNewline.onCompositionEnd();
-      this.global.clearTimeout(entry.imeTimer);
-      entry.imeTimer = this.global.setTimeout(() => { if (!this.disposed) area.value = ''; }, 120);
-    };
-    const onBeforeInput = (event) => {
-      if (!this._isMobile()) return;
-      if (entry.composing || event.isComposing) return;
-      const isLineBreak = event.inputType === 'insertLineBreak'
-        || (event.inputType === 'insertText' && event.data === '\n');
-      if (!isLineBreak) return;
-      if (event.cancelable) {
-        event.preventDefault();
-        if (!this._duplicateComposition(entry, '\r')) {
-          this.send('\r', true, entry.paneId);
-        }
-        return;
-      }
-      entry.mobileLineBreakUntil = Date.now() + 120;
-      this.global.clearTimeout(entry.mobileLineBreakTimer);
-      entry.mobileLineBreakTimer = this.global.setTimeout(() => {
-        entry.mobileLineBreakTimer = null;
-        if (this.disposed || !(entry.mobileLineBreakUntil > 0)) return;
-        entry.mobileLineBreakUntil = 0;
-        area.value = '';
-        if (!entry.composing && !this._duplicateComposition(entry, '\r')) {
-          this.send('\r', true, entry.paneId);
-        }
-      }, 20);
-    };
-    const onKeyDown = (event) => {
-      if (!(entry.composing || event.isComposing)) return;
-      if (event.key === 'Enter' || event.keyCode === 13) {
-        deferredNewline.captureComposingKeydown(event);
-        event.stopPropagation();
-        event.preventDefault();
-      } else if (event.key === 'Backspace' || event.keyCode === 8) event.stopPropagation();
-    };
-    area.addEventListener('blur', onBlur);
-    area.addEventListener('compositionstart', onStart);
-    area.addEventListener('compositionend', onEnd);
-    area.addEventListener('beforeinput', onBeforeInput);
-    area.addEventListener('keydown', onKeyDown, true);
+    area.addEventListener('blur', onMobileBlur);
     entry.cleanups.push(() => {
+      area.removeEventListener('blur', onMobileBlur);
+      imeController.dispose();
       deferredNewline.dispose();
-      clearMobileLineBreak();
-      this.global.clearTimeout(entry.imeTimer);
-      area.removeEventListener('blur', onBlur);
-      area.removeEventListener('compositionstart', onStart);
-      area.removeEventListener('compositionend', onEnd);
-      area.removeEventListener('beforeinput', onBeforeInput);
-      area.removeEventListener('keydown', onKeyDown, true);
+      if (entry.imeController === imeController) entry.imeController = null;
     });
   }
 
   _duplicateComposition(entry, data) {
-    if (!(entry.imeUntil > Date.now())) return false;
-    if (data === '\r') return true;
-    if (entry.imeText && data === entry.imeText) {
-      if (entry.imeSent) return true;
-      entry.imeSent = true;
-    }
-    return false;
+    return entry?.imeController ? entry.imeController.shouldSuppressData(data) : false;
   }
 
   _tryActivateMobileLink(entry, tapCell) {

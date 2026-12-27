@@ -84,6 +84,9 @@ function _showToast(message, duration) {
 function _sendTermData(data) {
   if (terminalState.ws && !terminalState.ws._ended && terminalState.ws.readyState === WebSocket.OPEN) {
     terminalState.ws.send(JSON.stringify({ type: 'input', data: data }));
+    if (terminalState.term && terminalState.term._imeController) {
+      terminalState.term._imeController.resetBuffer();
+    }
   }
 }
 
@@ -375,6 +378,7 @@ function _createFabPanel(container) {
     var term = terminalState.term;
     if (term && typeof term.paste === 'function' && !(term.options && term.options.disableStdin)) {
       term.paste(text);
+      if (term._imeController) term._imeController.resetBuffer();
     } else {
       _sendTermData(text);
     }
@@ -1295,6 +1299,10 @@ function _cleanupTerminalResources(preserveMobileControls) {
     terminalState.ws = null;
   }
   if (terminalState.term) {
+    if (terminalState.term._imeController) {
+      try { terminalState.term._imeController.dispose(); } catch (_imeErr) {}
+      terminalState.term._imeController = null;
+    }
     if (window.Diagnostics) window.Diagnostics.releaseTerminal(terminalState.term);
     try { terminalState.term.dispose(); } catch (_e) {}
     terminalState.term = null;
@@ -1868,32 +1876,12 @@ function connectTerminalWs(paneId, term, nozoom, onReady) {
     if (_sgrMouseRe.test(data)) { _queueMouse(data); return; }
     _flushMouse();
 
-    if (data === '\n' && term._mobileLineBreakUntil && Date.now() < term._mobileLineBreakUntil) {
-      term._mobileLineBreakUntil = 0;
-      clearTimeout(term._mobileLineBreakTimer);
-      term._mobileLineBreakTimer = null;
-      if (term.textarea) term.textarea.value = '';
-      data = '\r';
-    }
-
-    // --- IME composition guard ---
-    // During active composition, suppress onData — intermediate text is
-    // managed by the IME, not meant for the terminal.
-    if (term._imeComposing) return;
-
-    // After compositionend, xterm's CompositionHelper fires onData with the
-    // final composed text. Allow that first send, suppress duplicates.
-    if (term._imeGuardUntil && Date.now() < term._imeGuardUntil) {
-      // Enter that confirmed the IME candidate — not a real terminal Enter
-      if (data === '\r') return;
-      // First onData with composed text: let it through (xterm's legitimate send)
-      if (!term._imeSentOnce && term._imeLastComposed && data === term._imeLastComposed) {
-        term._imeSentOnce = true;
-        // fall through to ws.send
-      } else if (term._imeSentOnce && term._imeLastComposed && data === term._imeLastComposed) {
-        // Duplicate — suppress
-        return;
-      }
+    var ime = term._imeController;
+    if (ime) {
+      data = ime.normalizeInputData(data);
+      if (ime.isComposing() || ime.shouldSuppressData(data)) return;
+    } else if (term._imeComposing) {
+      return;
     }
 
     ws.send(JSON.stringify({ type: 'input', data: data }));
@@ -2347,6 +2335,505 @@ function renderTerminal(container, known) {
   }
 }
 
+var _imeSegmenter = typeof Intl !== 'undefined' && typeof Intl.Segmenter === 'function'
+  ? new Intl.Segmenter(undefined, { granularity: 'grapheme' })
+  : null;
+
+function _splitImeGraphemes(str) {
+  if (!str) return [];
+  if (_imeSegmenter) {
+    var units = [];
+    var it = _imeSegmenter.segment(str)[Symbol.iterator]();
+    for (var step = it.next(); !step.done; step = it.next()) {
+      units.push(step.value.segment);
+    }
+    return units;
+  }
+  return Array.from(str);
+}
+
+function _diffTextareaValue(oldValue, newValue) {
+  var prev = typeof oldValue === 'string' ? oldValue : '';
+  var next = typeof newValue === 'string' ? newValue : '';
+  if (prev === next) return '';
+  if (!prev) return next;
+  var oldUnits = _splitImeGraphemes(prev);
+  var newUnits = _splitImeGraphemes(next);
+  var minLen = Math.min(oldUnits.length, newUnits.length);
+  var prefix = 0;
+  while (prefix < minLen && oldUnits[prefix] === newUnits[prefix]) prefix++;
+  var delCount = oldUnits.length - prefix;
+  var suffix = newUnits.slice(prefix).join('');
+  return (delCount > 0 ? '\x7f'.repeat(delCount) : '') + suffix;
+}
+
+function _installLegacyTerminalImeController(term) {
+  var area = term && term.textarea;
+  var core = term && term._core;
+  var helper = core && core._compositionHelper;
+  term._imeComposing = false;
+  if (!area) {
+    return {
+      isComposing: function () { return Boolean(term._imeComposing); },
+      normalizeInputData: function (d) { return d; },
+      shouldSuppressData: function () { return false; },
+      resetBuffer: function () {},
+      dispose: function () {},
+    };
+  }
+
+  var imeGuardMs = /Android/i.test(navigator.userAgent) ? 300 : 150;
+  var syncedValue = area.value || '';
+  var resetGen = 0;
+  var pendingFlushTimer = null;
+  var pendingFromComposition = false;
+  var inDiffEmit = false;
+  var imeUntil = 0;
+  var imeText = '';
+  var imeSent = false;
+  var mobileLineBreakUntil = 0;
+  var mobileLineBreakTimer = null;
+  var lastDirectBackspaceAt = 0;
+  var disposed = false;
+
+  function clearPendingFlush() {
+    if (pendingFlushTimer !== null) {
+      clearTimeout(pendingFlushTimer);
+      pendingFlushTimer = null;
+    }
+    pendingFromComposition = false;
+  }
+
+  function clearMobileLineBreak() {
+    mobileLineBreakUntil = 0;
+    if (mobileLineBreakTimer !== null) {
+      clearTimeout(mobileLineBreakTimer);
+      mobileLineBreakTimer = null;
+    }
+  }
+
+  function syncHelperPositions() {
+    if (!helper) return;
+    var len = area.value.length;
+    if (helper._compositionPosition) {
+      helper._compositionPosition.start = len;
+      helper._compositionPosition.end = len;
+    }
+    helper._dataAlreadySent = '';
+  }
+
+  function emitTerminalData(data) {
+    if (!data || disposed) return;
+    if (core && core.coreService && typeof core.coreService.triggerDataEvent === 'function') {
+      core.coreService.triggerDataEvent(data, true);
+    } else {
+      _sendTermData(data);
+    }
+  }
+
+  function sendCr() {
+    if (term._core && term._core.coreService) term._core.coreService.triggerDataEvent('\r', true);
+    else _sendTermData('\r');
+  }
+
+  function sendBackspace() {
+    if (term._core && term._core.coreService) term._core.coreService.triggerDataEvent('\x7f', true);
+    else _sendTermData('\x7f');
+  }
+
+  function resetBuffer(opts) {
+    var force = opts && opts.force;
+    var clearDom = !opts || opts.clearDom !== false;
+    if (!force && term._imeComposing) return;
+    clearPendingFlush();
+    clearMobileLineBreak();
+    resetGen += 1;
+    syncedValue = '';
+    if (clearDom && area.value !== '') {
+      area.value = '';
+    }
+    if (helper) {
+      helper._isSendingComposition = false;
+      syncHelperPositions();
+    }
+  }
+
+  function flushTextareaDiff(opts) {
+    var fromComposition = Boolean(opts && opts.fromComposition);
+    if (disposed || term._imeComposing) return '';
+    var currentValue = area.value;
+    var delta = _diffTextareaValue(syncedValue, currentValue);
+    syncedValue = currentValue;
+    syncHelperPositions();
+    if (!delta) return '';
+    if (fromComposition && imeText) {
+      imeSent = true;
+    } else if (!fromComposition) {
+      imeUntil = 0;
+    }
+    inDiffEmit = true;
+    try {
+      emitTerminalData(delta);
+    } finally {
+      inDiffEmit = false;
+    }
+    return delta;
+  }
+
+  function scheduleFlush(opts) {
+    if (disposed) return;
+    if (opts && opts.fromComposition) pendingFromComposition = true;
+    if (pendingFlushTimer !== null) return;
+    var expectedGen = resetGen;
+    pendingFlushTimer = setTimeout(function () {
+      pendingFlushTimer = null;
+      var wasFromComposition = pendingFromComposition;
+      pendingFromComposition = false;
+      if (disposed || resetGen !== expectedGen || term._imeComposing) return;
+      if (helper) helper._isSendingComposition = false;
+      flushTextareaDiff({ fromComposition: wasFromComposition });
+    }, 0);
+  }
+
+  function shouldSuppressData(data) {
+    if (!(imeUntil > Date.now())) return false;
+    if (data === '\r') return true;
+    if (!inDiffEmit && imeText && data === imeText) {
+      if (imeSent) return true;
+      imeSent = true;
+    }
+    return false;
+  }
+
+  function normalizeInputData(payload) {
+    if (typeof payload !== 'string') return payload;
+    if (mobileLineBreakUntil > Date.now() && (payload === '\n' || payload.endsWith('\n'))) {
+      clearMobileLineBreak();
+      var converted = payload === '\n' ? '\r' : payload.slice(0, -1) + '\r';
+      resetBuffer();
+      return converted;
+    }
+    return payload;
+  }
+
+  var patchedCleanups = [];
+  if (helper) {
+    var origCompositionStart = helper.compositionstart;
+    var origCompositionUpdate = helper.compositionupdate;
+    var origCompositionEnd = helper.compositionend;
+    var origFinalizeComposition = helper._finalizeComposition;
+    var origHandleAnyTextareaChanges = helper._handleAnyTextareaChanges;
+    var origHelperKeydown = helper.keydown;
+
+    helper.compositionstart = function () {
+      if (pendingFlushTimer !== null || this._isSendingComposition) {
+        var fromComp = pendingFromComposition || Boolean(this._isSendingComposition);
+        clearPendingFlush();
+        this._isSendingComposition = false;
+        if (!term._imeComposing) flushTextareaDiff({ fromComposition: fromComp });
+      }
+      if (!term._imeComposing && area.value === '' && syncedValue !== '') {
+        syncedValue = '';
+      }
+      clearMobileLineBreak();
+      imeSent = false;
+      imeText = '';
+      term._imeComposing = true;
+      this._isComposing = true;
+      this._dataAlreadySent = '';
+      if (this._compositionPosition) {
+        this._compositionPosition.start = area.value.length;
+        this._compositionPosition.end = area.value.length;
+      }
+      if (this._compositionView) {
+        this._compositionView.textContent = '';
+        this._compositionView.classList.add('active');
+      }
+    };
+
+    helper.compositionupdate = function (e) {
+      if (this._compositionView) this._compositionView.textContent = (e && e.data) || '';
+      if (typeof this.updateCompositionElements === 'function') this.updateCompositionElements();
+    };
+
+    helper.compositionend = function () {
+      this._finalizeComposition(true);
+    };
+
+    helper._finalizeComposition = function (waitForPropagation) {
+      if (this._compositionView) this._compositionView.classList.remove('active');
+      this._isComposing = false;
+      term._imeComposing = false;
+      if (waitForPropagation) {
+        this._isSendingComposition = true;
+        scheduleFlush({ fromComposition: true });
+      } else {
+        clearPendingFlush();
+        this._isSendingComposition = false;
+        flushTextareaDiff({ fromComposition: true });
+      }
+    };
+
+    helper._handleAnyTextareaChanges = function () {
+      scheduleFlush({ fromComposition: false });
+    };
+
+    helper.keydown = function (e) {
+      if (term._imeComposing || this._isComposing || (e && e.isComposing)) {
+        if (e && (e.key === 'Enter' || e.keyCode === 13 || e.key === 'Backspace' || e.keyCode === 8)) {
+          return false;
+        }
+        if (e && (e.keyCode === 20 || e.keyCode === 229 || e.keyCode === 16 || e.keyCode === 17 || e.keyCode === 18)) {
+          return false;
+        }
+        this._finalizeComposition(false);
+      } else if (this._isSendingComposition) {
+        if (e && (e.keyCode === 20 || e.keyCode === 229 || e.keyCode === 16 || e.keyCode === 17 || e.keyCode === 18)) {
+          return false;
+        }
+        this._finalizeComposition(false);
+      }
+      if (e && e.keyCode === 229) {
+        this._handleAnyTextareaChanges();
+        return false;
+      }
+      return true;
+    };
+
+    patchedCleanups.push(function () {
+      helper.compositionstart = origCompositionStart;
+      helper.compositionupdate = origCompositionUpdate;
+      helper.compositionend = origCompositionEnd;
+      helper._finalizeComposition = origFinalizeComposition;
+      helper._handleAnyTextareaChanges = origHandleAnyTextareaChanges;
+      helper.keydown = origHelperKeydown;
+    });
+  }
+
+  if (core && typeof core._inputEvent === 'function') {
+    var origInputEvent = core._inputEvent;
+    var patchedInputEvent = function (e) {
+      if (this.optionsService && this.optionsService.rawOptions && this.optionsService.rawOptions.screenReaderMode) {
+        return origInputEvent.call(this, e);
+      }
+      if (term._imeComposing || (helper && helper._isComposing) || (e && (e.isComposing || e.inputType === 'insertCompositionText'))) {
+        return false;
+      }
+      if (e && (e.inputType === 'insertFromPaste' || e.inputType === 'insertFromDrop')) {
+        return false;
+      }
+      if (helper && helper._isSendingComposition) {
+        return false;
+      }
+      if (this._keyPressHandled) {
+        if (area.value !== syncedValue) {
+          syncedValue = area.value;
+          syncHelperPositions();
+        }
+        return false;
+      }
+      this._unprocessedDeadKey = false;
+      if (area.value !== syncedValue) {
+        clearPendingFlush();
+        if (helper) helper._isSendingComposition = false;
+        flushTextareaDiff({ fromComposition: false });
+        if (typeof this.cancel === 'function') this.cancel(e);
+        return true;
+      }
+      if (e && e.data && e.inputType === 'insertText' && (!e.composed || !this._keyDownSeen)) {
+        if (shouldSuppressData(e.data)) return false;
+        return origInputEvent.call(this, e);
+      }
+      return false;
+    };
+    core._inputEvent = patchedInputEvent;
+    patchedCleanups.push(function () {
+      if (core._inputEvent === patchedInputEvent) core._inputEvent = origInputEvent;
+    });
+  }
+
+  if (core && typeof core._keyDown === 'function') {
+    var origKeyDown = core._keyDown;
+    var patchedKeyDown = function (e) {
+      var result = origKeyDown.call(this, e);
+      if (!term._imeComposing && !(helper && helper._isComposing) && (!e || (e.keyCode !== 229 && e.key !== 'Process'))) {
+        if (e && (e.key === 'Backspace' || e.keyCode === 8) && (e.defaultPrevented || result === false)) {
+          lastDirectBackspaceAt = Date.now();
+        }
+        if ((e && e.defaultPrevented) || result === false || area.value === '') {
+          if (area.value !== '' || syncedValue !== '') {
+            resetBuffer();
+          }
+        }
+      }
+      return result;
+    };
+    core._keyDown = patchedKeyDown;
+    patchedCleanups.push(function () {
+      if (core._keyDown === patchedKeyDown) core._keyDown = origKeyDown;
+    });
+  }
+
+  if (core && typeof core._keyPress === 'function') {
+    var origKeyPress = core._keyPress;
+    var patchedKeyPress = function (e) {
+      var result = origKeyPress.call(this, e);
+      if (this._keyPressHandled && !term._imeComposing && !(helper && helper._isComposing)) {
+        if (e && e.defaultPrevented) {
+          resetBuffer();
+        } else if (typeof queueMicrotask === 'function') {
+          queueMicrotask(function () {
+            if (!disposed && !term._imeComposing && !(helper && helper._isComposing)) {
+              syncedValue = area.value;
+              syncHelperPositions();
+            }
+          });
+        }
+      }
+      return result;
+    };
+    core._keyPress = patchedKeyPress;
+    patchedCleanups.push(function () {
+      if (core._keyPress === patchedKeyPress) core._keyPress = origKeyPress;
+    });
+  }
+
+  function onBlur() {
+    term._imeComposing = false;
+    if (helper) {
+      helper._isComposing = false;
+      if (helper._compositionView) helper._compositionView.classList.remove('active');
+    }
+    resetBuffer({ force: true });
+  }
+
+  function onFocus() {
+    if (!term._imeComposing && area.value === '' && syncedValue !== '') {
+      syncedValue = '';
+      syncHelperPositions();
+    }
+  }
+
+  function onPaste() {
+    if (typeof queueMicrotask === 'function') {
+      queueMicrotask(function () {
+        if (!disposed && !term._imeComposing) resetBuffer();
+      });
+    }
+  }
+
+  function onStart() {
+    if (!helper) {
+      if (pendingFlushTimer !== null) {
+        clearPendingFlush();
+        flushTextareaDiff({ fromComposition: false });
+      }
+      if (!term._imeComposing && area.value === '' && syncedValue !== '') {
+        syncedValue = '';
+      }
+      term._imeComposing = true;
+    }
+    imeSent = false;
+    imeText = '';
+    clearMobileLineBreak();
+  }
+
+  function onEnd(e) {
+    if (!helper) term._imeComposing = false;
+    imeText = (e && e.data) || '';
+    imeSent = false;
+    imeUntil = Date.now() + imeGuardMs;
+  }
+
+  function onBeforeInput(e) {
+    var isMobile = window.MobileUI ? window.MobileUI.isMobile() : window.innerWidth < 768;
+    if (!isMobile || term._imeComposing || (e && e.isComposing)) return;
+    var inputType = (e && e.inputType) || '';
+    var isLineBreak = e.inputType === 'insertLineBreak' || inputType === 'insertParagraph' || (inputType === 'insertText' && e.data === '\n');
+    if (isLineBreak) {
+      if (e.cancelable) {
+        e.preventDefault();
+        if (!shouldSuppressData('\r')) {
+          clearPendingFlush();
+          if (helper) helper._isSendingComposition = false;
+          flushTextareaDiff({ fromComposition: false });
+          sendCr();
+          resetBuffer();
+        }
+        return;
+      }
+      mobileLineBreakUntil = Date.now() + 120;
+      clearTimeout(mobileLineBreakTimer);
+      mobileLineBreakTimer = setTimeout(function () {
+        mobileLineBreakTimer = null;
+        if (disposed || !(mobileLineBreakUntil > 0)) return;
+        mobileLineBreakUntil = 0;
+        var currentVal = area.value;
+        var withoutTrailingNl = currentVal.endsWith('\n') ? currentVal.slice(0, -1) : currentVal;
+        var extraDelta = _diffTextareaValue(syncedValue, withoutTrailingNl);
+        resetBuffer();
+        if (!term._imeComposing && !shouldSuppressData('\r')) {
+          if (extraDelta) emitTerminalData(extraDelta);
+          sendCr();
+        }
+      }, 20);
+      return;
+    }
+
+    if ((inputType === 'deleteContentBackward' || inputType === 'deleteWordBackward' || inputType === 'deleteSoftLineBackward')
+      && area.value === ''
+      && syncedValue === ''
+      && Date.now() - lastDirectBackspaceAt > 50) {
+      if (e.cancelable) e.preventDefault();
+      clearPendingFlush();
+      sendBackspace();
+    }
+  }
+
+  function onKeyDown(e) {
+    var composing = term._imeComposing || (e && e.isComposing);
+    if (!composing) return;
+    if (e.key === 'Enter' || e.keyCode === 13) {
+      e.stopPropagation();
+      e.preventDefault();
+    } else if (e.key === 'Backspace' || e.keyCode === 8) {
+      e.stopPropagation();
+    }
+  }
+
+  area.addEventListener('blur', onBlur);
+  area.addEventListener('focus', onFocus);
+  area.addEventListener('paste', onPaste);
+  area.addEventListener('compositionstart', onStart);
+  area.addEventListener('compositionend', onEnd);
+  area.addEventListener('beforeinput', onBeforeInput);
+  area.addEventListener('keydown', onKeyDown, true);
+
+  return {
+    isComposing: function () { return Boolean(term._imeComposing); },
+    normalizeInputData: normalizeInputData,
+    shouldSuppressData: shouldSuppressData,
+    resetBuffer: resetBuffer,
+    dispose: function () {
+      if (disposed) return;
+      disposed = true;
+      clearPendingFlush();
+      clearMobileLineBreak();
+      area.removeEventListener('blur', onBlur);
+      area.removeEventListener('focus', onFocus);
+      area.removeEventListener('paste', onPaste);
+      area.removeEventListener('compositionstart', onStart);
+      area.removeEventListener('compositionend', onEnd);
+      area.removeEventListener('beforeinput', onBeforeInput);
+      area.removeEventListener('keydown', onKeyDown, true);
+      for (var i = patchedCleanups.length - 1; i >= 0; i--) {
+        patchedCleanups[i]();
+      }
+      patchedCleanups.length = 0;
+    },
+  };
+}
+
 // === Mount Terminal Instance ===
 
 function _mountTerminal(termContainer, nozoom) {
@@ -2389,6 +2876,7 @@ function _mountTerminal(termContainer, nozoom) {
         if (!ws || ws._ended || ws.readyState !== WebSocket.OPEN) return false;
         if (term.options && term.options.disableStdin) return false; // xterm would drop it
         term.paste(text);
+        if (term._imeController) term._imeController.resetBuffer();
         return true;
       },
       copy: function (text) { _copyToClipboard(text); },
@@ -2406,100 +2894,7 @@ function _mountTerminal(termContainer, nozoom) {
     // Use enterkeyhint="enter" (never "send"): Android IMEs gray out IME_ACTION_SEND
     // when xterm's hidden textarea is empty (e.g. after closing & reopening the keyboard).
     term.textarea.setAttribute('enterkeyhint', 'enter');
-
-    // --- Mobile CJK IME composition fix ---
-    // xterm.js CompositionHelper (xtermjs/xterm.js#3600, #2403, #5108) has
-    // known issues with mobile CJK IMEs (WeChat, Sogou, GBoard CJK):
-    //   1. Enter confirms candidate but xterm also sends \r
-    //   2. Composed text fires onData multiple times (duplicate input events)
-    //   3. After compositionend, textarea retains text causing re-send
-    //
-    // Strategy: let xterm's CompositionHelper handle the first send of
-    // composed text via its internal triggerDataEvent. We only add a guard
-    // layer in onData to catch mobile-specific duplicates.
-    // Ref: CodeMirror uses 200-400ms flush delay for Chrome Android.
-    var _isAndroid = /Android/i.test(navigator.userAgent);
-    var _imeGuardMs = _isAndroid ? 300 : 150;
-
-    term._imeComposing = false;
-    term._imeGuardUntil = 0;
-    term._imeSentOnce = false;    // first onData after compositionend allowed
-    term._imeLastComposed = null; // text from compositionend for dedup
-    term._mobileLineBreakUntil = 0;
-    term._mobileLineBreakTimer = null;
-
-    function _clearMobileLineBreak() {
-      term._mobileLineBreakUntil = 0;
-      clearTimeout(term._mobileLineBreakTimer);
-      term._mobileLineBreakTimer = null;
-    }
-
-    term.textarea.addEventListener('blur', function () {
-      term._imeComposing = false;
-      _clearMobileLineBreak();
-    });
-
-    term.textarea.addEventListener('compositionstart', function () {
-      term._imeComposing = true;
-      term._imeSentOnce = false;
-      term._imeLastComposed = null;
-      _clearMobileLineBreak();
-    });
-
-    term.textarea.addEventListener('compositionend', function (e) {
-      term._imeComposing = false;
-      term._imeLastComposed = e.data || '';
-      term._imeSentOnce = false;
-      // Guard window: longer on Android (GBoard fires contradictory events)
-      term._imeGuardUntil = Date.now() + _imeGuardMs;
-      // Clear textarea AFTER xterm's CompositionHelper reads it.
-      // xterm uses setTimeout(0) in _finalizeComposition; we wait longer.
-      var ta = term.textarea;
-      if (ta) {
-        setTimeout(function () { ta.value = ''; }, 120);
-      }
-    });
-
-    term.textarea.addEventListener('beforeinput', function (e) {
-      var isMobile = window.MobileUI ? window.MobileUI.isMobile() : window.innerWidth < 768;
-      if (!isMobile || term._imeComposing || e.isComposing) return;
-      var isLineBreak = e.inputType === 'insertLineBreak' || (e.inputType === 'insertText' && e.data === '\n');
-      if (!isLineBreak) return;
-      if (e.cancelable) {
-        e.preventDefault();
-        if (term._core && term._core.coreService) term._core.coreService.triggerDataEvent('\r', true);
-        return;
-      }
-      term._mobileLineBreakUntil = Date.now() + 120;
-      clearTimeout(term._mobileLineBreakTimer);
-      term._mobileLineBreakTimer = setTimeout(function () {
-        term._mobileLineBreakTimer = null;
-        if (!(term._mobileLineBreakUntil > 0)) return;
-        term._mobileLineBreakUntil = 0;
-        if (term.textarea) term.textarea.value = '';
-        if (!term._imeComposing && term._core && term._core.coreService) {
-          term._core.coreService.triggerDataEvent('\r', true);
-        }
-      }, 20);
-    });
-
-    // During composition, block Enter from reaching xterm as \r.
-    // Enter is for IME candidate confirmation, not terminal input.
-    // Use both stopPropagation (prevent xterm handler) and preventDefault
-    // (prevent default \r insertion on some mobile browsers).
-    // Backspace: only stopPropagation (IME needs it for candidate editing,
-    // but xterm shouldn't process it as terminal backspace).
-    term.textarea.addEventListener('keydown', function (e) {
-      // Use spec-standard isComposing (more reliable than manual tracking)
-      var composing = term._imeComposing || e.isComposing;
-      if (!composing) return;
-      if (e.key === 'Enter' || e.keyCode === 13) {
-        e.stopPropagation();
-        e.preventDefault();
-      } else if (e.key === 'Backspace' || e.keyCode === 8) {
-        e.stopPropagation();
-      }
-    }, true); // capture phase — before xterm's handler
+    term._imeController = _installLegacyTerminalImeController(term);
   }
 
   // Whatever decides the cell size settles before the socket opens, because the
