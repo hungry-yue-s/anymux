@@ -2132,5 +2132,17 @@ describe('ScratchDrawer Option B UI, triggers, keyboard, and page manifest', () 
     Object.defineProperty(win, 'innerWidth', { value: 1280, configurable: true });
     win.dispatchEvent(new win.Event('resize'));
     expect(doc.querySelector('.sd-drawer').classList.contains('is-mobile-sheet')).toBe(false);
+
+    // 7. Mobile hashchange closes drawer without history.back() AND still syncs runtime context
+    mobile = true;
+    Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
+    await drawer.open('scratchpad', { scope: 'session' });
+    ctx.setServerState(makeInitialState({ serverId: 'remote-2', sessionName: 'prod' }));
+    win.AppShell.activeServerId = () => 'remote-2';
+    win.TerminalTarget = { serverId: 'remote-2', sessionId: '$9', windowId: '@9', paneId: '%9' };
+    win.dispatchEvent(new win.Event('hashchange'));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(drawer.isOpen()).toBe(false);
+    expect(doc.querySelector('.sd-scope-btn.active')?.dataset.sdScope).not.toBeNull();
   });
 });

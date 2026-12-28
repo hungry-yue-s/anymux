@@ -111,4 +111,38 @@ describe('macos-permissions mobile UX & deep-link lifecycle (A-SHELL-9/15)', () 
 
     expect(MACOS_CSS).toContain('(pointer: coarse) and (max-height: 560px) and (max-width: 1023px)');
   });
+
+  it('does not hijack another settings section if user navigates away from cold deep-link before fetchStatus resolves', async () => {
+    vi.useFakeTimers();
+    const dom = new JSDOM('<div class="ms-content"><div id="ms-view"></div></div>', {
+      url: 'https://panel.test/#/settings/macos-permissions',
+      runScripts: 'outside-only',
+    });
+    doms.push(dom);
+    const win = dom.window;
+
+    let currentRoute = { name: 'settings', params: { section: 'macos-permissions' } };
+    let resolveStatus;
+    win.Api = {
+      get: vi.fn(() => new Promise((resolve) => { resolveStatus = () => resolve(samplePayload('granted')); })),
+      post: vi.fn(async () => ({})),
+    };
+    win.Router = { current: () => currentRoute };
+    win.AppShell = { render: vi.fn(), escape: (s) => String(s ?? ''), toast: vi.fn() };
+    const onRouteSpy = vi.fn();
+    win.MsApp = { _onRoute: onRouteSpy };
+
+    win.eval(SLOTS_SRC);
+    win.eval(MACOS_JS);
+
+    // User switches to #/settings/terminal before cold deep-link fetch resolves
+    currentRoute = { name: 'settings', params: { section: 'terminal' } };
+    win.location.hash = '#/settings/terminal';
+    win.dispatchEvent(new win.Event('hashchange'));
+
+    resolveStatus();
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(onRouteSpy).not.toHaveBeenCalled();
+  });
 });

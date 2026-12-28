@@ -97,8 +97,13 @@
     }
     if (cachedStatus && cachedStatus.supported) {
       var curRoute = global.Router && typeof global.Router.current === 'function' ? global.Router.current() : null;
-      var wantsPerms = Boolean(curRoute && curRoute.name === 'settings' && curRoute.params && curRoute.params.section === 'macos-permissions')
-        || (coldDeepLinkPending && curRoute && curRoute.name === 'settings');
+      var curSec = curRoute && curRoute.params && curRoute.params.section;
+      var explicitlyOtherSection = Boolean(curSec && curSec !== 'macos-permissions' && curSec !== 'appearance');
+      if (explicitlyOtherSection || (curRoute && curRoute.name !== 'settings')) {
+        coldDeepLinkPending = false;
+      }
+      var wantsPerms = Boolean(curRoute && curRoute.name === 'settings' && curSec === 'macos-permissions')
+        || (coldDeepLinkPending && curRoute && curRoute.name === 'settings' && !explicitlyOtherSection);
       if (wantsPerms) {
         coldDeepLinkPending = false;
         if (!global.document.querySelector('#macos-permissions-root') && global.MsApp && typeof global.MsApp._onRoute === 'function') {
@@ -640,6 +645,10 @@
 
   if (global.window && !focusBound) {
     focusBound = true;
+    global.window.addEventListener('hashchange', function () {
+      var h = global.location ? String(global.location.hash || '') : '';
+      if (!/macos-permissions/.test(h)) coldDeepLinkPending = false;
+    });
     global.window.addEventListener('focus', function () {
       fetchStatus(true).then(function (data) {
         var host = global.document && global.document.querySelector('#macos-permissions-root');

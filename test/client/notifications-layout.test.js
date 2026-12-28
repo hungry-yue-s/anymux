@@ -1266,4 +1266,67 @@ describe('notification real-time auto-clear & multi-server sync', () => {
     expect(win.document.getElementById('notification-panel')).toBeNull();
     expect(app.inert).toBe(false);
   });
+
+  it('keeps notification panel open without firing history.back() during async workspace lookup or unresolved targets', async () => {
+    dom = new JSDOM('<div class="ms-app"><button id="bell" class="workspace-notification">通知</button></div>', {
+      url: 'https://panel.example/#/settings/appearance',
+      runScripts: 'outside-only',
+    });
+    const win = dom.window;
+    win.innerWidth = 390;
+    win.MobileUI = { isMobile: () => true };
+    win.eval(readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
+    const backSpy = vi.spyOn(win.history, 'back');
+    const goSpy = vi.fn(() => {
+      if (win.AnymuxBackStack && typeof win.AnymuxBackStack.consumePendingSentinel === 'function') {
+        win.AnymuxBackStack.consumePendingSentinel();
+      }
+    });
+    win.Router = { current: () => ({ name: 'settings', params: { section: 'appearance' } }), go: goSpy };
+    win.Workbench = { selectPane: vi.fn() };
+    let resolveLookup;
+    let currentWs = null;
+    win.AppShell = { workspace: vi.fn(() => currentWs), closeMobileWorkspaceSheet: vi.fn(), toast: vi.fn() };
+    win.MsApp = {
+      refreshWorkspace: vi.fn(() => new Promise((resolve) => { resolveLookup = resolve; })),
+    };
+    win.Api = { activeServerId: () => 'local', nodeUrl: (_sid, p) => p, post: vi.fn(async () => ({ success: true })) };
+    win.api = { get: vi.fn(async () => ({ success: true, data: [] })), post: vi.fn(async () => ({})), delete: vi.fn(async () => ({})) };
+    win.eval(source);
+
+    win.NotificationPanel.handleServerPush([
+      { id: 'async-1', type: 'agent-event', state: 'waiting_attention', source: 'claude', session: 'dev', windowIndex: 2, paneId: '%19', reason: 'Confirm?', timestamp: Date.now(), read: false },
+    ]);
+    const bell = win.document.getElementById('bell');
+    win.NotificationPanel.render({ stopPropagation() {} }, bell);
+
+    // 1. Tap jump while AppShell.workspace() is null -> panel stays open and no BackStack recycle runs while pending
+    win.document.querySelector('.notification-jump-btn[data-jump-id="async-1"]').click();
+    expect(win.document.getElementById('notification-panel')).not.toBeNull();
+    await new Promise((r) => setTimeout(r, 25));
+    expect(backSpy).not.toHaveBeenCalled();
+
+    // If async lookup resolves null (unresolved), panel stays open and notice stays unread
+    resolveLookup(null);
+    await new Promise((r) => setTimeout(r, 25));
+    expect(win.document.getElementById('notification-panel')).not.toBeNull();
+    expect(win.NotificationPanel.unreadCount()).toBe(1);
+    expect(backSpy).not.toHaveBeenCalled();
+
+    // 2. Async lookup resolving valid workspace closes panel right before Router.go -> consumePendingSentinel prevents history.back()
+    win.document.querySelector('.notification-jump-btn[data-jump-id="async-1"]').click();
+    expect(win.document.getElementById('notification-panel')).not.toBeNull();
+    currentWs = {
+      instanceId: '1:1',
+      sessions: [{ id: '$2', name: 'dev', windows: [{ id: '@9', index: 2, panes: [{ id: '%19', index: 0 }] }] }],
+    };
+    resolveLookup(currentWs);
+    await new Promise((r) => setTimeout(r, 25));
+    expect(goSpy).toHaveBeenCalledWith({
+      name: 'terminal',
+      params: { serverId: 'local', sessionId: '$2', windowId: '@9', paneId: '%19' },
+    });
+    expect(win.document.getElementById('notification-panel')).toBeNull();
+    expect(backSpy).not.toHaveBeenCalled();
+  });
 });

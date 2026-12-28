@@ -3504,7 +3504,6 @@
       global.addEventListener('hashchange', function () {
         if (isOpenFlag && isMobileViewport(doc)) {
           close({ syncHistory: false, restoreFocus: false });
-          return;
         }
         handleRuntimeContextChange(false);
         scheduleLayoutSync();

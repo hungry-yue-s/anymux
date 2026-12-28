@@ -1241,7 +1241,6 @@ var NotificationPanel = (function () {
         var id = btn.getAttribute('data-jump-id');
         var notice = findNoticeById(id);
         if (!notice) return;
-        _closePanel({ instant: true });
         _jumpToNotice(notice);
       });
     });
@@ -1291,7 +1290,6 @@ var NotificationPanel = (function () {
           showFreeform: true,
           draftState: draft,
           onJump: function () {
-            _closePanel({ instant: true });
             _jumpToNotice(notice);
           },
           onSuccess: function () {
@@ -1385,7 +1383,6 @@ var NotificationPanel = (function () {
         var winIdx = el.getAttribute('data-window-index');
         var paneId = el.getAttribute('data-pane-id') || '';
         var notice = _notifications.find(function (n) { return n.id === id; });
-        _closePanel({ instant: true });
         var hasNavTarget = Boolean(
           notice && (
             notice.paneId
@@ -1396,16 +1393,20 @@ var NotificationPanel = (function () {
           )
         );
         if (notice && isPreview(notice)) {
+          _closePanel({ instant: true });
           _openPreview(notice);
         } else if (notice && _isStaleAgentNotice(notice)) {
+          _closePanel({ instant: true });
           markRead(id);
           if (window.AppShell && AppShell.toast) AppShell.toast('原窗格所属 tmux 已重启，无法跳转');
         } else if (hasNavTarget) {
           _jumpToNotice(notice);
         } else if (typeof navigate === 'function' && winIdx !== '' && winIdx !== null && winIdx !== 'undefined' && winIdx !== 'null') {
+          _closePanel({ instant: true });
           markRead(id);
           navigate('terminal', { currentSession: sess, currentWindow: winIdx, currentPane: paneId || null });
         } else {
+          _closePanel({ instant: true });
           markRead(id);
         }
       });
@@ -1586,6 +1587,7 @@ var NotificationPanel = (function () {
     if (!notice) return false;
     var sid = _noticeServerId(notice);
     if (_isStaleAgentNotice(notice)) {
+      _closePanel({ instant: true });
       markRead(notice.id);
       if (window.AppShell && AppShell.toast) AppShell.toast('原窗格所属 tmux 已重启，无法跳转');
       return false;
@@ -1598,7 +1600,7 @@ var NotificationPanel = (function () {
       sessionName: notice.session || '',
       windowIndex: notice.windowIndex,
     }, {
-      closePanel: false,
+      closePanel: true,
       onResolved: function () {
         _dismissNoticeAfterJump(notice, sid);
       },
