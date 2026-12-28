@@ -284,6 +284,16 @@
     overscroll-behavior: contain;
   }
 
+  html.mobile-keyboard-open .notification-mobile-sheet .notification-needs-you {
+    max-height: none;
+    flex: 1 1 auto;
+  }
+
+  html.mobile-keyboard-open .notification-mobile-sheet.has-pending-needs-you .notification-list,
+  html.mobile-keyboard-open .notification-mobile-sheet:has(.notification-needs-you) .notification-list {
+    display: none;
+  }
+
   .notification-mobile-sheet .notification-clear-btn {
     min-height: 44px;
     padding: 0 10px;

@@ -2369,7 +2369,7 @@
       var activeServer = this.server(activeId);
       var activeTone = tone(this.health(activeId).state);
       var activeName = (activeServer && activeServer.name) || activeId;
-      sheet.innerHTML = '<div class="ms-mobile-workspace-head">'
+      sheet.innerHTML = '<div class="ms-mobile-workspace-head ms-mobile-sheet-head">'
         + '<div class="ms-mobile-workspace-head-main">'
         + '<button type="button" class="mobile-host-pill ms-mobile-sheet-host-btn" id="ms-mobile-workspace-host-toggle" data-action="mobile-workspace-host-toggle" aria-expanded="false" aria-label="切换主机，当前 ' + esc(activeName) + '">'
         + '<span class="dot ' + esc(activeTone.dot) + '" aria-hidden="true"></span>'
@@ -2417,6 +2417,87 @@
       }
 
       overlay.addEventListener('click', function () { self.closeMobileWorkspaceSheet(); });
+      var sheetHead = sheet.querySelector('.ms-mobile-workspace-head');
+      if (sheetHead) {
+        var drag = null;
+        var clearSpringTimer = function () {
+          if (sheet._dragSpringTimer) {
+            global.clearTimeout(sheet._dragSpringTimer);
+            sheet._dragSpringTimer = null;
+          }
+        };
+        sheetHead.addEventListener('touchstart', function (event) {
+          if (!event.touches || event.touches.length !== 1) return;
+          clearSpringTimer();
+          var t = event.touches[0];
+          var now = Date.now();
+          drag = {
+            startX: t.clientX,
+            startY: t.clientY,
+            lastY: t.clientY,
+            startTime: now,
+            lastTime: now,
+            active: false,
+            cancelled: false,
+          };
+        }, { passive: true });
+        sheetHead.addEventListener('touchmove', function (event) {
+          if (!drag || drag.cancelled || !event.touches || event.touches.length !== 1) return;
+          var t = event.touches[0];
+          var dx = t.clientX - drag.startX;
+          var dy = t.clientY - drag.startY;
+          if (!drag.active && Math.abs(dx) > Math.abs(dy) && Math.abs(dx) > 8) {
+            drag.cancelled = true;
+            sheet.style.transition = '';
+            sheet.style.transform = '';
+            return;
+          }
+          drag.lastY = t.clientY;
+          drag.lastTime = Date.now();
+          if (dy > 0) {
+            drag.active = true;
+            if (event.cancelable) event.preventDefault();
+            sheet.style.transition = 'none';
+            sheet.style.transform = 'translateY(' + Math.round(dy) + 'px)';
+          } else if (drag.active) {
+            sheet.style.transform = '';
+          }
+        }, { passive: false });
+        var finishSheetDrag = function (event, isCancel) {
+          if (!drag) return;
+          var dragState = drag;
+          drag = null;
+          if (isCancel || dragState.cancelled) {
+            sheet.style.transition = '';
+            sheet.style.transform = '';
+            return;
+          }
+          var changed = event && event.changedTouches && event.changedTouches[0];
+          var endY = (changed && typeof changed.clientY === 'number') ? changed.clientY : dragState.lastY;
+          var dy = endY - dragState.startY;
+          var now = Date.now();
+          var dt = Math.max(dragState.lastTime, now) - dragState.startTime;
+          var fastDown = dt >= 8 && dy > 24 && (dy / dt) > 0.55;
+          if (dragState.active && (dy > 72 || fastDown)) {
+            sheet.style.transition = '';
+            sheet.style.transform = '';
+            self.closeMobileWorkspaceSheet();
+            return;
+          }
+          sheet.style.transition = self._prefersReducedMotion()
+            ? ''
+            : 'transform 200ms cubic-bezier(0.22, 1, 0.36, 1)';
+          sheet.style.transform = '';
+          if (sheet.style.transition) {
+            sheet._dragSpringTimer = global.setTimeout(function () {
+              sheet._dragSpringTimer = null;
+              if (sheet.isConnected) sheet.style.transition = '';
+            }, 220);
+          }
+        };
+        sheetHead.addEventListener('touchend', function (event) { finishSheetDrag(event, false); }, { passive: true });
+        sheetHead.addEventListener('touchcancel', function (event) { finishSheetDrag(event, true); }, { passive: true });
+      }
       this._mobileWorkspaceKeydown = function (event) {
         if (event.key === 'Tab') {
           var targets = Array.from(sheet.querySelectorAll('*')).filter(function (node) {
@@ -2478,6 +2559,12 @@
         this._mobileWorkspaceKeydown = null;
       }
       if (sheet) {
+        if (sheet._dragSpringTimer) {
+          global.clearTimeout(sheet._dragSpringTimer);
+          sheet._dragSpringTimer = null;
+        }
+        sheet.style.transition = '';
+        sheet.style.transform = '';
         sheet.hidden = false;
         delete sheet.dataset.parked;
       }

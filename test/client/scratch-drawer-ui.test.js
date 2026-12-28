@@ -2145,4 +2145,36 @@ describe('ScratchDrawer Option B UI, triggers, keyboard, and page manifest', () 
     expect(drawer.isOpen()).toBe(false);
     expect(doc.querySelector('.sd-scope-btn.active')?.dataset.sdScope).not.toBeNull();
   });
+
+  it('B-SHELL-3 Option 1: ScratchDrawer.runCommand prefills active pane without Enter on mobile instead of running in hidden _scratch shell', async () => {
+    let mobile = true;
+    const ctx = setupDrawer({
+      width: 390,
+      height: 844,
+      beforeLoad: (w) => {
+        w.MobileUI = { isMobile: () => mobile };
+      },
+    });
+    const { drawer, apiCalls, toasts, copiedTexts, focusedContextMock } = ctx;
+
+    // Mobile: runCommand prefills into active pane via /api/agent-docs/prefill without Enter or shell/run
+    const ok = await drawer.runCommand('  git status -sb  ');
+    expect(ok).toBe(true);
+    expect(drawer.isOpen()).toBe(false);
+    expect(apiCalls.post.some((c) => c.path.endsWith('/api/scratch-drawer/shell/run'))).toBe(false);
+    expect(apiCalls.post).toContainEqual({
+      path: '/api/agent-docs/prefill',
+      body: { paneId: '%1', text: 'git status -sb', serverInstance: 'inst-1' },
+    });
+    expect(toasts.some((t) => String(t.msg).includes('不会自动回车'))).toBe(true);
+
+    // Mobile with no active pane falls back to clipboard + toast without running _scratch
+    focusedContextMock.mockResolvedValueOnce({ serverId: 'local', sessionId: '$1', windowId: '@1', paneId: '', instanceId: 'inst-1' });
+    apiCalls.post.length = 0;
+    const fallbackOk = await drawer.runCommand('ls -la');
+    expect(fallbackOk).toBe(false);
+    expect(copiedTexts).toContain('ls -la');
+    expect(apiCalls.post.some((c) => c.path.endsWith('/api/scratch-drawer/shell/run'))).toBe(false);
+    expect(toasts.some((t) => String(t.msg).includes('剪贴板'))).toBe(true);
+  });
 });

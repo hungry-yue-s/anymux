@@ -40,27 +40,69 @@ var Auth = {
     return token ? 'token=' + encodeURIComponent(token) : '';
   },
 
-  /** POST logout, revoke server-side, clear local token & relay flag, replace to login. */
+  /** POST logout (3s timeout), revoke server-side, clear local token & relay flag, replace to login. */
   logout: function () {
     var token = this.getToken();
     var headers = { 'Content-Type': 'application/json' };
     if (token) headers['Authorization'] = 'Bearer ' + token;
 
-    return fetch('/api/auth/logout', { method: 'POST', headers: headers })
+    var controller = typeof AbortController === 'function' ? new AbortController() : null;
+    var timedOut = false;
+    var timer = null;
+    if (controller) {
+      timer = setTimeout(function () {
+        timedOut = true;
+        try { controller.abort(); } catch (_e) {}
+      }, 3000);
+    }
+
+    var finishLocalLogout = function () {
+      Auth.clearToken();
+      try { localStorage.removeItem(Auth._RELAY_KEY); } catch (_e) {}
+      if (typeof window !== 'undefined' && window.location) {
+        if (typeof window.location.replace === 'function') window.location.replace('/login.html');
+        else window.location.href = '/login.html';
+      }
+    };
+
+    var fetchOpts = { method: 'POST', headers: headers };
+    if (controller) fetchOpts.signal = controller.signal;
+
+    var fetchPromise;
+    try {
+      fetchPromise = fetch('/api/auth/logout', fetchOpts);
+    } catch (syncErr) {
+      fetchPromise = Promise.reject(syncErr);
+    }
+
+    var timeoutRace = new Promise(function (_resolve, reject) {
+      if (!controller) {
+        timer = setTimeout(function () {
+          timedOut = true;
+          reject(new Error('服务端登出超时'));
+        }, 3000);
+      } else {
+        controller.signal.addEventListener('abort', function () {
+          reject(new Error('服务端登出超时'));
+        }, { once: true });
+      }
+    });
+
+    return Promise.race([Promise.resolve(fetchPromise), timeoutRace])
       .then(function (res) {
+        if (timer !== null) { clearTimeout(timer); timer = null; }
         if (!res || !res.ok) {
           throw new Error('服务端登出失败（HTTP ' + (res ? res.status : 0) + '）');
         }
-        Auth.clearToken();
-        try { localStorage.removeItem(Auth._RELAY_KEY); } catch (_e) {}
-        if (typeof window !== 'undefined' && window.location) {
-          if (typeof window.location.replace === 'function') window.location.replace('/login.html');
-          else window.location.href = '/login.html';
-        }
+        Auth.lastLogoutError = '';
+        finishLocalLogout();
         return { ok: true };
       })
       .catch(function (err) {
-        var message = (err && err.message) || '网络连接失败，未能通知服务端注销登录状态';
+        if (timer !== null) { clearTimeout(timer); timer = null; }
+        var message = timedOut
+          ? '服务端登出超时，已清除本地登录状态'
+          : ((err && err.message) || '网络连接失败，已清除本地登录状态');
         Auth.lastLogoutError = message;
         if (typeof console !== 'undefined' && typeof console.warn === 'function') {
           console.warn('[Auth] logout failed:', err);
@@ -73,6 +115,7 @@ var Auth = {
             document.dispatchEvent(new CustomEvent('tmux-auth-logout-error', { detail: { message: message } }));
           }
         } catch (_e) {}
+        finishLocalLogout();
         return { ok: false, error: message };
       });
   },

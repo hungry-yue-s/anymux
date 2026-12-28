@@ -764,6 +764,28 @@ var NotificationPanel = (function () {
     closing.timer = setTimeout(cleanup, 260);
   }
 
+  function _isMobileKeyboardOpen() {
+    return Boolean(
+      document.documentElement
+      && document.documentElement.classList
+      && document.documentElement.classList.contains('mobile-keyboard-open')
+    );
+  }
+
+  function _syncMobileKeyboardLayout(panel) {
+    if (!panel || !panel.classList || !panel.classList.contains('notification-mobile-sheet')) return;
+    var hasNeedsYou = Boolean(panel.querySelector('.notification-needs-you .notification-needs-you-item'));
+    panel.classList.toggle('has-pending-needs-you', hasNeedsYou);
+    var listEl = panel.querySelector('.notification-list');
+    if (listEl) {
+      listEl.hidden = Boolean(hasNeedsYou && _isMobileKeyboardOpen());
+    }
+  }
+
+  function _onMobileViewportChanged() {
+    _syncMobileKeyboardLayout(document.getElementById('notification-panel'));
+  }
+
   function _onHashChange() {
     _closePanel({ syncHistory: false, instant: true });
   }
@@ -817,6 +839,7 @@ var NotificationPanel = (function () {
     document.removeEventListener('keydown', _onKeydown, true);
     window.removeEventListener('resize', _onResize);
     window.removeEventListener('hashchange', _onHashChange);
+    window.removeEventListener('anymux:mobile-viewport-changed', _onMobileViewportChanged);
     if (window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
       var removeOpts = syncHistory
         ? { fromPopstate: fromPopstate }
@@ -1000,6 +1023,9 @@ var NotificationPanel = (function () {
       document.addEventListener('keydown', _onKeydown, true);
       window.addEventListener('resize', _onResize);
       window.addEventListener('hashchange', _onHashChange);
+      window.addEventListener('anymux:mobile-viewport-changed', _onMobileViewportChanged);
+      panel.addEventListener('focusin', function () { _syncMobileKeyboardLayout(panel); });
+      panel.addEventListener('focusout', function () { _syncMobileKeyboardLayout(panel); });
       if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
         window.AnymuxBackStack.push({
           id: 'notifications',
@@ -1197,6 +1223,7 @@ var NotificationPanel = (function () {
     };
 
     container.innerHTML = html;
+    _syncMobileKeyboardLayout(container);
     var nextNeedsYou = container.querySelector('.notification-needs-you');
     if (nextNeedsYou && prevNeedsYouScrollTop > 0) nextNeedsYou.scrollTop = prevNeedsYouScrollTop;
     var nextList = container.querySelector('.notification-list');

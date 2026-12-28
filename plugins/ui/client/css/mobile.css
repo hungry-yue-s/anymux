@@ -250,6 +250,8 @@
     border-radius:4px; background:var(--workspace-line-strong); flex:none;
   }
   .ms-mobile-workspace-head { padding:0 0 10px; min-height:48px; gap:10px; }
+  #ms-mobile-workspace-sheet .ms-mobile-workspace-head,
+  #ms-mobile-workspace-sheet .ms-mobile-sheet-head { touch-action:none; }
   .ms-mobile-workspace-head-main { min-width:0; flex:1 1 auto; display:flex; align-items:center; }
   .ms-mobile-workspace-head strong { font-size:19px; letter-spacing:-.03em; }
   .ms-mobile-workspace-head small { display:block; margin-top:2px; color:var(--workspace-muted); font-size:12px; }

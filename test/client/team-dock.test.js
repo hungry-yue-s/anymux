@@ -1048,4 +1048,114 @@ describe('orchestration-ui listener cleanup, Tab focus trap, Escape yield & loca
     expect(doc.getElementById('orch-modal-backdrop')).toBeNull();
     expect(removeSpy).toHaveBeenCalledWith('orchestration-modal', { fromPopstate: false, syncHistory: false });
   });
+
+  it('B-SHELL-2 Option 2: keeps <=2 binary inline buttons on mobile and collapses >2-option question/menu/gate into 选择… opening Team sheet', () => {
+    const mobileUiSrc = readFileSync(resolve('plugins/ui/client/js/mobile-ui.js'), 'utf8');
+    const orchCss = readFileSync(resolve('plugins/orchestration/client/css/orchestration.css'), 'utf8');
+    expect(orchCss).toContain('max-width: 100%;');
+    expect(orchCss).toContain('min-width: 0;');
+
+    const { win, doc } = bootTeamDockDom();
+    let vw = 390;
+    Object.defineProperty(win, 'innerWidth', { get: () => vw, configurable: true });
+    win.eval(mobileUiSrc);
+
+    const makeWorker = (id, prompt) => ({
+      id,
+      name: 'w-' + id,
+      parent_pane_id: '%94',
+      pane_id: '%200',
+      agent_type: 'claude',
+      state: 'running',
+      unread_attention: 1,
+      agentStatus: prompt
+        ? { status: 'permission', updatedAt: 1000, interactivePrompt: JSON.stringify(prompt) }
+        : { status: 'permission', updatedAt: 1000 },
+      created_at: 10,
+    });
+
+    // 1. Binary approval (允许/拒绝) stays 1-tap inline on mobile
+    win.TeamDock.setSnapshot({ workers: [makeWorker('bin', null)], gates: [] });
+    let slot = doc.querySelector('.seam-pane[data-pane-id="%94"] > .am-footer-slot');
+    expect(slot.querySelector('[data-slot-action="approve"]')).not.toBeNull();
+    expect(slot.querySelector('[data-slot-action="deny"]')).not.toBeNull();
+    expect(slot.querySelector('[data-slot-action="open-question"]')).toBeNull();
+    expect(slot.querySelector('[data-slot-action="open-mobile-sheet"]').textContent).toBe('团队');
+
+    // 2. 2-option single-select question stays inline on mobile
+    win.TeamDock.setSnapshot({
+      workers: [makeWorker('q2', { questions: [{ question: 'Proceed?', options: [{ label: 'Yes' }, { label: 'No' }] }] })],
+      gates: [],
+    });
+    slot = doc.querySelector('.seam-pane[data-pane-id="%94"] > .am-footer-slot');
+    expect(slot.querySelectorAll('[data-slot-action="question-option"]')).toHaveLength(2);
+
+    // 3. >2-option question collapses to single 选择… + 团队 and opens #am-mobile-team-sheet
+    win.TeamDock.setSnapshot({
+      workers: [makeWorker('q4', {
+        questions: [{
+          question: 'Pick DB?',
+          options: [{ label: 'Postgres' }, { label: 'SQLite' }, { label: 'MySQL' }, { label: 'DuckDB' }],
+        }],
+      })],
+      gates: [],
+    });
+    slot = doc.querySelector('.seam-pane[data-pane-id="%94"] > .am-footer-slot');
+    expect(slot.querySelectorAll('[data-slot-action="question-option"]')).toHaveLength(0);
+    const chooseQ = slot.querySelector('[data-slot-action="open-question"]');
+    expect(chooseQ).not.toBeNull();
+    expect(chooseQ.textContent).toBe('选择…');
+    expect(slot.querySelector('[data-slot-action="open-mobile-sheet"]').textContent).toBe('团队');
+    chooseQ.click();
+    const sheet = doc.getElementById('am-mobile-team-sheet');
+    expect(sheet).not.toBeNull();
+    expect(sheet.querySelectorAll('[data-slot-action="question-option"]')).toHaveLength(4);
+    win.TeamDock.closeMobileSheet();
+
+    // 4. >2-choice startupMenu collapses to 选择… on mobile, and expands back on desktop resize
+    win.TeamDock.setSnapshot({
+      workers: [makeWorker('m3', {
+        startupMenu: {
+          description: 'Menu',
+          choices: [
+            { label: 'One', send: '\r' },
+            { label: 'Two', send: '\x1b[B\r' },
+            { label: 'Three', send: '\x1b[B\x1b[B\r' },
+          ],
+        },
+      })],
+      gates: [],
+    });
+    slot = doc.querySelector('.seam-pane[data-pane-id="%94"] > .am-footer-slot');
+    expect(slot.querySelectorAll('[data-slot-action="menu-choice"]')).toHaveLength(0);
+    expect(slot.querySelector('[data-slot-action="open-menu"]').textContent).toBe('选择…');
+
+    vw = 1280;
+    win.MobileUI.syncViewport();
+    win.TeamDock.syncDom();
+    slot = doc.querySelector('.seam-pane[data-pane-id="%94"] > .am-footer-slot');
+    expect(slot.querySelectorAll('[data-slot-action="menu-choice"]')).toHaveLength(3);
+
+    // 5. Gate with <=2 options stays inline on mobile, >2 options collapses to 选择…
+    vw = 390;
+    win.MobileUI.syncViewport();
+    win.TeamDock.setSnapshot({
+      workers: [],
+      gates: [{ id: 'g2', pane_id: '%94', status: 'pending', title: '确认', question: '继续？', options: ['通过', '拒绝'] }],
+    });
+    slot = doc.querySelector('.seam-pane[data-pane-id="%94"] > .am-footer-slot');
+    expect(slot.querySelectorAll('[data-slot-action="gate-option"]')).toHaveLength(2);
+
+    win.TeamDock.setSnapshot({
+      workers: [],
+      gates: [{ id: 'g3', pane_id: '%94', status: 'pending', title: '策略', question: '选一种', options: ['方案A', '方案B', '方案C'] }],
+    });
+    slot = doc.querySelector('.seam-pane[data-pane-id="%94"] > .am-footer-slot');
+    expect(slot.querySelectorAll('[data-slot-action="gate-option"]')).toHaveLength(0);
+    const gateBtn = slot.querySelector('[data-slot-action="open-gate"]');
+    expect(gateBtn.textContent).toBe('选择…');
+    gateBtn.click();
+    expect(doc.getElementById('am-mobile-team-sheet')).not.toBeNull();
+    win.TeamDock.closeMobileSheet();
+  });
 });

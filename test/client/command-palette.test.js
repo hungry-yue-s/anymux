@@ -656,4 +656,41 @@ describe('command palette destinations and focus', () => {
     expect(doc.querySelector('.cmd-palette-footer').hidden).toBe(false);
     palette.close();
   });
+
+  it('B-SHELL-3 Option 1: hides !command scratch-shell handoff on mobile while keeping ?lookup available', () => {
+    const { win, doc, palette } = setup();
+    let mobile = true;
+    win.MobileUI = { isMobile: () => mobile };
+    win.eval(router);
+    win.eval(store);
+    win.Store.setServers([{ id: 'local', name: '本机' }]);
+    win.Store.setWorkspace('local', {
+      sessions: [{ id: '$0', name: 'work', windows: [{ id: '@1', name: 'main', panes: [{ id: '%1', command: 'zsh' }] }] }],
+    });
+    win.ScratchDrawer = {
+      openLookup: vi.fn(),
+      runCommand: vi.fn(),
+    };
+
+    palette.open(doc.getElementById('opener'));
+
+    // ?lookup still surfaces on mobile
+    search(win, doc, '?ephemeral');
+    expect([...doc.querySelectorAll('[role="option"]')].some((r) => r.textContent.includes('在下拉抽屉速查：ephemeral'))).toBe(true);
+
+    // !command is hidden on mobile
+    search(win, doc, '!git status');
+    expect([...doc.querySelectorAll('[role="option"]')].some((r) => r.textContent.includes('在下拉抽屉运行'))).toBe(false);
+    expect([...doc.querySelectorAll('[role="option"]')].some((r) => r.textContent.includes('_scratch'))).toBe(false);
+
+    // Desktop resize shows !command; mobile resize hides it again
+    mobile = false;
+    win.dispatchEvent(new win.Event('resize'));
+    expect([...doc.querySelectorAll('[role="option"]')].some((r) => r.textContent.includes('在下拉抽屉运行：git status'))).toBe(true);
+
+    mobile = true;
+    win.dispatchEvent(new win.Event('resize'));
+    expect([...doc.querySelectorAll('[role="option"]')].some((r) => r.textContent.includes('在下拉抽屉运行'))).toBe(false);
+    palette.close();
+  });
 });

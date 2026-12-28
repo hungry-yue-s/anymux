@@ -1328,6 +1328,11 @@
     }
     var body = { paneId: ctx.paneId, text: text };
     if (ctx.instanceId) body.serverInstance = ctx.instanceId;
+    if (!global.Api || typeof global.Api.post !== 'function') {
+      await copyText(text);
+      notify('当前无法直填终端，已复制到剪贴板', true);
+      return false;
+    }
     try {
       await global.Api.post(nodeUrl(ctx.serverId, '/api/agent-docs/prefill'), body);
       notify('已填入终端 ' + ctx.paneId + '（不会自动回车）');
@@ -2393,6 +2398,9 @@
   async function runCommand(rawCmd) {
     var cmd = String(rawCmd || '').trim();
     if (!cmd) return false;
+    if (isMobileViewport(global.document)) {
+      return prefillActivePane(cmd);
+    }
     await open('shell');
     var ctx = await resolveFocusedContext();
     var support = isShellSupported(ctx.serverId);

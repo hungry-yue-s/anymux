@@ -1329,4 +1329,63 @@ describe('notification real-time auto-clear & multi-server sync', () => {
     expect(win.document.getElementById('notification-panel')).toBeNull();
     expect(backSpy).not.toHaveBeenCalled();
   });
+
+  it('B-SHELL-8 (8a-1): lifts .notification-needs-you max-height cap and collapses .notification-list when keyboard opens with pending items', () => {
+    const css = readFileSync('plugins/notifications/client/css/notifications.css', 'utf8');
+    expect(css).toMatch(/html\.mobile-keyboard-open\s+\.notification-mobile-sheet\s+\.notification-needs-you\s*\{[^}]*max-height:\s*none;[^}]*flex:\s*1\s+1\s+auto;/);
+    expect(css).toContain('html.mobile-keyboard-open .notification-mobile-sheet.has-pending-needs-you .notification-list');
+
+    dom = new JSDOM('<div class="ms-app"><button id="bell" class="workspace-notification">通知</button></div>', {
+      url: 'https://panel.example/',
+      runScripts: 'outside-only',
+    });
+    const win = dom.window;
+    win.innerWidth = 390;
+    win.MobileUI = { isMobile: () => true };
+    win.AppShell = {
+      toast: vi.fn(),
+      workspace: () => ({ instanceId: '1:1', sessions: [{ id: '$1', name: 'work', windows: [{ id: '@1', index: 0, panes: [{ id: '%5', index: 0, command: 'claude' }] }] }] }),
+    };
+    win.Api = { activeServerId: () => 'local', nodeUrl: (_sid, p) => p, post: vi.fn(async () => ({})) };
+    win.api = { get: vi.fn(async () => ({ success: true, data: [] })), post: vi.fn(async () => ({})), delete: vi.fn(async () => ({})) };
+    win.eval(source);
+
+    win.NotificationPanel.handleServerPush([
+      { id: 'pending-1', type: 'agent-event', state: 'waiting_attention', source: 'claude', session: 'work', windowIndex: 0, paneId: '%5', reason: 'Approve?', timestamp: Date.now(), read: false },
+      { id: 'hist-1', type: 'agent-event', state: 'agent_stopped', source: 'codex', session: 'work', windowIndex: 0, paneId: '%5', timestamp: Date.now() - 100, read: false },
+    ]);
+
+    const bell = win.document.getElementById('bell');
+    win.NotificationPanel.render({ stopPropagation() {} }, bell);
+    const panel = win.document.getElementById('notification-panel');
+    const list = panel.querySelector('.notification-list');
+    const input = panel.querySelector('.notification-reply-input');
+    expect(panel.classList.contains('has-pending-needs-you')).toBe(true);
+    expect(list.hidden).toBe(false);
+
+    // Focus reply input and simulate mobile-keyboard-open toggling on without destroying input
+    input.focus();
+    win.document.documentElement.classList.add('mobile-keyboard-open');
+    win.dispatchEvent(new win.CustomEvent('anymux:mobile-viewport-changed', { detail: { keyboardOpen: true } }));
+    expect(list.hidden).toBe(true);
+    expect(panel.querySelector('.notification-reply-input')).toBe(input);
+    expect(win.document.activeElement).toBe(input);
+
+    // Closing keyboard restores .notification-list
+    win.document.documentElement.classList.remove('mobile-keyboard-open');
+    win.dispatchEvent(new win.CustomEvent('anymux:mobile-viewport-changed', { detail: { keyboardOpen: false } }));
+    expect(list.hidden).toBe(false);
+
+    // Without pending items in .notification-needs-you, keyboard open keeps .notification-list visible
+    win.NotificationPanel.close();
+    win.NotificationPanel.clearAll();
+    win.NotificationPanel.handleServerPush([
+      { id: 'hist-only', type: 'agent-event', state: 'agent_stopped', source: 'codex', session: 'work', windowIndex: 0, paneId: '%5', timestamp: Date.now() - 100, read: false },
+    ]);
+    win.document.documentElement.classList.add('mobile-keyboard-open');
+    win.NotificationPanel.render({ stopPropagation() {} }, bell);
+    const panelNoPending = win.document.getElementById('notification-panel');
+    expect(panelNoPending.classList.contains('has-pending-needs-you')).toBe(false);
+    expect(panelNoPending.querySelector('.notification-list').hidden).toBe(false);
+  });
 });

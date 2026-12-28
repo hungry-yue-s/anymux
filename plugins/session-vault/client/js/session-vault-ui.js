@@ -68,6 +68,11 @@
   }
 
   var activeClose = null;
+  var lastUiState = {
+    query: '',
+    provider: '',
+    scrollTop: 0,
+  };
 
   function openSessionVaultModal() {
     if (activeClose) activeClose(false);
@@ -106,6 +111,19 @@
     var searchSeq = 0;
     var detailSeq = 0;
     var searchTimer = null;
+    var pendingRestoreScrollTop = lastUiState.scrollTop > 0 ? lastUiState.scrollTop : 0;
+    var providerSelect = modal.querySelector('[data-sv-provider]');
+    var searchInput = modal.querySelector('[data-sv-query]');
+    var listEl = modal.querySelector('[data-sv-list]');
+    if (providerSelect && lastUiState.provider) providerSelect.value = lastUiState.provider;
+    if (searchInput && lastUiState.query) searchInput.value = lastUiState.query;
+    if (listEl) {
+      listEl.addEventListener('scroll', function () {
+        if (!pendingRestoreScrollTop) {
+          lastUiState.scrollTop = listEl.scrollTop;
+        }
+      });
+    }
 
     function clearSearchTimer() {
       if (searchTimer !== null) {
@@ -211,6 +229,11 @@
       document.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('hashchange', onHashChange);
       if (activeClose === close) activeClose = null;
+      if (searchInput) lastUiState.query = searchInput.value;
+      if (providerSelect) lastUiState.provider = providerSelect.value;
+      if (listEl && !pendingRestoreScrollTop && (listEl.querySelector('.sv-item') || listEl.scrollTop > 0)) {
+        lastUiState.scrollTop = listEl.scrollTop;
+      }
       backdrop.remove();
       if (restoreFocus !== false && !mobile && prevFocus && prevFocus.isConnected && typeof prevFocus.focus === 'function') prevFocus.focus();
     }
@@ -228,7 +251,6 @@
     modal.querySelector('[data-sv-close]').addEventListener('click', function () { close(); });
     backdrop.addEventListener('click', function (e) { if (e.target === backdrop) close(); });
 
-    var searchInput = modal.querySelector('[data-sv-query]');
     if (searchInput && !mobile) searchInput.focus();
 
     var summaryEl = modal.querySelector('[data-sv-summary]');
@@ -456,6 +478,11 @@
           });
           list.appendChild(item);
         });
+        if (pendingRestoreScrollTop > 0) {
+          list.scrollTop = pendingRestoreScrollTop;
+          lastUiState.scrollTop = list.scrollTop || pendingRestoreScrollTop;
+          pendingRestoreScrollTop = 0;
+        }
       }).catch(function (err) {
         if (seq !== searchSeq || !backdrop.isConnected) return;
         list.replaceChildren();
@@ -482,11 +509,27 @@
       }, 200);
     }
 
-    modal.querySelector('[data-sv-provider]').addEventListener('change', refreshList);
-    modal.querySelector('[data-sv-query]').addEventListener('input', scheduleSearch);
+    modal.querySelector('[data-sv-provider]').addEventListener('change', function () {
+      lastUiState.provider = providerSelect.value;
+      lastUiState.scrollTop = 0;
+      pendingRestoreScrollTop = 0;
+      if (listEl) listEl.scrollTop = 0;
+      refreshList();
+    });
+    modal.querySelector('[data-sv-query]').addEventListener('input', function () {
+      lastUiState.query = searchInput.value;
+      lastUiState.scrollTop = 0;
+      pendingRestoreScrollTop = 0;
+      if (listEl) listEl.scrollTop = 0;
+      scheduleSearch();
+    });
     modal.querySelector('[data-sv-query]').addEventListener('keydown', function (e) {
       if (e.key === 'Enter' && !e.isComposing) {
         e.preventDefault();
+        lastUiState.query = searchInput.value;
+        lastUiState.scrollTop = 0;
+        pendingRestoreScrollTop = 0;
+        if (listEl) listEl.scrollTop = 0;
         refreshList();
       }
     });

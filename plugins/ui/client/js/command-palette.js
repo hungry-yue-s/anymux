@@ -649,6 +649,9 @@ var CommandPalette = (function () {
       footer.hidden = mobile;
       if (!mobile && !footer.innerHTML) footer.innerHTML = footerHints();
     }
+    if (_input && _mode === 'all' && _input.value.charAt(0) === '!') {
+      search(_input.value);
+    }
   }
 
   function close(restoreFocus) {
@@ -703,6 +706,7 @@ var CommandPalette = (function () {
         metaHighlight: [],
       };
     }
+    if (isMobileLayout()) return null;
     if (typeof window.ScratchDrawer.runCommand !== 'function') return null;
     return {
       item: {

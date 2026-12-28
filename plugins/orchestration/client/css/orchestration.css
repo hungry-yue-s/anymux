@@ -592,19 +592,33 @@ html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-acti
   .am-footer-slot {
     height: auto;
     min-height: 44px;
+    max-width: 100%;
+    box-sizing: border-box;
     flex-wrap: wrap;
     padding: 4px 10px;
     gap: 6px;
     cursor: pointer;
   }
+  .am-slot-who {
+    max-width: 120px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
   .am-slot-actions {
     flex-wrap: wrap;
     flex: 0 1 auto;
+    min-width: 0;
     max-width: 100%;
+  }
+  .am-slot-actions .am-btn {
+    min-width: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
   .am-btn.is-option,
   .am-slot-actions .am-btn.is-option {
-    max-width: 100%;
+    max-width: 140px;
   }
   .am-mobile-sheet .am-roster-sub {
     white-space: normal;

@@ -252,4 +252,56 @@ describe('session-vault-ui debounce, out-of-order seq guard & Tab focus trap', (
     });
     expect(doc.getElementById('sv-modal-backdrop')).toBeNull();
   });
+
+  it('B-SHELL-8 (8c-1): retains search query, provider filter, and list scrollTop in module memory across close/reopen', async () => {
+    const get = vi.fn(async (path) => {
+      if (path === '/api/session-vault/summary') {
+        return { totalSessions: 2, totalInputTokens: 10, totalOutputTokens: 20, byProvider: {} };
+      }
+      const items = [
+        { id: 's-1', title: 'Session One', provider: 'codex', updatedAt: Date.now() },
+        { id: 's-2', title: 'Session Two', provider: 'codex', updatedAt: Date.now() - 10 },
+      ];
+      return path === '/api/session-vault/search' ? { results: items } : { sessions: items };
+    });
+
+    const { win, doc } = bootSessionVault(get);
+    const cmd = win.PanelSlots.commands.list().find((c) => c.id === 'session-vault');
+
+    cmd.run();
+    await new Promise((r) => setTimeout(r, 15));
+
+    const providerSel = doc.querySelector('[data-sv-provider]');
+    const queryInp = doc.querySelector('[data-sv-query]');
+    const listEl = doc.querySelector('[data-sv-list]');
+
+    providerSel.value = 'codex';
+    providerSel.dispatchEvent(new win.Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 15));
+
+    queryInp.value = 'refactor';
+    queryInp.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 15));
+
+    listEl.scrollTop = 180;
+    listEl.dispatchEvent(new win.Event('scroll'));
+
+    doc.querySelector('[data-sv-close]').click();
+    expect(doc.getElementById('sv-modal-backdrop')).toBeNull();
+
+    // Reopen -> query, filter, and scrollTop restored after items load
+    get.mockClear();
+    cmd.run();
+    expect(doc.querySelector('[data-sv-provider]').value).toBe('codex');
+    expect(doc.querySelector('[data-sv-query]').value).toBe('refactor');
+    await new Promise((r) => setTimeout(r, 15));
+    expect(get).toHaveBeenCalledWith('/api/session-vault/search', { provider: 'codex', q: 'refactor', limit: 60 });
+    expect(doc.querySelector('[data-sv-list]').scrollTop).toBe(180);
+
+    // Changing filter resets retained scrollTop back to 0
+    doc.querySelector('[data-sv-provider]').value = 'claude';
+    doc.querySelector('[data-sv-provider]').dispatchEvent(new win.Event('change', { bubbles: true }));
+    await new Promise((r) => setTimeout(r, 15));
+    expect(doc.querySelector('[data-sv-list]').scrollTop).toBe(0);
+  });
 });

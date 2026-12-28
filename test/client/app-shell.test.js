@@ -3059,4 +3059,87 @@ describe('native titlebar drag regions', () => {
       win.close();
     }
   });
+
+  it('B-SHELL-1 Option 2: attaches vertical drag-down-to-dismiss ONLY on workspace sheet header/grabber', () => {
+    const mobileCss = readFileSync('plugins/ui/client/css/mobile.css', 'utf8');
+    expect(mobileCss).toContain('#ms-mobile-workspace-sheet .ms-mobile-workspace-head');
+    expect(mobileCss).toContain('#ms-mobile-workspace-sheet .ms-mobile-sheet-head');
+    expect(mobileCss).toMatch(/#ms-mobile-workspace-sheet \.ms-mobile-workspace-head[\s\S]*touch-action:\s*none/);
+
+    vi.useFakeTimers();
+    try {
+      const ctx = loadShell();
+      const { win, Shell, Store, document: doc } = ctx;
+      Object.defineProperty(win, 'innerWidth', { value: 375, writable: true, configurable: true });
+      win.MobileUI = { isMobile: () => true };
+      seedLocalTmux(Store);
+      Shell.render();
+
+      const touchEv = (type, clientX, clientY) => {
+        const ev = new win.Event(type, { bubbles: true, cancelable: true });
+        const pt = { clientX, clientY };
+        ev.touches = type === 'touchend' || type === 'touchcancel' ? [] : [pt];
+        ev.changedTouches = [pt];
+        return ev;
+      };
+
+      Shell.openMobileWorkspaceSheet();
+      const sheet = doc.getElementById('ms-mobile-workspace-sheet');
+      const head = sheet.querySelector('.ms-mobile-sheet-head');
+      const tree = doc.getElementById('ms-mobile-workspace-tree');
+      expect(head).not.toBeNull();
+      expect(head.classList.contains('ms-mobile-workspace-head')).toBe(true);
+
+      // 1. Touch dragging inside inner tree body does NOT translate or dismiss the sheet
+      tree.dispatchEvent(touchEv('touchstart', 100, 180));
+      tree.dispatchEvent(touchEv('touchmove', 100, 320));
+      expect(sheet.style.transform).toBe('');
+      tree.dispatchEvent(touchEv('touchend', 100, 320));
+      expect(doc.getElementById('ms-mobile-workspace-sheet')).toBe(sheet);
+
+      // 2. Small downward drag (dy <= 72, slow) on header translates and springs back cleanly
+      head.dispatchEvent(touchEv('touchstart', 100, 20));
+      vi.advanceTimersByTime(150);
+      head.dispatchEvent(touchEv('touchmove', 100, 60));
+      expect(sheet.style.transform).toBe('translateY(40px)');
+      head.dispatchEvent(touchEv('touchend', 100, 60));
+      expect(sheet.style.transform).toBe('');
+      expect(doc.getElementById('ms-mobile-workspace-sheet')).toBe(sheet);
+
+      // 3. Horizontal swipe on header cancels drag without closing
+      head.dispatchEvent(touchEv('touchstart', 100, 20));
+      head.dispatchEvent(touchEv('touchmove', 140, 22));
+      expect(sheet.style.transform).toBe('');
+      head.dispatchEvent(touchEv('touchend', 140, 22));
+      expect(doc.getElementById('ms-mobile-workspace-sheet')).toBe(sheet);
+
+      // 4. Downward drag dy > 72 dismisses sheet via normal closeMobileWorkspaceSheet flow
+      head.dispatchEvent(touchEv('touchstart', 100, 20));
+      vi.advanceTimersByTime(180);
+      head.dispatchEvent(touchEv('touchmove', 100, 110));
+      expect(sheet.style.transform).toBe('translateY(90px)');
+      head.dispatchEvent(touchEv('touchend', 100, 110));
+      expect(doc.getElementById('ms-mobile-workspace-sheet')).toBeNull();
+
+      // 5. Fast downward velocity flick (dy = 48 over 30ms -> > 0.55 px/ms) also dismisses
+      let fakeNow = 10_000;
+      const nowSpy = vi.spyOn(win.Date, 'now').mockImplementation(() => fakeNow);
+      try {
+        Shell.openMobileWorkspaceSheet();
+        const sheet2 = doc.getElementById('ms-mobile-workspace-sheet');
+        const head2 = sheet2.querySelector('.ms-mobile-sheet-head');
+        head2.dispatchEvent(touchEv('touchstart', 100, 20));
+        fakeNow += 30;
+        head2.dispatchEvent(touchEv('touchmove', 100, 68));
+        head2.dispatchEvent(touchEv('touchend', 100, 68));
+        expect(doc.getElementById('ms-mobile-workspace-sheet')).toBeNull();
+      } finally {
+        nowSpy.mockRestore();
+      }
+
+      win.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

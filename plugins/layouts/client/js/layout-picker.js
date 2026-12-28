@@ -360,7 +360,24 @@ var LayoutPicker = (function () {
     }
   }
 
+  function isMobileBlocked() {
+    return typeof MobileUI !== 'undefined' && Boolean(MobileUI && typeof MobileUI.isMobile === 'function' && MobileUI.isMobile());
+  }
+
+  function showUnsupportedMobileToast() {
+    var msg = '移动端暂不支持桌面布局切换';
+    if (typeof _showToast === 'function') {
+      _showToast(msg, 2000);
+    } else if (typeof window !== 'undefined' && window.AppShell && typeof window.AppShell.toast === 'function') {
+      window.AppShell.toast(msg);
+    }
+  }
+
   function open(anchor) {
+    if (isMobileBlocked()) {
+      showUnsupportedMobileToast();
+      return;
+    }
     if (anchor && anchor.nodeType === 1) anchorEl = anchor;
     if (isOpen) { renderPopover(); placePopover(); focusPopoverDefault(); return; }
     var hasTarget = typeof TerminalTarget !== 'undefined' && Boolean(TerminalTarget.windowId);
@@ -421,6 +438,11 @@ var LayoutPicker = (function () {
   }
 
   function toggle(anchor) {
+    if (isMobileBlocked()) {
+      if (isOpen) close();
+      showUnsupportedMobileToast();
+      return;
+    }
     if (anchor && anchor.nodeType === 1) anchorEl = anchor;
     if (isOpen) close(); else open(anchor);
   }

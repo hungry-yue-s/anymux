@@ -4,7 +4,7 @@
 // DuckDNS API tokens or private keys.
 
 import { execFile as execFileCb } from 'node:child_process';
-import { X509Certificate } from 'node:crypto';
+import { X509Certificate, randomBytes } from 'node:crypto';
 import { existsSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
@@ -27,6 +27,69 @@ import { ensureDesktopCertificates } from '../../scripts/desktop-certificates.mj
 
 const execFileAsync = promisify(execFileCb);
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
+const CA_TICKET_TTL_MS = 60_000;
+const CA_TICKET_MAX_ENTRIES = 64;
+const CA_TICKET_MAX_USES = 2;
+const CA_TICKET_RE = /^[A-Za-z0-9_-]{16,64}$/;
+
+export function createCaTicketStore({
+  ttlMs = CA_TICKET_TTL_MS,
+  maxEntries = CA_TICKET_MAX_ENTRIES,
+  maxUses = CA_TICKET_MAX_USES,
+  nowFn = Date.now,
+} = {}) {
+  const entries = new Map();
+
+  function pruneExpired(now = nowFn()) {
+    for (const [key, entry] of entries) {
+      if (!entry || entry.expiresAt <= now || entry.uses >= entry.maxUses) {
+        entries.delete(key);
+      }
+    }
+  }
+
+  function issue() {
+    const now = nowFn();
+    pruneExpired(now);
+    while (entries.size >= maxEntries) {
+      const oldestKey = entries.keys().next().value;
+      if (oldestKey === undefined) break;
+      entries.delete(oldestKey);
+    }
+    const ticket = randomBytes(24).toString('base64url');
+    const expiresAt = now + ttlMs;
+    entries.set(ticket, { expiresAt, uses: 0, maxUses });
+    return { ticket, expiresAt };
+  }
+
+  function peek(ticket) {
+    if (!CA_TICKET_RE.test(String(ticket || ''))) return null;
+    const now = nowFn();
+    const entry = entries.get(ticket);
+    if (!entry) return null;
+    if (entry.expiresAt <= now || entry.uses >= entry.maxUses) {
+      entries.delete(ticket);
+      return null;
+    }
+    return entry;
+  }
+
+  function consume(ticket) {
+    const entry = peek(ticket);
+    if (!entry) return null;
+    entry.uses += 1;
+    if (entry.uses >= entry.maxUses) {
+      entries.delete(ticket);
+    }
+    return entry;
+  }
+
+  function clear() {
+    entries.clear();
+  }
+
+  return { entries, issue, peek, consume, clear, pruneExpired };
+}
 
 export const name = 'roaming';
 
@@ -134,6 +197,7 @@ export function createRoamingRouter({
   launch,
   http,
   auth,
+  caTickets = null,
   lanIpSync = null,
   refreshPairing = null,
   detectNetwork = detectLanNetwork,
@@ -146,6 +210,7 @@ export function createRoamingRouter({
   const router = express.Router();
   if (auth?.loginOnly) router.use(auth.loginOnly);
   router.use(requireSameOrigin);
+  const ticketStore = caTickets || createCaTicketStore();
 
   const getLanIpSync = () => (typeof lanIpSync === 'function' ? lanIpSync() : lanIpSync) || null;
 
@@ -263,6 +328,25 @@ export function createRoamingRouter({
     res.set('Cache-Control', 'no-store');
     res.set('X-Content-Type-Options', 'nosniff');
     res.send(content);
+  });
+
+  router.post('/ca-ticket', (_req, res) => {
+    const activeTls = http?.config?.tls ?? launch.tls;
+    const caPath = resolveCaPath({ ...launch, tls: activeTls });
+    if (!caPath || !existsSync(caPath)) {
+      res.status(404).json({ success: false, data: null, error: '尚未生成本地 CA 证书，请先在第一步生成证书' });
+      return;
+    }
+    const { ticket, expiresAt } = ticketStore.issue();
+    res.json({
+      success: true,
+      data: {
+        ticket,
+        url: `/roaming/ca/${ticket}/anymux-ca.crt`,
+        expiresAt,
+      },
+      error: null,
+    });
   });
 
   router.post('/ca/ensure', async (_req, res, next) => {
@@ -669,8 +753,81 @@ export function createRoamingRouter({
   return router;
 }
 
+function sendTicketGone(res) {
+  res.set('Cache-Control', 'no-store');
+  res.set('Referrer-Policy', 'no-referrer');
+  res.set('X-Content-Type-Options', 'nosniff');
+  res.status(410).type('html').send(
+    '<!DOCTYPE html><html lang="zh-CN"><head><meta charset="utf-8">'
+    + '<meta name="viewport" content="width=device-width,initial-scale=1">'
+    + '<title>证书下载链接已失效</title></head>'
+    + '<body><main><h1>下载链接已失效</h1>'
+    + '<p>临时下载凭证已过期或已使用，请返回面板重新点击下载。</p></main></body></html>',
+  );
+}
+
+export function createCaTicketRouter({ launch, http, caTickets }) {
+  const router = express.Router();
+  const ticketStore = caTickets || createCaTicketStore();
+
+  function activeCaPath() {
+    const activeTls = http?.config?.tls ?? launch.tls;
+    return resolveCaPath({ ...launch, tls: activeTls });
+  }
+
+  function applyDownloadHeaders(res) {
+    res.set('Content-Type', 'application/x-x509-ca-cert');
+    res.set('Content-Disposition', 'attachment; filename="anymux-ca.crt"');
+    res.set('Cache-Control', 'no-store');
+    res.set('Referrer-Policy', 'no-referrer');
+    res.set('X-Content-Type-Options', 'nosniff');
+  }
+
+  router.head('/:ticket/anymux-ca.crt', (req, res) => {
+    const entry = ticketStore.peek(req.params?.ticket);
+    if (!entry) return sendTicketGone(res);
+    const caPath = activeCaPath();
+    if (!caPath || !existsSync(caPath)) {
+      res.set('Cache-Control', 'no-store');
+      res.set('Referrer-Policy', 'no-referrer');
+      res.set('X-Content-Type-Options', 'nosniff');
+      return res.status(404).end();
+    }
+    const content = readFileSync(caPath);
+    applyDownloadHeaders(res);
+    res.set('Content-Length', String(content.length));
+    return res.status(200).end();
+  });
+
+  router.get('/:ticket/anymux-ca.crt', (req, res) => {
+    const entry = ticketStore.consume(req.params?.ticket);
+    if (!entry) return sendTicketGone(res);
+    const caPath = activeCaPath();
+    if (!caPath || !existsSync(caPath)) {
+      res.set('Cache-Control', 'no-store');
+      res.set('Referrer-Policy', 'no-referrer');
+      res.set('X-Content-Type-Options', 'nosniff');
+      return res.status(404).type('text/plain').send('CA certificate not found');
+    }
+    const content = readFileSync(caPath);
+    applyDownloadHeaders(res);
+    return res.send(content);
+  });
+
+  router.use((_req, res) => {
+    res.set('Cache-Control', 'no-store');
+    res.set('Referrer-Policy', 'no-referrer');
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.status(404).type('text/plain').send('Not Found');
+  });
+
+  return router;
+}
+
 export function apply(ctx) {
   if (ctx.launch.nodeOnly) return;
+
+  const caTickets = createCaTicketStore();
 
   ctx.http.mount(
     '/api/roaming',
@@ -678,10 +835,23 @@ export function apply(ctx) {
       launch: ctx.launch,
       http: ctx.http,
       auth: ctx.auth,
+      caTickets,
       lanIpSync: () => ctx.get('lanIpSync') || null,
       refreshPairing: () => ctx.get('node')?.refreshPairing?.(),
     }),
   );
+
+  ctx.http.mount(
+    '/roaming/ca',
+    createCaTicketRouter({
+      launch: ctx.launch,
+      http: ctx.http,
+      caTickets,
+    }),
+    { json: false },
+  );
+
+  ctx.effect?.(() => () => caTickets.clear(), 'roaming.caTickets');
 
   ctx.inject(['ui'], (uiCtx) => uiCtx.ui.contribute(new URL('./client/page.json', import.meta.url)));
 }

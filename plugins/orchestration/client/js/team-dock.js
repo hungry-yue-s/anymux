@@ -467,35 +467,41 @@
   function appendWorkerActionButtons(container, worker, interactive, opts) {
     var compact = Boolean(opts && opts.compact);
     var paneId = opts && opts.paneId;
+    var mobile = isMobileMode();
+
+    function appendMobileSheetTrigger(label, slotAction) {
+      var openBtn = doc.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'am-btn is-primary';
+      openBtn.textContent = label || '选择…';
+      openBtn.dataset.slotAction = slotAction || 'open-question';
+      openBtn.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        if (isMobileMode()) {
+          openMobileSheet({ paneId: paneId });
+          return;
+        }
+        state.openPopoverPaneId = paneId;
+        state.frozenOrder = null;
+        syncDom();
+      });
+      container.append(openBtn);
+    }
 
     if (interactive && interactive.kind === 'question' && Array.isArray(interactive.questions) && interactive.questions.length > 0) {
       var multiStep = interactive.totalQuestions > 1;
       var q0 = interactive.questions[0];
-      if (compact && (multiStep || q0.multiSelect)) {
-        var openBtn = doc.createElement('button');
-        openBtn.type = 'button';
-        openBtn.className = 'am-btn is-primary';
-        openBtn.textContent = '选择';
-        openBtn.dataset.slotAction = 'open-question';
-        openBtn.addEventListener('click', function (e) {
-          e.preventDefault();
-          e.stopPropagation();
-          if (isMobileMode()) {
-            openMobileSheet({ paneId: paneId });
-            return;
-          }
-          state.openPopoverPaneId = paneId;
-          state.frozenOrder = null;
-          syncDom();
-        });
-        container.append(openBtn);
+      var q0Opts = Array.isArray(q0.options) ? q0.options : [];
+      if (compact && (multiStep || q0.multiSelect || (mobile && q0Opts.length > 2))) {
+        appendMobileSheetTrigger(mobile ? '选择…' : '选择', 'open-question');
         return;
       }
 
       var draft = opts && opts.qDraft;
       var activeQ = (opts && opts.activeQuestion) || q0;
       var stepIdx = draft ? draft.step : 0;
-      var options = Array.isArray(activeQ.options) ? (compact ? activeQ.options.slice(0, 3) : activeQ.options) : [];
+      var options = Array.isArray(activeQ.options) ? (compact ? activeQ.options.slice(0, mobile ? 2 : 3) : activeQ.options) : [];
 
       if (options.length > 0) {
         var optBtns = [];
@@ -634,7 +640,11 @@
     }
 
     if (interactive && interactive.kind === 'menu' && Array.isArray(interactive.choices) && interactive.choices.length > 0) {
-      var menuChoices = compact ? interactive.choices.slice(0, 3) : interactive.choices.slice(0, 5);
+      if (compact && mobile && interactive.choices.length > 2) {
+        appendMobileSheetTrigger('选择…', 'open-menu');
+        return;
+      }
+      var menuChoices = compact ? interactive.choices.slice(0, mobile ? 2 : 3) : interactive.choices.slice(0, 5);
       var menuBtns = [];
       menuChoices.forEach(function (choice, cIdx) {
         var btn = doc.createElement('button');
@@ -1109,7 +1119,8 @@
     if (idx >= items.length) idx = 0;
     state.activePendingIndexByPane.set(paneId, idx);
     var item = items[idx];
-    var slotSig = idx + '|' + pendingSignature(items);
+    var mobile = isMobileMode();
+    var slotSig = (mobile ? 'm' : 'd') + '|' + idx + '|' + pendingSignature(items);
     if (existing && existing.parentElement === paneEl && _slotSigByPane.get(paneId) === slotSig) {
       return;
     }
@@ -1169,26 +1180,41 @@
 
       actions.append(splitPair);
     } else if (item.kind === 'gate') {
-      var options = Array.isArray(item.options) && item.options.length ? item.options.slice(0, 3) : ['确认'];
-      var gateBtns = [];
-      options.forEach(function (opt, oIdx) {
-        var optBtn = doc.createElement('button');
-        optBtn.type = 'button';
-        optBtn.className = 'am-btn' + (oIdx === 0 ? ' is-primary' : '');
-        optBtn.textContent = String(opt);
-        optBtn.dataset.slotAction = 'gate-option';
-        gateBtns.push(optBtn);
-        optBtn.addEventListener('click', function () {
-          if (optBtn.disabled) return;
-          gateBtns.forEach(function (b) { b.disabled = true; });
-          Promise.resolve().then(function () {
-            return performAction('resolve-gate', { gate: item.gate, choice: String(opt) });
-          }).catch(notifyActionError).finally(function () {
-            gateBtns.forEach(function (b) { if (b.isConnected) b.disabled = false; });
-          });
+      var rawOptions = Array.isArray(item.options) && item.options.length ? item.options : ['确认'];
+      if (mobile && rawOptions.length > 2) {
+        var gateChooseBtn = doc.createElement('button');
+        gateChooseBtn.type = 'button';
+        gateChooseBtn.className = 'am-btn is-primary';
+        gateChooseBtn.textContent = '选择…';
+        gateChooseBtn.dataset.slotAction = 'open-gate';
+        gateChooseBtn.addEventListener('click', function (e) {
+          e.preventDefault();
+          e.stopPropagation();
+          openMobileSheet({ paneId: paneId });
         });
-        actions.append(optBtn);
-      });
+        actions.append(gateChooseBtn);
+      } else {
+        var options = rawOptions.slice(0, mobile ? 2 : 3);
+        var gateBtns = [];
+        options.forEach(function (opt, oIdx) {
+          var optBtn = doc.createElement('button');
+          optBtn.type = 'button';
+          optBtn.className = 'am-btn' + (oIdx === 0 ? ' is-primary' : '');
+          optBtn.textContent = String(opt);
+          optBtn.dataset.slotAction = 'gate-option';
+          gateBtns.push(optBtn);
+          optBtn.addEventListener('click', function () {
+            if (optBtn.disabled) return;
+            gateBtns.forEach(function (b) { b.disabled = true; });
+            Promise.resolve().then(function () {
+              return performAction('resolve-gate', { gate: item.gate, choice: String(opt) });
+            }).catch(notifyActionError).finally(function () {
+              gateBtns.forEach(function (b) { if (b.isConnected) b.disabled = false; });
+            });
+          });
+          actions.append(optBtn);
+        });
+      }
     }
 
     var mobileTeamBtn = doc.createElement('button');

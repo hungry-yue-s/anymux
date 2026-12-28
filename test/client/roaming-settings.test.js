@@ -344,4 +344,126 @@ describe('roaming-settings.js progressive 4-step wizard', () => {
     await new Promise((r) => win.setTimeout(r, 0));
     expect(hostEl.innerHTML).toBe(snapshotHtml);
   });
+
+  it('B-SHELL-7 Option 1: downloadCaCert uses POST /api/roaming/ca-ticket (location.assign on mobile, <a href> on desktop) and falls back to /api/roaming/ca.crt + blob: on 404', async () => {
+    const status = sampleStatus();
+
+    // 1. Mobile/iOS: calls POST /api/roaming/ca-ticket and navigates directly via location.assign without blob:
+    const assignCalls = [];
+    win = new JSDOM('<div id="view"></div>', { url: 'https://192.168.1.20:7681/#/settings/roaming', runScripts: 'outside-only' }).window;
+    Object.defineProperty(win.navigator, 'userAgent', { value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)', configurable: true });
+    win.MobileUI = { isMobile: () => true };
+    win.__assignSpy = (u) => assignCalls.push(u);
+    const fetchSpy = vi.fn();
+    win.fetch = fetchSpy;
+    const createObjectUrlSpy = vi.fn(() => 'blob:unexpected');
+    win.URL.createObjectURL = createObjectUrlSpy;
+    win.Api = {
+      get: vi.fn(async () => status),
+      put: vi.fn(async () => status),
+      post: vi.fn(async (path) => {
+        if (path === '/api/roaming/ca-ticket') {
+          return { ticket: 'tkt_ios_1', url: '/roaming/ca/tkt_ios_1/anymux-ca.crt', expiresAt: Date.now() + 60000 };
+        }
+        return {};
+      }),
+    };
+    win.AppShell = { toast: vi.fn() };
+    win.eval(slotsSource);
+    win.eval(qrSource);
+    win.eval(settingsSource.replaceAll('global.location.assign(', 'global.__assignSpy('));
+
+    const section = win.PanelSlots.settingsSections.get('roaming');
+    const view = win.document.getElementById('view');
+    view.innerHTML = section.render();
+    await section.mount(view);
+    view.querySelector('[data-roam-action="download-ca"]').click();
+    await vi.waitFor(() => expect(assignCalls).toEqual(['/roaming/ca/tkt_ios_1/anymux-ca.crt']));
+    expect(fetchSpy).not.toHaveBeenCalled();
+    expect(createObjectUrlSpy).not.toHaveBeenCalled();
+    win.close();
+
+    // 2. Desktop: uses <a href="/roaming/ca/..." download="anymux-ca.crt"> without blob:
+    win = new JSDOM('<div id="view"></div>', { url: 'https://192.168.1.20:7681/#/settings/roaming', runScripts: 'outside-only' }).window;
+    win.MobileUI = { isMobile: () => false };
+    const desktopFetchSpy = vi.fn();
+    win.fetch = desktopFetchSpy;
+    win.URL.createObjectURL = vi.fn(() => 'blob:unexpected');
+    const clickedLinks = [];
+    const origCreateElement = win.document.createElement.bind(win.document);
+    win.document.createElement = (tag) => {
+      const node = origCreateElement(tag);
+      if (String(tag).toLowerCase() === 'a') {
+        node.click = () => clickedLinks.push({ href: node.getAttribute('href'), download: node.getAttribute('download') });
+      }
+      return node;
+    };
+    win.Api = {
+      get: vi.fn(async () => status),
+      put: vi.fn(async () => status),
+      post: vi.fn(async (path) => {
+        if (path === '/api/roaming/ca-ticket') {
+          return { ticket: 'tkt_desk_1', url: '/roaming/ca/tkt_desk_1/anymux-ca.crt', expiresAt: Date.now() + 60000 };
+        }
+        return {};
+      }),
+    };
+    win.AppShell = { toast: vi.fn() };
+    win.eval(slotsSource);
+    win.eval(qrSource);
+    win.eval(settingsSource);
+
+    const deskSec = win.PanelSlots.settingsSections.get('roaming');
+    const deskView = win.document.getElementById('view');
+    deskView.innerHTML = deskSec.render();
+    await deskSec.mount(deskView);
+    deskView.querySelector('[data-roam-toggle="1"]').click();
+    deskView.querySelector('[data-roam-action="download-ca"]').click();
+    await vi.waitFor(() => expect(clickedLinks).toHaveLength(1));
+    expect(clickedLinks[0]).toEqual({ href: '/roaming/ca/tkt_desk_1/anymux-ca.crt', download: 'anymux-ca.crt' });
+    expect(desktopFetchSpy).not.toHaveBeenCalled();
+    win.close();
+
+    // 3. Backward-compat 404 fallback: old server without /api/roaming/ca-ticket falls back to /api/roaming/ca.crt + blob:
+    win = new JSDOM('<div id="view"></div>', { url: 'https://192.168.1.20:7681/#/settings/roaming', runScripts: 'outside-only' }).window;
+    win.MobileUI = { isMobile: () => true };
+    win.Auth = { headers: () => ({ Authorization: 'Bearer tok-old' }) };
+    const fallbackClicked = [];
+    const origCreate2 = win.document.createElement.bind(win.document);
+    win.document.createElement = (tag) => {
+      const node = origCreate2(tag);
+      if (String(tag).toLowerCase() === 'a') {
+        node.click = () => fallbackClicked.push({ href: node.getAttribute('href'), download: node.getAttribute('download') });
+      }
+      return node;
+    };
+    win.URL.createObjectURL = vi.fn(() => 'blob:https://192.168.1.20:7681/ca-fallback');
+    win.URL.revokeObjectURL = vi.fn();
+    win.fetch = vi.fn(async (url, opts) => {
+      expect(url).toBe('/api/roaming/ca.crt');
+      expect(opts.headers).toEqual({ Authorization: 'Bearer tok-old' });
+      return { ok: true, status: 200, blob: async () => new win.Blob(['CA-BYTES']) };
+    });
+    win.Api = {
+      get: vi.fn(async () => status),
+      put: vi.fn(async () => status),
+      post: vi.fn(async () => {
+        const err = new Error('HTTP 404');
+        err.status = 404;
+        throw err;
+      }),
+    };
+    win.AppShell = { toast: vi.fn() };
+    win.eval(slotsSource);
+    win.eval(qrSource);
+    win.eval(settingsSource);
+
+    const fbSec = win.PanelSlots.settingsSections.get('roaming');
+    const fbView = win.document.getElementById('view');
+    fbView.innerHTML = fbSec.render();
+    await fbSec.mount(fbView);
+    fbView.querySelector('[data-roam-action="download-ca"]').click();
+    await vi.waitFor(() => expect(fallbackClicked).toHaveLength(1));
+    expect(fallbackClicked[0]).toEqual({ href: 'blob:https://192.168.1.20:7681/ca-fallback', download: 'anymux-ca.crt' });
+  });
 });

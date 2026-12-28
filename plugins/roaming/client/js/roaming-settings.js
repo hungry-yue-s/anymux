@@ -586,7 +586,37 @@
     if (scrollHost && prevScrollTop > 0) scrollHost.scrollTop = prevScrollTop;
   }
 
-  async function downloadCaCert() {
+  async function requestCaTicket() {
+    if (global.Api && typeof global.Api.post === 'function') {
+      return global.Api.post('/api/roaming/ca-ticket', {});
+    }
+    var headers = Object.assign(
+      { 'Content-Type': 'application/json' },
+      (global.Auth && typeof global.Auth.headers === 'function') ? global.Auth.headers() : {},
+    );
+    var res = await global.fetch('/api/roaming/ca-ticket', {
+      method: 'POST',
+      headers: headers,
+      body: '{}',
+    });
+    if (!res || !res.ok) {
+      var err = new Error('申请 CA 下载凭证失败（HTTP ' + (res ? res.status : 0) + '）');
+      err.status = res ? res.status : 0;
+      throw err;
+    }
+    var payload = typeof res.json === 'function' ? await res.json() : null;
+    if (payload && typeof payload === 'object' && 'success' in payload) {
+      if (payload.success === false) {
+        var apiErr = new Error(payload.error || '申请 CA 下载凭证失败');
+        apiErr.status = res.status;
+        throw apiErr;
+      }
+      return payload.data;
+    }
+    return payload;
+  }
+
+  async function downloadCaCertFallback() {
     var headers = (global.Auth && typeof global.Auth.headers === 'function') ? global.Auth.headers() : {};
     var res = await global.fetch('/api/roaming/ca.crt', { headers: headers });
     if (!res || !res.ok) throw new Error('下载 CA 证书失败');
@@ -599,6 +629,35 @@
     a.click();
     a.remove();
     setTimeout(function () { try { URL.revokeObjectURL(url); } catch (_e) {} }, 1500);
+  }
+
+  async function downloadCaCert() {
+    try {
+      var issued = await requestCaTicket();
+      var ticketUrl = issued && (issued.url || (issued.data && issued.data.url));
+      if (typeof ticketUrl === 'string' && ticketUrl.indexOf('/roaming/ca/') === 0) {
+        if (isMobile() || isIosDevice()) {
+          if (global.location) {
+            if (typeof global.location.assign === 'function') global.location.assign(ticketUrl);
+            else global.location.href = ticketUrl;
+          }
+          return;
+        }
+        var a = global.document.createElement('a');
+        a.href = ticketUrl;
+        a.download = 'anymux-ca.crt';
+        global.document.body.appendChild(a);
+        a.click();
+        a.remove();
+        return;
+      }
+      throw new Error('下载 CA 证书失败：无效的下载凭证');
+    } catch (err) {
+      if (err && err.status === 404) {
+        return downloadCaCertFallback();
+      }
+      throw err;
+    }
   }
 
   async function refresh(host) {
