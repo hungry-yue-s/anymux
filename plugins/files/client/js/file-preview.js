@@ -8388,7 +8388,7 @@ var FilePreview = (function () {
 
     function onViewportChange(e) {
       if (!openPop) return;
-      if (e && e.type === 'resize' && typeof document !== 'undefined' && document.activeElement && openPop.contains(document.activeElement)) {
+      if (e && e.type === 'resize' && _isMobileReader() && typeof document !== 'undefined' && document.activeElement && openPop.contains(document.activeElement)) {
         return;
       }
       closePop(false);
