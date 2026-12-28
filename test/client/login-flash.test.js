@@ -279,25 +279,28 @@ describe('auth.js + api.js + app.js handoff and logout hardening', () => {
     expect(replaceSpy).toHaveBeenCalledWith('/login.html?relay=1');
   });
 
-  it('Auth.logout clears tmux_relay_login with replace() on success and surfaces errors on network failure', async () => {
+  it('Auth.logout clears local token & tmux_relay_login with replace() on both network failure and 200 success', async () => {
     win = new JSDOM('', { url: 'https://192.168.1.12:7681/', runScripts: 'outside-only' }).window;
     win.localStorage.setItem('tmux_auth_token', 'tok-1');
     win.localStorage.setItem('tmux_relay_login', '1');
     const toast = vi.fn();
+    const replaceSpy = vi.fn();
     win.AppShell = { toast };
     win.fetch = vi.fn().mockRejectedValueOnce(new Error('offline'));
-    win.eval(authSource);
+    win.__replace = replaceSpy;
+    win.eval(authSource.replace('window.location.replace(', 'window.__replace('));
 
     const failed = await win.Auth.logout();
     expect(failed.ok).toBe(false);
     expect(toast).toHaveBeenCalled();
-    // Token stays intact when server revocation failed offline
-    expect(win.Auth.getToken()).toBe('tok-1');
+    expect(win.Auth.getToken()).toBeNull();
+    expect(win.localStorage.getItem('tmux_relay_login')).toBeNull();
+    expect(replaceSpy).toHaveBeenCalledWith('/login.html');
 
-    const replaceSpy = vi.fn();
+    replaceSpy.mockClear();
+    win.localStorage.setItem('tmux_auth_token', 'tok-2');
+    win.localStorage.setItem('tmux_relay_login', '1');
     win.fetch = vi.fn(async () => ({ ok: true, status: 200 }));
-    win.eval(authSource.replace('window.location.replace(', 'window.__replace('));
-    win.__replace = replaceSpy;
     const okRes = await win.Auth.logout();
     expect(okRes.ok).toBe(true);
     expect(win.Auth.getToken()).toBeNull();
