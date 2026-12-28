@@ -1123,6 +1123,28 @@ var Blocks = (function () {
       return (window.innerWidth || 1280) < 768;
     }
 
+    function collectSelectableEntries(hCtx, side) {
+      if (!hCtx || !hCtx.rows) return [];
+      var selector = isSplit
+        ? ('.blk-split-half.is-' + side + ':not(.is-empty)')
+        : '.blk-line:not(.is-meta)';
+      var nodes = Array.from(hCtx.rows.querySelectorAll(selector));
+      var entries = [];
+      nodes.forEach(function (node) {
+        var rawNo = side === 'old' ? node.dataset.diffLineOld : node.dataset.diffLineNew;
+        if (!rawNo) return;
+        var lineNo = Number(rawNo);
+        if (!isFinite(lineNo) || lineNo < 1) return;
+        var codeEl = node.querySelector('.blk-code, code');
+        entries.push({
+          row: node,
+          lineNo: lineNo,
+          excerpt: codeEl ? codeEl.textContent : '',
+        });
+      });
+      return entries;
+    }
+
     function openInlineNoteEditor(hCtx, anchorRow, startLine, endLine, excerpt, side) {
       if (!window.ReviewNotes) return;
       var previous = document.activeElement;
@@ -1135,7 +1157,73 @@ var Blocks = (function () {
       var NOTE_BACK_ID = 'blk-diff-note-editor';
       var editor = el('form', 'blk-diff-note-editor' + (mobile ? ' is-mobile-note-bar' : ''));
       editor.setAttribute('data-blk-note-editor', '1');
-      var head = el('div', 'blk-diff-note-editor-head', hCtx.file.name + ':L' + startLine + (endLine > startLine ? '-L' + endLine : '') + (side === 'old' ? ' (旧)' : ''));
+      var currentStartLine = startLine;
+      var currentEndLine = Math.max(startLine, endLine);
+      var currentExcerpt = excerpt;
+      var formatHead = function (s, e) {
+        return hCtx.file.name + ':L' + s + (e > s ? '-L' + e : '') + (side === 'old' ? ' (旧)' : '');
+      };
+      var head = el('div', 'blk-diff-note-editor-head', formatHead(currentStartLine, currentEndLine));
+      var rangeBar = null;
+      if (mobile) {
+        var entries = collectSelectableEntries(hCtx, side);
+        if (!entries.length) {
+          entries = [{ row: anchorRow, lineNo: currentStartLine, excerpt: currentExcerpt || '' }];
+        }
+        var startIdx = entries.findIndex(function (item) { return item.lineNo === currentStartLine; });
+        var endIdx = entries.findIndex(function (item) { return item.lineNo === currentEndLine; });
+        if (startIdx < 0 && anchorRow) {
+          startIdx = entries.findIndex(function (item) { return item.row === anchorRow; });
+        }
+        if (startIdx < 0) startIdx = 0;
+        if (endIdx < startIdx) endIdx = startIdx;
+
+        rangeBar = el('div', 'blk-diff-note-range-bar');
+        var makeStepper = function (titleText, decLabel, incLabel, onStep) {
+          var group = el('div', 'blk-diff-note-stepper');
+          group.appendChild(el('span', 'blk-diff-note-stepper-label', titleText));
+          var decBtn = button('−', function () { onStep(-1); }, { className: 'blk-btn-ghost blk-btn-small blk-diff-note-step' });
+          decBtn.setAttribute('aria-label', decLabel);
+          var valEl = el('span', 'blk-diff-note-step-val');
+          var incBtn = button('+', function () { onStep(1); }, { className: 'blk-btn-ghost blk-btn-small blk-diff-note-step' });
+          incBtn.setAttribute('aria-label', incLabel);
+          group.append(decBtn, valEl, incBtn);
+          return { group: group, decBtn: decBtn, valEl: valEl, incBtn: incBtn };
+        };
+        var startCtrl, endCtrl;
+        var syncRange = function () {
+          startIdx = Math.max(0, Math.min(startIdx, endIdx));
+          endIdx = Math.max(startIdx, Math.min(endIdx, entries.length - 1));
+          currentStartLine = entries[startIdx].lineNo;
+          currentEndLine = entries[endIdx].lineNo;
+          currentExcerpt = entries.slice(startIdx, endIdx + 1).map(function (item) { return item.excerpt; }).filter(Boolean).join('\n');
+          head.textContent = formatHead(currentStartLine, currentEndLine);
+          startCtrl.valEl.textContent = 'L' + currentStartLine;
+          endCtrl.valEl.textContent = 'L' + currentEndLine;
+          startCtrl.decBtn.disabled = startIdx <= 0;
+          startCtrl.incBtn.disabled = startIdx >= endIdx;
+          endCtrl.decBtn.disabled = endIdx <= startIdx;
+          endCtrl.incBtn.disabled = endIdx >= entries.length - 1;
+          clearDragSelection();
+          for (var idx = startIdx; idx <= endIdx; idx++) {
+            if (entries[idx].row) entries[idx].row.classList.add('is-note-range');
+          }
+        };
+        startCtrl = makeStepper('起始', '起始行减一', '起始行加一', function (delta) {
+          startIdx = Math.max(0, Math.min(endIdx, startIdx + delta));
+          syncRange();
+        });
+        endCtrl = makeStepper('结束', '结束行减一', '结束行加一', function (delta) {
+          endIdx = Math.max(startIdx, Math.min(entries.length - 1, endIdx + delta));
+          syncRange();
+        });
+        startCtrl.decBtn.dataset.step = 'start-dec';
+        startCtrl.incBtn.dataset.step = 'start-inc';
+        endCtrl.decBtn.dataset.step = 'end-dec';
+        endCtrl.incBtn.dataset.step = 'end-inc';
+        rangeBar.append(startCtrl.group, endCtrl.group);
+        syncRange();
+      }
       var textarea = document.createElement('textarea');
       textarea.className = 'blk-diff-note-input';
       textarea.rows = 2;
@@ -1145,6 +1233,7 @@ var Blocks = (function () {
       var closeEditor = function (opts) {
         if (closed) return;
         closed = true;
+        clearDragSelection();
         editor.remove();
         if (mobile && typeof window !== 'undefined' && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
           window.AnymuxBackStack.remove(NOTE_BACK_ID, { fromPopstate: Boolean(opts && opts.fromPopstate) });
@@ -1162,7 +1251,8 @@ var Blocks = (function () {
       saveBtn.textContent = '添加批注';
       var cancelBtn = button('取消', function () { closeEditor(); }, { className: 'blk-btn-ghost blk-btn-small' });
       btns.append(cancelBtn, saveBtn);
-      editor.append(head, textarea, btns);
+      if (rangeBar) editor.append(head, rangeBar, textarea, btns);
+      else editor.append(head, textarea, btns);
       editor.addEventListener('click', function (e) { e.stopPropagation(); });
       textarea.addEventListener('keydown', function (e) {
         if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); closeEditor(); }
@@ -1176,10 +1266,10 @@ var Blocks = (function () {
         window.ReviewNotes.addNote({
           scopeKey: reviewScopeKey,
           path: hCtx.file.name,
-          startLine: startLine,
-          endLine: endLine,
+          startLine: currentStartLine,
+          endLine: currentEndLine,
           side: side,
-          excerpt: excerpt,
+          excerpt: currentExcerpt,
           comment: val,
         });
         closeEditor({ restoreFocus: false });

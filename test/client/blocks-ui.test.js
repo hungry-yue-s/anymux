@@ -589,4 +589,85 @@ describe('BlockHost & inline diff review note regressions', () => {
     }
     expect(css).toMatch(/\.git-block\.is-mobile-master-detail\.is-mobile-detail-open\s+\.git-mobile-back-btn\s*\{[^}]*min-height:\s*44px;/);
   });
+
+  it('provides clamped >=44px touch range steppers in mobile diff review note bar and saves multi-line notes (B-GIT-4 Option 1)', () => {
+    const dom = new JSDOM('<!doctype html><body><div id="box"></div></body>', {
+      url: 'https://panel.test/',
+      runScripts: 'outside-only',
+    });
+    try {
+      const win = dom.window;
+      Object.defineProperty(win, 'innerWidth', { value: 375, configurable: true });
+      const saved = [];
+      win.ReviewNotes = {
+        addNote: (note) => { const entry = { id: 'n' + (saved.length + 1), ...note }; saved.push(entry); return entry; },
+        listNotes: () => saved,
+        removeNote: () => {},
+        injectToTerminal: async () => true,
+      };
+      win.eval(fs.readFileSync('plugins/ui/client/js/mobile-ui.js', 'utf8'));
+      win.eval(BLOCKS);
+
+      const box = win.document.getElementById('box');
+      win.Blocks.ui.renderDiffInto(box, DIFF, { reviewScope: 'mobile:range' });
+
+      // Tap line 2 (+TWO, new side: valid new lines in DIFF are 1, 2, 3, 4; line -two is old-only)
+      const addRowLn = box.querySelector('.blk-line.is-add .blk-ln');
+      addRowLn.click();
+      const editor = box.querySelector('.blk-diff-note-editor.is-mobile-note-bar');
+      expect(editor).not.toBeNull();
+      const head = editor.querySelector('.blk-diff-note-editor-head');
+      const startDec = editor.querySelector('[data-step="start-dec"]');
+      const startInc = editor.querySelector('[data-step="start-inc"]');
+      const endDec = editor.querySelector('[data-step="end-dec"]');
+      const endInc = editor.querySelector('[data-step="end-inc"]');
+      expect(head.textContent).toBe('a.txt:L2');
+      expect(startInc.disabled).toBe(true);
+      expect(endDec.disabled).toBe(true);
+
+      // Step end up twice: L2 -> L3 -> L4 (clamped at L4)
+      endInc.click();
+      expect(head.textContent).toBe('a.txt:L2-L3');
+      endInc.click();
+      expect(head.textContent).toBe('a.txt:L2-L4');
+      expect(endInc.disabled).toBe(true);
+      expect(box.querySelectorAll('.blk-line.is-note-range')).toHaveLength(3);
+
+      // Step start down to L1 (clamped at L1) then back up to L2
+      startDec.click();
+      expect(head.textContent).toBe('a.txt:L1-L4');
+      expect(startDec.disabled).toBe(true);
+      expect(box.querySelectorAll('.blk-line.is-note-range')).toHaveLength(4);
+      startInc.click();
+      expect(head.textContent).toBe('a.txt:L2-L4');
+
+      // Submit saves multi-line range note and clears range highlights
+      editor.querySelector('.blk-diff-note-input').value = 'Multi-line review';
+      editor.dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
+      expect(saved).toHaveLength(1);
+      expect(saved[0]).toMatchObject({
+        path: 'a.txt',
+        startLine: 2,
+        endLine: 4,
+        side: 'new',
+        excerpt: '+TWO\n three\n+four',
+        comment: 'Multi-line review',
+      });
+      expect(box.querySelectorAll('.blk-line.is-note-range')).toHaveLength(0);
+
+      // Tap deleted (-) line clamps strictly to valid old lines [1, 2, 3]
+      box.querySelector('.blk-line.is-del .blk-ln').click();
+      const delEditor = box.querySelector('.blk-diff-note-editor.is-mobile-note-bar');
+      expect(delEditor.querySelector('.blk-diff-note-editor-head').textContent).toBe('a.txt:L2 (旧)');
+      delEditor.querySelector('[data-step="end-inc"]').click();
+      expect(delEditor.querySelector('.blk-diff-note-editor-head').textContent).toBe('a.txt:L2-L3 (旧)');
+      expect(delEditor.querySelector('[data-step="end-inc"]').disabled).toBe(true);
+
+      // CSS enforces >=44px touch targets for stepper buttons
+      const css = fs.readFileSync('plugins/ui/client/css/blocks.css', 'utf8');
+      expect(css).toMatch(/\.blk-diff-note-editor\.is-mobile-note-bar \.blk-diff-note-step\s*\{[^}]*min-width:\s*44px;\s*min-height:\s*44px;/);
+    } finally {
+      dom.window.close();
+    }
+  });
 });

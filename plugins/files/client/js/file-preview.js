@@ -154,6 +154,7 @@ var FilePreview = (function () {
   var _skipParkNextSwitch = false;
   var _dockRestoreDeferred = false;
   var _bgCacheTrimTimer = null;
+  var _mobileArrivalTabId = null;
   var DOCK_CACHE_DESKTOP = { maxWindows: 8, maxWeight: 24, maxIframes: 2, ttlMs: 5 * 60 * 1000 };
   var DOCK_CACHE_CONSTRAINED = { maxWindows: 3, maxWeight: 10, maxIframes: 1, ttlMs: 3 * 60 * 1000 };
 
@@ -1987,12 +1988,14 @@ var FilePreview = (function () {
       _mobileDockTrigger.className = 'fp-mobile-edge-handle';
       _mobileDockTrigger.innerHTML =
         '<span class="fp-edge-icon" aria-hidden="true"></span>'
-        + '<span class="fp-edge-count" aria-hidden="true"></span>';
+        + '<span class="fp-edge-count" aria-hidden="true"></span>'
+        + '<span class="fp-mobile-edge-dirty-dot" aria-hidden="true" hidden></span>';
       _bindMobileEdgeGestures(_mobileDockTrigger);
     }
     var count = _dockTabs.length;
     var isEmpty = count === 0;
     var unread = _dockTabs.some(function (t) { return !!t.unread; });
+    var dirty = !isEmpty && _dockTabs.some(function (t) { return !!(t && t.modal && _hasDirtyEditor(t.modal)); });
     var desiredIcon = isEmpty ? 'folder' : 'file-text';
     var iconHost = _mobileDockTrigger.querySelector('.fp-edge-icon');
     if (iconHost && iconHost.getAttribute('data-edge-icon') !== desiredIcon) {
@@ -2001,12 +2004,17 @@ var FilePreview = (function () {
     }
     _mobileDockTrigger.classList.toggle('is-empty', isEmpty);
     _mobileDockTrigger.classList.toggle('has-unread', !isEmpty && unread);
+    _mobileDockTrigger.classList.toggle('is-dirty', dirty);
     _mobileDockTrigger.setAttribute('aria-expanded', _overlayOpen ? 'true' : 'false');
-    _mobileDockTrigger.setAttribute('aria-label', isEmpty ? '打开文件与预览' : ('文档与预览 (' + count + ')'));
+    _mobileDockTrigger.setAttribute('aria-label', isEmpty ? '打开文件与预览' : ('文档与预览 (' + count + (dirty ? '，有未保存修改' : '') + ')'));
     var badge = _mobileDockTrigger.querySelector('.fp-edge-count');
     if (badge) {
       badge.textContent = isEmpty ? '' : String(count);
       badge.hidden = isEmpty;
+    }
+    var dirtyDot = _mobileDockTrigger.querySelector('.fp-mobile-edge-dirty-dot');
+    if (dirtyDot) {
+      dirtyDot.hidden = !dirty;
     }
     if (_mobileDockTrigger.parentNode !== host) {
       host.appendChild(_mobileDockTrigger);
@@ -2315,7 +2323,13 @@ var FilePreview = (function () {
       return true;
     }
     var activeTab = _activeDockTab();
-    if (activeTab && activeTab.modal && _hasDirtyEditor(activeTab.modal)) {
+    var hasDirStepBack = Boolean(
+      activeTab && !activeTab.block && (
+        (!activeTab.modeDir && (activeTab.fromDirTabId != null || activeTab.dirContext || _dirContext))
+        || (activeTab.modeDir && Array.isArray(activeTab.dirTrail) && activeTab.dirTrail.length > 0)
+      )
+    );
+    if (hasDirStepBack && activeTab && activeTab.modal && _hasDirtyEditor(activeTab.modal)) {
       if (fromPopstate) _pushMobileDrawerBack();
       var dirtyEditor = activeTab.modal.querySelector('.fp-md-editor[data-fp-dirty="1"], .blk-editor[data-fp-dirty="1"]');
       if (dirtyEditor && typeof dirtyEditor.__fpEditorCancel === 'function') {
@@ -2469,6 +2483,7 @@ var FilePreview = (function () {
     var fromPopstate = Boolean(silentOrOpts && typeof silentOrOpts === 'object' && silentOrOpts.fromPopstate === true);
     _cancelDockTabScrollRaf();
     _cancelDockMotion(false);
+    _hideMobileDockArrivalBanner();
     _overlayOpen = false;
     document.body.classList.remove('fp-mobile-drawer-open');
     _removeMobileDrawerBack(fromPopstate);
@@ -2597,6 +2612,27 @@ var FilePreview = (function () {
     }
   }
 
+  function _hideMobileDockArrivalBanner() {
+    _mobileArrivalTabId = null;
+    if (!_dockOverlay) return;
+    var banner = _dockOverlay.querySelector('.fp-mobile-arrival-banner');
+    if (banner) banner.hidden = true;
+  }
+
+  function _showMobileDockArrivalBanner(tab) {
+    if (!_dockOverlay || !_overlayOpen || !_isMobileReader() || !tab) return;
+    var banner = _dockOverlay.querySelector('.fp-mobile-arrival-banner');
+    if (!banner) return;
+    var title = _tabTitle(tab);
+    _mobileArrivalTabId = tab.id;
+    var textEl = banner.querySelector('.fp-mobile-arrival-text');
+    if (textEl) {
+      textEl.textContent = '新打开：' + title;
+      textEl.title = tab.path || title;
+    }
+    banner.hidden = false;
+  }
+
   function _ensureDockOverlay() {
     if (_dockOverlay) return;
     _dockReturnFocus = _modalReturnFocus;
@@ -2616,6 +2652,16 @@ var FilePreview = (function () {
       _hideDock();
       if (_dockRestoreButton) _dockRestoreButton.focus();
     });
+    var syncEdgeDirtyOnly = function () {
+      if (!_isDockOverlayMode() || !_mobileDockTrigger) return;
+      var hasDirty = _dockTabs.some(function (t) { return !!(t && t.modal && _hasDirtyEditor(t.modal)); });
+      var nextDirty = _dockTabs.length > 0 && hasDirty;
+      if (_mobileDockTrigger.classList.contains('is-dirty') !== nextDirty) {
+        _syncMobileDockTrigger();
+      }
+    };
+    _dockOverlay.addEventListener('input', syncEdgeDirtyOnly);
+    _dockOverlay.addEventListener('fp:dirty-change', syncEdgeDirtyOnly);
     var drawerBar = document.createElement('div');
     drawerBar.className = 'fp-mobile-drawer-bar';
     var drawerClose = document.createElement('button');
@@ -2627,6 +2673,35 @@ var FilePreview = (function () {
       _closeMobileDockDrawer();
     });
     drawerBar.appendChild(drawerClose);
+    var arrivalBanner = document.createElement('div');
+    arrivalBanner.className = 'fp-mobile-arrival-banner';
+    arrivalBanner.setAttribute('role', 'status');
+    arrivalBanner.setAttribute('aria-live', 'polite');
+    arrivalBanner.hidden = true;
+    var arrivalText = document.createElement('span');
+    arrivalText.className = 'fp-mobile-arrival-text';
+    var arrivalView = document.createElement('button');
+    arrivalView.type = 'button';
+    arrivalView.className = 'fp-mobile-arrival-view';
+    arrivalView.textContent = '立即查看';
+    arrivalView.addEventListener('click', function () {
+      var targetId = _mobileArrivalTabId;
+      _hideMobileDockArrivalBanner();
+      if (targetId != null && _dockTabs.some(function (t) { return t.id === targetId; })) {
+        _activateDockTab(targetId);
+      }
+    });
+    var arrivalClose = document.createElement('button');
+    arrivalClose.type = 'button';
+    arrivalClose.className = 'fp-mobile-arrival-close';
+    arrivalClose.setAttribute('aria-label', '关闭提醒');
+    arrivalClose.textContent = '\u00D7';
+    arrivalClose.addEventListener('click', function () {
+      _hideMobileDockArrivalBanner();
+    });
+    arrivalBanner.appendChild(arrivalText);
+    arrivalBanner.appendChild(arrivalView);
+    arrivalBanner.appendChild(arrivalClose);
     var tabs = document.createElement('div');
     tabs.className = 'fp-dock-tabs';
     tabs.setAttribute('role', 'tablist');
@@ -2640,6 +2715,7 @@ var FilePreview = (function () {
     }
     var panels = document.createElement('div');
     panels.className = 'fp-dock-panels';
+    _dockOverlay.appendChild(arrivalBanner);
     _dockOverlay.appendChild(drawerBar);
     _dockOverlay.appendChild(tabs);
     _dockOverlay.appendChild(panels);
@@ -2874,6 +2950,7 @@ var FilePreview = (function () {
     _closePanelOverlays(_dockOverlay.querySelector('.fp-dock-panels'));
     if (!preserveRequest) _previewGeneration++;
     _activeDockTabId = tab.id;
+    if (_mobileArrivalTabId === tab.id) _hideMobileDockArrivalBanner();
     if (tab.unread && tab.automatic) _highlightDocumentTab(tab);
     if (document.visibilityState !== 'hidden') tab.unread = false;
     var panels = _dockOverlay.querySelector('.fp-dock-panels');
@@ -3055,6 +3132,7 @@ var FilePreview = (function () {
   function _removeDockTab(index) {
     var removed = _dockTabs[index];
     var tabId = removed.id;
+    if (_mobileArrivalTabId === tabId) _hideMobileDockArrivalBanner();
     var focused = document.activeElement;
     var item = focused && focused.closest('.fp-dock-tab-item');
     var hadFocus = removed.modal.contains(focused) || (item && item.getAttribute('data-tab-id') === String(tabId));
@@ -3114,6 +3192,7 @@ var FilePreview = (function () {
     var overlayCloseOpts = { keepModalGlobal: false, syncHistory: syncHistory };
     _cancelDockTabScrollRaf();
     _cancelDockMotion(true);
+    _hideMobileDockArrivalBanner();
     _overlayOpen = false;
     _overlayDirty = false;
     document.body.classList.remove('fp-mobile-drawer-open');
@@ -3465,6 +3544,8 @@ var FilePreview = (function () {
     }
     if (_overlay && _placement !== 'side') return Promise.resolve('busy');
     var activate = opts.activate !== false;
+    var activeVisibleTab = (overlayMode && _overlayOpen && _isMobileReader()) ? _activeDockTab() : null;
+    var deferMobileHijack = Boolean(activeVisibleTab && !opts.revealOverlay && !opts.fromDirTabId);
     var replaced = opts.replaces ? _findFileTab(opts.replaces) : null;
     var existing = _findFileTab(filePath);
     if (existing) {
@@ -3500,6 +3581,28 @@ var FilePreview = (function () {
             fragment: existing.fragment || null,
             automatic: opts.automatic === true,
             unread: !!existing.unread,
+            activate: false,
+            keepUnread: true,
+          });
+        }
+        return Promise.resolve('exists');
+      }
+      if (deferMobileHijack && activeVisibleTab.id !== existing.id) {
+        existing.unread = true;
+        if (opts.automatic) { existing.automatic = true; _highlightDocumentTab(existing); }
+        _renderDockTabs();
+        _syncMobileDockTrigger();
+        _persistDockState();
+        _showMobileDockArrivalBanner(existing);
+        if (!opts.skipServerSync) {
+          _syncWindowOp({
+            type: 'upsert-file',
+            path: filePath,
+            paneId: existing.paneId || null,
+            replaces: opts.replaces || null,
+            fragment: existing.fragment || null,
+            automatic: opts.automatic === true,
+            unread: true,
             activate: false,
             keepUnread: true,
           });
@@ -3576,6 +3679,40 @@ var FilePreview = (function () {
     if (!activate && !_dockTabs.length) return Promise.resolve('skipped');
 
     var contextKey = _dockContextKey;
+    if (deferMobileHijack && activeVisibleTab && (!replaced || replaced.id !== activeVisibleTab.id)) {
+      var deferredMobileSource = opts.source || _sourceForPane(paneId);
+      var deferredMobileTab = _createDeferredFileTab({
+        path: filePath,
+        paneId: (deferredMobileSource && deferredMobileSource.paneId) || paneId || null,
+        source: deferredMobileSource || { serverId: contextKey.split('\u0000')[0], paneId: paneId || null },
+        unread: true,
+        automatic: opts.automatic === true,
+        fragment: opts.fragment || null,
+      }, contextKey);
+      _dockTabs.push(deferredMobileTab);
+      _replaceTab(deferredMobileTab, replaced && _dockTabs.indexOf(replaced) >= 0 ? replaced : null);
+      _activeDockTabId = activeVisibleTab.id;
+      _overlayDirty = true;
+      if (opts.automatic) _highlightDocumentTab(deferredMobileTab);
+      _renderDockTabs();
+      _syncMobileDockTrigger();
+      _persistDockState();
+      if (activate) _showMobileDockArrivalBanner(deferredMobileTab);
+      if (!opts.skipServerSync) {
+        _syncWindowOp({
+          type: 'upsert-file',
+          path: filePath,
+          paneId: deferredMobileTab.paneId || null,
+          replaces: opts.replaces || null,
+          fragment: deferredMobileTab.fragment || null,
+          automatic: deferredMobileTab.automatic,
+          unread: true,
+          activate: false,
+          keepUnread: true,
+        });
+      }
+      return Promise.resolve('added');
+    }
     if (overlayMode && !_overlayOpen && !opts.revealOverlay) {
       var deferredSource = opts.source || _sourceForPane(paneId);
       var deferredTab = _createDeferredFileTab({
@@ -3924,8 +4061,18 @@ var FilePreview = (function () {
     return true;
   }
 
-  function _clearDockCache() {
-    Array.from(_dockCache.keys()).forEach(_evictParkedDock);
+  function _isParkedDockDirty(entry) {
+    return Boolean(entry && Array.isArray(entry.tabs) && entry.tabs.some(function (tab) {
+      return tab && tab.modal && _hasDirtyEditor(tab.modal);
+    }));
+  }
+
+  function _clearDockCache(opts) {
+    var preserveDirty = Boolean(opts && opts.preserveDirty);
+    Array.from(_dockCache.keys()).forEach(function (key) {
+      if (preserveDirty && _isParkedDockDirty(_dockCache.get(key))) return;
+      _evictParkedDock(key);
+    });
   }
 
   function _enforceDockCacheBudget() {
@@ -3937,23 +4084,27 @@ var FilePreview = (function () {
       totalIframes += entry.iframes || 0;
     });
     while (_dockCache.size > limits.maxWindows || totalWeight > limits.maxWeight || totalIframes > limits.maxIframes) {
-      var oldestKey = _dockCache.keys().next().value;
-      if (!oldestKey) break;
-      var oldest = _dockCache.get(oldestKey);
-      totalWeight -= (oldest && oldest.weight) || 0;
-      totalIframes -= (oldest && oldest.iframes) || 0;
-      _evictParkedDock(oldestKey);
+      var victimKey = null;
+      _dockCache.forEach(function (entry, key) {
+        if (victimKey == null && !_isParkedDockDirty(entry)) victimKey = key;
+      });
+      if (!victimKey) break;
+      var victim = _dockCache.get(victimKey);
+      totalWeight -= (victim && victim.weight) || 0;
+      totalIframes -= (victim && victim.iframes) || 0;
+      _evictParkedDock(victimKey);
     }
   }
 
   function _parkCurrentDock(contextKey) {
     if (!contextKey || _restoringDock || _skipParkNextSwitch) return false;
-    if (_isDockOverlayMode() && !_overlayOpen && !_overlayDirty) {
+    var fileTabs = _fileTabs();
+    if (fileTabs.length === 0) {
       _evictParkedDock(contextKey);
       return false;
     }
-    var fileTabs = _fileTabs();
-    if (fileTabs.length === 0) {
+    var hasDirty = fileTabs.some(function (tab) { return !!(tab && tab.modal && _hasDirtyEditor(tab.modal)); });
+    if (_isDockOverlayMode() && !_overlayOpen && !_overlayDirty && !hasDirty) {
       _evictParkedDock(contextKey);
       return false;
     }
@@ -3967,7 +4118,7 @@ var FilePreview = (function () {
       weight += cost.weight;
       iframes += cost.iframes;
     });
-    if (weight > limits.maxWeight || iframes > limits.maxIframes) {
+    if (!hasDirty && (weight > limits.maxWeight || iframes > limits.maxIframes)) {
       _evictParkedDock(contextKey);
       return false;
     }
@@ -4008,6 +4159,7 @@ var FilePreview = (function () {
     if (limits.ttlMs > 0) {
       entry.evictTimer = window.setTimeout(function () {
         entry.evictTimer = null;
+        if (_isParkedDockDirty(_dockCache.get(contextKey))) return;
         _evictParkedDock(contextKey);
       }, limits.ttlMs);
     }
@@ -5983,9 +6135,13 @@ var FilePreview = (function () {
     root.querySelectorAll('.fp-image-wrap').forEach(function (wrap) {
       if (typeof wrap.__fpImageDispose === 'function') wrap.__fpImageDispose();
     });
-    root.querySelectorAll('iframe[data-fp-blob-url]').forEach(function (frame) {
-      window.URL.revokeObjectURL(frame.getAttribute('data-fp-blob-url'));
-      frame.removeAttribute('data-fp-blob-url');
+    root.querySelectorAll('.fp-pdf-wrap').forEach(function (pdfWrap) {
+      pdfWrap.__fpPdfDisposed = true;
+    });
+    root.querySelectorAll('[data-fp-blob-url]').forEach(function (node) {
+      var blobUrl = node.getAttribute('data-fp-blob-url');
+      if (blobUrl) window.URL.revokeObjectURL(blobUrl);
+      node.removeAttribute('data-fp-blob-url');
     });
   }
 
@@ -6615,8 +6771,9 @@ var FilePreview = (function () {
       return;
     }
     if (_currentFile.isPdf) {
-      var pdf = _overlay && _overlay.querySelector('.fp-pdf-wrap iframe');
-      if (pdf) window.open(pdf.src, '_blank');
+      var pdf = _overlay && _overlay.querySelector('.fp-pdf-wrap iframe, .fp-pdf-wrap[data-fp-blob-url]');
+      var pdfUrl = pdf && (pdf.getAttribute('data-fp-blob-url') || pdf.src);
+      if (pdfUrl) window.open(pdfUrl, '_blank');
       return;
     }
     var nativeWindow = null;
@@ -7921,6 +8078,114 @@ var FilePreview = (function () {
     body.innerHTML = '';
     var wrap = document.createElement('div');
     wrap.className = 'fp-pdf-wrap';
+    if (_isMobileReader()) {
+      wrap.classList.add('fp-pdf-wrap-mobile');
+      var card = document.createElement('div');
+      card.className = 'fp-pdf-mobile-card';
+      var iconEl = document.createElement('div');
+      iconEl.className = 'fp-pdf-mobile-icon';
+      iconEl.setAttribute('aria-hidden', 'true');
+      iconEl.innerHTML = _iconSvg('file-text', 'lg');
+      var nameEl = document.createElement('div');
+      nameEl.className = 'fp-pdf-mobile-name';
+      nameEl.textContent = filename || 'document.pdf';
+      nameEl.title = filename || 'document.pdf';
+      var statusEl = document.createElement('div');
+      statusEl.className = 'fp-pdf-mobile-status';
+      statusEl.setAttribute('role', 'status');
+      statusEl.textContent = '正在准备 PDF…';
+      var actions = document.createElement('div');
+      actions.className = 'fp-pdf-mobile-actions';
+      var openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'fp-pdf-mobile-open';
+      openBtn.textContent = '在新标签页打开 PDF';
+      openBtn.disabled = true;
+      openBtn.setAttribute('aria-busy', 'true');
+      var downloadBtn = document.createElement('button');
+      downloadBtn.type = 'button';
+      downloadBtn.className = 'fp-pdf-mobile-download';
+      downloadBtn.textContent = '下载 PDF';
+      var downloadUrl = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'download=1';
+      downloadBtn.addEventListener('click', function () {
+        _blobDownload(downloadUrl, filename).catch(function (err) {
+          _notifyFailure('下载失败：' + _errorMessage(err));
+        });
+      });
+      var readyBlobUrl = null;
+      var failed = false;
+      var loadToken = 0;
+      var loadBlob = function () {
+        var token = ++loadToken;
+        failed = false;
+        if (readyBlobUrl) {
+          window.URL.revokeObjectURL(readyBlobUrl);
+          readyBlobUrl = null;
+          wrap.removeAttribute('data-fp-blob-url');
+        }
+        openBtn.disabled = true;
+        openBtn.classList.remove('is-retry');
+        openBtn.classList.add('is-loading');
+        openBtn.setAttribute('aria-busy', 'true');
+        openBtn.textContent = '在新标签页打开 PDF';
+        statusEl.classList.remove('is-error');
+        statusEl.textContent = '正在准备 PDF…';
+        return fetch(url, { headers: typeof Auth !== 'undefined' ? Auth.headers() : {}, cache: 'no-store' })
+          .then(function (response) {
+            if (!response.ok) throw new Error('PDF 加载失败（HTTP ' + response.status + '）');
+            return response.blob();
+          })
+          .then(function (blob) {
+            var blobUrl = window.URL.createObjectURL(blob);
+            if (wrap.__fpPdfDisposed || loadToken !== token) {
+              window.URL.revokeObjectURL(blobUrl);
+              return false;
+            }
+            readyBlobUrl = blobUrl;
+            wrap.setAttribute('data-fp-blob-url', blobUrl);
+            openBtn.disabled = false;
+            openBtn.classList.remove('is-loading', 'is-retry');
+            openBtn.removeAttribute('aria-busy');
+            openBtn.textContent = '在新标签页打开 PDF';
+            statusEl.textContent = '已就绪，点击在系统查看器中打开';
+            return true;
+          })
+          .catch(function (err) {
+            if (wrap.__fpPdfDisposed || loadToken !== token) return false;
+            failed = true;
+            openBtn.disabled = false;
+            openBtn.classList.remove('is-loading');
+            openBtn.classList.add('is-retry');
+            openBtn.removeAttribute('aria-busy');
+            openBtn.textContent = '重试加载 PDF';
+            statusEl.classList.add('is-error');
+            statusEl.textContent = err && err.message ? err.message : 'PDF 加载失败';
+            return true;
+          });
+      };
+      openBtn.addEventListener('click', function () {
+        if (failed) {
+          loadBlob();
+          return;
+        }
+        if (!readyBlobUrl) return;
+        var browserHandler = _nativeBrowserHandler();
+        if (browserHandler) {
+          _openInNativeBrowser(browserHandler);
+          return;
+        }
+        window.open(readyBlobUrl, '_blank');
+      });
+      actions.appendChild(openBtn);
+      actions.appendChild(downloadBtn);
+      card.appendChild(iconEl);
+      card.appendChild(nameEl);
+      card.appendChild(statusEl);
+      card.appendChild(actions);
+      wrap.appendChild(card);
+      body.appendChild(wrap);
+      return loadBlob();
+    }
     var iframe = document.createElement('iframe');
     iframe.title = 'PDF 预览';
     var toolbar = document.createElement('div');
@@ -15068,7 +15333,7 @@ var FilePreview = (function () {
           if (ttl > 0) {
             _bgCacheTrimTimer = window.setTimeout(function () {
               _bgCacheTrimTimer = null;
-              if (document.visibilityState === 'hidden') _clearDockCache();
+              if (document.visibilityState === 'hidden') _clearDockCache({ preserveDirty: true });
             }, ttl);
           }
         }
@@ -15161,14 +15426,18 @@ var FilePreview = (function () {
         var overlayHandled = false;
         var overlayActiveKey = winState && typeof winState.activeKey === 'string' ? winState.activeKey : null;
         var curOverlayTab = _activeDockTab();
-        var deferSwitch = Boolean(_overlayOpen && curOverlayTab && _hasActiveOverlayInteraction(curOverlayTab.modal));
+        var hasVisibleCurTab = Boolean(_overlayOpen && curOverlayTab && _dockTabs.indexOf(curOverlayTab) >= 0);
+        var deferSwitch = Boolean(hasVisibleCurTab && (_isMobileReader() || _hasActiveOverlayInteraction(curOverlayTab.modal)));
         if (overlayActiveKey && overlayActiveKey.indexOf('file:') === 0) {
           var overlayFileTab = _findFileTab(overlayActiveKey.slice(5));
           if (overlayFileTab) {
             overlayHandled = true;
             if (deferSwitch && curOverlayTab.id !== overlayFileTab.id) {
               overlayFileTab.unread = true;
-              if (_overlayOpen) _renderDockTabs();
+              if (_overlayOpen) {
+                _renderDockTabs();
+                _showMobileDockArrivalBanner(overlayFileTab);
+              }
             } else {
               _activeDockTabId = overlayFileTab.id;
               if (_overlayOpen) _activateDockTab(overlayFileTab.id);
@@ -15181,7 +15450,11 @@ var FilePreview = (function () {
             overlayHandled = true;
             _pendingBlockKey = null;
             if (deferSwitch && curOverlayTab.id !== overlayBlockTab.id) {
-              if (_overlayOpen) _renderDockTabs();
+              overlayBlockTab.unread = true;
+              if (_overlayOpen) {
+                _renderDockTabs();
+                _showMobileDockArrivalBanner(overlayBlockTab);
+              }
             } else {
               _activeDockTabId = overlayBlockTab.id;
               if (_overlayOpen) _activateDockTab(overlayBlockTab.id);

@@ -711,6 +711,7 @@ html[data-color-scheme="light"] .git-ref-menu { background: color-mix(in srgb, v
 .git-block .blk-ln { opacity: .85; }
 .git-commit-file-bar.is-diff { position: sticky; top: 0; z-index: 2; padding: 4px 0; background: var(--workspace-bg, var(--bg-primary)); }
 .git-block.is-mobile-master-detail .git-commit-file-bar.is-diff { top: var(--git-detail-bar-h, 53px); }
+.git-block.is-mobile-master-detail.is-mobile-file-open .git-commit-file-bar { display: none; }
 .git-commit-diffs { padding: 12px 12px 28px; }
 .git-branch-menu { position: fixed; inset: auto; margin: 0; z-index: var(--z-block-menu, 13200); width: min(380px, calc(100vw - 16px)); }
 /* A file as its diff or as itself, through the file preview's renderers. */
@@ -802,14 +803,49 @@ html[data-color-scheme="light"] .git-ref-menu { background: color-mix(in srgb, v
 .git-block.is-mobile-master-detail.is-mobile-detail-open .git-mobile-detail-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   position: sticky;
   top: 0;
   z-index: 3;
-  min-height: 44px;
-  padding: 4px 10px;
+  min-height: 48px;
+  padding: 4px 8px;
   border-bottom: 1px solid var(--b-line);
   background: var(--b-panel);
+}
+.git-mobile-detail-title,
+.git-mobile-file-name {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--b-text);
+}
+.git-mobile-detail-bar.is-morphed .git-mobile-all-files-btn {
+  min-height: 44px;
+  padding: 0 8px 0 4px;
+  flex: none;
+  white-space: nowrap;
+}
+.git-mobile-detail-bar.is-morphed .git-mobile-mode-switch {
+  flex: none;
+  display: inline-flex;
+}
+.git-mobile-detail-bar.is-morphed .git-mobile-mode-switch .blk-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 10px;
+  font-size: 12.5px;
+}
+.git-mobile-detail-bar.is-morphed .git-mobile-file-more-btn {
+  flex: none;
+  min-width: 44px;
+  width: 44px;
+  min-height: 44px;
+  height: 44px;
+  padding: 0;
 }
 @media (max-width: 767px) {
   .git-layout-switch { display: none; }
@@ -864,6 +900,36 @@ html[data-color-scheme="light"] .git-ref-menu { background: color-mix(in srgb, v
   .blk-diff-note-editor.is-mobile-note-bar .blk-diff-note-input {
     min-height: 52px;
     font-size: 16px;
+  }
+  .blk-diff-note-range-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+  }
+  .blk-diff-note-stepper {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .blk-diff-note-stepper-label {
+    font-size: 12px;
+    color: var(--b-muted);
+    margin-right: 2px;
+  }
+  .blk-diff-note-step-val {
+    min-width: 36px;
+    text-align: center;
+    font: 600 12px var(--b-font-mono);
+    font-variant-numeric: tabular-nums;
+    color: var(--b-text);
+  }
+  .blk-diff-note-editor.is-mobile-note-bar .blk-diff-note-step {
+    min-width: 44px;
+    min-height: 44px;
+    padding: 0 10px;
+    font-size: 15px;
+    font-weight: 600;
   }
   .blk-diff-note-editor.is-mobile-note-bar .blk-btn {
     min-height: 44px;

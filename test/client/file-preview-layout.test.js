@@ -3503,4 +3503,182 @@ describe('mobile file-preview audit fixes (A-GIT-6, A-GIT-8, A-GIT-9, A-GIT-11, 
     live.preview.close();
     win.close();
   });
+
+  it('never hijacks clean mobile drawer tab on applyServerWindow or openDocked, showing dismissible banner instead (B-GIT-3 Option 1)', async () => {
+    const dom = new JSDOM(
+      '<!doctype html><body><div class="ms-app mode-terminal"><main class="ms-main"><div class="terminal-view"></div></main></div></body>',
+      { url: 'https://panel.test/' }
+    );
+    const win = dom.window;
+    const doc = win.document;
+    Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
+    const customFetch = vi.fn((url) => {
+      const parsed = new URL(String(url), 'https://panel.test/');
+      const p = parsed.searchParams.get('path') || '';
+      if (parsed.pathname === '/api/files/info') {
+        return Promise.resolve({
+          status: 200,
+          json: async () => ({ success: true, data: { absPath: p, isText: true, isMarkdown: false, size: 12, mtimeMs: 5 } }),
+        });
+      }
+      if (parsed.pathname === '/api/files/content') {
+        return Promise.resolve({
+          status: 200,
+          json: async () => ({ success: true, data: { content: 'body of ' + p, language: null } }),
+        });
+      }
+      throw new Error('Unexpected fetch: ' + url);
+    });
+    new Function('window', 'document', 'fetch', source)(win, doc, customFetch);
+    const preview = win.FilePreview;
+
+    preview.switchDockContext('local', '@0', INSTANCE);
+    await preview.openDocked('/alpha.md', '%1');
+    preview.openDockTab();
+    await flush();
+    expect(preview.isMobileDrawerOpen()).toBe(true);
+    expect(doc.querySelector('.fp-dock-tab-item.active .fp-dock-tab').textContent).toContain('alpha.md');
+
+    // 1. Clean idle tab must NOT be hijacked by applyServerWindow
+    preview.applyServerWindow('local', INSTANCE, '@0', {
+      items: [
+        { type: 'file', path: '/alpha.md', paneId: '%1' },
+        { type: 'file', path: '/beta.md', paneId: '%1' },
+      ],
+      activeKey: 'file:/beta.md',
+    });
+    expect(doc.querySelector('.fp-dock-tab-item.active .fp-dock-tab').textContent).toContain('alpha.md');
+    expect(doc.querySelector('.fp-dock-tab-item.is-unread .fp-dock-tab').textContent).toContain('beta.md');
+    const banner = doc.querySelector('.fp-dock-mobile-drawer .fp-mobile-arrival-banner');
+    expect(banner).not.toBeNull();
+    expect(banner.hidden).toBe(false);
+    expect(banner.querySelector('.fp-mobile-arrival-text').textContent).toBe('新打开：beta.md');
+
+    // Dismissing banner via × keeps alpha.md active and beta.md unread
+    banner.querySelector('.fp-mobile-arrival-close').click();
+    expect(banner.hidden).toBe(true);
+    expect(doc.querySelector('.fp-dock-tab-item.active .fp-dock-tab').textContent).toContain('alpha.md');
+
+    // 2. Clean idle tab must NOT be hijacked by openDocked (new tab) either; 1-tap 立即查看 switches & hydrates
+    await expect(preview.openDocked('/gamma.md', '%1', { automatic: true })).resolves.toBe('added');
+    expect(doc.querySelector('.fp-dock-tab-item.active .fp-dock-tab').textContent).toContain('alpha.md');
+    expect(banner.hidden).toBe(false);
+    expect(banner.querySelector('.fp-mobile-arrival-text').textContent).toBe('新打开：gamma.md');
+
+    banner.querySelector('.fp-mobile-arrival-view').click();
+    await flush();
+    expect(banner.hidden).toBe(true);
+    expect(doc.querySelector('.fp-dock-tab-item.active .fp-dock-tab').textContent).toContain('gamma.md');
+    expect(doc.querySelector('.fp-dock-panels .fp-modal:not([hidden])').textContent).toContain('body of /gamma.md');
+
+    // CSS enforces >=44px touch targets on arrival banner controls
+    const filesCss = fs.readFileSync('plugins/files/client/css/files.css', 'utf8');
+    expect(filesCss).toMatch(/\.fp-mobile-arrival-view\s*\{[^}]*min-height:\s*44px;/);
+    expect(filesCss).toMatch(/\.fp-mobile-arrival-close\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/);
+
+    preview.closeDocked();
+    win.close();
+  });
+
+  it('allows non-blocking mobile drawer minimize with dirty indicator dot and protects dirty parked docks from LRU/TTL eviction (B-GIT-5 Option 1)', async () => {
+    vi.useFakeTimers();
+    try {
+      const dom = new JSDOM(
+        '<!doctype html><body><div class="ms-app mode-terminal"><main class="ms-main"><div class="terminal-view"></div></main></div></body>',
+        { url: 'https://panel.test/' }
+      );
+      const win = dom.window;
+      const doc = win.document;
+      Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
+      win.MobileUI = { isMobile: () => true };
+      const backStack = [];
+      win.AnymuxBackStack = {
+        push: vi.fn((e) => { backStack.push(e); return true; }),
+        remove: vi.fn((id) => {
+          const idx = backStack.findIndex((x) => x.id === id);
+          if (idx >= 0) backStack.splice(idx, 1);
+          return true;
+        }),
+      };
+      const customFetch = vi.fn((url) => {
+        const parsed = new URL(String(url), 'https://panel.test/');
+        const p = parsed.searchParams.get('path') || '';
+        if (parsed.pathname === '/api/files/info') {
+          return Promise.resolve({
+            status: 200,
+            json: async () => ({ success: true, data: { absPath: p, isText: true, isMarkdown: false, size: 12, mtimeMs: 5 } }),
+          });
+        }
+        if (parsed.pathname === '/api/files/content') {
+          return Promise.resolve({
+            status: 200,
+            json: async () => ({ success: true, data: { content: 'content of ' + p, language: null } }),
+          });
+        }
+        throw new Error('Unexpected fetch: ' + url);
+      });
+      new Function('window', 'document', 'fetch', source)(win, doc, customFetch);
+      const preview = win.FilePreview;
+      win.showConfirm = vi.fn();
+
+      // Open dirty editor in window @0 on mobile
+      preview.switchDockContext('local', '@0', INSTANCE);
+      await preview.openDocked('/dirty-note.md', '%1');
+      preview.openDockTab();
+      await vi.advanceTimersByTimeAsync(0);
+      const panel0 = doc.querySelector('.fp-dock-panels .fp-modal:not([hidden])');
+      const dirtyEd = doc.createElement('div');
+      dirtyEd.className = 'fp-md-editor';
+      dirtyEd.setAttribute('data-fp-dirty', '1');
+      panel0.querySelector('.fp-body').appendChild(dirtyEd);
+
+      // Minimizing via < 终端 button AND via hardware Back is completely non-blocking and shows .is-dirty + .fp-mobile-edge-dirty-dot
+      doc.querySelector('.fp-mobile-drawer-close').click();
+      expect(win.showConfirm).not.toHaveBeenCalled();
+      expect(preview.isMobileDrawerOpen()).toBe(false);
+      preview.openDockTab();
+      expect(preview.isMobileDrawerOpen()).toBe(true);
+      const drawerEntry = backStack.find((e) => e.id === 'fp-mobile-drawer');
+      expect(drawerEntry).toBeTruthy();
+      drawerEntry.onBack({ source: 'popstate', id: 'fp-mobile-drawer' });
+      expect(win.showConfirm).not.toHaveBeenCalled();
+      expect(preview.isMobileDrawerOpen()).toBe(false);
+
+      const handle = doc.querySelector('.fp-mobile-edge-handle');
+      expect(handle.classList.contains('is-dirty')).toBe(true);
+      expect(handle.querySelector('.fp-mobile-edge-dirty-dot').hidden).toBe(false);
+      expect(handle.getAttribute('aria-label')).toContain('有未保存修改');
+
+      // Park @0 and fill mobile LRU cache beyond constrained maxWindows = 3 with clean windows @1, @2, @3, @4
+      for (let i = 1; i <= 4; i++) {
+        await preview.switchDockContext('local', '@' + i, INSTANCE);
+        await preview.openDocked('/clean-' + i + '.md', '%1');
+        preview.openDockTab();
+        await vi.advanceTimersByTimeAsync(0);
+      }
+      await preview.switchDockContext('local', '@5', INSTANCE);
+      const cachedKeys = preview._test.dockCacheKeys();
+      // @0 is dirty -> MUST be exempt from LRU eviction; oldest clean @1 (and @2) evicted first
+      expect(cachedKeys).toContain('local\u0000' + INSTANCE + '\u0000@0');
+      expect(cachedKeys).not.toContain('local\u0000' + INSTANCE + '\u0000@1');
+
+      // Even after constrained TTL (3 minutes) + background hidden trim, dirty @0 is NEVER disposed
+      Object.defineProperty(doc, 'visibilityState', { value: 'hidden', configurable: true });
+      doc.dispatchEvent(new win.Event('visibilitychange'));
+      await vi.advanceTimersByTimeAsync(4 * 60 * 1000);
+      expect(preview._test.dockCacheKeys()).toContain('local\u0000' + INSTANCE + '\u0000@0');
+
+      // Switching back to @0 restores the dirty editor intact and keeps handle dirty indicator
+      await preview.switchDockContext('local', '@0', INSTANCE);
+      expect(doc.querySelector('.fp-mobile-edge-handle').classList.contains('is-dirty')).toBe(true);
+      preview.openDockTab();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(doc.querySelector('.fp-dock .fp-md-editor[data-fp-dirty="1"]')).not.toBeNull();
+
+      preview.closeDocked();
+      win.close();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

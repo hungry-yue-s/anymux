@@ -2780,12 +2780,16 @@ describe('mobile Git preview audit fixes & B-GIT-1 Option 1 step-by-step navigat
       expect.stringMatching(/^git-mobile-detail:/),
     ]);
 
-    // 2. Click a commit file -> Single File Diff -> pushes git-mobile-file
+    // 2. Click a commit file -> Single File Diff -> pushes git-mobile-file, morphs .git-mobile-detail-bar, hides duplicate .git-commit-file-bar
     const notesRow = [...frame.querySelectorAll('.git-commit-file-list .git-file')].find((r) => r.textContent.includes('notes.md'));
     expect(notesRow).toBeTruthy();
     notesRow.click();
     await settled();
-    expect(frame.querySelector('.git-commit-file-bar')).not.toBeNull();
+    expect(frame.querySelector('.git-block').classList.contains('is-mobile-file-open')).toBe(true);
+    expect(frame.querySelector('.git-commit-file-bar').hidden).toBe(true);
+    const detailBar = frame.querySelector('.git-mobile-detail-bar');
+    expect(detailBar.classList.contains('is-morphed')).toBe(true);
+    expect(detailBar.querySelector('.git-mobile-file-name').textContent).toBe('notes.md');
     expect(win.AnymuxBackStack.list().map((e) => e.id)).toEqual([
       'fp-mobile-drawer',
       expect.stringMatching(/^git-mobile-detail:/),
@@ -2801,16 +2805,17 @@ describe('mobile Git preview audit fixes & B-GIT-1 Option 1 step-by-step navigat
     const gitTab = [...doc.querySelectorAll('.fp-dock-tab')].find((t) => t.textContent.includes('Git') || t.textContent.includes('repo'));
     gitTab.click();
     await settled();
-    expect(frame.querySelector('.git-commit-file-bar')).not.toBeNull();
+    expect(frame.querySelector('.git-mobile-detail-bar').classList.contains('is-morphed')).toBe(true);
     expect(win.AnymuxBackStack.list().map((e) => e.id)).toEqual([
       'fp-mobile-drawer',
       expect.stringMatching(/^git-mobile-detail:/),
       expect.stringMatching(/^git-mobile-file:/),
     ]);
 
-    // 3. Click "打开磁盘上的这个文件" -> mounts visible file modal without wiping git-mobile-detail/git-mobile-file
-    const openDiskBtn = frame.querySelector('.git-commit-file-bar button[aria-label="打开磁盘上的这个文件"]');
-    expect(openDiskBtn).not.toBeNull();
+    // 3. Open overflow menu (···) -> click "打开磁盘上的这个文件" -> mounts visible file modal without wiping git-mobile-detail/git-mobile-file
+    detailBar.querySelector('.git-mobile-file-more-btn').click();
+    const openDiskBtn = [...doc.querySelectorAll('.git-mobile-file-menu .blk-menu-item')].find((b) => b.textContent.includes('打开磁盘上的这个文件'));
+    expect(openDiskBtn).toBeTruthy();
     openDiskBtn.click();
     await settled();
     const modal = doc.querySelector('.fp-overlay:not(.fp-side)');
@@ -2826,19 +2831,22 @@ describe('mobile Git preview audit fixes & B-GIT-1 Option 1 step-by-step navigat
     modal.querySelector('.fp-btn-close').click();
     await settled();
     expect(doc.querySelector('.fp-overlay:not(.fp-side)')).toBeNull();
-    expect(frame.querySelector('.git-commit-file-bar')).not.toBeNull();
+    expect(frame.querySelector('.git-mobile-detail-bar').classList.contains('is-morphed')).toBe(true);
     expect(win.AnymuxBackStack.list().map((e) => e.id)).toEqual([
       'fp-mobile-drawer',
       expect.stringMatching(/^git-mobile-detail:/),
       expect.stringMatching(/^git-mobile-file:/),
     ]);
 
-    // 4b. UI Back step 2: click "< 全部文件" -> returns to Commit Overview
-    const allFilesBtn = [...frame.querySelectorAll('.git-commit-file-bar button')].find((b) => b.textContent.includes('全部文件'));
+    // 4b. UI Back step 2: click "< 全部文件" in morphed header -> returns to Commit Overview and restores "< 返回列表" + Commit title
+    const allFilesBtn = detailBar.querySelector('.git-mobile-all-files-btn');
     expect(allFilesBtn).toBeTruthy();
     allFilesBtn.click();
     expect(frame.querySelector('.git-commit-file-bar')).toBeNull();
     expect(frame.querySelector('.git-block').classList.contains('is-mobile-detail-open')).toBe(true);
+    expect(frame.querySelector('.git-block').classList.contains('is-mobile-file-open')).toBe(false);
+    expect(detailBar.classList.contains('is-morphed')).toBe(false);
+    expect(detailBar.querySelector('.git-mobile-detail-title').textContent).toContain('second');
     expect(win.AnymuxBackStack.list().map((e) => e.id)).toEqual([
       'fp-mobile-drawer',
       expect.stringMatching(/^git-mobile-detail:/),
@@ -2867,7 +2875,8 @@ describe('mobile Git preview audit fixes & B-GIT-1 Option 1 step-by-step navigat
     await settled();
     frame.querySelector('.git-commit-file-list .git-file').click();
     await settled();
-    frame.querySelector('.git-commit-file-bar button[aria-label="打开磁盘上的这个文件"]').click();
+    frame.querySelector('.git-mobile-detail-bar .git-mobile-file-more-btn').click();
+    [...doc.querySelectorAll('.git-mobile-file-menu .blk-menu-item')].find((b) => b.textContent.includes('打开磁盘上的这个文件')).click();
     await settled();
 
     expect(doc.querySelector('.fp-overlay:not(.fp-side)')).not.toBeNull();
@@ -2880,12 +2889,13 @@ describe('mobile Git preview audit fixes & B-GIT-1 Option 1 step-by-step navigat
     win.dispatchEvent(new win.PopStateEvent('popstate', { state: null }));
     await settled();
     expect(doc.querySelector('.fp-overlay:not(.fp-side)')).toBeNull();
-    expect(frame.querySelector('.git-commit-file-bar')).not.toBeNull();
+    expect(frame.querySelector('.git-mobile-detail-bar').classList.contains('is-morphed')).toBe(true);
     expect(win.AnymuxBackStack.depth()).toBe(3);
 
     // Pop 2: Single File Diff -> Commit Overview
     win.dispatchEvent(new win.PopStateEvent('popstate', { state: null }));
     expect(frame.querySelector('.git-commit-file-bar')).toBeNull();
+    expect(frame.querySelector('.git-mobile-detail-bar').classList.contains('is-morphed')).toBe(false);
     expect(frame.querySelector('.git-block').classList.contains('is-mobile-detail-open')).toBe(true);
     expect(win.AnymuxBackStack.depth()).toBe(2);
 
@@ -2900,7 +2910,7 @@ describe('mobile Git preview audit fixes & B-GIT-1 Option 1 step-by-step navigat
     expect(win.AnymuxBackStack.depth()).toBe(0);
   });
 
-  it('offsets bringUp scroll and preview height by .git-mobile-detail-bar height so commit file bar does not hide under detail header (A-GIT-4)', async () => {
+  it('offsets bringUp scroll and preview height by morphed .git-mobile-detail-bar height on mobile without double-subtracting hidden file bar (A-GIT-4, B-GIT-2)', async () => {
     const { win } = setupMobileDock();
     win.BlockHost.open('git', { path: '/repo' });
     await settled();
@@ -2918,11 +2928,11 @@ describe('mobile Git preview audit fixes & B-GIT-1 Option 1 step-by-step navigat
     Object.defineProperty(detailBar, 'offsetHeight', { value: 53, configurable: true });
     detailBar.getBoundingClientRect = () => ({ top: 48, bottom: 101, height: 53, left: 0, right: 375, width: 375 });
 
-    // Stub getBoundingClientRect for future .git-commit-file-bar nodes
+    // Stub getBoundingClientRect for diff/preview content nodes below the morphed sticky header
     const origGetRect = win.HTMLElement.prototype.getBoundingClientRect;
     win.HTMLElement.prototype.getBoundingClientRect = function () {
-      if (this.classList && this.classList.contains('git-commit-file-bar')) {
-        return { top: 200 - detail.scrollTop, bottom: 244 - detail.scrollTop, height: 44, left: 0, right: 375, width: 375 };
+      if (this.classList && (this.classList.contains('git-commit-file-diff') || this.classList.contains('git-preview'))) {
+        return { top: 200 - detail.scrollTop, bottom: 400 - detail.scrollTop, height: 200, left: 0, right: 375, width: 375 };
       }
       return origGetRect.call(this);
     };
@@ -2933,11 +2943,11 @@ describe('mobile Git preview audit fixes & B-GIT-1 Option 1 step-by-step navigat
       await settled();
       const gitBlockEl = frame.querySelector('.git-block');
       expect(gitBlockEl.style.getPropertyValue('--git-detail-bar-h')).toBe('53px');
-      // detail.scrollTop = 0 + (200 - 48 - 53 - 8) = 91 -> barEl visual top = 200 - 91 = 109 >= detailBar.bottom (101)
+      // detail.scrollTop = 0 + (200 - 48 - 53 - 8) = 91 -> content visual top = 200 - 91 = 109 >= detailBar.bottom (101)
       expect(detail.scrollTop).toBe(91);
 
-      // Switch to 预览 mode inside .git-commit-diffs -> preview height also accounts for detailBarH (53px)
-      const previewBtn = [...frame.querySelectorAll('.git-commit-diffs .git-view-switch button')].find((b) => b.textContent.trim() === '预览');
+      // Switch to 预览 mode inside morphed .git-mobile-detail-bar -> preview height accounts for detailBarH (53px)
+      const previewBtn = [...detailBar.querySelectorAll('.git-mobile-mode-switch button')].find((b) => b.textContent.trim() === '预览');
       expect(previewBtn).toBeTruthy();
       previewBtn.click();
       await settled();
@@ -3077,5 +3087,114 @@ describe('mobile Git preview audit fixes & B-GIT-1 Option 1 step-by-step navigat
     expect(win.AnymuxBackStack.depth()).toBe(0);
     expect(backSpy).not.toHaveBeenCalled();
     expect(goSpy).not.toHaveBeenCalled();
+  });
+
+  it('morphs .git-mobile-detail-bar into compact sticky header with mode toggle, AnymuxBackStack overflow menu, and restores commit header on showAll/close (B-GIT-2 Option 1)', async () => {
+    const { win, doc, get } = setupMobileDock();
+    const fileQueries = () => get.mock.calls.filter(([path]) => path === '/api/git/file').map(([, query]) => query);
+    win.BlockHost.open('git', { path: '/repo' });
+    await settled();
+    const frame = win.BlockHost._test.instances()[0].frame;
+
+    [...frame.querySelectorAll('button')].find((b) => b.textContent.trim() === '历史').click();
+    await settled();
+    frame.querySelector('.git-log-row.has-commit').click();
+    await settled();
+
+    const detailBar = frame.querySelector('.git-mobile-detail-bar');
+    expect(detailBar.classList.contains('is-morphed')).toBe(false);
+    expect(detailBar.querySelector('.git-mobile-back-btn').textContent).toContain('返回列表');
+    expect(detailBar.querySelector('.git-mobile-detail-title').textContent).toContain('c1c1c1c');
+
+    // Click modified file notes.md -> morphs .git-mobile-detail-bar, hides duplicate .git-commit-file-bar
+    const notesRow = [...frame.querySelectorAll('.git-commit-file-list .git-file')].find((r) => r.textContent.includes('notes.md'));
+    notesRow.click();
+    await settled();
+    expect(detailBar.classList.contains('is-morphed')).toBe(true);
+    expect(frame.querySelector('.git-block').classList.contains('is-mobile-file-open')).toBe(true);
+    expect(frame.querySelector('.git-commit-file-bar').hidden).toBe(true);
+    expect(detailBar.querySelector('.git-mobile-all-files-btn').textContent).toContain('全部文件');
+    const fnameEl = detailBar.querySelector('.git-mobile-file-name');
+    expect(fnameEl.textContent).toBe('notes.md');
+    expect(fnameEl.title).toBe('notes.md');
+    expect([...detailBar.querySelectorAll('.git-mobile-mode-switch button')].map((b) => b.textContent.trim())).toEqual(['差异', '预览']);
+
+    // Open overflow menu in diff mode -> level 3 AnymuxBackStack, offers 自动换行 / 打开磁盘上的这个文件 / 返回提交列表 (not 改动前/改动后)
+    const moreBtn = detailBar.querySelector('.git-mobile-file-more-btn');
+    moreBtn.click();
+    const diffMenu = doc.querySelector('.git-mobile-file-menu');
+    expect(diffMenu).not.toBeNull();
+    expect(win.AnymuxBackStack.top().id).toMatch(/^git-popover:/);
+    expect(win.AnymuxBackStack.top().level).toBe(3);
+    const diffMenuLabels = [...diffMenu.querySelectorAll('.blk-menu-item')].map((b) => b.textContent.trim());
+    expect(diffMenuLabels).toEqual(['自动换行', '打开磁盘上的这个文件', '返回提交列表']);
+
+    // Toggling 自动换行 flips is-wrap-diff on .git-block
+    expect(frame.querySelector('.git-block').classList.contains('is-wrap-diff')).toBe(true);
+    [...diffMenu.querySelectorAll('.blk-menu-item')].find((b) => b.textContent.includes('自动换行')).click();
+    expect(doc.querySelector('.git-mobile-file-menu')).toBeNull();
+    expect(frame.querySelector('.git-block').classList.contains('is-wrap-diff')).toBe(false);
+
+    // Re-open menu and verify Back closes ONLY the menu (keeping single-file view open)
+    moreBtn.click();
+    expect(doc.querySelector('.git-mobile-file-menu')).not.toBeNull();
+    expect(win.AnymuxBackStack.handleBack()).toBe(true);
+    expect(doc.querySelector('.git-mobile-file-menu')).toBeNull();
+    expect(detailBar.classList.contains('is-morphed')).toBe(true);
+
+    // Switch to 预览 mode -> overflow menu offers 改动前 / 改动后 instead of 自动换行
+    [...detailBar.querySelectorAll('.git-mobile-mode-switch button')].find((b) => b.textContent.trim() === '预览').click();
+    await settled();
+    expect(fileQueries().at(-1)?.rev).toBe(COMMIT);
+    detailBar.querySelector('.git-mobile-file-more-btn').click();
+    const previewMenu = doc.querySelector('.git-mobile-file-menu');
+    const previewMenuLabels = [...previewMenu.querySelectorAll('.blk-menu-item')].map((b) => b.textContent.trim());
+    expect(previewMenuLabels).toEqual(['改动前', '改动后', '打开磁盘上的这个文件', '返回提交列表']);
+    [...previewMenu.querySelectorAll('.blk-menu-item')].find((b) => b.textContent.includes('改动前')).click();
+    await settled();
+    expect(fileQueries().at(-1)?.rev).toBe(COMMIT + '^');
+
+    // Single-version deleted file old.txt omits 改动前/改动后 in preview overflow menu
+    detailBar.querySelector('.git-mobile-all-files-btn').click();
+    const oldRow = [...frame.querySelectorAll('.git-commit-file-list .git-file')].find((r) => r.textContent.includes('old.txt'));
+    oldRow.click();
+    await settled();
+    detailBar.querySelector('.git-mobile-file-more-btn').click();
+    const deletedLabels = [...doc.querySelectorAll('.git-mobile-file-menu .blk-menu-item')].map((b) => b.textContent.trim());
+    expect(deletedLabels).toEqual(['打开磁盘上的这个文件', '返回提交列表']);
+
+    // Clicking 返回提交列表 closes menu + detail view and restores detail bar cleanly
+    [...doc.querySelectorAll('.git-mobile-file-menu .blk-menu-item')].find((b) => b.textContent.includes('返回提交列表')).click();
+    expect(doc.querySelector('.git-mobile-file-menu')).toBeNull();
+    expect(frame.querySelector('.git-block').classList.contains('is-mobile-detail-open')).toBe(false);
+    expect(frame.querySelector('.git-block').classList.contains('is-mobile-file-open')).toBe(false);
+    expect(detailBar.classList.contains('is-morphed')).toBe(false);
+    expect(win.AnymuxBackStack.list().map((e) => e.id)).toEqual(['fp-mobile-drawer']);
+
+    // CSS assertions: >=44px touch targets & duplicate bar hidden when morphed
+    expect(CSS).toContain('.git-block.is-mobile-master-detail.is-mobile-file-open .git-commit-file-bar { display: none; }');
+    expect(CSS).toMatch(/\.git-mobile-detail-bar\.is-morphed \.git-mobile-all-files-btn\s*\{[^}]*min-height:\s*44px;/);
+    expect(CSS).toMatch(/\.git-mobile-detail-bar\.is-morphed \.git-mobile-mode-switch \.blk-btn\s*\{[^}]*min-height:\s*44px;\s*min-width:\s*44px;/);
+    expect(CSS).toMatch(/\.git-mobile-detail-bar\.is-morphed \.git-mobile-file-more-btn\s*\{[^}]*min-width:\s*44px;[^}]*min-height:\s*44px;/);
+  });
+
+  it('keeps desktop .git-commit-file-bar completely unchanged when B-GIT-2 is active on mobile', async () => {
+    const context = setup();
+    await settled();
+    context.press('历史');
+    await settled();
+    context.frame().querySelector('.git-log-row.has-commit').click();
+    await settled();
+    context.frame().querySelector('.git-commit-file-list .git-file').click();
+    await settled();
+
+    const gitRoot = context.frame().querySelector('.git-block');
+    expect(gitRoot.classList.contains('is-mobile-master-detail')).toBe(false);
+    expect(gitRoot.classList.contains('is-mobile-file-open')).toBe(false);
+    const desktopBar = context.frame().querySelector('.git-commit-file-bar');
+    expect(desktopBar).not.toBeNull();
+    expect(desktopBar.hidden).toBe(false);
+    expect(desktopBar.querySelector('button[aria-label="打开磁盘上的这个文件"]')).not.toBeNull();
+    expect(context.frame().querySelector('.git-mobile-detail-bar').classList.contains('is-morphed')).toBe(false);
   });
 });

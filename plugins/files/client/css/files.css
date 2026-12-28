@@ -338,6 +338,91 @@ body.fp-side-resizing { cursor: col-resize; user-select: none; }
 
 .fp-html-wrap, .fp-pdf-wrap { display: flex; flex-direction: column; height: 100%; min-width: 0; }
 
+.fp-pdf-wrap-mobile {
+  align-items: center;
+  justify-content: center;
+  padding: 24px 16px calc(24px + env(safe-area-inset-bottom, 0px));
+}
+
+.fp-pdf-mobile-card {
+  width: 100%;
+  max-width: 360px;
+  padding: 24px 20px;
+  border: 1px solid var(--fp-line, var(--border-subtle));
+  border-radius: 16px;
+  background: var(--fp-bg, var(--bg-secondary));
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  text-align: center;
+}
+
+.fp-pdf-mobile-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background: color-mix(in srgb, var(--fp-accent, var(--accent-blue)) 14%, transparent);
+  color: var(--fp-accent, var(--accent-blue));
+}
+
+.fp-pdf-mobile-name {
+  width: 100%;
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--fp-text, var(--text-primary));
+  overflow-wrap: anywhere;
+}
+
+.fp-pdf-mobile-status {
+  font-size: 13px;
+  color: var(--fp-muted, var(--text-secondary));
+}
+
+.fp-pdf-mobile-status.is-error {
+  color: var(--accent-red);
+}
+
+.fp-pdf-mobile-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.fp-pdf-mobile-open,
+.fp-pdf-mobile-download {
+  width: 100%;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 10px 16px;
+  border-radius: 10px;
+  font: 600 14px/1.2 var(--font-ui);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.fp-pdf-mobile-open {
+  border: 0;
+  background: var(--fp-accent, var(--accent-blue));
+  color: var(--ui-on-accent, #fff);
+}
+
+.fp-pdf-mobile-open:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.fp-pdf-mobile-download {
+  border: 1px solid var(--fp-line, var(--border-subtle));
+  background: var(--fp-panel, var(--bg-card));
+  color: var(--fp-text, var(--text-primary));
+}
+
 .fp-html-source { flex: 1 1 0; min-height: 0; overflow: auto; }
 
 .fp-document-toolbar {
@@ -1350,6 +1435,25 @@ html[data-backdrop-active][data-color-scheme="light"] .fp-menu {
   background: var(--fp-accent, var(--accent-blue));
 }
 
+.fp-mobile-edge-handle.is-dirty {
+  border-color: color-mix(in srgb, var(--accent-yellow, #e3b341) 70%, var(--fp-line, var(--border-subtle)));
+}
+
+.fp-mobile-edge-handle .fp-mobile-edge-dirty-dot {
+  position: absolute;
+  top: 5px;
+  right: 4px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--accent-yellow, #e3b341);
+  box-shadow: 0 0 0 1.5px var(--fp-panel, var(--bg-card));
+}
+
+.fp-mobile-edge-handle .fp-mobile-edge-dirty-dot[hidden] {
+  display: none;
+}
+
 html.mobile-keyboard-open .fp-mobile-edge-handle,
 body.fp-mobile-drawer-open .fp-mobile-edge-handle,
 body.fp-mobile-drawer-closing .fp-mobile-edge-handle,
@@ -1376,6 +1480,10 @@ body:has(.ms-app:not(.mode-terminal)) .fp-mobile-edge-handle {
   }
 }
 
+.fp-dock .fp-mobile-arrival-banner {
+  display: none;
+}
+
 .fp-dock.fp-dock-mobile-drawer {
   position: fixed;
   inset: var(--mobile-viewport-top, 0px) 0 auto 0;
@@ -1386,7 +1494,7 @@ body:has(.ms-app:not(.mode-terminal)) .fp-mobile-edge-handle {
   z-index: var(--z-mobile-drawer, 12000);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto auto;
   background: var(--fp-panel, var(--bg-primary));
   box-shadow: -10px 0 24px rgba(0, 0, 0, 0.22);
   padding-top: env(safe-area-inset-top, 0px);
@@ -1395,9 +1503,63 @@ body:has(.ms-app:not(.mode-terminal)) .fp-mobile-edge-handle {
   will-change: transform;
 }
 
+.fp-dock.fp-dock-mobile-drawer .fp-mobile-arrival-banner:not([hidden]) {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px max(10px, env(safe-area-inset-right, 0px)) 6px max(12px, env(safe-area-inset-left, 0px));
+  border-top: 1px solid color-mix(in srgb, var(--fp-accent, var(--accent-blue)) 32%, var(--fp-line, var(--border-subtle)));
+  background: color-mix(in srgb, var(--fp-accent, var(--accent-blue)) 12%, var(--fp-panel, var(--bg-card)));
+  color: var(--fp-text, var(--text-primary));
+}
+
+.fp-mobile-arrival-text {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.fp-mobile-arrival-view {
+  flex: 0 0 auto;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--fp-accent, var(--accent-blue));
+  color: var(--ui-on-accent, #fff);
+  font: 600 12.5px/1 var(--font-ui);
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.fp-mobile-arrival-close {
+  flex: 0 0 auto;
+  min-width: 44px;
+  width: 44px;
+  min-height: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--fp-muted, var(--text-secondary));
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
 .fp-dock.fp-dock-mobile-drawer .fp-mobile-drawer-bar {
   grid-column: 1;
-  grid-row: 2;
+  grid-row: 3;
   display: flex;
   align-items: center;
   min-height: 52px;
@@ -1435,7 +1597,7 @@ body:has(.ms-app:not(.mode-terminal)) .fp-mobile-edge-handle {
 
 .fp-dock.fp-dock-mobile-drawer .fp-dock-tabs {
   grid-column: 2;
-  grid-row: 2;
+  grid-row: 3;
   display: flex;
   align-items: center;
   gap: 6px;
@@ -1529,7 +1691,7 @@ body:has(.ms-app:not(.mode-terminal)) .fp-mobile-edge-handle {
   z-index: var(--z-mobile-drawer, 12000);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(0, 1fr) auto auto;
   background: var(--fp-panel, var(--bg-primary));
   box-shadow: -10px 0 24px rgba(0, 0, 0, 0.22);
   padding-top: env(safe-area-inset-top, 0px);
@@ -1539,9 +1701,13 @@ body:has(.ms-app:not(.mode-terminal)) .fp-mobile-edge-handle {
   will-change: transform;
 }
 
+.fp-dock.fp-dock-mobile-drawer-closing .fp-mobile-arrival-banner {
+  display: none;
+}
+
 .fp-dock.fp-dock-mobile-drawer-closing .fp-mobile-drawer-bar {
   grid-column: 1;
-  grid-row: 2;
+  grid-row: 3;
   display: flex;
   align-items: center;
   min-height: 52px;
@@ -1552,7 +1718,7 @@ body:has(.ms-app:not(.mode-terminal)) .fp-mobile-edge-handle {
 
 .fp-dock.fp-dock-mobile-drawer-closing .fp-dock-tabs {
   grid-column: 2;
-  grid-row: 2;
+  grid-row: 3;
   display: flex;
   align-items: center;
   gap: 6px;

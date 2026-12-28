@@ -136,6 +136,25 @@ body.fp-side-resizing .fp-side-resizer::after { width: 2px; left: 5px; backgroun
 .fp-overlay.fp-side .fp-actions .fp-btn-more { width: 28px; min-width: 28px; flex-basis: 28px; padding: 0; }
 .fp-overlay.fp-side .fp-btn-more > span { display: none; }
 .fp-overlay.fp-side.fp-side-maximized { max-width: none; }
+.fp-mobile-edge-handle.is-dirty {
+  border-color: color-mix(in srgb, var(--accent-yellow, #e3b341) 70%, var(--fp-line));
+}
+.fp-mobile-edge-handle .fp-mobile-edge-dirty-dot {
+  background: var(--accent-yellow, #e3b341);
+  box-shadow: 0 0 0 1.5px var(--fp-panel);
+}
+.fp-dock.fp-dock-mobile-drawer .fp-mobile-arrival-banner:not([hidden]) {
+  border-top-color: color-mix(in srgb, var(--fp-accent) 32%, var(--fp-line));
+  background: color-mix(in srgb, var(--fp-accent) 12%, var(--fp-panel));
+  color: var(--fp-text);
+}
+.fp-mobile-arrival-view {
+  background: var(--fp-accent);
+  color: var(--ui-on-accent, #fff);
+}
+.fp-mobile-arrival-close {
+  color: var(--fp-muted);
+}
 .fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer {
   inset: var(--mobile-viewport-top, 0px) 0 auto 0;
   width: 100%;

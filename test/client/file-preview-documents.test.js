@@ -277,4 +277,107 @@ describe('HTML and PDF previews', () => {
     preview.close();
     window.close();
   });
+
+  it('renders mobile PDF native new-tab card with eager blob fetch, sync window.open, retry on failure, and >=44px targets (B-GIT-6 Option 1)', async () => {
+    const { window, preview, fetch, headers } = setup(390);
+    const originalFetch = fetch.getMockImplementation();
+    let releaseRaw;
+    fetch.mockImplementation((url, options) => url.includes('/raw')
+      ? new Promise((resolve) => {
+        releaseRaw = () => resolve({ ok: true, status: 200, blob: async () => new window.Blob(['%PDF-1.7'], { type: 'application/pdf' }) });
+      })
+      : originalFetch(url, options));
+
+    const opening = preview.openFile('/tmp/mobile-manual.pdf', '%1');
+    await vi.waitFor(() => expect(releaseRaw).toBeTypeOf('function'));
+
+    // Before commit finishes, slow fetch settles; check loading state inside rendered body if opened after failure/retry:
+    releaseRaw();
+    await opening;
+
+    // No <iframe> on mobile; clean preview card with filename + primary open button + download button
+    expect(window.document.querySelector('.fp-pdf-wrap iframe')).toBeNull();
+    const wrap = window.document.querySelector('.fp-pdf-wrap.fp-pdf-wrap-mobile');
+    expect(wrap).not.toBeNull();
+    expect(wrap.querySelector('.fp-pdf-mobile-name').textContent).toBe('mobile-manual.pdf');
+    const openBtn = wrap.querySelector('.fp-pdf-mobile-open');
+    const downloadBtn = wrap.querySelector('.fp-pdf-mobile-download');
+    expect(openBtn.textContent).toBe('在新标签页打开 PDF');
+    expect(openBtn.disabled).toBe(false);
+    expect(downloadBtn.textContent).toBe('下载 PDF');
+    expect(fetch).toHaveBeenCalledWith(expect.stringContaining('/n/remote/api/files/raw?'), {
+      headers, cache: 'no-store',
+    });
+
+    // Tapping open button calls window.open(blobUrl, '_blank') synchronously inside click handler
+    window.open = vi.fn();
+    openBtn.click();
+    expect(window.open).toHaveBeenCalledTimes(1);
+    expect(window.open).toHaveBeenCalledWith('blob:https://panel.test/1', '_blank');
+
+    // Header "在新标签页打开" action also works on mobile without iframe
+    window.document.querySelector('.fp-btn-more').click();
+    window.document.querySelector('.fp-menu [aria-label="在新标签页打开"]').click();
+    expect(window.open).toHaveBeenCalledTimes(2);
+    expect(window.open).toHaveBeenLastCalledWith('blob:https://panel.test/1', '_blank');
+
+    // Closing revokes mobile PDF blob URL cleanly
+    preview.close();
+    expect(window.URL.revokeObjectURL).toHaveBeenCalledWith('blob:https://panel.test/1');
+
+    // Failure & retry flow on mobile PDF card
+    let attempts = 0;
+    let releaseRetry;
+    fetch.mockImplementation((url, options) => {
+      if (!String(url).includes('/raw')) return originalFetch(url, options);
+      attempts += 1;
+      if (attempts === 1) return Promise.resolve({ ok: false, status: 500 });
+      return new Promise((resolve) => {
+        releaseRetry = () => resolve({ ok: true, status: 200, blob: async () => new window.Blob(['%PDF-1.7'], { type: 'application/pdf' }) });
+      });
+    });
+
+    await preview.openFile('/tmp/retry-doc.pdf', '%1');
+    const retryCard = window.document.querySelector('.fp-pdf-mobile-card');
+    expect(retryCard).not.toBeNull();
+    const retryOpenBtn = retryCard.querySelector('.fp-pdf-mobile-open');
+    expect(retryOpenBtn.textContent).toBe('重试加载 PDF');
+    expect(retryOpenBtn.disabled).toBe(false);
+    expect(retryCard.querySelector('.fp-pdf-mobile-status').textContent).toContain('HTTP 500');
+
+    // Click retry -> button enters disabled loading state until blob arrives, then opens synchronously
+    retryOpenBtn.click();
+    expect(retryOpenBtn.disabled).toBe(true);
+    expect(retryOpenBtn.getAttribute('aria-busy')).toBe('true');
+    await vi.waitFor(() => expect(releaseRetry).toBeTypeOf('function'));
+    releaseRetry();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(retryOpenBtn.disabled).toBe(false);
+    expect(retryOpenBtn.textContent).toBe('在新标签页打开 PDF');
+    retryOpenBtn.click();
+    expect(window.open).toHaveBeenLastCalledWith('blob:https://panel.test/2', '_blank');
+
+    // CSS enforces >=44px touch targets for mobile PDF actions
+    const filesCss = readFileSync('plugins/files/client/css/files.css', 'utf8');
+    expect(filesCss).toMatch(/\.fp-pdf-mobile-open,\s*\.fp-pdf-mobile-download\s*\{[^}]*min-width:\s*44px;\s*min-height:\s*44px;/);
+
+    preview.close();
+    expect(window.URL.revokeObjectURL).toHaveBeenCalledWith('blob:https://panel.test/2');
+
+    // Slow fetch resolving after mobile PDF modal closed immediately revokes blob URL
+    let releaseLate;
+    fetch.mockImplementation((url, options) => String(url).includes('/raw')
+      ? new Promise((resolve) => {
+        releaseLate = () => resolve({ ok: true, status: 200, blob: async () => new window.Blob(['%PDF-1.7'], { type: 'application/pdf' }) });
+      })
+      : originalFetch(url, options));
+    const lateOpen = preview.openFile('/tmp/late.pdf', '%1');
+    await vi.waitFor(() => expect(releaseLate).toBeTypeOf('function'));
+    preview.close();
+    releaseLate();
+    await lateOpen;
+    expect(window.URL.revokeObjectURL).toHaveBeenCalledWith('blob:https://panel.test/3');
+
+    window.close();
+  });
 });
