@@ -512,4 +512,166 @@ describe('mobile.css & mobile-terminal.css layout, touch targets, shadow, and gl
     expect(win._fabDrawerInstance.getState().currentScene).toBe('lazygit');
     expect(host.querySelector('[data-terminal-key="ctx"] .mobile-key-label').textContent).toBe('q');
   });
+
+  it('A-WB-4: closes legacy keypad drawer on external editable focusin, excludes checkbox/fab-form-overlay, and integrates AnymuxMobileOverlay + AnymuxBackStack', () => {
+    const { win, host } = bootLegacyDeck();
+    win.MobileUI = { isMobile: () => true };
+    win.eval(readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
+    const cleanup = win._createFabPanel(host);
+    cleanups.push(cleanup);
+
+    const fab = host.querySelector('.fab-tool');
+
+    // Open drawer -> registered in AnymuxMobileOverlay (L2) and AnymuxBackStack (L2)
+    fab.click();
+    const drawerMount = host.querySelector('#terminal-key-drawer');
+    expect(drawerMount.classList.contains('open')).toBe(true);
+    expect(win.AnymuxBackStack.has('fab-drawer')).toBe(true);
+    expect(win.AnymuxBackStack.top().level).toBe(2);
+
+    // AnymuxBackStack back pops and closes drawer
+    expect(win.AnymuxBackStack.handleBack()).toBe(true);
+    expect(drawerMount.classList.contains('open')).toBe(false);
+    expect(win.AnymuxBackStack.has('fab-drawer')).toBe(false);
+
+    // Sibling L2 overlay mutual exclusion closes drawer
+    const siblingClose = vi.fn();
+    win.AnymuxMobileOverlay.register('sibling-drawer', { level: 2, isOpen: () => true, close: siblingClose });
+    fab.click();
+    expect(siblingClose).toHaveBeenCalledOnce();
+    expect(drawerMount.classList.contains('open')).toBe(true);
+
+    // Focusing .iq-input or .wb-pane-search-input outside drawer closes drawer
+    const iqInput = win.document.createElement('input');
+    iqInput.className = 'iq-input';
+    win.document.body.append(iqInput);
+    iqInput.dispatchEvent(new win.FocusEvent('focusin', { bubbles: true }));
+    expect(drawerMount.classList.contains('open')).toBe(false);
+
+    fab.click();
+    const searchInput = win.document.createElement('input');
+    searchInput.className = 'wb-pane-search-input';
+    win.document.body.append(searchInput);
+    searchInput.dispatchEvent(new win.FocusEvent('focusin', { bubbles: true }));
+    expect(drawerMount.classList.contains('open')).toBe(false);
+
+    // Focusing non-keyboard checkbox or .fab-form-overlay keeps drawer open
+    fab.click();
+    const checkbox = win.document.createElement('input');
+    checkbox.type = 'checkbox';
+    win.document.body.append(checkbox);
+    checkbox.dispatchEvent(new win.FocusEvent('focusin', { bubbles: true }));
+    expect(drawerMount.classList.contains('open')).toBe(true);
+
+    const formOverlay = win.document.createElement('div');
+    formOverlay.className = 'fab-form-overlay';
+    const formInput = win.document.createElement('input');
+    formOverlay.append(formInput);
+    win.document.body.append(formOverlay);
+    formInput.dispatchEvent(new win.FocusEvent('focusin', { bubbles: true }));
+    expect(drawerMount.classList.contains('open')).toBe(true);
+
+    // Cleanup closes drawer and removes back-stack entry
+    cleanup();
+    expect(win.AnymuxBackStack.has('fab-drawer')).toBe(false);
+  });
+
+  it('A-WB-10: applies sticky modifiers on legacy term.onData and activates web links synchronously in touchend', () => {
+    const { win, host, term, ws } = bootLegacyDeck();
+    const cleanup = win._createFabPanel(host);
+    cleanups.push(cleanup);
+
+    let onDataCb = null;
+    term.onData = vi.fn((fn) => { onDataCb = fn; return { dispose: vi.fn() }; });
+    term._socketListeners = [];
+    win.WebSocket = class { constructor() { this.readyState = 1; this.sent = []; } send(d) { this.sent.push(JSON.parse(d)); } close() {} };
+    Object.assign(win.WebSocket, { CONNECTING: 0, OPEN: 1, CLOSING: 2, CLOSED: 3 });
+    win.TerminalTarget.wsUrl = () => 'wss://panel/ws/terminal/%1';
+    win.eval(terminalSource.slice(
+      terminalSource.indexOf('var TERMINAL_CONNECT_TIMEOUT_MS'),
+      terminalSource.indexOf('/** The core slice'),
+    ));
+    win.eval(terminalSource.slice(
+      terminalSource.indexOf('function _syncTerminalSize('),
+      terminalSource.indexOf('var terminalState ='),
+    ));
+    win.eval(terminalSource.slice(
+      terminalSource.indexOf('function connectTerminalWs('),
+      terminalSource.indexOf('// === Render Terminal View'),
+    ));
+
+    const sock = win.connectTerminalWs('%1', term, false);
+    sock.readyState = 1;
+    const ctrlBtn = host.querySelector('[data-terminal-key="ctrl-mod"]');
+    ctrlBtn.click();
+    expect(ctrlBtn.classList.contains('is-active')).toBe(true);
+
+    // Typing 'c' through soft keyboard (term.onData) emits \x03 and disarms one-shot Ctrl
+    onDataCb('c');
+    expect(sock.sent.at(-1)).toEqual({ type: 'input', data: '\x03' });
+    expect(ctrlBtn.classList.contains('is-active')).toBe(false);
+
+    // Multi-char paste does not get mangled or consume sticky Ctrl
+    ctrlBtn.click();
+    onDataCb('git status');
+    expect(sock.sent.at(-1)).toEqual({ type: 'input', data: 'git status' });
+    expect(ctrlBtn.classList.contains('is-active')).toBe(true);
+    expect(ws.readyState).toBe(1);
+
+    // Verify touchend synchronous FilePreview.activateHit branch for tapHit.kind === 'web'
+    const touchendSlice = terminalSource.slice(
+      terminalSource.indexOf("overlay.addEventListener('touchend', function (e) {"),
+      terminalSource.indexOf('// No file path hit'),
+    );
+    expect(touchendSlice).toContain("if (tapHit.kind === 'web')");
+    expect(touchendSlice).toContain('FilePreview.activateHit(tapHit, state.currentPane)');
+  });
+
+  it('A-WB-6: resets legacy terminal vpHandler baseline across portrait-to-landscape rotation and orientationchange', () => {
+    const source = terminalSource.slice(
+      terminalSource.indexOf('  // The shell follows visualViewport height.'),
+      terminalSource.indexOf('  // Store references for cleanup'),
+    );
+    const vpListeners = {};
+    const winListeners = {};
+    const viewport = {
+      height: 844,
+      offsetTop: 0,
+      scale: 1,
+      addEventListener: (t, fn) => { vpListeners[t] = fn; },
+    };
+    const controls = { getBoundingClientRect: () => ({ height: 60 }) };
+    const container = {
+      style: {},
+      getBoundingClientRect: () => ({ top: 48 }),
+      closest: () => ({ querySelector: () => controls }),
+    };
+    const stubWin = {
+      innerWidth: 390,
+      innerHeight: 844,
+      visualViewport: viewport,
+      addEventListener: (t, fn) => { winListeners[t] = fn; },
+    };
+    const install = new Function('window', 'termContainer', 'term', 'terminalState', 'fitAddon', '_syncTerminalSize', '_isMobileTerminal', 'requestAnimationFrame', source);
+    install(stubWin, container, {}, {}, { fit: vi.fn() }, vi.fn(), () => true, (fn) => fn());
+
+    // Portrait keyboard opens -> maxHeight clamped
+    viewport.height = 420;
+    vpListeners.resize();
+    expect(container.style.maxHeight).not.toBe('');
+
+    // Rotate to landscape (844x390) with keyboard closed -> baseline must reset, NOT stay locked at 844!
+    stubWin.innerWidth = 844;
+    stubWin.innerHeight = 390;
+    viewport.height = 390;
+    vpListeners.resize();
+    expect(container.style.maxHeight).toBe('');
+
+    // Orientationchange also resets baseline
+    stubWin.innerWidth = 390;
+    stubWin.innerHeight = 844;
+    viewport.height = 844;
+    winListeners.orientationchange?.();
+    expect(container.style.maxHeight).toBe('');
+  });
 });

@@ -1943,6 +1943,28 @@ html[data-backdrop-active][data-color-scheme="light"] .ahc-action-verb.is-waitin
   padding-top: 2px;
 }
 
+@media (max-width: 767px), (pointer: coarse) and (max-height: 560px) and (max-width: 1023px) {
+  .iq-step-back {
+    min-width: 44px;
+    min-height: 44px;
+    width: 44px;
+    height: 44px;
+    font-size: 16px;
+  }
+  .iq-opt,
+  .iq-btn {
+    min-height: 44px;
+    padding: 8px 12px;
+    font-size: 13px;
+  }
+  .iq-input {
+    min-height: 44px;
+    height: auto;
+    padding: 8px 12px;
+    font-size: 16px;
+  }
+}
+
 .ms-app.sidebar-collapsed .tree-agent-children,
 .ms-app.sidebar-collapsed .tree-agent-list,
 .ms-app.sidebar-collapsed .tree-window-row .agent-state-ico {

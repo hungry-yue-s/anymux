@@ -1204,6 +1204,27 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
     expect(host.querySelector('#workbench-key-drawer').classList.contains('open')).toBe(false);
     expect(win.AnymuxBackStack.has('fab-drawer')).toBe(false);
 
+    // A-WB-4: Workbench focusin sentinel closes #workbench-key-drawer on external text inputs (.iq-input / .wb-pane-search-input)
+    fab.click();
+    expect(host.querySelector('#workbench-key-drawer').classList.contains('open')).toBe(true);
+    const wbIqInput = win.document.createElement('input');
+    wbIqInput.className = 'iq-input';
+    win.document.body.append(wbIqInput);
+    wbIqInput.dispatchEvent(new win.FocusEvent('focusin', { bubbles: true }));
+    expect(host.querySelector('#workbench-key-drawer').classList.contains('open')).toBe(false);
+
+    fab.click();
+    const wbSearchInput = win.document.createElement('input');
+    wbSearchInput.className = 'wb-pane-search-input';
+    win.document.body.append(wbSearchInput);
+    wbSearchInput.dispatchEvent(new win.FocusEvent('focusin', { bubbles: true }));
+    expect(host.querySelector('#workbench-key-drawer').classList.contains('open')).toBe(false);
+
+    // A-WB-5: Mobile "..." menu exposes 查找内容
+    const searchMenuItem = [...win.document.querySelectorAll('.wb-command-menu .wb-menu-item')].find((b) => b.textContent.trim() === '查找内容');
+    expect(searchMenuItem).not.toBeUndefined();
+    expect(searchMenuItem.hidden).toBe(false);
+
     // Switching back to plain zsh clears has-scene while preserving layout-grid
     currentAgent = null;
     sessions[0].context.command = 'zsh';
@@ -1443,5 +1464,190 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
 
     api.unmount();
     dom.window.close();
+  });
+
+  it('A-WB-3 & A-WB-9: clears selection overlay on tap without leaking link/keyboard/SGR click, and scales ?1016h SGR pixels by totalScale', async () => {
+    const dom = new JSDOM('<div id="host"></div>', { url: 'https://panel.test' });
+    const win = dom.window;
+    const sockets = [];
+    const terminals = [];
+    class Terminal {
+      constructor(opts) {
+        this.options = opts;
+        this.cols = 80;
+        this.rows = 24;
+        this.focus = vi.fn(() => this.textarea.focus());
+        this.parser = { registerOscHandler: () => ({ dispose() {} }) };
+        this._core = {
+          coreService: { isCursorHidden: false, triggerDataEvent: vi.fn() },
+          _renderService: { dimensions: { css: { cell: { width: 8, height: 18 } } } },
+        };
+        const lines = Array.from({ length: 24 }, (_, r) => (r === 23 ? '> https://example.com/docs' : `line ${r}`));
+        this.buffer = {
+          active: {
+            type: 'normal',
+            baseY: 0,
+            viewportY: 0,
+            cursorY: 23,
+            getLine: (r) => (lines[r] != null ? {
+              translateToString: () => lines[r],
+              getCell: (c) => ({ getChars: () => lines[r][c] || ' ', isBgDefault: () => true, getBgColorMode: () => 0, getBgColor: () => 0, isInverse: () => false }),
+            } : null),
+          },
+        };
+        this.modes = { mouseTrackingMode: 'any' };
+        terminals.push(this);
+      }
+      open(host) {
+        this.element = win.document.createElement('div');
+        this.element.className = 'xterm';
+        const screen = win.document.createElement('div');
+        screen.className = 'xterm-screen';
+        this.element.append(screen);
+        this.textarea = win.document.createElement('textarea');
+        this.textarea.className = 'xterm-helper-textarea';
+        this.element.append(this.textarea);
+        host.append(this.element);
+      }
+      loadAddon() {}
+      attachCustomWheelEventHandler() {}
+      onData() { return { dispose() {} }; }
+      onBinary() { return { dispose() {} }; }
+      onTitleChange() { return { dispose() {} }; }
+      onWriteParsed() { return { dispose() {} }; }
+      onScroll() { return { dispose() {} }; }
+      scrollLines() {}
+      clearSelection() {}
+      getSelection() { return ''; }
+      select() {}
+      write(data, done) { done?.(); }
+      reset() {}
+      resize(c, r) { this.cols = c; this.rows = r; }
+      dispose() {}
+    }
+    class Socket {
+      constructor(url) { this.url = url; this.readyState = 0; this.sent = []; sockets.push(this); }
+      send(raw) { this.sent.push(JSON.parse(raw)); }
+      close() { this.readyState = 3; }
+    }
+    win.Terminal = Terminal;
+    win.WebSocket = Socket;
+    win.FitAddon = { FitAddon: class { fit() {} } };
+    win.ResizeObserver = class { observe() {} disconnect() {} };
+    win.TerminalFonts = { coreReady: () => Promise.resolve(true), ensure: () => Promise.resolve(false) };
+    win.Theme = { getTerminalTheme: () => ({ background: '#000' }), supportsTransparency: () => true };
+    win.Auth = { wsTokenParam: () => 'token=secret' };
+    win.Api = { nodeUrl: (server, path) => '/n/' + server + path };
+    win.MobileUI = { isMobile: () => true };
+    const activateHit = vi.fn();
+    win.FilePreview = {
+      hitTest: () => ({ kind: 'web', href: 'https://example.com/docs' }),
+      activateHit,
+    };
+
+    const host = win.document.getElementById('host');
+    const session = new SeamWindowSession(win, {
+      container: host,
+      target: { serverId: 'dev', instanceId: '42:123', sessionId: '$1', windowId: '@1', clientId: 'c-tap' },
+    });
+    try {
+      await session.ready;
+      const socket = sockets[0];
+      socket.readyState = 1;
+      socket.onopen?.();
+      socket.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 80, windowRows: 24, zoomed: false, sizeLease: 'owner', inputAllowed: true,
+      }) });
+      socket.onmessage({ data: JSON.stringify({
+        type: 'layout', windowId: '@1', windowCols: 80, windowRows: 24, zoomed: false, activePaneId: '%1',
+        layoutString: 'mock', tree: { type: 'pane', paneId: '%1', width: 80, height: 24 },
+        panes: [{ id: '%1', index: 0, active: true, width: 80, height: 24, command: 'claude' }],
+      }) });
+      expect({ status: session.status, message: session.message, onmsg: typeof socket.onmessage }).toEqual({ status: 'connecting', message: '正在连接', onmsg: 'function' });
+      const snapPayload = new TextEncoder().encode('\x1b[?1000;1006;1016h> https://example.com/docs');
+      const snapBuf = new ArrayBuffer(21 + snapPayload.byteLength);
+      const dv = new DataView(snapBuf);
+      dv.setUint8(0, 0x02);
+      dv.setUint32(1, 1, false);
+      dv.setUint32(5, 1, false);
+      dv.setUint16(9, 80, false);
+      dv.setUint16(11, 24, false);
+      new Uint8Array(snapBuf, 21).set(snapPayload);
+      socket.onmessage({ data: snapBuf });
+      expect(session.status).toBe('live');
+
+      const modeOutPayload = new TextEncoder().encode('\x1b[?1000;1006;1016h');
+      const modeOutBuf = new ArrayBuffer(9 + modeOutPayload.byteLength);
+      const mdv = new DataView(modeOutBuf);
+      mdv.setUint8(0, 0x01);
+      mdv.setUint32(1, 1, false);
+      mdv.setUint32(5, 2, false);
+      new Uint8Array(modeOutBuf, 9).set(modeOutPayload);
+      socket.onmessage({ data: modeOutBuf });
+
+      const entry = session.panes.get('%1');
+      const screen = entry.term.element.querySelector('.xterm-screen');
+      entry.fitScale = 1;
+      entry.userScale = 2;
+      // Scaled 2x rect: 1280x864 for 80x24 cells
+      screen.getBoundingClientRect = () => ({ left: 10, top: 20, width: 1280, height: 864 });
+
+      const touchEv = (type, touches) => {
+        const ev = new win.Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, 'touches', { value: touches });
+        return ev;
+      };
+
+      // A-WB-3: Show selection overlay, tap on input-zone link cell -> dismisses selection ONLY
+      entry.selectionOverlay.show({ row: 1, col: 0 }, { row: 1, col: 4 });
+      expect(entry.selectionOverlay.isActive()).toBe(true);
+      socket.sent.length = 0;
+      entry.term.focus.mockClear();
+      entry.body.dispatchEvent(touchEv('touchstart', [{ clientX: 90, clientY: 850 }]));
+      entry.body.dispatchEvent(touchEv('touchend', []));
+
+      expect(entry.selectionOverlay.isActive()).toBe(false);
+      expect(activateHit).not.toHaveBeenCalled();
+      expect(entry.term.focus).not.toHaveBeenCalled();
+      expect(socket.sent.filter((m) => m.type === 'input')).toHaveLength(0);
+
+      // A-WB-9: Next tap with userScale=2 sends unscaled SGR-Pixels (?1016h) coordinates
+      // (clientX=90, left=10 -> delta=80 / 2 = 40; clientY=120, top=20 -> delta=100 / 2 = 50)
+      activateHit.mockClear();
+      win.FilePreview.hitTest = () => null;
+      entry.body.dispatchEvent(touchEv('touchstart', [{ clientX: 90, clientY: 120 }]));
+      entry.body.dispatchEvent(touchEv('touchend', []));
+      const tapMsgs = socket.sent.filter((m) => m.type === 'input');
+      expect(tapMsgs.at(-1)?.data).toBe('\x1b[<0;40;50M\x1b[<0;40;50m');
+
+      // A-WB-9: Touch scroll with fitScale=0.5, userScale=1 (totalScale=0.5) scales pixel coordinates up by 2x
+      socket.sent.length = 0;
+      entry.fitScale = 0.5;
+      entry.userScale = 1;
+      screen.getBoundingClientRect = () => ({ left: 0, top: 0, width: 320, height: 216 });
+      entry.body.dispatchEvent(touchEv('touchstart', [{ clientX: 40, clientY: 100 }]));
+      entry.body.dispatchEvent(touchEv('touchmove', [{ clientX: 40, clientY: 60 }]));
+      entry.body.dispatchEvent(touchEv('touchend', []));
+      const scrollMsgs = socket.sent.filter((m) => m.type === 'input');
+      expect(scrollMsgs.some((m) => m.data.includes(';80;120M'))).toBe(true);
+    } finally {
+      session.dispose();
+      dom.window.close();
+    }
+  });
+
+  it('A-WB-5, A-WB-6 & A-WB-7: enforces mobile >=44px targets, 16px search/picker inputs, and coarse-landscape PanePicker CSS', () => {
+    const wbCss = readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
+    // A-WB-5 mobile search sizing & placement
+    expect(wbCss).toMatch(/\.wb-pane-search-input,\s*\.wb-history-search\s*\{[^}]*font-size:\s*16px;\s*min-height:\s*44px;/);
+    expect(wbCss).toMatch(/\.wb-pane-search-btn\s*\{[^}]*min-width:\s*44px;\s*min-height:\s*44px;/);
+    // A-WB-6 coarse landscape PanePicker media query & sizing
+    expect(wbCss).toMatch(/@media \(max-width:\s*767px\),\s*\(pointer:\s*coarse\)\s*and\s*\(max-height:\s*560px\)\s*and\s*\(max-width:\s*1023px\)\s*\{\s*\.wb-pane-picker-overlay\.is-mobile-sheet/);
+    expect(wbCss).toMatch(/\.wb-pane-picker-overlay\.is-mobile-sheet \.wb-pane-picker-param,\s*\.wb-pane-picker-overlay\.is-mobile-sheet \.wb-pane-picker-label\s*\{[^}]*min-height:\s*44px;\s*font-size:\s*16px;/);
+    // A-WB-7 takeover / lease buttons >= 44px on mobile
+    expect(wbCss).toMatch(/\.seam-takeover-min\s*\{\s*width:\s*44px;\s*height:\s*44px;\s*min-width:\s*44px;\s*min-height:\s*44px;/);
+    expect(wbCss).toMatch(/\.seam-lease-btn\s*\{\s*min-height:\s*44px;/);
+    expect(wbCss).toMatch(/\.seam-lease-btn\.is-compact\s*\{\s*min-height:\s*44px;/);
   });
 });

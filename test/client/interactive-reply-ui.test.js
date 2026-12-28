@@ -1688,5 +1688,10 @@ describe('Stage cards child rows & interactive quick-reply (Option 1B)', () => {
     expect(workspaceCss).toContain('html[data-color-scheme="light"] .ahc-action');
     expect(workspaceCss).toContain('html[data-backdrop-active] .ahc-action');
     expect(workspaceCss).toContain('html[data-backdrop-active][data-color-scheme="light"] .ahc-action');
+
+    // 4. A-WB-7: Mobile @media rules enforce >=44px touch targets and 16px input font for all .iq-* surfaces
+    expect(workspaceCss).toMatch(/@media \(max-width:\s*767px\),\s*\(pointer:\s*coarse\)\s*and\s*\(max-height:\s*560px\)\s*and\s*\(max-width:\s*1023px\)\s*\{[\s\S]*\.iq-step-back\s*\{[\s\S]*min-width:\s*44px;[\s\S]*min-height:\s*44px;/);
+    expect(workspaceCss).toMatch(/\.iq-opt,\s*\.iq-btn\s*\{[^}]*min-height:\s*44px;/);
+    expect(workspaceCss).toMatch(/\.iq-input\s*\{[^}]*min-height:\s*44px;[^}]*font-size:\s*16px;/);
   });
 });

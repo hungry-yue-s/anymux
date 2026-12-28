@@ -41,6 +41,25 @@ const PASSIVE_BLUR_DELAY_MS = 3_500;
 const NARROW_SPLIT_COLS_THRESHOLD = 24;
 const NARROW_SPLIT_MIN_ROWS = 10;
 const PANE_LABEL_MAX_LEN = 32;
+const NON_KEYBOARD_INPUT_TYPES = new Set(['button', 'submit', 'reset', 'checkbox', 'radio', 'range', 'file', 'color', 'image', 'hidden']);
+
+function isExternalKeyboardInput(target, drawerEl) {
+  if (!target || target.nodeType !== 1) return false;
+  if (drawerEl && drawerEl.contains(target)) return false;
+  if (target.closest?.('.fab-drawer-mount, .fab-form-overlay')) return false;
+  if (target.classList?.contains('xterm-helper-textarea')) return true;
+  if (target.isContentEditable || (target.hasAttribute?.('contenteditable') && target.getAttribute('contenteditable') !== 'false')) {
+    return true;
+  }
+  const tag = String(target.tagName || '').toUpperCase();
+  if (tag === 'TEXTAREA' || tag === 'SELECT') return !target.disabled && !target.readOnly;
+  if (tag === 'INPUT') {
+    if (target.disabled || target.readOnly) return false;
+    const type = String(target.type || 'text').toLowerCase();
+    return !NON_KEYBOARD_INPUT_TYPES.has(type);
+  }
+  return false;
+}
 
 function richPanePromptTitle(kind) {
   const title = TILE_KIND_META[kind]?.title;
@@ -1204,7 +1223,9 @@ export function createWorkbench(global, options = {}) {
       dismissKbd,
     );
     owner.root.append(tools, upload, drawer);
-    const sentinel = (event) => { if (drawerOpen && event.target.classList?.contains('xterm-helper-textarea')) toggleDrawer(false); };
+    const sentinel = (event) => {
+      if (drawerOpen && isExternalKeyboardInput(event.target, drawer)) toggleDrawer(false);
+    };
     doc.addEventListener('focusin', sentinel);
     const onAgentStatusChanged = () => refreshSmartKeys();
     const onPaneCmdChanged = (event) => {
@@ -1593,19 +1614,25 @@ export function createWorkbench(global, options = {}) {
         }
         owner.root.dataset.status = status; owner.message.hidden = status === 'live';
         owner.message.textContent = message || ({ connecting: '正在连接工作台…', disconnected: '连接已断开，正在重连…', invalid: '无法连接此窗口', exited: '终端会话已结束' }[status] || '');
-        owner.message.classList.toggle('terminal-status-notice', status === 'detached');
-        owner.message.classList.toggle('is-prominent', status === 'detached');
+        const reconnectStalled = status === 'disconnected'
+          && Boolean(owner.session && !owner.session.retryTimer && !owner.session.ws && owner.session.attempt > 10);
+        const showStatusCard = status === 'detached' || reconnectStalled;
+        owner.message.classList.toggle('terminal-status-notice', showStatusCard);
+        owner.message.classList.toggle('is-prominent', showStatusCard);
         owner.message.classList.remove('is-collapsed');
-        owner.message.setAttribute('role', status === 'detached' ? 'alert' : 'status');
-        if (status === 'detached') {
-          const takenOver = reason === 'taken_over' || reason === 'detached';
-          const detailText = owner.message.textContent;
+        owner.message.setAttribute('role', showStatusCard ? 'alert' : 'status');
+        if (showStatusCard) {
+          const isDetached = status === 'detached';
+          const takenOver = isDetached && (reason === 'taken_over' || reason === 'detached');
+          const detailText = isDetached ? owner.message.textContent : (message || '自动重连已暂停，请检查网络后重试');
           const card = element('div', 'terminal-status-card');
           const iconWrap = element('div', 'terminal-status-icon');
-          iconWrap.innerHTML = '<svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18h2"/></svg>';
+          iconWrap.innerHTML = isDetached
+            ? '<svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2.2"/><path d="M11 18h2"/></svg>'
+            : '<svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>';
           const main = element('div', 'terminal-status-main');
           const copy = element('div', 'terminal-status-copy');
-          const titleEl = element('strong', '', takenOver ? '会话已被其他端接管' : '此窗口已暂停');
+          const titleEl = element('strong', '', isDetached ? (takenOver ? '会话已被其他端接管' : '此窗口已暂停') : '连接已断开');
           titleEl.addEventListener('click', () => {
             if (!owner.message.classList.contains('is-collapsed')) return;
             owner.message.classList.remove('is-collapsed');
@@ -1613,13 +1640,20 @@ export function createWorkbench(global, options = {}) {
           });
           copy.append(titleEl, element('span', '', detailText));
           const actions = element('div', 'terminal-status-actions');
-          const resume = button(takenOver ? '重新接管' : '重新连接', '在此窗口恢复终端连接', () => {
-            if (mounted === owner && owner.session?.status === 'detached') owner.session.refresh();
-          }, 'terminal-status-primary');
+          const resume = button(
+            isDetached ? (takenOver ? '重新接管' : '重新连接') : '立即重连',
+            isDetached ? '在此窗口恢复终端连接' : '立即重试连接工作台',
+            () => {
+              if (mounted === owner && (owner.session?.status === 'detached' || owner.session?.status === 'disconnected')) {
+                owner.session.refresh();
+              }
+            },
+            'terminal-status-primary',
+          );
           actions.append(resume);
           main.append(copy, actions);
           const minimize = button('', '最小化查看最后画面', () => {
-            if (mounted !== owner || owner.session?.status !== 'detached') return;
+            if (mounted !== owner || (owner.session?.status !== 'detached' && owner.session?.status !== 'disconnected')) return;
             owner.message.classList.add('is-collapsed'); owner.message.setAttribute('role', 'status');
             resume.focus({ preventScroll: true });
           }, 'terminal-status-secondary is-minimize');
@@ -1678,6 +1712,8 @@ export function createWorkbench(global, options = {}) {
     doc.addEventListener('keydown', owner.onInteraction, true);
     global.addEventListener('resize', owner.resize);
     global.visualViewport?.addEventListener?.('resize', owner.resize);
+    global.addEventListener('online', owner.onOnline);
+    global.addEventListener('pageshow', owner.onPageShow);
     global.addEventListener('blur', owner.onBlur);
     global.addEventListener('focus', owner.onFocus);
     doc.addEventListener('visibilitychange', owner.visibility);
@@ -1692,6 +1728,8 @@ export function createWorkbench(global, options = {}) {
     doc.removeEventListener('keydown', owner.onInteraction, true);
     global.removeEventListener('resize', owner.resize);
     global.visualViewport?.removeEventListener?.('resize', owner.resize);
+    global.removeEventListener('online', owner.onOnline);
+    global.removeEventListener('pageshow', owner.onPageShow);
     global.removeEventListener('blur', owner.onBlur);
     global.removeEventListener('focus', owner.onFocus);
     doc.removeEventListener('visibilitychange', owner.visibility);
@@ -2051,7 +2089,9 @@ export function createWorkbench(global, options = {}) {
           const selected = context(); const text = await global.navigator.clipboard.readText();
           if (context().key !== selected.key) throw new Error('原生焦点已变化，请重新粘贴');
           if (!owner.session?.paste(text)) throw new Error('终端尚未连接，内容未发送');
-        }, { terminalOnly: true }), command('更多历史', () => api.openHistory(), { terminalOnly: true }),
+        }, { terminalOnly: true }),
+        command('查找内容', () => owner.session?.openSearch?.(), { terminalOnly: true }),
+        command('更多历史', () => api.openHistory(), { terminalOnly: true }),
         command('重置窗格', () => api.respawnPane(), { terminalOnly: true }),
         command('减小字号', () => owner.session?.setFontSize(owner.session.fontSize - 1), { terminalOnly: true }),
         command('增大字号', () => owner.session?.setFontSize(owner.session.fontSize + 1), { terminalOnly: true }),
@@ -2170,7 +2210,16 @@ export function createWorkbench(global, options = {}) {
       owner.message = element('div', 'wb-window-message', '正在准备原生终端…'); owner.message.setAttribute('role', 'status');
       owner.root.append(owner.toolbar, owner.notice, owner.terminal, owner.message); installTools(owner);
       clearNonStageChildren(container); container.append(owner.root); doc.body.classList.add('terminal-active'); placeToolbar(owner);
-      owner.resize = () => { if (mounted === owner) { placeToolbar(owner); owner.session?.fit(); } };
+      owner.resize = () => { if (mounted === owner) { placeToolbar(owner); owner.session?.fit(mobile() ? { resizeSettleMs: 200 } : undefined); } };
+      owner.onOnline = () => {
+        if (mounted !== owner || doc.hidden) return;
+        owner.session?.recoverConnection?.({ forceImmediate: true });
+      };
+      owner.onPageShow = (event) => {
+        if (mounted !== owner || doc.hidden) return;
+        owner.session?.setVisible?.(true);
+        owner.session?.recoverConnection?.({ forceImmediate: Boolean(event?.persisted) });
+      };
       const clearPassiveTimer = () => {
         if (owner.passiveTimer != null) {
           global.clearTimeout(owner.passiveTimer);
@@ -2197,6 +2246,7 @@ export function createWorkbench(global, options = {}) {
         }
         owner.session?.setVisible?.(true);
         owner.session?.setActivity?.('active');
+        owner.session?.recoverConnection?.();
       };
       owner.onFocus = () => markActive();
       owner.onInteraction = () => markActive();
@@ -2211,6 +2261,7 @@ export function createWorkbench(global, options = {}) {
           clearPassiveTimer();
           owner.session?.setVisible?.(true);
           owner.session?.setActivity?.('active');
+          owner.session?.recoverConnection?.();
           return;
         }
         // Yield size authority immediately when tab is hidden, while debouncing full
@@ -2237,6 +2288,7 @@ export function createWorkbench(global, options = {}) {
           clearPassiveTimer();
           owner.session?.setVisible?.(true);
           owner.session?.setActivity?.('active');
+          owner.session?.recoverConnection?.();
           return;
         }
         if (state === 'passive') {

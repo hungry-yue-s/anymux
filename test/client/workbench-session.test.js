@@ -5656,12 +5656,17 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     session.mobilePaneBar.querySelector('.seam-mobile-preview-close').click();
     expect(closeDockTab).toHaveBeenCalledWith(41);
 
-    // Mobile row menu omits all desktop split/sidebar/move entries
+    // Mobile row menu omits all desktop split/sidebar/move entries and includes 查找内容 (search)
     header.querySelector('.seam-mobile-pane-current').click();
     session.mobilePaneBar.querySelector('.seam-mobile-pane-row-menu').click();
     const rowMenu = menus.at(-1);
     const ids = rowMenu.items.map((item) => item.id).filter(Boolean);
-    expect(ids).toEqual(['rename', 'history', 'clear', 'respawn', 'close']);
+    expect(ids).toEqual(['rename', 'search', 'history', 'clear', 'respawn', 'close']);
+    const searchItem = rowMenu.items.find((item) => item.id === 'search');
+    const searchSpy = vi.spyOn(session, 'openSearch');
+    searchItem.action();
+    expect(searchSpy).toHaveBeenCalledWith('%1');
+    expect(session.panes.get('%1').el.querySelector('.wb-pane-search')?.hidden).toBe(false);
 
     // setParked(true) removes header switcher, setParked(false) restores it, dispose() cleans up
     session.setParked(true);
@@ -6090,5 +6095,247 @@ describe('SeamWindowSession multi-pane workbench session', () => {
 
     session.dispose();
     f.close();
+  });
+
+  it('A-WB-2: recovers workbench after 10 reconnect failures via Retry CTA, online, pageshow, and visibilitychange', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    try {
+      const doc = f.win.document;
+      let docHidden = false;
+      Object.defineProperty(doc, 'hidden', { configurable: true, get: () => docHidden });
+      f.win.Api.get = vi.fn(async () => ({ available: true, protocol: 1 }));
+      f.win.Router = { go: vi.fn(), current: () => ({ name: 'workbench' }), isSame: () => false };
+      const api = createWorkbench(f.win, { storageScope: 'test-wb-reconnect', Session: SeamWindowSession });
+      const view = await api.create({
+        serverId: 'dev',
+        instanceId: '42:123',
+        sessionId: '$1',
+        windowId: '@1',
+        paneId: '%1',
+      });
+      await api.render('dev', view.id, { container: f.host });
+      const session = api.focusedSession();
+      await session.ready;
+
+      // Initial connect + 10 retry attempts all fail -> 11th drop stalls with retry card
+      for (let i = 0; i < 11; i++) {
+        const ws = f.sockets.at(-1);
+        ws.readyState = 3;
+        ws.onclose({ code: 1006 });
+        if (i < 10) {
+          await vi.advanceTimersByTimeAsync(20_000);
+        }
+      }
+      expect(session.status).toBe('disconnected');
+      expect(session.attempt).toBe(11);
+      expect(session.retryTimer).toBeNull();
+      const stalledSockets = f.sockets.length;
+      expect(stalledSockets).toBe(11);
+
+      const msgEl = f.host.querySelector('.wb-window-message');
+      expect(msgEl.hidden).toBe(false);
+      expect(msgEl.classList.contains('terminal-status-notice')).toBe(true);
+      const retryBtn = msgEl.querySelector('.terminal-status-primary');
+      expect(retryBtn?.textContent).toBe('立即重连');
+
+      // 1. Clicking 立即重连 resets attempt and opens a new socket
+      retryBtn.click();
+      expect(session.attempt).toBe(0);
+      expect(f.sockets.length).toBe(stalledSockets + 1);
+
+      // Fail 11 times again -> test window 'online' recovery
+      for (let i = 0; i < 11; i++) {
+        const ws = f.sockets.at(-1);
+        ws.readyState = 3;
+        ws.onclose({ code: 1006 });
+        if (i < 10) await vi.advanceTimersByTimeAsync(20_000);
+      }
+      expect(session.attempt).toBe(11);
+      const beforeOnline = f.sockets.length;
+      f.win.dispatchEvent(new f.win.Event('online'));
+      expect(session.attempt).toBe(0);
+      expect(f.sockets.length).toBe(beforeOnline + 1);
+
+      // Fail 11 times again -> test bfcache pageshow (persisted: true) recovery
+      for (let i = 0; i < 11; i++) {
+        const ws = f.sockets.at(-1);
+        ws.readyState = 3;
+        ws.onclose({ code: 1006 });
+        if (i < 10) await vi.advanceTimersByTimeAsync(20_000);
+      }
+      expect(session.attempt).toBe(11);
+      const beforePageshow = f.sockets.length;
+      const psEv = new f.win.Event('pageshow');
+      Object.defineProperty(psEv, 'persisted', { value: true });
+      f.win.dispatchEvent(psEv);
+      expect(session.attempt).toBe(0);
+      expect(f.sockets.length).toBe(beforePageshow + 1);
+
+      // Fail 11 times again -> test visibilitychange foreground recovery
+      for (let i = 0; i < 11; i++) {
+        const ws = f.sockets.at(-1);
+        ws.readyState = 3;
+        ws.onclose({ code: 1006 });
+        if (i < 10) await vi.advanceTimersByTimeAsync(20_000);
+      }
+      expect(session.attempt).toBe(11);
+      const beforeVis = f.sockets.length;
+      docHidden = true;
+      doc.dispatchEvent(new f.win.Event('visibilitychange'));
+      docHidden = false;
+      doc.dispatchEvent(new f.win.Event('visibilitychange'));
+      expect(session.attempt).toBe(0);
+      expect(f.sockets.length).toBe(beforeVis + 1);
+
+      api.unmount();
+    } finally {
+      f.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('A-WB-8: updates mobile header switcher in place without recreating button DOM or restarting .is-working-aura on agent-status-changed', async () => {
+    const f = fixture();
+    try {
+      const doc = f.win.document;
+      const header = doc.createElement('header');
+      header.className = 'mobile-header';
+      const wsTrigger = doc.createElement('button');
+      wsTrigger.className = 'mobile-workspace-trigger';
+      header.append(wsTrigger);
+      doc.body.prepend(header);
+
+      f.win.MobileUI = { isMobile: () => true };
+      let panesStatus = {
+        '%1': { agentType: 'claude', status: 'working', unread: false },
+        '%2': { agentType: 'codex', status: 'idle', unread: false },
+      };
+      f.win.AgentStatus = {
+        getPane: (_sid, pid) => panesStatus[pid] || null,
+      };
+      f.win.AgentIcons = {
+        appIcon: (kind) => `<span data-app="${kind}"></span>`,
+        statusIcon: (st) => `<span class="agent-state-ico is-${st}"></span>`,
+      };
+
+      const session = new SeamWindowSession(f.win, { container: f.host, target });
+      await session.ready;
+      const socket = f.sockets[0];
+      socket.readyState = 1;
+      socket.onopen?.();
+      socket.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 48, windowRows: 30, sizeLease: 'owner', inputAllowed: true,
+      }) });
+      sendLayout(socket, {
+        windowCols: 48, windowRows: 30, activePaneId: '%1',
+        panes: [
+          { id: '%1', index: 0, active: true, width: 48, height: 30, command: 'claude' },
+          { id: '%2', index: 1, active: false, width: 48, height: 30, command: 'codex' },
+        ],
+      });
+
+      const btnBefore = header.querySelector('.seam-mobile-pane-current');
+      const icoBefore = btnBefore.querySelector('.seam-mobile-pane-ico');
+      const stateNodeBefore = icoBefore.querySelector('.agent-state-ico');
+      expect(btnBefore).not.toBeNull();
+      expect(icoBefore.classList.contains('is-working-aura')).toBe(true);
+      expect(btnBefore.classList.contains('has-attention')).toBe(false);
+
+      // Background pulse while %1 stays working and %2 requests permission -> button & aura DOM nodes must stay identical
+      panesStatus = {
+        '%1': { agentType: 'claude', status: 'working', unread: false, updatedAt: Date.now() + 5000 },
+        '%2': { agentType: 'codex', status: 'permission', unread: true },
+      };
+      f.win.dispatchEvent(new f.win.CustomEvent('agent-status-changed'));
+      f.win.dispatchEvent(new f.win.CustomEvent('notifications-changed'));
+
+      expect(header.querySelector('.seam-mobile-pane-current')).toBe(btnBefore);
+      expect(btnBefore.querySelector('.seam-mobile-pane-ico')).toBe(icoBefore);
+      expect(icoBefore.querySelector('.agent-state-ico')).toBe(stateNodeBefore);
+      expect(btnBefore.classList.contains('has-attention')).toBe(true);
+
+      session.dispose();
+    } finally {
+      f.close();
+    }
+  });
+
+  it('A-WB-11: debounces continuous visualViewport resize bursts on mobile into one final resize-window while keeping transform immediate', async () => {
+    vi.useFakeTimers();
+    const f = fixture();
+    try {
+      f.win.MobileUI = { isMobile: () => true };
+      const vvListeners = {};
+      f.win.visualViewport = {
+        addEventListener: vi.fn((name, fn) => { vvListeners[name] = fn; }),
+        removeEventListener: vi.fn(),
+      };
+      f.win.Api.get = vi.fn(async () => ({ available: true, protocol: 1 }));
+      f.win.Router = { go: vi.fn(), current: () => ({ name: 'workbench' }), isSame: () => false };
+
+      let hostHeight = 760;
+      const api = createWorkbench(f.win, { storageScope: 'test-wb-vv-debounce', Session: SeamWindowSession });
+      const view = await api.create({
+        serverId: 'dev',
+        instanceId: '42:123',
+        sessionId: '$1',
+        windowId: '@1',
+        paneId: '%1',
+      });
+      await api.render('dev', view.id, { container: f.host });
+      const session = api.focusedSession();
+      Object.defineProperties(session.treeHost, {
+        clientWidth: { configurable: true, get: () => 390 },
+        clientHeight: { configurable: true, get: () => hostHeight },
+      });
+      await session.ready;
+      const socket = f.sockets[0];
+      socket.readyState = 1;
+      socket.onopen?.();
+      socket.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 48, windowRows: 44, zoomed: false, sizeLease: 'owner', inputAllowed: true, soloClient: true,
+      }) });
+      sendLayout(socket, {
+        windowCols: 48, windowRows: 44, activePaneId: '%1',
+        panes: [{ id: '%1', index: 0, active: true, width: 48, height: 44, command: 'claude' }],
+        tree: { type: 'pane', paneId: '%1', width: 48, height: 44 },
+      });
+      for (const t of f.terminals) {
+        t._core._renderService.dimensions.css.cell = { width: 8, height: 17 };
+      }
+      socket.onmessage({ data: encodeSnapshotBinary({ paneId: '%1', seq: 0, cols: 48, rows: 44, text: 'ready' }) });
+      await vi.advanceTimersByTimeAsync(100);
+      socket.sent.length = 0;
+
+      const transformSpy = vi.spyOn(session, '_syncMobileViewportTransform');
+      const heights = [700, 640, 580, 520, 460, 400];
+      for (let i = 0; i < heights.length; i++) {
+        hostHeight = heights[i];
+        vvListeners.resize?.();
+        expect(transformSpy).toHaveBeenCalledTimes(i + 1);
+        if (i < heights.length - 1) {
+          await vi.advanceTimersByTimeAsync(50);
+          expect(socket.sent.filter((m) => m.type === 'resize-window')).toHaveLength(0);
+        }
+      }
+
+      // 150ms after final frame -> still waiting for 200ms settle window
+      await vi.advanceTimersByTimeAsync(150);
+      expect(socket.sent.filter((m) => m.type === 'resize-window')).toHaveLength(0);
+
+      // Past 200ms settle window -> exactly ONE final resize-window sent
+      await vi.advanceTimersByTimeAsync(60);
+      const resizes = socket.sent.filter((m) => m.type === 'resize-window');
+      expect(resizes).toHaveLength(1);
+      expect(resizes[0].rows).toBe(Math.floor((400 - 4) / 17));
+
+      api.unmount();
+    } finally {
+      f.close();
+      vi.useRealTimers();
+    }
   });
 });

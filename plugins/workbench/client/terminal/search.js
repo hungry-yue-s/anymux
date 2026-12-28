@@ -251,6 +251,7 @@ export function createPaneSearchController({ entry, globalObj = globalThis, onFo
 
   const close = () => {
     opened = false;
+    if (input && doc.activeElement === input) input.blur?.();
     if (bar) bar.hidden = true;
     searchAddon?.clearDecorations?.();
     if (countEl) countEl.textContent = '';

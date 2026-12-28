@@ -435,4 +435,89 @@ describe('real xterm.js scroll preservation regressions', () => {
       f.close();
     }
   });
+
+  it('A-WB-1: preserves mobile touch-scrollback position and clears active selectionOverlay across WS reconnect and resize', async () => {
+    const f = realXtermFixture();
+    f.win.MobileUI = { isMobile: () => true };
+    const session = new SeamWindowSession(f.win, { container: f.host, target });
+    try {
+      await session.ready;
+      const socket1 = f.sockets[0];
+      socket1.readyState = 1;
+      socket1.onopen?.();
+      socket1.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 80, windowRows: 24, zoomed: false, sizeLease: 'owner', inputAllowed: true, foreignClient: false,
+      }) });
+      sendLayout(socket1, {
+        windowCols: 80, windowRows: 24, zoomed: false, activePaneId: '%1',
+        panes: [{ id: '%1', index: 0, active: true, width: 80, height: 24, command: 'agy' }],
+        tree: { type: 'pane', paneId: '%1', width: 80, height: 24 },
+      });
+      const payload = Array.from({ length: 300 }, (_, i) => `TOUCH-LINE-${String(i).padStart(3, '0')} output`).join('\r\n');
+      socket1.onmessage({ data: encodeSnapshotBinary({ paneId: '%1', seq: 1, cols: 80, rows: 24, historyLines: 276, historyTotal: 276, text: `\x1bc${payload}` }) });
+      await waitFor(() => session.panes.get('%1')?.hydrated);
+
+      const entry = session.panes.get('%1');
+      const bottomY = entry.term.buffer.active.baseY;
+      expect(bottomY).toBeGreaterThan(200);
+      expect(entry.term.buffer.active.viewportY).toBe(bottomY);
+
+      // Touch drag down -> scroll up through scrollback (clears entry.scrollAnchor)
+      const screen = entry.term.element.querySelector('.xterm-screen');
+      if (screen) screen.getBoundingClientRect = () => ({ left: 0, top: 0, width: 672, height: 432 });
+      const touchEv = (type, clientX, clientY) => {
+        const ev = new f.win.Event(type, { bubbles: true, cancelable: true });
+        Object.defineProperty(ev, 'touches', { value: [{ clientX, clientY }] });
+        return ev;
+      };
+      entry.body.dispatchEvent(touchEv('touchstart', 100, 100));
+      entry.body.dispatchEvent(touchEv('touchmove', 100, 280));
+      const endEv = new f.win.Event('touchend', { bubbles: true, cancelable: true });
+      Object.defineProperty(endEv, 'touches', { value: [] });
+      entry.body.dispatchEvent(endEv);
+      // Cancel any momentum scroll
+      entry.body.dispatchEvent(new f.win.Event('touchcancel', { bubbles: true }));
+
+      const scrolledY = entry.term.buffer.active.viewportY;
+      expect(scrolledY).toBeLessThan(bottomY);
+      expect(entry.scrollAnchor).toBeNull();
+
+      // Open selection overlay on scrolled screen
+      entry.selectionOverlay.show({ row: scrolledY + 2, col: 1 }, { row: scrolledY + 2, col: 10 });
+      expect(entry.selectionOverlay.isActive()).toBe(true);
+
+      // Drop WS and reconnect
+      socket1.readyState = 3;
+      socket1.onclose({ code: 1006 });
+      await waitFor(() => f.sockets.length >= 2, 2500);
+
+      const socket2 = f.sockets[1];
+      socket2.readyState = 1;
+      socket2.onopen?.();
+      socket2.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 80, windowRows: 24, zoomed: false, sizeLease: 'owner', inputAllowed: true, foreignClient: false,
+      }) });
+      sendLayout(socket2, {
+        windowCols: 80, windowRows: 24, zoomed: false, activePaneId: '%1',
+        panes: [{ id: '%1', index: 0, active: true, width: 80, height: 24, command: 'agy' }],
+        tree: { type: 'pane', paneId: '%1', width: 80, height: 24 },
+      });
+      socket2.onmessage({ data: encodeSnapshotBinary({ paneId: '%1', seq: 1, cols: 80, rows: 24, historyLines: 276, historyTotal: 276, text: `\x1bc${payload}` }) });
+      await waitFor(() => entry.hydrated && !entry.restoring && f.sockets[1].readyState === 1);
+
+      expect(entry.term.buffer.active.viewportY).toBe(scrolledY);
+      expect(entry.selectionOverlay.isActive()).toBe(false);
+
+      // Resize also clears any active selection overlay
+      entry.selectionOverlay.show({ row: scrolledY + 1, col: 0 }, { row: scrolledY + 1, col: 5 });
+      expect(entry.selectionOverlay.isActive()).toBe(true);
+      session._resizePaneTerminal(entry, 70, 24);
+      expect(entry.selectionOverlay.isActive()).toBe(false);
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
 });

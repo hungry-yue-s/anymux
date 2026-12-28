@@ -1030,11 +1030,59 @@ function _createFabPanel(container) {
     }
   }
 
-  function toggleDrawer(open) {
+  var panelDisposed = false;
+  var registeredFabOverlayCoord = null;
+  var NON_KEYBOARD_INPUT_TYPES = new Set(['button', 'submit', 'reset', 'checkbox', 'radio', 'range', 'file', 'color', 'image', 'hidden']);
+
+  function isExternalKeyboardInput(target) {
+    if (!target || target.nodeType !== 1) return false;
+    if (drawerMountEl && drawerMountEl.contains(target)) return false;
+    if (target.closest && target.closest('.fab-drawer-mount, .fab-form-overlay')) return false;
+    if (target.classList && target.classList.contains('xterm-helper-textarea')) return true;
+    if (target.isContentEditable || (target.hasAttribute && target.hasAttribute('contenteditable') && target.getAttribute('contenteditable') !== 'false')) {
+      return true;
+    }
+    var tag = String(target.tagName || '').toUpperCase();
+    if (tag === 'TEXTAREA' || tag === 'SELECT') return !target.disabled && !target.readOnly;
+    if (tag === 'INPUT') {
+      if (target.disabled || target.readOnly) return false;
+      var type = String(target.type || 'text').toLowerCase();
+      return !NON_KEYBOARD_INPUT_TYPES.has(type);
+    }
+    return false;
+  }
+
+  function ensureFabOverlayRegistration() {
+    var coord = window.AnymuxMobileOverlay;
+    if (!coord || typeof coord.register !== 'function') return;
+    if (registeredFabOverlayCoord === coord) return;
+    registeredFabOverlayCoord = coord;
+    coord.register('fab-drawer', {
+      level: 2,
+      isOpen: function () { return drawerVisible; },
+      close: function () { toggleDrawer(false); },
+    });
+  }
+
+  function applyStickyInputFromTerminal(data) {
+    if (!hasActiveSticky()) return data;
+    var applied = applyStickyToKey(data);
+    if (applied.consumed) consumeOnceModifiers();
+    return applied.data;
+  }
+  if (typeof terminalState !== 'undefined' && terminalState) {
+    terminalState._applyStickyInput = applyStickyInputFromTerminal;
+  }
+
+  function toggleDrawer(open, toggleOpts) {
     var willOpen = typeof open === 'boolean' ? open : !drawerVisible;
     if (willOpen === drawerVisible) return;
 
     if (willOpen) {
+      ensureFabOverlayRegistration();
+      if (window.AnymuxMobileOverlay && typeof window.AnymuxMobileOverlay.willOpen === 'function') {
+        window.AnymuxMobileOverlay.willOpen('fab-drawer', { level: 2 });
+      }
       // Mutually exclusive with soft keyboard: blur xterm textarea to
       // collapse the system keyboard before sliding the drawer up.
       var ta = terminalState.term && terminalState.term.textarea;
@@ -1111,6 +1159,22 @@ function _createFabPanel(container) {
       ? container
       : (container.closest ? container.closest('.terminal-view') : null);
     if (tv) tv.classList.toggle('drawer-pushed', willOpen);
+    if (willOpen) {
+      if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+        window.AnymuxBackStack.push({
+          id: 'fab-drawer',
+          level: 2,
+          label: '快捷抽屉',
+          onBack: function (ctx) {
+            toggleDrawer(false, { fromPopstate: Boolean(ctx && ctx.source === 'popstate') });
+          },
+        });
+      }
+    } else if (window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+      window.AnymuxBackStack.remove('fab-drawer', {
+        fromPopstate: Boolean(toggleOpts && toggleOpts.fromPopstate),
+      });
+    }
     if (restoreTriggerFocus && fabEl) {
       fabEl.focus({ preventScroll: true });
     }
@@ -1118,7 +1182,9 @@ function _createFabPanel(container) {
     // Re-fit xterm after the drawer transition, then tell tmux
     // about the new cols/rows so the pane redraws at the right size.
     clearTimeout(fitTimer);
+    if (panelDisposed) return;
     fitTimer = setTimeout(function () {
+      if (panelDisposed) return;
       if (terminalState.fitAddon) {
         try { terminalState.fitAddon.fit(); } catch (_e) { /* ignore */ }
       }
@@ -1127,13 +1193,11 @@ function _createFabPanel(container) {
     }, 270);
   }
 
-  // Auto-close drawer when the user taps the terminal: the tap focuses
-  // xterm's hidden textarea (triggering the system soft keyboard) — mutually
-  // exclusive with the drawer, so collapse it back to the FAB state.
+  // Auto-close drawer when the user taps the terminal or any external text input:
+  // soft keyboard activation is mutually exclusive with the drawer.
   function _onTerminalFocus(e) {
     if (!drawerVisible) return;
-    var t = e.target;
-    if (t && t.classList && t.classList.contains('xterm-helper-textarea')) {
+    if (isExternalKeyboardInput(e && e.target)) {
       toggleDrawer(false);
     }
   }
@@ -1168,6 +1232,15 @@ function _createFabPanel(container) {
 
   // Return cleanup function
   return function () {
+    panelDisposed = true;
+    if (typeof terminalState !== 'undefined' && terminalState && terminalState._applyStickyInput === applyStickyInputFromTerminal) {
+      terminalState._applyStickyInput = null;
+    }
+    toggleDrawer(false);
+    if (registeredFabOverlayCoord && typeof registeredFabOverlayCoord.unregister === 'function') {
+      registeredFabOverlayCoord.unregister('fab-drawer');
+    }
+    registeredFabOverlayCoord = null;
     clearTimeout(fitTimer);
     clearAllTimers();
     repeatStops.forEach(function (stop) { stop(); });
@@ -1270,8 +1343,15 @@ function _terminalContainer() {
 
 function _cleanupTerminalResources(preserveMobileControls) {
   terminalState.renderVersion = (terminalState.renderVersion || 0) + 1;
+  if (terminalState._reconnectCleanup) {
+    terminalState._reconnectCleanup();
+    terminalState._reconnectCleanup = null;
+  }
   if (terminalState.term && terminalState.term._statusNotice) terminalState.term._statusNotice.remove();
   terminalState.termContainer = null;
+  if (!preserveMobileControls) {
+    terminalState._applyStickyInput = null;
+  }
   if (!preserveMobileControls && terminalState._mobileControlsCleanup) {
     terminalState._mobileControlsCleanup();
     terminalState._mobileControlsCleanup = null;
@@ -1284,6 +1364,10 @@ function _cleanupTerminalResources(preserveMobileControls) {
     window.visualViewport.removeEventListener('resize', terminalState._vpHandler);
     window.visualViewport.removeEventListener('scroll', terminalState._vpHandler);
     terminalState._vpHandler = null;
+  }
+  if (terminalState._vpOrientationHandler) {
+    window.removeEventListener('orientationchange', terminalState._vpOrientationHandler);
+    terminalState._vpOrientationHandler = null;
   }
   if (terminalState.resizeObserver) {
     terminalState.resizeObserver.disconnect();
@@ -1886,6 +1970,10 @@ function connectTerminalWs(paneId, term, nozoom, onReady) {
       if (ime.isComposing() || ime.shouldSuppressData(data)) return;
     } else if (term._imeComposing) {
       return;
+    }
+
+    if (typeof terminalState !== 'undefined' && terminalState && terminalState._applyStickyInput) {
+      data = terminalState._applyStickyInput(data);
     }
 
     ws.send(JSON.stringify({ type: 'input', data: data }));
@@ -3836,9 +3924,13 @@ function _mountTerminal(termContainer, nozoom) {
           var tapLine = _getLineText(tapCell.row);
           var tapHit = FilePreview.hitTest(tapLine, tapCell.col, term, tapCell.row);
           if (tapHit) {
-            _resolvePreviewPaneId().then(function (paneId) {
-              FilePreview.activateHit(tapHit, paneId);
-            });
+            if (tapHit.kind === 'web') {
+              FilePreview.activateHit(tapHit, state.currentPane);
+            } else {
+              _resolvePreviewPaneId().then(function (paneId) {
+                FilePreview.activateHit(tapHit, paneId);
+              });
+            }
             return;
           }
         }
@@ -3931,11 +4023,18 @@ function _mountTerminal(termContainer, nozoom) {
   // The shell follows visualViewport height. Legacy terminal pages still need a
   // ceiling measured from their actual top edge, not a guessed header height.
   var vpHandler = null;
+  var vpOrientationHandler = null;
   if (window.visualViewport && _isMobileTerminal()) {
+    var lastVpWidth = window.innerWidth;
     var initialVpHeight = window.visualViewport.height;
     vpHandler = function () {
       var viewport = window.visualViewport;
-      var keyboardOpen = initialVpHeight - viewport.height > 100;
+      if (typeof window.innerWidth === 'number' && window.innerWidth !== lastVpWidth) {
+        lastVpWidth = window.innerWidth;
+        initialVpHeight = Math.max(typeof window.innerHeight === 'number' ? window.innerHeight : 0, viewport.height);
+      }
+      var notPinchZoomed = viewport.scale == null || viewport.scale === 1;
+      var keyboardOpen = notPinchZoomed && (initialVpHeight - viewport.height > 100);
       var view = termContainer.closest('.terminal-view');
       var controls = view && view.querySelector('.mobile-terminal-controls');
       var controlsHeight = controls ? controls.getBoundingClientRect().height : 0;
@@ -3944,7 +4043,7 @@ function _mountTerminal(termContainer, nozoom) {
           - termContainer.getBoundingClientRect().top - controlsHeight;
         termContainer.style.maxHeight = Math.max(0, available) + 'px';
       } else {
-        initialVpHeight = Math.max(initialVpHeight, viewport.height);
+        initialVpHeight = Math.max(initialVpHeight, typeof window.innerHeight === 'number' ? window.innerHeight : 0, viewport.height);
         termContainer.style.maxHeight = '';
       }
       // Other viewport listeners resize the shell in the same event turn.
@@ -3956,6 +4055,17 @@ function _mountTerminal(termContainer, nozoom) {
     };
     window.visualViewport.addEventListener('resize', vpHandler);
     window.visualViewport.addEventListener('scroll', vpHandler);
+    if (typeof window.addEventListener === 'function') {
+      vpOrientationHandler = function () {
+        lastVpWidth = window.innerWidth;
+        initialVpHeight = Math.max(
+          typeof window.innerHeight === 'number' ? window.innerHeight : 0,
+          window.visualViewport ? window.visualViewport.height : 0,
+        );
+        vpHandler();
+      };
+      window.addEventListener('orientationchange', vpOrientationHandler);
+    }
   }
 
   // Store references for cleanup
@@ -3963,6 +4073,7 @@ function _mountTerminal(termContainer, nozoom) {
   terminalState.fitAddon = fitAddon;
   terminalState.resizeObserver = resizeObserver;
   terminalState._vpHandler = vpHandler;
+  terminalState._vpOrientationHandler = vpOrientationHandler;
 
   _watchTerminalViewport(_terminalContainer());
 }
@@ -3972,6 +4083,10 @@ function _mountTerminal(termContainer, nozoom) {
 function _showReconnectOverlay(term, paneId, nozoom) {
   var termContainer = terminalState.termContainer;
   if (!termContainer) return;
+  if (terminalState._reconnectCleanup) {
+    terminalState._reconnectCleanup();
+    terminalState._reconnectCleanup = null;
+  }
   if (term._statusNotice) { term._statusNotice.remove(); term._statusNotice = null; }
 
   // Create overlay
@@ -3981,6 +4096,7 @@ function _showReconnectOverlay(term, paneId, nozoom) {
     '<div class="terminal-reconnect-box">' +
     '<div class="terminal-reconnect-spinner"></div>' +
     '<div class="terminal-reconnect-text">连接已断开，正在重连...</div>' +
+    '<button type="button" class="terminal-reconnect-retry terminal-status-primary" hidden>立即重连</button>' +
     '</div>';
   termContainer.appendChild(overlay);
 
@@ -3988,22 +4104,93 @@ function _showReconnectOverlay(term, paneId, nozoom) {
   var maxAttempts = 10;
   var baseDelay = 1000;
   var textEl = overlay.querySelector('.terminal-reconnect-text');
+  var spinner = overlay.querySelector('.terminal-reconnect-spinner');
+  var retryBtn = overlay.querySelector('.terminal-reconnect-retry');
+  var disposed = false;
+
+  function cleanupReconnectListeners() {
+    if (disposed) return;
+    disposed = true;
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('pageshow', onPageShow);
+    }
+    if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+      document.removeEventListener('visibilitychange', onVisibilityChange);
+    }
+  }
+
+  function restartReconnect(forceImmediate) {
+    if (disposed || state.currentTab !== 'terminal' || terminalState.term !== term || !overlay.isConnected) return;
+    if (terminalState.pendingWs) {
+      if (!forceImmediate) return;
+      _closeTerminalWs(terminalState.pendingWs);
+      terminalState.pendingWs = null;
+    }
+    clearTimeout(terminalState.reconnectTimer);
+    terminalState.reconnectTimer = null;
+    attempt = 0;
+    if (spinner) spinner.style.display = '';
+    if (retryBtn) retryBtn.hidden = true;
+    tryReconnect();
+  }
+
+  function onOnline() {
+    restartReconnect(true);
+  }
+
+  function onPageShow(event) {
+    if (event && event.persisted) {
+      restartReconnect(true);
+    } else if (attempt > maxAttempts) {
+      restartReconnect(false);
+    }
+  }
+
+  function onVisibilityChange() {
+    if (typeof document !== 'undefined' && document.hidden) return;
+    if (attempt > maxAttempts && !terminalState.pendingWs && !terminalState.reconnectTimer) {
+      restartReconnect(false);
+    }
+  }
+
+  if (retryBtn) {
+    retryBtn.addEventListener('click', function (e) {
+      e.stopPropagation();
+      restartReconnect(true);
+    });
+  }
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('online', onOnline);
+    window.addEventListener('pageshow', onPageShow);
+  }
+  if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+    document.addEventListener('visibilitychange', onVisibilityChange);
+  }
+  terminalState._reconnectCleanup = cleanupReconnectListeners;
 
   function tryReconnect() {
     terminalState.reconnectTimer = null;
+    if (disposed) return;
     attempt++;
     if (attempt > maxAttempts || state.currentTab !== 'terminal' || terminalState.term !== term) {
-      if (textEl) textEl.textContent = '重连失败，请返回重新进入';
-      var spinner = overlay.querySelector('.terminal-reconnect-spinner');
+      if (textEl) textEl.textContent = '重连失败，请检查网络或手动重试';
       if (spinner) spinner.style.display = 'none';
+      if (retryBtn && state.currentTab === 'terminal' && terminalState.term === term) {
+        retryBtn.hidden = false;
+      }
       return;
     }
 
+    if (spinner) spinner.style.display = '';
+    if (retryBtn) retryBtn.hidden = true;
     if (textEl) textEl.textContent = '正在重连... (' + attempt + '/' + maxAttempts + ')';
 
     // `open` only means the socket is up, it can still be refused. `ready` means
     // the pane is back, so the retries end and the next drop starts over.
     var ws = connectTerminalWs(paneId, term, nozoom, function () {
+      cleanupReconnectListeners();
+      if (terminalState._reconnectCleanup === cleanupReconnectListeners) terminalState._reconnectCleanup = null;
       if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
       if (terminalState.pendingWs === ws) terminalState.pendingWs = null;
       terminalState.ws = ws;
@@ -4020,11 +4207,13 @@ function _showReconnectOverlay(term, paneId, nozoom) {
       // dropped. Retrying here would re-trigger the ping-pong. (See the main
       // onclose handler for the full rationale.)
       if (ws._ended || (event && (event.code === 1000 || event.code === 1008 || event.code === 1013))) {
+        cleanupReconnectListeners();
+        if (terminalState._reconnectCleanup === cleanupReconnectListeners) terminalState._reconnectCleanup = null;
         onDropped(event);
         return;
       }
       // Retry with exponential backoff
-      if (state.currentTab === 'terminal' && terminalState.term === term) {
+      if (!disposed && state.currentTab === 'terminal' && terminalState.term === term) {
         var delay = Math.min(baseDelay * Math.pow(1.5, attempt - 1), 10000);
         terminalState.reconnectTimer = setTimeout(tryReconnect, delay);
       }
@@ -4041,6 +4230,10 @@ function _showReconnectOverlay(term, paneId, nozoom) {
 function _showTerminalStatus(term, paneId, nozoom, reason, errorMessage) {
   var container = terminalState.termContainer;
   if (!container || terminalState.term !== term) return;
+  if (terminalState._reconnectCleanup) {
+    terminalState._reconnectCleanup();
+    terminalState._reconnectCleanup = null;
+  }
   clearTimeout(terminalState.reconnectTimer);
   terminalState.reconnectTimer = null;
   container.querySelectorAll('.terminal-reconnect-overlay,.terminal-status-notice').forEach(function (el) { el.remove(); });

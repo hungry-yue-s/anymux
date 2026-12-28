@@ -410,4 +410,67 @@ describe('reconnecting a terminal', () => {
     expect(mount).not.toMatch(/var ws = connectTerminalWs/);
     expect(mount).toContain('terminalState.ws = connectTerminalWs(');
   });
+
+  it('A-WB-2: offers Retry CTA after 10 failures and recovers on online, pageshow (bfcache), and visibilitychange', () => {
+    const { win, sockets, drop, connected, overlays } = setup();
+    drop(connected());
+
+    // Exhaust all 10 reconnect attempts
+    for (let i = 0; i < 10; i++) {
+      vi.advanceTimersByTime(10_000);
+      drop(sockets.at(-1));
+    }
+    vi.advanceTimersByTime(10_000);
+    const stalledCount = sockets.length;
+    expect(stalledCount).toBe(11);
+
+    const overlay = overlays()[0];
+    const retryBtn = overlay.querySelector('.terminal-reconnect-retry');
+    expect(retryBtn).not.toBeNull();
+    expect(retryBtn.hidden).toBe(false);
+    expect(retryBtn.textContent).toBe('立即重连');
+
+    // 1. Tap Retry button -> resets counter to 1/10 and opens a new socket immediately
+    retryBtn.click();
+    expect(sockets.length).toBe(stalledCount + 1);
+    expect(retryBtn.hidden).toBe(true);
+    expect(overlay.textContent).toContain('1/10');
+
+    // 2. Exhaust again -> window 'online' recovers immediately
+    for (let i = 0; i < 11; i++) {
+      drop(sockets.at(-1));
+      vi.advanceTimersByTime(10_000);
+    }
+    const beforeOnline = sockets.length;
+    win.dispatchEvent(new win.Event('online'));
+    expect(sockets.length).toBe(beforeOnline + 1);
+
+    // 3. Exhaust again -> bfcache pageshow (persisted: true) recovers immediately
+    for (let i = 0; i < 11; i++) {
+      drop(sockets.at(-1));
+      vi.advanceTimersByTime(10_000);
+    }
+    const beforePageshow = sockets.length;
+    const ps = new win.Event('pageshow');
+    Object.defineProperty(ps, 'persisted', { value: true });
+    win.dispatchEvent(ps);
+    expect(sockets.length).toBe(beforePageshow + 1);
+
+    // 4. Exhaust again -> visibilitychange visible recovers
+    for (let i = 0; i < 11; i++) {
+      drop(sockets.at(-1));
+      vi.advanceTimersByTime(10_000);
+    }
+    const beforeVis = sockets.length;
+    Object.defineProperty(win.document, 'hidden', { configurable: true, get: () => false });
+    win.document.dispatchEvent(new win.Event('visibilitychange'));
+    expect(sockets.length).toBe(beforeVis + 1);
+
+    // Cleanup detaches reconnect listeners cleanly
+    const countOnCleanup = sockets.length;
+    win.eval('cleanupTerminal()');
+    win.dispatchEvent(new win.Event('online'));
+    expect(sockets.length).toBe(countOnCleanup);
+    win.close();
+  });
 });

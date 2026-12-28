@@ -139,6 +139,7 @@ const FONT_FAMILY = "'Anymux Mono', 'Maple Mono NF CN', 'JetBrains Mono', 'Fira 
 const MAX_WEBGL_PANES = 2;
 const DEFAULT_PANE_SCROLLBACK = 2000;
 const EXPANDED_PANE_SCROLLBACK = 10_000;
+const MOBILE_RESIZE_SETTLE_MS = 200;
 const MIN_TILE_PANE_COLS = 30;
 const MIN_TILE_PANE_ROWS = 8;
 const MAX_RENDER_BACKLOG = 16 * 1024 * 1024;
@@ -892,6 +893,8 @@ export class SeamWindowSession {
     this.paneLeases = null;
     this.sizeOverridden = false;
     this._passive = false;
+    this._lastMobileFitHeight = null;
+    this._mobileResizeSettleUntil = 0;
     this._multiClientLayoutSupported = false;
     this._paneLevelLeaseSupported = false;
     this._viewportDemandTimer = null;
@@ -1395,7 +1398,7 @@ export class SeamWindowSession {
     this._resetResizeGuard();
     for (const pane of this.panes.values()) {
       pane.hydrated = Boolean(pane.isRich);
-      pane.everHydrated = Boolean(pane.isRich);
+      pane.everHydrated = Boolean(pane.isRich || pane.everHydrated);
       pane.restoring = false;
       pane.lastSeq = null;
       pane.pendingWrites = [];
@@ -2834,6 +2837,7 @@ export class SeamWindowSession {
     };
 
     const hasRis = frame.data.byteLength >= 2 && frame.data[0] === 0x1b && frame.data[1] === 0x63;
+    if (entry.selectionOverlay?.isActive?.()) entry.selectionOverlay.clear();
     this._withSuppressedScrollHooks(entry, () => {
       if (!hasRis) entry.term.reset();
       if (frame.cols >= 2 && frame.rows >= 2 && (entry.term.cols !== frame.cols || entry.term.rows !== frame.rows)) {
@@ -3827,7 +3831,9 @@ export class SeamWindowSession {
       entry.searchController = createPaneSearchController({
         entry,
         globalObj: this.global,
-        onFocusTerminal: () => entry.term?.focus?.(),
+        onFocusTerminal: () => {
+          if (!this._isMobile()) entry.term?.focus?.();
+        },
       });
     }
     entry.searchController.open();
@@ -4648,7 +4654,7 @@ export class SeamWindowSession {
     this._backingResizeTimers.clear();
   }
 
-  _scheduleBackingPaneResize(paneId, cols, rows, { immediate = false } = {}) {
+  _scheduleBackingPaneResize(paneId, cols, rows, { immediate = false, delayMs = 40 } = {}) {
     if (this.disposed || this.parked || !this.visible || this._passive || !this._parkedStageSupported || this.status !== 'live') {
       return false;
     }
@@ -4679,7 +4685,8 @@ export class SeamWindowSession {
     };
     this._cancelBackingResizeTimer(paneId);
     if (immediate) return dispatch();
-    this._backingResizeTimers.set(paneId, this.global.setTimeout(dispatch, 40));
+    const waitMs = Math.max(40, Number(delayMs) || 40);
+    this._backingResizeTimers.set(paneId, this.global.setTimeout(dispatch, waitMs));
     return true;
   }
 
@@ -7169,21 +7176,19 @@ export class SeamWindowSession {
     };
 
     const formatNum = (entry) => String(Number.isInteger(entry.meta?.index) ? entry.meta.index + 1 : (Number(entry.paneId.slice(1)) || 1));
-    const buildIconNode = (entry) => {
+    const buildIconSpec = (entry) => {
       const { isRich, agentInfo, resolvedKind } = this._resolvePaneAgentVisual(entry);
       if (isRich) {
-        const icoWrap = doc.createElement('span');
-        icoWrap.className = 'seam-mobile-pane-ico is-rich';
         const { iconName, markup } = renderPreviewIconSvg(resolvedKind);
-        icoWrap.dataset.previewIcon = iconName;
-        icoWrap.innerHTML = markup;
-        return { icoWrap, agentInfo: null };
+        return {
+          className: 'seam-mobile-pane-ico is-rich',
+          previewIcon: iconName,
+          html: markup,
+        };
       }
       if (agentIcons?.appIcon) {
         const st = agentInfo?.status;
         const isWorking = st === 'working';
-        const icoWrap = doc.createElement('span');
-        icoWrap.className = 'seam-mobile-pane-ico' + (isWorking ? ' is-working-aura' : '');
         const stHtml = (st && st !== 'idle' && st !== 'session_ended' && typeof agentIcons.statusIcon === 'function')
           ? agentIcons.statusIcon(st, agentInfo.unread, {
               surface: 'pane-header',
@@ -7192,10 +7197,13 @@ export class SeamWindowSession {
               aura: isWorking,
             })
           : '';
-        icoWrap.innerHTML = stHtml + agentIcons.appIcon(resolvedKind, 'mob-' + entry.paneId);
-        return { icoWrap, agentInfo };
+        return {
+          className: 'seam-mobile-pane-ico' + (isWorking ? ' is-working-aura' : ''),
+          previewIcon: null,
+          html: stHtml + agentIcons.appIcon(resolvedKind, 'mob-' + entry.paneId),
+        };
       }
-      return { icoWrap: null, agentInfo };
+      return null;
     };
 
     const createMobilePerfPill = (paneId) => {
@@ -7215,34 +7223,99 @@ export class SeamWindowSession {
       return st === 'permission' || st === 'failed';
     });
 
-    const createCurrentButton = ({ compact = false } = {}) => {
-      const btn = doc.createElement('button');
-      btn.type = 'button';
-      btn.className = 'seam-mobile-pane-current';
-      btn.setAttribute('aria-label', singlePane ? '打开窗格与预览切换列表' : '切换终端与预览');
-      btn.setAttribute('aria-expanded', String(Boolean(this._mobilePaneDrawerOpen)));
-      if (compact && otherAttention) btn.classList.add('has-attention');
-      const { icoWrap: activeIco } = buildIconNode(activeEntry);
-      const activeTitle = doc.createElement('span');
-      activeTitle.className = 'seam-mobile-pane-current-name';
-      activeTitle.textContent = activeEntry.titleEl?.textContent || activeEntry.meta?.command || ('终端 ' + formatNum(activeEntry));
-      const activeIdxEl = doc.createElement('span');
-      activeIdxEl.className = 'seam-mobile-pane-current-idx';
-      activeIdxEl.textContent = (activeIdx + 1) + '/' + sorted.length;
-      activeIdxEl.hidden = singlePane;
-      if (activeIco) btn.append(activeIco);
-      if (compact) {
-        const chev = doc.createElement('span');
-        chev.className = 'seam-mobile-pane-chev';
-        chev.setAttribute('aria-hidden', 'true');
-        chev.innerHTML = (this.global?.AnymuxIcons && typeof this.global.AnymuxIcons.svg === 'function')
-          ? this.global.AnymuxIcons.svg('chevron-down', { size: 14, className: 'icon-svg' })
-          : '<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
-        btn.append(activeTitle, activeIdxEl, chev);
+    const chevMarkup = (this.global?.AnymuxIcons && typeof this.global.AnymuxIcons.svg === 'function')
+      ? this.global.AnymuxIcons.svg('chevron-down', { size: 14, className: 'icon-svg' })
+      : '<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>';
+
+    const syncCurrentButton = (existingBtn, { compact = false } = {}) => {
+      let btn = existingBtn;
+      if (!btn || !btn._seamParts || btn._seamParts.compact !== compact) {
+        btn = doc.createElement('button');
+        btn.type = 'button';
+        btn.className = 'seam-mobile-pane-current';
+        const nameEl = doc.createElement('span');
+        nameEl.className = 'seam-mobile-pane-current-name';
+        const idxEl = doc.createElement('span');
+        idxEl.className = 'seam-mobile-pane-current-idx';
+        let perfEl = null;
+        let chevEl = null;
+        if (compact) {
+          chevEl = doc.createElement('span');
+          chevEl.className = 'seam-mobile-pane-chev';
+          chevEl.setAttribute('aria-hidden', 'true');
+          chevEl.innerHTML = chevMarkup;
+          btn.append(nameEl, idxEl, chevEl);
+        } else {
+          perfEl = createMobilePerfPill(activeEntry.paneId);
+          btn.append(nameEl, perfEl, idxEl);
+        }
+        btn._seamParts = {
+          compact,
+          icoEl: null,
+          icoClass: '',
+          icoHtml: '',
+          icoPreview: null,
+          nameEl,
+          perfEl,
+          idxEl,
+          chevEl,
+        };
+      }
+      const parts = btn._seamParts;
+      const ariaLabel = singlePane ? '打开窗格与预览切换列表' : '切换终端与预览';
+      if (btn.getAttribute('aria-label') !== ariaLabel) btn.setAttribute('aria-label', ariaLabel);
+      const ariaExpanded = String(Boolean(this._mobilePaneDrawerOpen));
+      if (btn.getAttribute('aria-expanded') !== ariaExpanded) btn.setAttribute('aria-expanded', ariaExpanded);
+      btn.classList.toggle('has-attention', Boolean(compact && otherAttention));
+
+      const iconSpec = buildIconSpec(activeEntry);
+      if (!iconSpec) {
+        if (parts.icoEl) {
+          parts.icoEl.remove();
+          parts.icoEl = null;
+          parts.icoClass = '';
+          parts.icoHtml = '';
+          parts.icoPreview = null;
+        }
       } else {
-        btn.append(activeTitle, createMobilePerfPill(activeEntry.paneId), activeIdxEl);
+        if (!parts.icoEl) {
+          parts.icoEl = doc.createElement('span');
+          btn.insertBefore(parts.icoEl, parts.nameEl);
+        }
+        if (parts.icoClass !== iconSpec.className) {
+          parts.icoEl.className = iconSpec.className;
+          parts.icoClass = iconSpec.className;
+        }
+        if (parts.icoPreview !== iconSpec.previewIcon) {
+          if (iconSpec.previewIcon) parts.icoEl.dataset.previewIcon = iconSpec.previewIcon;
+          else delete parts.icoEl.dataset.previewIcon;
+          parts.icoPreview = iconSpec.previewIcon;
+        }
+        if (parts.icoHtml !== iconSpec.html) {
+          parts.icoEl.innerHTML = iconSpec.html;
+          parts.icoHtml = iconSpec.html;
+        }
+      }
+
+      const nextTitle = activeEntry.titleEl?.textContent || activeEntry.meta?.command || ('终端 ' + formatNum(activeEntry));
+      if (parts.nameEl.textContent !== nextTitle) parts.nameEl.textContent = nextTitle;
+      const nextIdx = (activeIdx + 1) + '/' + sorted.length;
+      if (parts.idxEl.textContent !== nextIdx) parts.idxEl.textContent = nextIdx;
+      if (parts.idxEl.hidden !== singlePane) parts.idxEl.hidden = singlePane;
+      if (parts.perfEl && parts.perfEl.dataset.perfPane !== activeEntry.paneId) {
+        parts.perfEl.dataset.perfPane = activeEntry.paneId;
       }
       return btn;
+    };
+
+    const buildIconNode = (entry) => {
+      const spec = buildIconSpec(entry);
+      if (!spec) return { icoWrap: null };
+      const icoWrap = doc.createElement('span');
+      icoWrap.className = spec.className;
+      if (spec.previewIcon) icoWrap.dataset.previewIcon = spec.previewIcon;
+      icoWrap.innerHTML = spec.html;
+      return { icoWrap };
     };
 
     let backdrop = this.mobilePaneBar.querySelector('.seam-mobile-pane-backdrop');
@@ -7499,9 +7572,15 @@ export class SeamWindowSession {
         this._mobileHeaderSwitcher.className = 'seam-mobile-header-switcher';
       }
       const switcher = this._mobileHeaderSwitcher;
-      const currentBtn = createCurrentButton({ compact: true });
-      currentBtn.addEventListener('click', toggleDrawer);
-      switcher.replaceChildren(currentBtn);
+      const existingBtn = switcher.querySelector(':scope > .seam-mobile-pane-current');
+      const currentBtn = syncCurrentButton(existingBtn, { compact: true });
+      if (!currentBtn._seamClickBound) {
+        currentBtn._seamClickBound = true;
+        currentBtn.addEventListener('click', toggleDrawer);
+      }
+      if (currentBtn.parentNode !== switcher) {
+        switcher.replaceChildren(currentBtn);
+      }
       const trigger = headerHost.querySelector('.mobile-workspace-trigger');
       if (trigger && trigger.parentNode === headerHost) {
         if (trigger.nextElementSibling !== switcher) trigger.after(switcher);
@@ -7539,7 +7618,7 @@ export class SeamWindowSession {
       if (target) this.selectPane(target.paneId);
     });
 
-    const currentBtn = createCurrentButton({ compact: false });
+    const currentBtn = syncCurrentButton(null, { compact: false });
     currentBtn.addEventListener('click', toggleDrawer);
 
     const nextBtn = doc.createElement('button');
@@ -8811,6 +8890,7 @@ export class SeamWindowSession {
         ...(entry?.isRich ? [{ id: 'to-terminal', label: '切换回终端', action: () => this.onAction('set-pane-kind', { paneId, kind: 'terminal' }) }] : []),
         { id: 'rename', label: '重命名', action: () => this.startRenamePane(paneId) },
         ...(!entry?.isRich ? [
+          { id: 'search', label: '查找内容', action: () => this.openSearch(paneId) },
           { id: 'history', label: '更多历史', action: () => this.onAction('history', { paneId }) },
           { id: 'clear', label: '清屏', action: () => this.onAction('clear-pane', { paneId }) },
         ] : []),
@@ -9981,7 +10061,7 @@ export class SeamWindowSession {
     return `${demand.mode}|${demand.stageMode || ''}|${demand.activeStageGroupId || ''}|${groupSig}|${demand.panes ? demand.panes.map((p) => `${p.paneId}:${p.cols}x${p.rows}`).join(',') : '*'}`;
   }
 
-  _scheduleViewportDemand({ immediate = false } = {}) {
+  _scheduleViewportDemand({ immediate = false, delayMs = 40 } = {}) {
     if (this.disposed || this.parked || !this.visible || this._passive || !this._multiClientLayoutSupported || this.status !== 'live' || this.ws?.readyState !== 1) {
       this._cancelViewportDemandTimer();
       return false;
@@ -10010,7 +10090,8 @@ export class SeamWindowSession {
     };
     this._cancelViewportDemandTimer();
     if (immediate) return dispatch();
-    this._viewportDemandTimer = this.global.setTimeout(dispatch, 40);
+    const waitMs = Math.max(40, Number(delayMs) || 40);
+    this._viewportDemandTimer = this.global.setTimeout(dispatch, waitMs);
     return true;
   }
 
@@ -10413,7 +10494,29 @@ export class SeamWindowSession {
     el.style.transform = `translate3d(${entry.panX.toFixed(1)}px, ${translateY.toFixed(1)}px, 0) scale(${totalScale.toFixed(4)})`;
   }
 
-  fit() {
+  _resolveMobileResizeDelayMs(opts = null) {
+    if (!this._isMobile()) return 40;
+    const requested = Number(opts?.resizeSettleMs);
+    const curHeight = this.treeHost?.clientHeight || 0;
+    const prevHeight = this._lastMobileFitHeight;
+    if (curHeight > 0) this._lastMobileFitHeight = curHeight;
+    const heightChanged = Boolean(prevHeight != null && curHeight > 0 && Math.abs(curHeight - prevHeight) >= 2);
+    const now = Date.now();
+    if (Number.isFinite(requested) && requested > 40) {
+      this._mobileResizeSettleUntil = Math.max(this._mobileResizeSettleUntil || 0, now + requested);
+      return requested;
+    }
+    if (heightChanged) {
+      this._mobileResizeSettleUntil = Math.max(this._mobileResizeSettleUntil || 0, now + MOBILE_RESIZE_SETTLE_MS);
+      return MOBILE_RESIZE_SETTLE_MS;
+    }
+    if (this._mobileResizeSettleUntil > now) {
+      return Math.max(40, Math.min(MOBILE_RESIZE_SETTLE_MS, this._mobileResizeSettleUntil - now));
+    }
+    return 40;
+  }
+
+  fit(opts = null) {
     this._flipDeferredFit = false;
     this._scheduleNativeGeometry();
     if (this.disposed || this.parked || !this.visible || !this.treeHost.isConnected) {
@@ -10424,6 +10527,7 @@ export class SeamWindowSession {
     if (containerBox.width > 0 && containerBox.height > 0) {
       this._lastFitContainerSize = containerBox;
     }
+    const resizeDelayMs = this._resolveMobileResizeDelayMs(opts);
     if (this._isMobile()) {
       const active = (this.activePaneId && this.panes.get(this.activePaneId)) || this.panes.values().next().value;
       if (active) this._syncMobileViewportTransform(active);
@@ -10438,7 +10542,7 @@ export class SeamWindowSession {
       this._cancelViewportDemandTimer();
       return;
     }
-    this._scheduleViewportDemand();
+    this._scheduleViewportDemand({ delayMs: resizeDelayMs });
     if (this._parkedStageSupported && this.status === 'live' && this._hasMeasuredCellMetrics()) {
       const activeEntry = (this.activePaneId && this.panes.get(this.activePaneId)) || null;
       if (this._isMobile() && activeEntry?.meta?.parked === true) {
@@ -10448,7 +10552,7 @@ export class SeamWindowSession {
         if (this.sizeLease === 'owner' || this._isPaneInputAllowed(activeEntry.paneId)) {
           const grid = this._measureMobileTargetGrid(activeEntry);
           if (grid && grid.cols >= 2 && grid.rows >= 2) {
-            this._scheduleBackingPaneResize(activeEntry.paneId, grid.cols, grid.rows);
+            this._scheduleBackingPaneResize(activeEntry.paneId, grid.cols, grid.rows, { delayMs: resizeDelayMs });
           }
         }
         return;
@@ -10568,7 +10672,7 @@ export class SeamWindowSession {
         this.lastRequestedSize = key;
         this._resizeHistory.add(key);
       }
-    }, 40);
+    }, resizeDelayMs);
   }
 
   _cancelStableFit() {
@@ -10753,6 +10857,7 @@ export class SeamWindowSession {
 
   _resizePaneTerminal(entry, cols, rows) {
     if (!entry?.term || (entry.term.cols === cols && entry.term.rows === rows)) return;
+    if (entry.selectionOverlay?.isActive?.()) entry.selectionOverlay.clear();
     const prevCols = entry.term.cols;
     const observable = this._isPaneScrollObservable(entry);
     const anchor = observable ? this._capturePaneScrollAnchor(entry, { lock: true, lockMs: 1500 }) : null;
@@ -11028,8 +11133,23 @@ export class SeamWindowSession {
       }
     }
     if (!this.ws && this.visible && this.rendererPrepared && !this.retryTimer && !['detached', 'exited', 'invalid'].includes(this.status)) {
+      this.attempt = 0;
       this._connect();
     }
+  }
+
+  recoverConnection({ forceImmediate = false } = {}) {
+    if (this.disposed || !this.visible || !this.rendererPrepared) return false;
+    if (this.status !== 'disconnected') return false;
+    if (this.ws) return false;
+    if (this.retryTimer != null) {
+      if (!forceImmediate) return false;
+      this.global.clearTimeout(this.retryTimer);
+      this.retryTimer = null;
+    }
+    this.attempt = 0;
+    this._connect();
+    return true;
   }
 
   setVisible(visible) {
@@ -11080,7 +11200,10 @@ export class SeamWindowSession {
           this._syncParkedStageOnReveal();
         }
       }
-      if (!this.ws && this.rendererPrepared && !this.retryTimer) this._connect();
+      if (!this.ws && this.rendererPrepared && !this.retryTimer && !['detached', 'exited', 'invalid'].includes(this.status)) {
+        this.attempt = 0;
+        this._connect();
+      }
     }
   }
 
@@ -11422,8 +11545,9 @@ export class SeamWindowSession {
       const cellForScroll = pt
         ? { col: pt.col, row: Math.max(0, pt.row - (term.buffer?.active?.viewportY || 0)) }
         : { col: 0, row: 0 };
-      const pixelX = screenRect ? Math.max(0, clientX - screenRect.left) : 0;
-      const pixelY = screenRect ? Math.max(0, clientY - screenRect.top) : 0;
+      const totalScale = Math.max(0.1, (entry.fitScale || 1) * (entry.userScale || 1));
+      const pixelX = screenRect ? Math.max(0, (clientX - screenRect.left) / totalScale) : 0;
+      const pixelY = screenRect ? Math.max(0, (clientY - screenRect.top) / totalScale) : 0;
       const seq = encodeMobileTouchScrollInput({
         term,
         trackedModes: entry.mobileModes,
@@ -11477,12 +11601,15 @@ export class SeamWindowSession {
       const wasMomentum = Boolean(stopMomentum());
       moved = false; selecting = false; scrolling = false; panning = false; swiping = false; accumPx = 0; velocity = 0;
       clearSwipePreview();
-      gestureBlocked = wasMomentum || hadMultiTouch;
+      const dismissedSelection = selectionOverlay.isActive();
+      gestureBlocked = wasMomentum || hadMultiTouch || dismissedSelection;
       if (wasMomentum) dismissStaleKeyboard();
-      if (selectionOverlay.isActive()) selectionOverlay.clear();
+      if (dismissedSelection) selectionOverlay.clear();
       const touch = event.touches[0];
       const now = Date.now();
-      if (lastTap && now - lastTap.time < 280 && Math.hypot(touch.clientX - lastTap.x, touch.clientY - lastTap.y) < 24) {
+      if (dismissedSelection) {
+        lastTap = null;
+      } else if (lastTap && now - lastTap.time < 280 && Math.hypot(touch.clientX - lastTap.x, touch.clientY - lastTap.y) < 24) {
         lastTap = null;
         if ((entry.userScale || 1) > 1.02 || entry.panX || entry.panY) {
           gestureBlocked = true;
@@ -11709,12 +11836,13 @@ export class SeamWindowSession {
         if (inputAllowed && tapCell) {
           const screen = term.element?.querySelector?.('.xterm-screen') || term.element;
           const screenRect = screen?.getBoundingClientRect?.();
+          const totalScale = Math.max(0.1, (entry.fitScale || 1) * (entry.userScale || 1));
           const tapSeq = encodeMobileTouchTapInput({
             term,
             trackedModes: entry.mobileModes,
             cell: { col: tapCell.col, row: Math.max(0, tapCell.row - (term.buffer?.active?.viewportY || 0)) },
-            pixelX: screenRect ? Math.max(0, lastPoint.x - screenRect.left) : 0,
-            pixelY: screenRect ? Math.max(0, lastPoint.y - screenRect.top) : 0,
+            pixelX: screenRect ? Math.max(0, (lastPoint.x - screenRect.left) / totalScale) : 0,
+            pixelY: screenRect ? Math.max(0, (lastPoint.y - screenRect.top) / totalScale) : 0,
           });
           if (tapSeq) this._sendInput(entry.paneId, tapSeq, false);
         }
@@ -11855,13 +11983,15 @@ export class SeamWindowSession {
   _drop(retryable, message) {
     this._disconnect();
     if (!retryable) { this._setStatus('invalid', message); return; }
-    this._setStatus('disconnected', message);
-    if (++this.attempt <= 10 && this.visible) {
+    const nextAttempt = this.attempt + 1;
+    this.attempt = nextAttempt;
+    if (nextAttempt <= 10 && this.visible) {
       this.retryTimer = this.global.setTimeout(() => {
         this.retryTimer = null;
         this._connect();
-      }, Math.min(1000 * 1.5 ** (this.attempt - 1), 15_000));
+      }, Math.min(1000 * 1.5 ** (nextAttempt - 1), 15_000));
     }
+    this._setStatus('disconnected', message);
   }
 
   _pause(reason) {
