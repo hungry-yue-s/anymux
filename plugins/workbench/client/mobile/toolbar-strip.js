@@ -681,11 +681,20 @@ export function createPrimaryStrip({
 
   const allPages = () => (smartPageEl ? [smartPageEl, ...pageEls] : pageEls);
   const allDots = () => (smartDotEl ? [smartDotEl, ...dotEls] : dotEls);
-  const isUrgentSmartState = (st) => st === 'permission' || st === 'working' || st === 'copy-mode';
+  const isUrgentSmartState = (st) => st === 'permission' || st === 'copy-mode';
+  const isWorkingSmartState = (st) => st === 'working';
+
+  const syncWorkingDot = () => {
+    if (!smartDotEl) return;
+    const working = isWorkingSmartState(lastSmartState);
+    smartDotEl.classList.toggle('is-working', working);
+    smartDotEl.classList.toggle('has-working-dot', working && activePageIndex !== 0);
+  };
 
   const updateDots = (index) => {
     activePageIndex = index;
     allDots().forEach((dot, idx) => dot.classList.toggle('is-active', idx === index));
+    syncWorkingDot();
   };
 
   const performScrollToLeft = (idx, instant) => {
@@ -1052,6 +1061,7 @@ export function createPrimaryStrip({
       smartPageEl.dataset.smartState = state || '';
       smartPageEl.classList.toggle('is-compact', resolved.keys.length >= 4);
       smartPageEl.classList.toggle('is-urgent', isUrgent);
+      smartPageEl.classList.toggle('is-working', isWorkingSmartState(state));
       smartDotEl.classList.toggle('is-urgent', isUrgent);
       const nodes = resolved.keys.map((item) => {
         const btn = doc.createElement('button');
@@ -1087,6 +1097,7 @@ export function createPrimaryStrip({
       if (isUrgent) scrollToPage(0, { instant: false });
       else if (wasUrgent) scrollToPage(1, { instant: false });
     }
+    syncWorkingDot();
   };
 
   const setScene = (sceneId) => {

@@ -2421,7 +2421,8 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     expect(socket.sent.at(-1)).toEqual({ type: 'input', paneId: '%1', data: '\x03' });
     expect(stickyStates).toEqual([{ ctrl: true }, { ctrl: false }]);
 
-    // Mobile follow-peer shows corner pill and scales wide desktop pane to fit narrow container
+    // B-WB-2: Mobile follow-peer moves narrow/scale chip out of bottom leaseBar into mobile top control bar
+    // and scales wide desktop pane to fit narrow container
     f.win.MobileUI = { isMobile: () => true };
     const pane1Body = pane1El.querySelector('.pane-body');
     Object.defineProperties(pane1Body, { clientWidth: { configurable: true, value: 360 }, clientHeight: { configurable: true, value: 600 } });
@@ -2440,8 +2441,9 @@ describe('SeamWindowSession multi-pane workbench session', () => {
       foreignClient: false,
       paneLeases: { '%1': { owner: true, inputAllowed: true }, '%2': { owner: false, inputAllowed: false, driverDevice: 'desktop' } },
     }) });
-    expect(session.leaseBar.hidden).toBe(false);
-    expect(session.leaseBar.textContent).toContain('适配尺寸');
+    expect(session.leaseBar.hidden).toBe(true);
+    expect(session.mobilePaneBar.hidden).toBe(false);
+    expect(session.mobilePaneBar.querySelector('.seam-takeover-chip')?.textContent).toContain('适配尺寸');
 
     // Mobile locally pinned pane is preserved across follow-peer layout updates where desktop pane %1 remains active
     session.selectPane('%2');
@@ -2882,6 +2884,100 @@ describe('SeamWindowSession multi-pane workbench session', () => {
       session.dispose();
       f.close();
     }
+  });
+
+  it('B-WB-3 Option 2: handles mobile active-pane close (pane-exit & layout removal) vs background close vs last pane', async () => {
+    // 1. Active mobile pane closed via pane-exit in 3-pane window -> switches to neighbor (%3), dismisses keyboard, invokes callback, and toasts
+    const f = fixture();
+    f.win.MobileUI = { isMobile: () => true };
+    const toasts = [];
+    const drawerClosed = [];
+    f.win.AppShell = { toast: (msg) => toasts.push(msg) };
+    const session = new SeamWindowSession(f.win, {
+      container: f.host,
+      target,
+      onMobilePaneClosed: (info) => drawerClosed.push(info),
+    });
+    await session.ready;
+    const socket = f.sockets[0];
+    socket.readyState = 1;
+    socket.onopen?.();
+    socket.onmessage({ data: JSON.stringify({
+      type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+      windowCols: 48, windowRows: 24, zoomed: false, sizeLease: 'owner', inputAllowed: true, foreignClient: false,
+    }) });
+    sendLayout(socket, {
+      windowCols: 48, windowRows: 24, zoomed: false, activePaneId: '%2',
+      panes: [
+        { id: '%1', index: 0, active: false, width: 48, height: 24, command: 'zsh', label: 'Shell' },
+        { id: '%2', index: 1, active: true, width: 48, height: 24, command: 'claude' },
+        { id: '%3', index: 2, active: false, width: 48, height: 24, command: 'codex', label: 'Runner' },
+      ],
+      tree: {
+        type: 'split', dir: 'row', width: 48, height: 24,
+        children: [{ type: 'pane', paneId: '%1', width: 16, height: 24 }, { type: 'pane', paneId: '%2', width: 16, height: 24 }, { type: 'pane', paneId: '%3', width: 16, height: 24 }],
+      },
+    });
+    session.selectPane('%2');
+    const ta2 = session.panes.get('%2').term.textarea;
+    ta2.removeAttribute('inputmode');
+    ta2.focus();
+    expect(f.win.document.activeElement).toBe(ta2);
+
+    // Background pane %1 closing does NOT dismiss keyboard, close drawer, or toast
+    socket.onmessage({ data: JSON.stringify({ type: 'pane-exit', paneId: '%1', reason: 'pane_closed' }) });
+    expect(session.activePaneId).toBe('%2');
+    expect(f.win.document.activeElement).toBe(ta2);
+    expect(drawerClosed).toHaveLength(0);
+    expect(toasts).toHaveLength(0);
+
+    // Active pane %2 closes -> switches to %3 ('Runner'), blurs & locks textarea, closes drawer, toasts
+    socket.onmessage({ data: JSON.stringify({ type: 'pane-exit', paneId: '%2', reason: 'pane_closed' }) });
+    expect(session.activePaneId).toBe('%3');
+    expect(ta2.getAttribute('inputmode')).toBe('none');
+    expect(f.win.document.activeElement).not.toBe(ta2);
+    expect(drawerClosed).toEqual([{ paneId: '%2', nextPaneId: '%3', paneLabel: 'Runner' }]);
+    expect(toasts).toEqual(['当前窗格已关闭，已切换到 Runner']);
+
+    // Subsequent layout without %2 does NOT duplicate toast and keeps local active pane %3
+    sendLayout(socket, {
+      windowCols: 48, windowRows: 24, zoomed: false, activePaneId: '%3',
+      panes: [{ id: '%3', index: 0, active: true, width: 48, height: 24, command: 'codex', label: 'Runner' }],
+      tree: { type: 'pane', paneId: '%3', width: 48, height: 24 },
+    });
+    expect(toasts).toHaveLength(1);
+    expect(session.activePaneId).toBe('%3');
+
+    // Direct layout removal without prior pane-exit (Order 2) on active mobile pane also switches + dismisses + toasts
+    sendLayout(socket, {
+      windowCols: 48, windowRows: 24, zoomed: false, activePaneId: '%3',
+      panes: [
+        { id: '%3', index: 0, active: true, width: 24, height: 24, command: 'codex', label: 'Runner' },
+        { id: '%4', index: 1, active: false, width: 23, height: 24, command: 'vim' },
+      ],
+      tree: { type: 'split', dir: 'row', width: 48, height: 24, children: [{ type: 'pane', paneId: '%3', width: 24, height: 24 }, { type: 'pane', paneId: '%4', width: 23, height: 24 }] },
+    });
+    session.selectPane('%3');
+    const ta3 = session.panes.get('%3').term.textarea;
+    ta3.removeAttribute('inputmode');
+    ta3.focus();
+    sendLayout(socket, {
+      windowCols: 48, windowRows: 24, zoomed: false, activePaneId: '%4',
+      panes: [{ id: '%4', index: 0, active: true, width: 48, height: 24, command: 'vim' }],
+      tree: { type: 'pane', paneId: '%4', width: 48, height: 24 },
+    });
+    expect(session.activePaneId).toBe('%4');
+    expect(ta3.getAttribute('inputmode')).toBe('none');
+    expect(f.win.document.activeElement).not.toBe(ta3);
+    expect(drawerClosed).toHaveLength(2);
+    expect(toasts.at(-1)).toBe('当前窗格已关闭，已切换到 vim');
+
+    // Closing the last pane does NOT emit a switch toast
+    socket.onmessage({ data: JSON.stringify({ type: 'pane-exit', paneId: '%4', reason: 'pane_closed' }) });
+    expect(toasts).toHaveLength(2);
+
+    session.dispose();
+    f.close();
   });
 
   it('handles pane-exit -> layout -> ready ordering and maps WINDOW_NOT_FOUND / SESSION_NOT_FOUND errors to window_closed', async () => {
@@ -3790,16 +3886,17 @@ describe('SeamWindowSession multi-pane workbench session', () => {
       expect(demands.at(-1)).toMatchObject({ mode: 'mobile', panes: [{ paneId: '%2' }] });
       expect(demands.at(-1).panes[0].cols).toBeGreaterThanOrEqual(45);
 
-      // 2. Narrow follow-peer pane displays explicit warning and '适配手机尺寸' takeover button
-      expect(session.leaseBar.hidden).toBe(false);
-      expect(session.leaseBar.textContent).toContain('窗格过窄 9×18');
-      const fitBtn = session.leaseBar.querySelector('button');
+      // 2. B-WB-2 Option 3: Narrow follow-peer pane relocates warning & '适配手机尺寸' button to top control bar (never bottom leaseBar)
+      expect(session.leaseBar.hidden).toBe(true);
+      expect(session.mobilePaneBar.hidden).toBe(false);
+      expect(session.mobilePaneBar.textContent).toContain('窗格过窄 9×18');
+      const fitBtn = session.mobilePaneBar.querySelector('.seam-takeover-chip .seam-lease-btn');
       expect(fitBtn?.textContent).toBe('适配手机尺寸');
       socket.sent.length = 0;
       fitBtn.click();
       expect(socket.sent.some((m) => m.type === 'takeover' && m.paneId === '%2' && m.claimSize === true)).toBe(true);
 
-      // 2b. Once mobile takes over size (or even with foreignClient on mobile), no '恢复跟随' pill lingers
+      // 2b. Once mobile takes over size (or even with foreignClient on mobile), no '恢复跟随' pill lingers anywhere
       socket.onmessage({ data: JSON.stringify({
         type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
         windowCols: 49, windowRows: 35, zoomed: true, sizeLease: 'owner', sizeOverridden: true, inputAllowed: true,
@@ -3808,6 +3905,7 @@ describe('SeamWindowSession multi-pane workbench session', () => {
       }) });
       expect(session.leaseBar.hidden).toBe(true);
       expect(session.leaseBar.textContent).not.toContain('恢复跟随');
+      expect(session.mobilePaneBar.querySelector('.seam-takeover-chip')).toBeNull();
       socket.onmessage({ data: JSON.stringify({
         type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
         windowCols: 49, windowRows: 35, zoomed: true, sizeLease: 'owner', sizeOverridden: true, inputAllowed: true,
@@ -3815,6 +3913,7 @@ describe('SeamWindowSession multi-pane workbench session', () => {
         paneLeases: { '%1': { owner: false, inputAllowed: false, driverDevice: 'desktop' }, '%2': { owner: true, inputAllowed: true } },
       }) });
       expect(session.leaseBar.hidden).toBe(true);
+      expect(session.mobilePaneBar.querySelector('.seam-takeover-chip')).toBeNull();
 
       // 2c. When multiClientLayout already sized mobile's active follow-peer pane to match its viewport, hide redundant '适配尺寸' pill
       const targetGrid = session._measureMobileTargetGrid(session.panes.get('%2'));
@@ -3842,6 +3941,44 @@ describe('SeamWindowSession multi-pane workbench session', () => {
         },
       });
       expect(session.leaseBar.hidden).toBe(true);
+      expect(session.mobilePaneBar.querySelector('.seam-takeover-chip')).toBeNull();
+
+      // 2d. When .mobile-header is present, narrow follow-peer chip hosts directly inside .mobile-header switcher
+      const mobileHeader = f.win.document.createElement('header');
+      mobileHeader.className = 'mobile-header';
+      f.win.document.body.prepend(mobileHeader);
+      socket.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 122, windowRows: 19, zoomed: false, sizeLease: 'follow-peer', inputAllowed: true,
+        foreignClient: false, soloClient: false, multiClientLayout: true,
+        paneLeases: { '%1': { owner: false, inputAllowed: false, driverDevice: 'desktop' }, '%2': { owner: true, inputAllowed: true } },
+      }) });
+      sendLayout(socket, {
+        windowCols: 122,
+        windowRows: 19,
+        zoomed: false,
+        activePaneId: '%2',
+        panes: [
+          { id: '%1', index: 0, active: false, width: 112, height: 18, command: 'zsh' },
+          { id: '%2', index: 1, active: true, width: 9, height: 18, command: 'agy' },
+        ],
+        tree: {
+          type: 'split', dir: 'row', width: 122, height: 19,
+          children: [
+            { type: 'pane', paneId: '%1', width: 112, height: 19 },
+            { type: 'pane', paneId: '%2', width: 9, height: 19 },
+          ],
+        },
+      });
+      expect(session.leaseBar.hidden).toBe(true);
+      const headerChip = mobileHeader.querySelector('.seam-mobile-header-switcher .seam-takeover-chip.seam-mobile-header-lease');
+      expect(headerChip).not.toBeNull();
+      const headerBtn = headerChip.querySelector('.seam-lease-btn');
+      expect(headerBtn?.textContent).toBe('适配手机');
+      socket.sent.length = 0;
+      headerBtn.click();
+      expect(socket.sent.some((m) => m.type === 'takeover' && m.paneId === '%2' && m.claimSize === true)).toBe(true);
+      mobileHeader.remove();
 
       // 3. Alt-screen vertical overflow translates Y so cursor row stays visible
       const pane2 = session.panes.get('%2');
@@ -4394,7 +4531,8 @@ describe('SeamWindowSession multi-pane workbench session', () => {
       expect(session.activePaneId).toBe('%2');
       expect(p2.el.style.transform).toBe('');
 
-      // 6. Visually zoomed pane with horizontal overflow pans first; at left edge (panX=0), swiping right switches pane
+      // 6. B-WB-5 Option 2: Visually zoomed pane (userScale > 1.02) pans horizontally and LOCKS content-area swipe at pan edges;
+      // header '< >' still switches panes and resetting zoom unlocks content-area swipe.
       p2.userScale = 2;
       p2.fitScale = 1;
       p2.panX = 0;
@@ -4403,11 +4541,36 @@ describe('SeamWindowSession multi-pane workbench session', () => {
       expect(session.activePaneId).toBe('%2');
       expect(p2.panX).toBeLessThan(0);
 
+      // At left pan edge (panX = 0) while zoomed -> swiping right must NOT switch pane or show swipe preview
+      p2.panX = 0;
+      const lockedRightRes = swipe(p2.body, 140, 240, { durationMs: 180 });
+      expect(session.activePaneId).toBe('%2');
+      expect(p2.panX).toBe(0);
+      expect(lockedRightRes.midTransform).toBe('');
+
+      // At right pan edge (panX = minPanX) while zoomed -> swiping left must NOT switch pane or show swipe preview
+      const minPanX = session._mobileMinPanX(p2);
+      p2.panX = minPanX;
+      const lockedLeftRes = swipe(p2.body, 240, 140, { durationMs: 180 });
+      expect(session.activePaneId).toBe('%2');
+      expect(p2.panX).toBe(minPanX);
+      expect(lockedLeftRes.midTransform).toBe('');
+
+      // Header '<' button still switches panes while zoomed
+      session.mobilePaneBar.querySelector('.seam-mobile-pane-step.is-prev').click();
+      expect(session.activePaneId).toBe('%1');
+      session.selectPane('%2');
+      expect(session.activePaneId).toBe('%2');
+
+      // Resetting zoom (userScale <= 1.02) unlocks edge horizontal swipe back to %1
+      p2.userScale = 1;
       p2.panX = 0;
       swipe(p2.body, 140, 240, { durationMs: 180 });
       expect(session.activePaneId).toBe('%1');
-
-      // 7. Single-pane window does not enter swipe preview or throw
+      session.selectPane('%2');
+      p1.userScale = 1;
+      p2.userScale = 1;
+      p2.term.cols = 48;
       sendLayout(socket, {
         windowCols: 48, windowRows: 24, zoomed: false, activePaneId: '%1',
         panes: [{ id: '%1', index: 0, active: true, width: 48, height: 24, command: 'fish' }],

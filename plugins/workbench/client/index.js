@@ -1373,6 +1373,10 @@ export function createWorkbench(global, options = {}) {
       },
       onStickyModifierChange: (state) => { owner.syncStickyModifiers?.(state); },
       onStickyStateChange: (state) => { owner.syncStickyModifiers?.(state); },
+      onMobilePaneClosed: () => {
+        if (mounted !== owner) return;
+        owner.closeDrawer?.();
+      },
       onPaneCount: (count) => {
         if (mounted === owner) {
           if (owner.pendingRemoteStageView) {

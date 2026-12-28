@@ -760,8 +760,9 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
       strip.keysEl.querySelector('[data-wb-key="ctx"]').click();
       expect(sent.at(-1).seq).toBe('q');
 
-      // setSmartKeys merges smart keys as Page 0 without replacing standard keys,
-      // auto-snaps to Page 0 on urgent states, and returns to Esc/Tab on idle.
+      // B-WB-1 Option 2: setSmartKeys merges smart keys as Page 0 without replacing standard keys;
+      // 'working' updates Page 0 silently + sets .has-working-dot without yanking user off Page 1+,
+      // while blocking states ('permission', 'copy-mode') auto-snap to Page 0 and return to Esc/Tab on idle.
       let clientW = 280;
       let scrollLeftVal = 0;
       Object.defineProperty(strip.keysEl, 'clientWidth', { get: () => clientW, configurable: true });
@@ -773,27 +774,66 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
       strip.keysEl.scrollTo = ({ left }) => { scrollLeftVal = Number(left) || 0; };
 
       const workingSmart = resolveAgentSmartKeys({ agentType: 'claude', status: 'working' });
+      const permissionSmart = resolveAgentSmartKeys({ agentType: 'claude', status: 'permission' });
+      const copyModeSmart = resolveAgentSmartKeys({ agentType: 'claude', status: 'working', paneInMode: true });
       const idleSmart = resolveAgentSmartKeys({ agentType: 'claude', status: 'idle' });
+
+      // Initial 'working' state keeps toolbar on Esc/Tab (Page 1) and lights Page 0 indicator dot
       strip.setSmartKeys(workingSmart, (item) => sent.push({ seq: item.writes?.[0] }), { paneKey: 'dev:%1' });
       expect(strip.keysEl.querySelectorAll('.wb-key-page')).toHaveLength(3);
       expect(strip.keysEl.querySelector('.wb-smart-page')).not.toBeNull();
       expect(strip.keysEl.firstElementChild).toBe(strip.keysEl.querySelector('.wb-smart-page'));
       expect(strip.dotsEl.querySelectorAll('.wb-page-dot')).toHaveLength(4);
-      expect(strip.dotsEl.querySelector('.wb-page-dot.is-smart.is-urgent')).not.toBeNull();
-      expect(strip.getActivePageIndex()).toBe(0);
-      expect(scrollLeftVal).toBe(0);
+      const smartDot = strip.dotsEl.querySelector('.wb-page-dot.is-smart');
+      expect(smartDot.classList.contains('is-urgent')).toBe(false);
+      expect(smartDot.classList.contains('is-working')).toBe(true);
+      expect(smartDot.classList.contains('has-working-dot')).toBe(true);
+      expect(strip.getActivePageIndex()).toBe(1);
+      expect(scrollLeftVal).toBe(280);
 
-      // Compact class applied when 4+ smart keys fit on one strip page
+      // Compact class applied when 4+ smart keys fit on one strip page, and Page 0 keys still work
       expect(strip.keysEl.querySelector('.wb-smart-page').classList.contains('is-compact')).toBe(true);
       strip.keysEl.querySelector('.wb-smart-key[data-smart-key="stop"]').click();
       expect(sent.at(-1).seq).toBe('\x1b');
 
-      // Idle transitions smoothly back to Page 1 (Esc/Tab/Ctrl/Alt/↵)
+      // Idle -> working while user is on Page 2 must NOT yank toolbar away from Page 2;
+      // Page 0 smart actions update silently and pager dot shows running indicator.
+      strip.setSmartKeys(idleSmart, (item) => sent.push({ seq: item.writes?.[0] }), { paneKey: 'dev:%1' });
+      strip.scrollToPage(2, { instant: true });
+      expect(strip.getActivePageIndex()).toBe(2);
+      strip.setSmartKeys(workingSmart, (item) => sent.push({ seq: item.writes?.[0] }), { paneKey: 'dev:%1' });
+      expect(strip.getActivePageIndex()).toBe(2);
+      expect(scrollLeftVal).toBe(560);
+      expect(strip.keysEl.querySelector('.wb-smart-page')?.dataset.smartState).toBe('working');
+      expect(strip.keysEl.querySelector('.wb-smart-key[data-smart-key="stop"]')).not.toBeNull();
+      expect(smartDot.classList.contains('has-working-dot')).toBe(true);
+
+      // Navigating to Page 0 clears away-indicator; navigating back to Page 1 restores it while working
+      strip.scrollToPage(0, { instant: true });
+      expect(smartDot.classList.contains('has-working-dot')).toBe(false);
+      strip.scrollToPage(1, { instant: true });
+      expect(smartDot.classList.contains('has-working-dot')).toBe(true);
+
+      // Blocking 'permission' state auto-snaps to Page 0 with is-urgent, and returning to idle snaps back to Page 1
+      strip.setSmartKeys(permissionSmart, (item) => sent.push({ seq: item.writes?.[0] }), { paneKey: 'dev:%1' });
+      expect(strip.getActivePageIndex()).toBe(0);
+      expect(scrollLeftVal).toBe(0);
+      expect(smartDot.classList.contains('is-urgent')).toBe(true);
+      expect(smartDot.classList.contains('has-working-dot')).toBe(false);
+
       strip.setSmartKeys(idleSmart, (item) => sent.push({ seq: item.writes?.[0] }), { paneKey: 'dev:%1' });
       expect(strip.getActivePageIndex()).toBe(1);
       expect(scrollLeftVal).toBe(280);
+      expect(smartDot.classList.contains('is-urgent')).toBe(false);
+
+      // Blocking 'copy-mode' also auto-snaps to Page 0
+      strip.scrollToPage(2, { instant: true });
+      strip.setSmartKeys(copyModeSmart, (item) => sent.push({ seq: item.writes?.[0] }), { paneKey: 'dev:%1' });
+      expect(strip.getActivePageIndex()).toBe(0);
+      expect(smartDot.classList.contains('is-urgent')).toBe(true);
 
       // Same idle state update must not hijack user who swiped to Page 2
+      strip.setSmartKeys(idleSmart, (item) => sent.push({ seq: item.writes?.[0] }), { paneKey: 'dev:%1' });
       strip.scrollToPage(2, { instant: true });
       expect(strip.getActivePageIndex()).toBe(2);
       strip.setSmartKeys(idleSmart, (item) => sent.push({ seq: item.writes?.[0] }), { paneKey: 'dev:%1' });
@@ -1663,9 +1703,148 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
     // A-WB-6 coarse landscape PanePicker media query & sizing
     expect(wbCss).toMatch(/@media \(max-width:\s*767px\),\s*\(pointer:\s*coarse\)\s*and\s*\(max-height:\s*560px\)\s*and\s*\(max-width:\s*1023px\)\s*\{\s*\.wb-pane-picker-overlay\.is-mobile-sheet/);
     expect(wbCss).toMatch(/\.wb-pane-picker-overlay\.is-mobile-sheet \.wb-pane-picker-param,\s*\.wb-pane-picker-overlay\.is-mobile-sheet \.wb-pane-picker-label\s*\{[^}]*min-height:\s*44px;\s*font-size:\s*16px;/);
-    // A-WB-7 takeover / lease buttons >= 44px on mobile
+    // A-WB-7 & B-WB-2 takeover / lease buttons >= 44px on mobile, relocated out of bottom prompt area
     expect(wbCss).toMatch(/\.seam-takeover-min\s*\{\s*width:\s*44px;\s*height:\s*44px;\s*min-width:\s*44px;\s*min-height:\s*44px;/);
     expect(wbCss).toMatch(/\.seam-lease-btn\s*\{\s*min-height:\s*44px;/);
     expect(wbCss).toMatch(/\.seam-lease-btn\.is-compact\s*\{\s*min-height:\s*44px;/);
+    expect(wbCss).toMatch(/\.seam-mobile-header-lease\s+\.seam-lease-btn\.is-compact\s*\{[^}]*min-height:\s*44px;/);
+    expect(wbCss).toContain('.wb-page-dot.is-smart.has-working-dot');
+    const mobileMediaSlice = wbCss.slice(wbCss.indexOf('@media (max-width: 767px)'));
+    expect(mobileMediaSlice).not.toContain('bottom: 64px;');
+    expect(mobileMediaSlice).not.toContain('bottom: 48px;');
+    expect(mobileMediaSlice).toContain('top: 8px;');
+  });
+
+  it('B-WB-3 Option 2: peer closing active mobile pane in Workbench switches to neighbor, closes keypad drawer, dismisses keyboard, and toasts', async () => {
+    const dom = new JSDOM('<header class="mobile-header"></header><main id="host"></main><nav class="mobile-dock"></nav>', {
+      url: 'https://panel.test',
+      runScripts: 'outside-only',
+    });
+    const win = dom.window;
+    win.eval(readFileSync('plugins/ui/client/js/icon-registry.js', 'utf8'));
+    win.eval(readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
+
+    const remote = { instanceId: '42:123', sessionId: '$1', windowId: '@1', paneId: '%2' };
+    win.Api = {
+      nodeUrl: (server, path) => '/n/' + server + path,
+      workspaceUrl: (server, path) => '/n/' + server + '/api/workspace' + path,
+      get: vi.fn(async () => ({ available: true, protocol: 1 })),
+      post: vi.fn(async () => ({})),
+      del: vi.fn(),
+    };
+    win.Router = { go: vi.fn() };
+    win.MobileUI = { isMobile: () => true };
+    const toasts = [];
+    win.AppShell = { toast: (msg) => toasts.push(msg) };
+    win.FabDrawer = {
+      mount: () => ({
+        setScene: vi.fn(),
+        setPaneKey: vi.fn(),
+        setActiveAgentKind: vi.fn(),
+        syncStickyModifiers: vi.fn(),
+        setSmartKeys: vi.fn(),
+        destroy: vi.fn(),
+      }),
+    };
+
+    const sockets = [];
+    class Terminal {
+      constructor(opts) {
+        this.options = opts;
+        this.cols = 48;
+        this.rows = 24;
+        this.parser = { registerOscHandler: () => ({ dispose() {} }) };
+        this._core = {
+          coreService: { isCursorHidden: false, triggerDataEvent: vi.fn() },
+          _renderService: { dimensions: { css: { cell: { width: 8, height: 18 } } } },
+        };
+        this.buffer = { active: { type: 'normal', baseY: 0, viewportY: 0, cursorY: 0, getLine: () => null } };
+        this.modes = {};
+      }
+      open(host) {
+        this.element = win.document.createElement('div');
+        this.element.className = 'xterm';
+        const screen = win.document.createElement('div');
+        screen.className = 'xterm-screen';
+        this.element.append(screen);
+        this.textarea = win.document.createElement('textarea');
+        this.textarea.className = 'xterm-helper-textarea';
+        this.element.append(this.textarea);
+        host.append(this.element);
+      }
+      focus() { this.textarea?.focus(); }
+      loadAddon() {}
+      attachCustomWheelEventHandler() {}
+      onData() { return { dispose() {} }; }
+      onBinary() { return { dispose() {} }; }
+      onTitleChange() { return { dispose() {} }; }
+      onWriteParsed() { return { dispose() {} }; }
+      onScroll() { return { dispose() {} }; }
+      scrollLines() {}
+      clearSelection() {}
+      getSelection() { return ''; }
+      select() {}
+      write(_d, done) { done?.(); }
+      reset() {}
+      resize(c, r) { this.cols = c; this.rows = r; }
+      dispose() {}
+    }
+    class Socket {
+      constructor(url) { this.url = url; this.readyState = 1; this.sent = []; sockets.push(this); }
+      send(raw) { this.sent.push(JSON.parse(raw)); }
+      close() { this.readyState = 3; }
+    }
+    win.Terminal = Terminal;
+    win.WebSocket = Socket;
+    win.FitAddon = { FitAddon: class { fit() {} } };
+    win.ResizeObserver = class { observe() {} disconnect() {} };
+    win.TerminalFonts = { coreReady: () => Promise.resolve(true), ensure: () => Promise.resolve(false) };
+    win.Theme = { getTerminalTheme: () => ({ background: '#000' }), supportsTransparency: () => true };
+    win.Auth = { wsTokenParam: () => 'token=secret' };
+
+    const host = win.document.getElementById('host');
+    const api = createWorkbench(win, { storageScope: 'test-b-wb-3', Session: SeamWindowSession });
+    const view = await api.create({ serverId: 'dev', ...remote });
+    await api.render('dev', view.id, { container: host });
+
+    const socket = sockets[0];
+    socket.onopen?.();
+    socket.onmessage({ data: JSON.stringify({
+      type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+      windowCols: 48, windowRows: 24, zoomed: false, sizeLease: 'owner', inputAllowed: true,
+    }) });
+    socket.onmessage({ data: JSON.stringify({
+      type: 'layout', windowId: '@1', windowCols: 48, windowRows: 24, zoomed: false, activePaneId: '%2',
+      layoutString: 'mock',
+      tree: { type: 'split', dir: 'row', width: 48, height: 24, children: [{ type: 'pane', paneId: '%1', width: 24, height: 24 }, { type: 'pane', paneId: '%2', width: 24, height: 24 }] },
+      panes: [
+        { id: '%1', index: 0, active: false, width: 24, height: 24, command: 'zsh', label: 'DevShell' },
+        { id: '%2', index: 1, active: true, width: 23, height: 24, command: 'claude' },
+      ],
+    }) });
+
+    const session = api.focusedSession();
+    session.selectPane('%2');
+    const ta2 = session.panes.get('%2').term.textarea;
+    ta2.removeAttribute('inputmode');
+    ta2.focus();
+    expect(win.document.activeElement).toBe(ta2);
+
+    // Open keypad drawer
+    host.querySelector('.fab-tool').click();
+    expect(host.querySelector('#workbench-key-drawer').classList.contains('open')).toBe(true);
+    expect(win.AnymuxBackStack.has('fab-drawer')).toBe(true);
+
+    // Peer closes active pane %2 -> switches to %1, dismisses keyboard, closes drawer, and shows toast
+    socket.onmessage({ data: JSON.stringify({ type: 'pane-exit', paneId: '%2', reason: 'pane_closed' }) });
+    expect(session.activePaneId).toBe('%1');
+    expect(ta2.getAttribute('inputmode')).toBe('none');
+    expect(win.document.activeElement).not.toBe(ta2);
+    expect(host.querySelector('#workbench-key-drawer').classList.contains('open')).toBe(false);
+    expect(win.AnymuxBackStack.has('fab-drawer')).toBe(false);
+    expect(toasts.at(-1)).toBe('当前窗格已关闭，已切换到 DevShell');
+
+    api.unmount();
+    dom.window.close();
   });
 });

@@ -850,6 +850,35 @@ html[data-color-scheme="light"] :where(.wb-stage.terminal-view, .wb-history) {
   border-radius: 50%;
   background: var(--accent-red, #ef4444);
 }
+.seam-mobile-header-lease {
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+  animation: none;
+}
+.seam-mobile-header-lease .seam-lease-btn.is-compact {
+  min-height: 44px;
+  min-width: 44px;
+  height: 44px;
+  padding: 0 11px;
+  font-size: 12px;
+  border-radius: 999px;
+}
+.seam-mobile-lease-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding: 4px 8px;
+  border-top: 1px solid var(--workspace-line, var(--border-subtle));
+  background: var(--workspace-sidebar, var(--bg-deep));
+}
+.seam-mobile-lease-bar .seam-takeover-chip {
+  max-width: 100%;
+  animation: none;
+  box-shadow: none;
+}
 .seam-mobile-pane-chev {
   display: inline-flex;
   align-items: center;
@@ -1687,6 +1716,16 @@ html.mobile-keyboard-open .wb-mobile .wb-mobile-tools { padding-bottom: 3px; }
   width: 6px;
   opacity: 0.65;
 }
+.wb-page-dot.is-smart.is-working:not(.is-active),
+.wb-page-dot.is-smart.has-working-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  opacity: 0.95;
+  background: var(--agent-working, var(--workspace-accent, var(--accent-blue)));
+  box-shadow: 0 0 6px color-mix(in srgb, var(--agent-working, var(--workspace-accent, var(--accent-blue))) 60%, transparent);
+  animation: seam-pulse 1.6s ease-in-out infinite;
+}
 .wb-page-dot.is-smart.is-active {
   width: 10px;
   opacity: 0.85;
@@ -2094,11 +2133,10 @@ html[data-wallpaper-active] .wb-history-content { background: color-mix(in srgb,
   .seam-lease-bar.is-overlay,
   .seam-pane-takeover.is-overlay,
   .seam-lease-bar.is-chip,
-  .seam-pane-takeover.is-chip { bottom: 64px; }
-  html.mobile-keyboard-open .seam-lease-bar.is-overlay,
-  html.mobile-keyboard-open .seam-pane-takeover.is-overlay,
-  html.mobile-keyboard-open .seam-lease-bar.is-chip,
-  html.mobile-keyboard-open .seam-pane-takeover.is-chip { bottom: 48px; }
+  .seam-pane-takeover.is-chip {
+    top: 8px;
+    bottom: auto;
+  }
   .seam-takeover-min { width: 44px; height: 44px; min-width: 44px; min-height: 44px; }
   .seam-chip-expand { min-height: 44px; padding: 0 8px; display: inline-flex; align-items: center; }
   .seam-lease-btn { min-height: 44px; height: auto; padding: 0 14px; }
@@ -2261,10 +2299,12 @@ html[data-backdrop-active] #lp-view-popover {
 }
 html.is-window-blurred .seam-stage-dot .seam-stage-spinner,
 html.is-window-blurred .seam-takeover-dot,
+html.is-window-blurred .wb-page-dot.is-smart.has-working-dot,
 html.is-window-blurred .seam-wing-card[data-status="needs_you"]:not(.is-group-inner)::before,
 html.is-window-blurred .seam-wp-edge.is-attention,
 .wb-stage.is-parked .seam-stage-dot .seam-stage-spinner,
 .wb-stage.is-parked .seam-takeover-dot,
+.wb-stage.is-parked .wb-page-dot.is-smart.has-working-dot,
 .wb-stage.is-parked .seam-wing-card[data-status="needs_you"]:not(.is-group-inner)::before,
 .wb-stage.is-parked .seam-wp-edge.is-attention,
 .wb-stage.is-parked .agent-state-ico.is-working.is-aura :is(.agent-aura-glow, .agent-aura-wave) {
@@ -3620,7 +3660,7 @@ html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-edge-draw
   backdrop-filter: blur(var(--glass-float-blur, 14px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
   -webkit-backdrop-filter: blur(var(--glass-float-blur, 14px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
 }
-html[data-backdrop-active] :is(.seam-takeover-card, .seam-takeover-chip, .wb-pane-search) {
+html[data-backdrop-active] :is(.seam-takeover-card, .seam-takeover-chip:not(.seam-mobile-header-lease), .wb-pane-search) {
   border-color: var(--glass-outer-stroke);
   background: var(--glass-float-sheen), var(--glass-float-bg);
   backdrop-filter: blur(var(--glass-float-blur, 14px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
@@ -3647,13 +3687,13 @@ html[data-backdrop-active] .seam-chromeless-bar:hover {
   backdrop-filter: blur(var(--glass-float-blur, 14px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
   -webkit-backdrop-filter: blur(var(--glass-float-blur, 14px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
 }
-html[data-backdrop-active] :is(.seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-ratio-bubble, .seam-takeover-card, .seam-takeover-chip, .seam-chromeless-bar, .wb-pane-search, .wb-history) {
+html[data-backdrop-active] :is(.seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-ratio-bubble, .seam-takeover-card, .seam-takeover-chip:not(.seam-mobile-header-lease), .seam-chromeless-bar, .wb-pane-search, .wb-history) {
   overflow: hidden;
 }
 html[data-backdrop-active] .seam-ribbon-minimap {
   position: relative;
 }
-html[data-backdrop-active] :is(.seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-ratio-bubble, .seam-takeover-card, .seam-takeover-chip, .seam-chromeless-bar, .wb-pane-search, .wb-history)::after {
+html[data-backdrop-active] :is(.seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-ratio-bubble, .seam-takeover-card, .seam-takeover-chip:not(.seam-mobile-header-lease), .seam-chromeless-bar, .wb-pane-search, .wb-history)::after {
   content: "";
   position: absolute;
   inset: 0;

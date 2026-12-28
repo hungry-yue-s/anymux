@@ -852,6 +852,7 @@ export class SeamWindowSession {
     onStageViewChange = () => {},
     onStickyModifierChange = () => {},
     onStickyStateChange = () => {},
+    onMobilePaneClosed = null,
     visible = true,
     stageMode = 'tile',
     cockpitLayout = 'right',
@@ -880,6 +881,7 @@ export class SeamWindowSession {
     this.onStageViewChange = typeof onStageViewChange === 'function' ? onStageViewChange : () => {};
     this.onStickyModifierChange = typeof onStickyModifierChange === 'function' ? onStickyModifierChange : () => {};
     this.onStickyStateChange = typeof onStickyStateChange === 'function' ? onStickyStateChange : () => {};
+    this.onMobilePaneClosed = typeof onMobilePaneClosed === 'function' ? onMobilePaneClosed : null;
     this.visible = visible;
     this.status = 'connecting';
     this.disposed = false;
@@ -1044,6 +1046,7 @@ export class SeamWindowSession {
     this.mobilePaneBar.setAttribute('aria-label', '窗格切换');
     this.mobilePaneBar.hidden = true;
     this._mobileHeaderSwitcher = null;
+    this._mobileHeaderLeaseSig = '';
     this.treeHost = doc.createElement('div');
     this.treeHost.className = 'seam-tree-host';
     this.viewport = doc.createElement('div');
@@ -1449,7 +1452,7 @@ export class SeamWindowSession {
             this._pendingPanesChanged = true;
             this._pendingPaneExit = true;
           }
-          this._disposePane(message.paneId);
+          this._disposePane(message.paneId, { notifyPeerClose: true });
         } else if (message.type === 'input-ack') {
           /* idempotent input ACK acknowledged */
         } else if (message.type === 'clipboard' && typeof message.data === 'string') {
@@ -2252,10 +2255,22 @@ export class SeamWindowSession {
     this.layoutTree = message.tree || null;
     const activeFromPanes = panes.find((item) => item.active)?.id;
     this._serverActivePaneId = message.activePaneId || activeFromPanes || panes[0]?.id || null;
-    if (this._localActivePaneId && !liveIds.has(this._localActivePaneId)) {
+    const prevActivePaneId = this.activePaneId;
+    const closedActiveMobilePane = Boolean(
+      this._isMobile()
+      && prevActivePaneId
+      && !liveIds.has(prevActivePaneId)
+      && this.panes.has(prevActivePaneId)
+      && panes.length > 0
+    );
+    const closedMobileNeighbor = closedActiveMobilePane
+      ? this._findNeighborPane(prevActivePaneId, liveIds)
+      : null;
+    if (closedMobileNeighbor) {
+      this._localActivePaneId = closedMobileNeighbor.paneId;
+    } else if (this._localActivePaneId && !liveIds.has(this._localActivePaneId)) {
       this._localActivePaneId = null;
     }
-    const prevActivePaneId = this.activePaneId;
     const preserveLocalPane = (this._isMobile() || !this.soloClient) && this._localActivePaneId && liveIds.has(this._localActivePaneId);
     this.activePaneId = insertedStagePaneId && (!this.soloClient || this._isMobile())
       ? (this._localActivePaneId = insertedStagePaneId)
@@ -2357,7 +2372,12 @@ export class SeamWindowSession {
         this._paneSummaries.delete(paneId);
         this._lastBackingSizeByPane.delete(paneId);
         this._cancelBackingResizeTimer(paneId);
-        this._disposePane(paneId);
+        const isClosedActive = closedActiveMobilePane && paneId === prevActivePaneId;
+        this._disposePane(paneId, {
+          notifyPeerClose: true,
+          wasActiveOverride: isClosedActive,
+          nextPaneIdOverride: isClosedActive ? closedMobileNeighbor?.paneId : null,
+        });
         panesTopologyChanged = true;
       }
     }
@@ -6700,6 +6720,14 @@ export class SeamWindowSession {
       }
 
       if (this.sizeLease === 'follow-foreign' || this.sizeLease === 'follow-peer') {
+        if (this._isMobile()) {
+          this.leaseBar.hidden = true;
+          this.leaseBar.className = 'seam-lease-bar';
+          this.leaseBar.removeAttribute('role');
+          this.leaseBar.removeAttribute('aria-live');
+          this._renderMobilePaneBar();
+          return;
+        }
         if (this.sizeLease === 'follow-peer' && this.activePaneId && this.paneLeases && this.paneLeases[this.activePaneId]?.inputAllowed === false) {
           this.leaseBar.hidden = true;
           this.leaseBar.className = 'seam-lease-bar';
@@ -6787,6 +6815,7 @@ export class SeamWindowSession {
       this.leaseBar.className = 'seam-lease-bar';
       this.leaseBar.removeAttribute('role');
       this.leaseBar.removeAttribute('aria-live');
+      if (this._isMobile()) this._renderMobilePaneBar();
     } finally {
       if (this.nativeTerminal) this._scheduleNativeGeometry();
     }
@@ -6932,6 +6961,74 @@ export class SeamWindowSession {
       this._mobileHeaderSwitcher.remove();
       this._mobileHeaderSwitcher = null;
     }
+    this._mobileHeaderLeaseSig = '';
+  }
+
+  _resolveMobileLeaseChip() {
+    if (!this._isMobile()) return null;
+    if (this.sizeLease !== 'follow-foreign' && this.sizeLease !== 'follow-peer') return null;
+    if (this.sizeLease === 'follow-peer' && this.activePaneId && this.paneLeases && this.paneLeases[this.activePaneId]?.inputAllowed === false) {
+      return null;
+    }
+    const activePane = this.activePaneId && this.panes.get(this.activePaneId);
+    const dispCols = this.sizeLease === 'follow-peer' ? (activePane?.meta?.width || this.windowCols) : this.windowCols;
+    const dispRows = this.sizeLease === 'follow-peer' ? (activePane?.meta?.height || this.windowRows) : this.windowRows;
+    const mobileTarget = this.sizeLease === 'follow-peer' ? this._measureMobileTargetGrid(activePane) : null;
+    if (
+      this._multiClientLayoutSupported
+      && this.panes.size > 1
+      && mobileTarget
+      && dispCols > 0
+      && dispRows > 0
+      && Math.abs(dispCols - mobileTarget.cols) <= 2
+      && Math.abs(dispRows - mobileTarget.rows) <= 2
+    ) {
+      return null;
+    }
+    const isMobileTooNarrow = Boolean(mobileTarget && dispCols > 0 && dispCols < Math.floor(mobileTarget.cols * 0.6));
+    const labelText = (this.sizeLease === 'follow-peer'
+      ? (isMobileTooNarrow ? '窗格过窄 ' : '跟随尺寸 ')
+      : '其他端尺寸 ') + dispCols + '×' + dispRows;
+    const titleText = this.sizeLease === 'follow-peer'
+      ? (isMobileTooNarrow
+        ? '当前窗格在其他端平铺布局下过窄，点击可为手机端单独适配尺寸'
+        : '其他端控制窗口布局，当前窗格可直接操作并自动缩放适配')
+      : '其他客户端正在控制窗口尺寸，当前可继续输入';
+    const btnText = this._leasePending
+      ? '正在接管…'
+      : (this.sizeLease === 'follow-peer' ? (isMobileTooNarrow ? '适配手机尺寸' : '适配尺寸') : '接管尺寸');
+    const headerBtnText = this._leasePending
+      ? '接管中…'
+      : (this.sizeLease === 'follow-peer' ? (isMobileTooNarrow ? '适配手机' : '适配尺寸') : '接管尺寸');
+    return {
+      paneId: this.activePaneId || '',
+      sizeLease: this.sizeLease,
+      pending: Boolean(this._leasePending),
+      labelText,
+      titleText,
+      btnText,
+      headerBtnText,
+    };
+  }
+
+  _buildMobileLeaseButton(spec, { compactLabel = false } = {}) {
+    const doc = this.global.document;
+    const leaseBtn = doc.createElement('button');
+    leaseBtn.type = 'button';
+    leaseBtn.className = 'seam-lease-btn is-primary is-compact';
+    leaseBtn.disabled = spec.pending;
+    leaseBtn.textContent = compactLabel ? spec.headerBtnText : spec.btnText;
+    leaseBtn.title = spec.titleText;
+    leaseBtn.setAttribute('aria-label', spec.btnText + '（' + spec.labelText + '）');
+    leaseBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      if (spec.sizeLease === 'follow-peer') {
+        this.takeover({ paneId: this.activePaneId, claimSize: true });
+      } else {
+        this.takeover();
+      }
+    });
+    return leaseBtn;
   }
 
   _syncMobileDrawerAria() {
@@ -7112,7 +7209,8 @@ export class SeamWindowSession {
       : [];
     const headerHost = (!this.parked && this.visible) ? doc.querySelector?.('.mobile-header') : null;
     const activeRich = this.isActivePaneRich();
-    if (!this._isMobile() || (!headerHost && this.panes.size <= 1 && !activeRich)) {
+    const mobileLeaseChip = this._resolveMobileLeaseChip();
+    if (!this._isMobile() || (!headerHost && this.panes.size <= 1 && !activeRich && !mobileLeaseChip)) {
       if (this._mobilePaneDrawerOpen) {
         this.global.AnymuxBackStack?.remove?.('mobile-pane-drawer', { fromPopstate: false });
       }
@@ -7578,8 +7676,35 @@ export class SeamWindowSession {
         currentBtn._seamClickBound = true;
         currentBtn.addEventListener('click', toggleDrawer);
       }
-      if (currentBtn.parentNode !== switcher) {
-        switcher.replaceChildren(currentBtn);
+      const leaseSig = mobileLeaseChip
+        ? `${mobileLeaseChip.sizeLease}|${mobileLeaseChip.paneId}|${mobileLeaseChip.headerBtnText}|${mobileLeaseChip.pending ? 1 : 0}|${mobileLeaseChip.titleText}`
+        : '';
+      let headerLeaseEl = switcher.querySelector(':scope > .seam-mobile-header-lease');
+      if (mobileLeaseChip) {
+        if (!headerLeaseEl || this._mobileHeaderLeaseSig !== leaseSig) {
+          headerLeaseEl?.remove();
+          headerLeaseEl = doc.createElement('div');
+          headerLeaseEl.className = 'seam-takeover-chip seam-mobile-header-lease';
+          headerLeaseEl.setAttribute('role', 'status');
+          headerLeaseEl.append(this._buildMobileLeaseButton(mobileLeaseChip, { compactLabel: true }));
+          this._mobileHeaderLeaseSig = leaseSig;
+        }
+        if (currentBtn.parentNode !== switcher) {
+          switcher.replaceChildren(currentBtn, headerLeaseEl);
+        } else {
+          for (const staleLease of switcher.querySelectorAll(':scope > .seam-mobile-header-lease')) {
+            if (staleLease !== headerLeaseEl) staleLease.remove();
+          }
+          if (headerLeaseEl.parentNode !== switcher) switcher.append(headerLeaseEl);
+        }
+      } else {
+        this._mobileHeaderLeaseSig = '';
+        for (const staleLease of switcher.querySelectorAll(':scope > .seam-mobile-header-lease')) {
+          staleLease.remove();
+        }
+        if (currentBtn.parentNode !== switcher) {
+          switcher.replaceChildren(currentBtn);
+        }
       }
       const trigger = headerHost.querySelector('.mobile-workspace-trigger');
       if (trigger && trigger.parentNode === headerHost) {
@@ -7598,80 +7723,96 @@ export class SeamWindowSession {
     }
 
     this._removeMobileHeaderSwitcher();
-    const bar = doc.createElement('div');
-    bar.className = 'seam-mobile-pane-bar' + (singlePane ? ' is-single-rich' : '');
+    let bar = null;
+    if (!singlePane || activeRich) {
+      bar = doc.createElement('div');
+      bar.className = 'seam-mobile-pane-bar' + (singlePane ? ' is-single-rich' : '');
 
-    const pill = doc.createElement('div');
-    pill.className = 'seam-mobile-pane-pill';
+      const pill = doc.createElement('div');
+      pill.className = 'seam-mobile-pane-pill';
 
-    const prevBtn = doc.createElement('button');
-    prevBtn.type = 'button';
-    prevBtn.className = 'seam-mobile-pane-step is-prev';
-    prevBtn.setAttribute('aria-label', '上一个窗格');
-    prevBtn.innerHTML = (this.global?.AnymuxIcons && typeof this.global.AnymuxIcons.svg === 'function')
-      ? this.global.AnymuxIcons.svg('chevron-left', { size: 18, className: 'icon-svg' })
-      : '<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
-    prevBtn.hidden = singlePane;
-    prevBtn.addEventListener('click', () => {
-      this._closeMobilePaneDrawer();
-      const target = sorted[(activeIdx - 1 + sorted.length) % sorted.length];
-      if (target) this.selectPane(target.paneId);
-    });
+      const prevBtn = doc.createElement('button');
+      prevBtn.type = 'button';
+      prevBtn.className = 'seam-mobile-pane-step is-prev';
+      prevBtn.setAttribute('aria-label', '上一个窗格');
+      prevBtn.innerHTML = (this.global?.AnymuxIcons && typeof this.global.AnymuxIcons.svg === 'function')
+        ? this.global.AnymuxIcons.svg('chevron-left', { size: 18, className: 'icon-svg' })
+        : '<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg>';
+      prevBtn.hidden = singlePane;
+      prevBtn.addEventListener('click', () => {
+        this._closeMobilePaneDrawer();
+        const target = sorted[(activeIdx - 1 + sorted.length) % sorted.length];
+        if (target) this.selectPane(target.paneId);
+      });
 
-    const currentBtn = syncCurrentButton(null, { compact: false });
-    currentBtn.addEventListener('click', toggleDrawer);
+      const currentBtn = syncCurrentButton(null, { compact: false });
+      currentBtn.addEventListener('click', toggleDrawer);
 
-    const nextBtn = doc.createElement('button');
-    nextBtn.type = 'button';
-    nextBtn.className = 'seam-mobile-pane-step is-next';
-    nextBtn.setAttribute('aria-label', '下一个窗格');
-    nextBtn.innerHTML = (this.global?.AnymuxIcons && typeof this.global.AnymuxIcons.svg === 'function')
-      ? this.global.AnymuxIcons.svg('chevron-right', { size: 18, className: 'icon-svg' })
-      : '<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
-    nextBtn.hidden = singlePane;
-    nextBtn.addEventListener('click', () => {
-      this._closeMobilePaneDrawer();
-      const target = sorted[(activeIdx + 1) % sorted.length];
-      if (target) this.selectPane(target.paneId);
-    });
+      const nextBtn = doc.createElement('button');
+      nextBtn.type = 'button';
+      nextBtn.className = 'seam-mobile-pane-step is-next';
+      nextBtn.setAttribute('aria-label', '下一个窗格');
+      nextBtn.innerHTML = (this.global?.AnymuxIcons && typeof this.global.AnymuxIcons.svg === 'function')
+        ? this.global.AnymuxIcons.svg('chevron-right', { size: 18, className: 'icon-svg' })
+        : '<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 18 6-6-6-6"/></svg>';
+      nextBtn.hidden = singlePane;
+      nextBtn.addEventListener('click', () => {
+        this._closeMobilePaneDrawer();
+        const target = sorted[(activeIdx + 1) % sorted.length];
+        if (target) this.selectPane(target.paneId);
+      });
 
-    pill.append(prevBtn, currentBtn, nextBtn);
+      pill.append(prevBtn, currentBtn, nextBtn);
 
-    const countBtn = doc.createElement('button');
-    countBtn.type = 'button';
-    countBtn.className = 'seam-mobile-pane-count';
-    countBtn.setAttribute('aria-label', '所有窗格 (' + sorted.length + ')');
-    countBtn.setAttribute('aria-expanded', String(Boolean(this._mobilePaneDrawerOpen)));
-    countBtn.hidden = singlePane;
-    if (otherAttention) countBtn.classList.add('has-attention');
-    countBtn.textContent = String(sorted.length);
-    countBtn.addEventListener('click', toggleDrawer);
+      const countBtn = doc.createElement('button');
+      countBtn.type = 'button';
+      countBtn.className = 'seam-mobile-pane-count';
+      countBtn.setAttribute('aria-label', '所有窗格 (' + sorted.length + ')');
+      countBtn.setAttribute('aria-expanded', String(Boolean(this._mobilePaneDrawerOpen)));
+      countBtn.hidden = singlePane;
+      if (otherAttention) countBtn.classList.add('has-attention');
+      countBtn.textContent = String(sorted.length);
+      countBtn.addEventListener('click', toggleDrawer);
 
-    const addBtn = doc.createElement('button');
-    addBtn.type = 'button';
-    addBtn.className = 'seam-mobile-pane-add';
-    addBtn.setAttribute('aria-label', this._parkedStageSupported ? '新建窗格' : '横向分割新窗格');
-    addBtn.innerHTML = (this.global?.AnymuxIcons && typeof this.global.AnymuxIcons.svg === 'function')
-      ? this.global.AnymuxIcons.svg('plus', { size: 18, className: 'icon-svg' })
-      : '<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
-    addBtn.addEventListener('click', () => {
-      this._closeMobilePaneDrawer();
-      if (this._parkedStageSupported) {
-        this._requestAddPane({ mode: 'standalone', paneId: activeEntry.paneId, interactive: true });
-      } else {
-        this._emitUiAction('split', { direction: 'horizontal', paneId: activeEntry.paneId });
-      }
-    });
+      const addBtn = doc.createElement('button');
+      addBtn.type = 'button';
+      addBtn.className = 'seam-mobile-pane-add';
+      addBtn.setAttribute('aria-label', this._parkedStageSupported ? '新建窗格' : '横向分割新窗格');
+      addBtn.innerHTML = (this.global?.AnymuxIcons && typeof this.global.AnymuxIcons.svg === 'function')
+        ? this.global.AnymuxIcons.svg('plus', { size: 18, className: 'icon-svg' })
+        : '<svg class="icon-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>';
+      addBtn.addEventListener('click', () => {
+        this._closeMobilePaneDrawer();
+        if (this._parkedStageSupported) {
+          this._requestAddPane({ mode: 'standalone', paneId: activeEntry.paneId, interactive: true });
+        } else {
+          this._emitUiAction('split', { direction: 'horizontal', paneId: activeEntry.paneId });
+        }
+      });
 
-    bar.append(pill, countBtn, addBtn);
-    const prevBar = this.mobilePaneBar.querySelector('.seam-mobile-pane-bar');
-    if (prevBar) prevBar.replaceWith(bar);
-    else this.mobilePaneBar.prepend(bar);
-    for (const child of [...this.mobilePaneBar.children]) {
-      if (child !== bar && child !== backdrop && child !== drawer) child.remove();
+      bar.append(pill, countBtn, addBtn);
     }
-    if (backdrop.parentNode !== this.mobilePaneBar) this.mobilePaneBar.append(backdrop);
-    if (drawer.parentNode !== this.mobilePaneBar) this.mobilePaneBar.append(drawer);
+
+    let leaseRow = null;
+    if (mobileLeaseChip) {
+      leaseRow = doc.createElement('div');
+      leaseRow.className = 'seam-mobile-lease-bar';
+      leaseRow.setAttribute('role', 'status');
+      const chip = doc.createElement('div');
+      chip.className = 'seam-takeover-chip';
+      const iconWrap = doc.createElement('span');
+      iconWrap.className = 'seam-takeover-icon is-compact';
+      iconWrap.innerHTML = PANE_ICONS.device;
+      const label = doc.createElement('span');
+      label.className = 'seam-chip-label';
+      label.title = mobileLeaseChip.titleText;
+      label.textContent = mobileLeaseChip.labelText;
+      chip.append(iconWrap, label, this._buildMobileLeaseButton(mobileLeaseChip));
+      leaseRow.append(chip);
+    }
+
+    const desiredChildren = [...(bar ? [bar] : []), ...(leaseRow ? [leaseRow] : []), backdrop, drawer];
+    this.mobilePaneBar.replaceChildren(...desiredChildren);
     this.global?.PerfTelemetry?.schedulePatch?.(this.stage);
   }
 
@@ -9782,6 +9923,7 @@ export class SeamWindowSession {
     this._leasePending = true;
     this._renderLeaseBar();
     this._renderPaneTakeovers();
+    if (this._isMobile()) this._renderMobilePaneBar();
     const payload = { type: 'takeover' };
     if (options && typeof options === 'object') {
       if (options.paneId) payload.paneId = options.paneId;
@@ -9792,6 +9934,7 @@ export class SeamWindowSession {
       this._leasePending = false;
       this._renderLeaseBar();
       this._renderPaneTakeovers();
+      if (this._isMobile()) this._renderMobilePaneBar();
     }
     return sent;
   }
@@ -11693,9 +11836,10 @@ export class SeamWindowSession {
         clearHold();
         dismissStaleKeyboard();
         if (Math.abs(totalDx) > Math.abs(totalDy)) {
+          const isPinchZoomed = (entry.userScale || 1) > 1.02;
           const minPanX = this._mobileMinPanX(entry);
           const curPanX = entry.panX || 0;
-          const canPanDir = minPanX < -1 && ((totalDx > 0 && curPanX < -1) || (totalDx < 0 && curPanX > minPanX + 1));
+          const canPanDir = minPanX < -1 && (isPinchZoomed || (totalDx > 0 && curPanX < -1) || (totalDx < 0 && curPanX > minPanX + 1));
           if (canPanDir) {
             panning = true;
             entry.panX = curPanX + (touch.clientX - lastTouch.x);
@@ -11705,7 +11849,7 @@ export class SeamWindowSession {
             this._syncMobileViewportTransform(entry);
             return;
           }
-          if (this.panes.size > 1 && Math.abs(totalDx) > Math.abs(totalDy) * 1.25) {
+          if (!isPinchZoomed && this.panes.size > 1 && Math.abs(totalDx) > Math.abs(totalDy) * 1.25) {
             swiping = true;
             lastTouch = { x: touch.clientX, y: touch.clientY };
             lastPoint = { x: touch.clientX, y: touch.clientY };
@@ -11921,14 +12065,78 @@ export class SeamWindowSession {
     });
   }
 
-  _disposePane(paneId) {
+  _findNeighborPane(closedPaneId, liveIds = null) {
+    const sorted = [...this.panes.values()]
+      .filter((p) => p.paneId !== closedPaneId && (!liveIds || liveIds.has(p.paneId)))
+      .sort((a, b) => (a.meta?.index ?? 0) - (b.meta?.index ?? 0));
+    if (!sorted.length) return null;
+    const closedEntry = this.panes.get(closedPaneId);
+    if (!closedEntry) return sorted[0];
+    const closedIdx = Number.isInteger(closedEntry.meta?.index) ? closedEntry.meta.index : Number.MAX_SAFE_INTEGER;
+    const nextRight = sorted.find((p) => (Number.isInteger(p.meta?.index) ? p.meta.index : 0) >= closedIdx);
+    return nextRight || sorted[sorted.length - 1];
+  }
+
+  _resolvePaneDisplayLabel(entry) {
+    if (!entry) return '';
+    const num = String(Number.isInteger(entry.meta?.index) ? entry.meta.index + 1 : (Number(entry.paneId?.slice?.(1)) || 1));
+    const label = typeof entry.meta?.label === 'string' ? entry.meta.label.trim() : '';
+    if (label) return label;
+    const title = typeof entry.titleEl?.textContent === 'string' ? entry.titleEl.textContent.trim() : '';
+    if (title) return title;
+    const cmd = typeof entry.meta?.command === 'string' ? entry.meta.command.trim() : '';
+    if (cmd) return cmd;
+    return '窗格 ' + num;
+  }
+
+  _showNonBlockingToast(message) {
+    if (!message) return;
+    if (typeof this.global.showToast === 'function') {
+      this.global.showToast(message, 'info');
+      return;
+    }
+    if (typeof this.global.AppShell?.toast === 'function') {
+      this.global.AppShell.toast(message);
+      return;
+    }
+    if (typeof this.global._showToast === 'function') {
+      this.global._showToast(message, 3000);
+      return;
+    }
+    if (typeof this.global.Blocks?.ui?.toast === 'function') {
+      this.global.Blocks.ui.toast(message);
+    }
+  }
+
+  _disposePane(paneId, { notifyPeerClose = false, wasActiveOverride = null, nextPaneIdOverride = null } = {}) {
     const entry = this.panes.get(paneId);
     if (!entry) return;
+    const wasActive = wasActiveOverride != null ? Boolean(wasActiveOverride) : (this.activePaneId === paneId);
+    const neighbor = (nextPaneIdOverride && nextPaneIdOverride !== paneId && this.panes.has(nextPaneIdOverride))
+      ? this.panes.get(nextPaneIdOverride)
+      : this._findNeighborPane(paneId);
+    const isMobileActivePeerClose = Boolean(
+      notifyPeerClose
+      && !this.disposed
+      && this._isMobile()
+      && wasActive
+      && neighbor
+    );
+    if (isMobileActivePeerClose) {
+      this._dismissMobileKeyboard(entry);
+      this._dismissMobileKeyboard();
+    }
     this.panes.delete(paneId);
     this._paneLastFocusedAt.delete(paneId);
     this.workplaneState.positions.delete(paneId);
-    if (this.activePaneId === paneId) this.activePaneId = this.panes.keys().next().value || null;
-    if (this._localActivePaneId === paneId) this._localActivePaneId = null;
+    if (wasActive || this.activePaneId === paneId) {
+      this.activePaneId = neighbor?.paneId || this.panes.keys().next().value || null;
+    }
+    if (isMobileActivePeerClose && neighbor) {
+      this._localActivePaneId = neighbor.paneId;
+    } else if (this._localActivePaneId === paneId) {
+      this._localActivePaneId = null;
+    }
     if (this._pendingSelectPane === paneId) this._pendingSelectPane = null;
     if (this.nativeFocusRequest === paneId) this.nativeFocusRequest = null;
     if (this.nativeKeyboardPane === paneId) this.nativeKeyboardPane = null;
@@ -11945,7 +12153,29 @@ export class SeamWindowSession {
     entry.gitSlotObserver?.disconnect?.();
     entry.gitSlotObserver = null;
     this._teardownPaneRenderer(entry);
+    const prevParent = entry.el.parentElement;
     entry.el.remove();
+    if (isMobileActivePeerClose && neighbor && !this.parked && this.visible) {
+      if (neighbor.el && !neighbor.el.isConnected) {
+        if (prevParent?.classList?.contains('seam-split') && prevParent.isConnected && !prevParent.childElementCount) {
+          prevParent.append(neighbor.el);
+        } else if (this.treeHost?.isConnected) {
+          this.treeHost.append(neighbor.el);
+        }
+      }
+      this._syncMobileViewportTransform(neighbor);
+      this._syncActivePaneState();
+      this._renderLeaseBar();
+      this._renderPaneTakeovers();
+      this._renderMobilePaneBar();
+      this._publishContext();
+      this._syncInputGates();
+      this._emitPanesChanged();
+      const paneLabel = this._resolvePaneDisplayLabel(neighbor);
+      this._closeMobilePaneDrawer();
+      this.onMobilePaneClosed?.({ paneId, nextPaneId: neighbor.paneId, paneLabel });
+      this._showNonBlockingToast(`当前窗格已关闭，已切换到 ${paneLabel}`);
+    }
     this._scheduleNativeGeometry();
   }
 
