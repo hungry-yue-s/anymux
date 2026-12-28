@@ -131,6 +131,7 @@ struct PanelWebView: NSViewRepresentable {
         configuration.websiteDataStore = model.usesIsolatedWebData ? .nonPersistent() : .default()
 
         let webView = PanelWKWebView(frame: .zero, configuration: configuration)
+        webView.panelEndpoint = model.endpoint.url
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsMagnification = true
@@ -634,6 +635,7 @@ struct PanelWebView: NSViewRepresentable {
             height: Double
         ) -> WKWebView {
             let child = PanelWKWebView(frame: .zero, configuration: configuration)
+            child.panelEndpoint = endpoint.url
             child.navigationDelegate = self
             child.uiDelegate = self
             child.allowsMagnification = true
@@ -715,9 +717,12 @@ struct PanelWebView: NSViewRepresentable {
 
 @MainActor
 final class PanelWKWebView: WKWebView {
+    var panelEndpoint: URL?
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if modifiers == .command, key == "v", pasteFinderFiles() { return true }
         let commandOnly = modifiers.contains(.command) &&
             !modifiers.contains(.option) && !modifiers.contains(.control)
         let isPaneShortcut = commandOnly &&
@@ -731,6 +736,41 @@ final class PanelWKWebView: WKWebView {
             return true
         }
         return super.performKeyEquivalent(with: event)
+    }
+
+    private func pasteFinderFiles() -> Bool {
+        guard let responder = window?.firstResponder as? NSView, responder.isDescendant(of: self),
+              let panelEndpoint, let url, PanelEndpointResolver.isAllowedPrimaryDocument(url, as: panelEndpoint)
+        else { return false }
+        let board = NSPasteboard.general
+        guard board.availableType(from: [.fileURL]) != nil else { return false }
+        let change = board.changeCount
+        let selection = TerminalFilePaste.resolve(files: TerminalFilePaste.urls(from: board),
+                                                  text: board.string(forType: .string) ?? "", allowUpload: true)
+        let paths: String
+        switch selection {
+        case .text, .images: return false
+        case .paths(let value): paths = value
+        case .invalid: paths = ""
+        }
+        // WebKit hides Finder paths. Forward this keystroke only to a focused xterm,
+        // keeping normal WebKit paste available to editors and other controls.
+        callAsyncJavaScript(TerminalFilePaste.webPasteScript,
+                            arguments: ["paths": paths, "page": url.absoluteString],
+                            in: nil, in: .defaultClient) { [weak self, weak responder] result in
+            guard let self, let responder, self.window?.firstResponder === responder,
+                  self.url == url, NSPasteboard.general.changeCount == change else { return }
+            guard case .success(let value) = result, let handled = value as? Bool else {
+                NSSound.beep()
+                return
+            }
+            if !handled {
+                NSApp.sendAction(#selector(NSText.paste(_:)), to: responder, from: self)
+            } else if paths.isEmpty {
+                NSSound.beep()
+            }
+        }
+        return true
     }
 
     private func dispatchPaneShortcut(key: String, shift: Bool) {

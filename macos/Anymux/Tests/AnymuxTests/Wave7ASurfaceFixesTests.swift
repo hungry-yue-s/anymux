@@ -198,7 +198,7 @@ struct Wave7ASurfaceFixesTests {
             )
         }
 
-        // Finder copy non-image file with Finder icon TIFF -> paste text (never upload icon!)
+        // Finder file with icon TIFF -> paste its absolute path.
         try expect(
             NativeTerminalSurface.decidePaste(
                 text: "readme.md",
@@ -206,7 +206,7 @@ struct Wave7ASurfaceFixesTests {
                 hasImageData: true,
                 html: nil,
                 allowUpload: true
-            ) == .pasteText,
+            ) == .pastePaths("/tmp/readme.md"),
             "Finder copy of non-image file must never upload Finder TIFF icon"
         )
     }
