@@ -2337,7 +2337,7 @@ describe('mobile Git Master-Detail, narrow-screen actions, icon alignment & fall
     expect(context.doc.body.classList.contains('blk-sheet-open')).toBe(false);
   });
 
-  it('executes mobile Git More ContextMenu actions with real SVG icons/label and clears git-mobile-detail on openFile', async () => {
+  it('executes mobile Git More ContextMenu actions with real SVG icons/label and preserves git-mobile-detail on openFile (A-GIT-3)', async () => {
     const context = setup();
     Object.defineProperty(context.win, 'innerWidth', { value: 375, configurable: true });
     context.win.eval(ICONS_JS);
@@ -2380,7 +2380,7 @@ describe('mobile Git Master-Detail, narrow-screen actions, icon alignment & fall
     await settled();
     expect(context.send).toHaveBeenCalledWith('POST', '/api/git/sync', expect.objectContaining({ action: 'push' }));
 
-    // Enter mobile file detail, then click "打开文件" -> clears git-mobile-detail from AnymuxBackStack (no ghost stack item)
+    // Enter mobile file detail, then click "打开文件" -> preserves git-mobile-detail so modal close returns cleanly (A-GIT-3)
     frame.querySelector('.git-file[data-path="notes.md"]').click();
     await settled();
     expect(frame.querySelector('.git-block').classList.contains('is-mobile-detail-open')).toBe(true);
@@ -2390,8 +2390,8 @@ describe('mobile Git Master-Detail, narrow-screen actions, icon alignment & fall
     expect(openFileBtn).not.toBeNull();
     openFileBtn.click();
     expect(openFileSpy).toHaveBeenCalledWith('/repo/notes.md', null);
-    expect(frame.querySelector('.git-block').classList.contains('is-mobile-detail-open')).toBe(false);
-    expect(context.win.AnymuxBackStack.list().some((e) => e.id.startsWith('git-mobile-detail:'))).toBe(false);
+    expect(frame.querySelector('.git-block').classList.contains('is-mobile-detail-open')).toBe(true);
+    expect(context.win.AnymuxBackStack.list().some((e) => e.id.startsWith('git-mobile-detail:'))).toBe(true);
   });
 });
 
@@ -2640,5 +2640,442 @@ describe('commit message Markdown rendering', () => {
     expect(C2.frame().querySelector('.git-commit-card h3').textContent).toBe('next');
     expect(C2.frame().querySelector('.git-commit-message pre.git-commit-body').textContent).toBe('plain next');
     expect(C2.frame().querySelector('.git-commit-md')).toBeNull();
+  });
+});
+
+describe('mobile Git preview audit fixes & B-GIT-1 Option 1 step-by-step navigation', () => {
+  function setupMobileDock(answers = {}) {
+    dom = new JSDOM(
+      '<!doctype html><body><div class="ms-app mode-terminal"><main class="ms-main"><div class="terminal-view"></div></main></div></body>',
+      { url: 'https://panel.test/#/terminal', runScripts: 'outside-only' },
+    );
+    const win = dom.window;
+    const doc = win.document;
+    Object.defineProperty(win, 'innerWidth', { value: 375, configurable: true });
+    Object.defineProperty(doc, 'visibilityState', { value: 'visible', configurable: true });
+    win.HTMLElement.prototype.scrollIntoView = () => {};
+    win.Api = { activeServerId: () => 'local', nodeUrl: (_id, path) => '/n/x' + path };
+    win.Auth = { headers: () => ({}), wsTokenParam: () => 'token=t' };
+    win.fetch = vi.fn(async (url) => {
+      const s = String(url);
+      if (s.includes('/api/files/info')) {
+        const parsed = new URL(s, 'https://panel.test');
+        const absPath = parsed.searchParams.get('path') || '/repo/notes.md';
+        return {
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: { absPath, isText: true, isMarkdown: false, size: 12, mtimeMs: 1 },
+          }),
+        };
+      }
+      if (s.includes('/api/files/content')) {
+        return {
+          status: 200,
+          json: async () => ({ success: true, data: { content: 'disk content\n', language: null } }),
+        };
+      }
+      throw new Error('Unexpected fetch: ' + s);
+    });
+    win.eval(fs.readFileSync('plugins/ui/client/js/icon-registry.js', 'utf8'));
+    win.eval(fs.readFileSync('plugins/ui/client/js/mobile-ui.js', 'utf8'));
+    win.eval(fs.readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
+    win.eval(PREVIEW);
+    win.eval(HOST);
+    win.eval(BLOCKS);
+    win.TerminalTarget = { serverId: 'local', sessionId: '$0', windowId: '@0' };
+    win.state = { currentPane: '%1' };
+    win.FilePreview.switchDockContext('local', '@0', INSTANCE);
+
+    const statusData = {
+      root: '/repo', branch: 'main', upstream: null, ahead: 0, behind: 0, detached: false,
+      head: { hash: COMMIT, subject: 'second' },
+      files: [{ path: 'notes.md', staged: false, unstaged: true, index: ' ', worktree: 'M' }],
+    };
+    const get = vi.fn(async (path, query) => {
+      if (answers[path]) return answers[path](query);
+      if (path === '/api/git/status') return JSON.parse(JSON.stringify(statusData));
+      if (path === '/api/git/diff') return { diff: NOTES_DIFF };
+      if (path === '/api/git/log') {
+        return {
+          rows: [{
+            graph: '* ',
+            commit: {
+              hash: COMMIT,
+              short: 'c1c1c1c',
+              refs: ['HEAD -> main', 'tag: v1.0', 'origin/main'],
+              subject: 'second',
+              author: 'T',
+              date: 'now',
+            },
+          }],
+        };
+      }
+      if (path === '/api/git/show') {
+        return {
+          diff: COMMIT + '\nT <t@e>\nnow\n\nsecond\n\n' + NOTES_DIFF + OLD_DIFF,
+          files: [
+            { path: 'notes.md', from: null, status: 'M', added: 1, removed: 1, binary: false },
+            { path: 'old.txt', from: null, status: 'D', added: 0, removed: 1, binary: false },
+          ],
+        };
+      }
+      if (path === '/api/git/file') return { isText: true, isImage: false, content: 'text of ' + query.rev, size: 3, tooLarge: false };
+      throw new Error('Unexpected ' + path);
+    });
+    const send = vi.fn(async () => ({}));
+    win.Blocks.ui.client = () => ({ get, send, url: (p) => '/n/x' + p });
+    win.eval(WORKSPACE_BLOCKS);
+    win.FilePreview.renderInto = vi.fn(async (box, source) => {
+      box.textContent = 'rendered ' + (source.name || source.path);
+      return true;
+    });
+    return { win, doc, get, send, statusData };
+  }
+
+  it('does not push phantom git-mobile-detail onto AnymuxBackStack when restored hidden with params.commit (A-GIT-1)', async () => {
+    const { win } = setupMobileDock();
+    expect(win.FilePreview.isMobileDrawerOpen()).toBe(false);
+
+    // Restore a Git block silently via applyServerScope while the mobile drawer is closed, with a saved commit hash
+    win.BlockHost.applyServerScope('local', '@0', {
+      activeKey: null,
+      items: [{ kind: 'git', persistKey: '/repo-hidden', params: { path: '/repo-hidden', commit: COMMIT }, mode: 'dock' }],
+    });
+    expect(win.AnymuxBackStack.depth()).toBe(0);
+
+    // Wait past RESTORED_LOAD_DELAY_MS (800ms) so background load + pendingCommit finish while still hidden
+    await new Promise((r) => setTimeout(r, 900));
+    await settled();
+
+    expect(win.FilePreview.isMobileDrawerOpen()).toBe(false);
+    expect(win.AnymuxBackStack.depth()).toBe(0);
+    expect(win.AnymuxBackStack.list()).toEqual([]);
+
+    // Also update params.commit while still hidden -> still zero phantom BackStack entries
+    const inst = win.BlockHost._test.instances()[0];
+    inst.impl.update({ commit: COMMIT });
+    await settled();
+    expect(win.AnymuxBackStack.depth()).toBe(0);
+  });
+
+  it('unwinds File Modal -> Single File Diff -> Commit Overview -> Commit List -> Close Drawer via UI buttons and suspends/restores on tab switch (B-GIT-1 Option 1, A-GIT-3, A-GIT-5)', async () => {
+    const { win, doc } = setupMobileDock();
+    await win.FilePreview.openDocked('/repo/README.md', '%1');
+    win.BlockHost.open('git', { path: '/repo' });
+    await settled();
+
+    const frame = win.BlockHost._test.instances()[0].frame;
+    expect(win.FilePreview.isMobileDrawerOpen()).toBe(true);
+    expect(win.AnymuxBackStack.list().map((e) => e.id)).toEqual(['fp-mobile-drawer']);
+
+    // 1. Enter History -> Commit Overview -> pushes git-mobile-detail
+    const histBtn = [...frame.querySelectorAll('button')].find((b) => b.textContent.trim() === '历史');
+    histBtn.click();
+    await settled();
+    frame.querySelector('.git-log-row.has-commit').click();
+    await settled();
+    expect(win.AnymuxBackStack.list().map((e) => e.id)).toEqual([
+      'fp-mobile-drawer',
+      expect.stringMatching(/^git-mobile-detail:/),
+    ]);
+
+    // 2. Click a commit file -> Single File Diff -> pushes git-mobile-file
+    const notesRow = [...frame.querySelectorAll('.git-commit-file-list .git-file')].find((r) => r.textContent.includes('notes.md'));
+    expect(notesRow).toBeTruthy();
+    notesRow.click();
+    await settled();
+    expect(frame.querySelector('.git-commit-file-bar')).not.toBeNull();
+    expect(win.AnymuxBackStack.list().map((e) => e.id)).toEqual([
+      'fp-mobile-drawer',
+      expect.stringMatching(/^git-mobile-detail:/),
+      expect.stringMatching(/^git-mobile-file:/),
+    ]);
+
+    // 2b. A-GIT-5: Switching dock tab to README.md clears git-mobile-* entries while preserving commit/file DOM; returning restores both
+    const readmeTab = [...doc.querySelectorAll('.fp-dock-tab')].find((t) => t.textContent.includes('README.md'));
+    readmeTab.click();
+    await settled();
+    expect(win.AnymuxBackStack.list().map((e) => e.id)).toEqual(['fp-mobile-drawer']);
+
+    const gitTab = [...doc.querySelectorAll('.fp-dock-tab')].find((t) => t.textContent.includes('Git') || t.textContent.includes('repo'));
+    gitTab.click();
+    await settled();
+    expect(frame.querySelector('.git-commit-file-bar')).not.toBeNull();
+    expect(win.AnymuxBackStack.list().map((e) => e.id)).toEqual([
+      'fp-mobile-drawer',
+      expect.stringMatching(/^git-mobile-detail:/),
+      expect.stringMatching(/^git-mobile-file:/),
+    ]);
+
+    // 3. Click "打开磁盘上的这个文件" -> mounts visible file modal without wiping git-mobile-detail/git-mobile-file
+    const openDiskBtn = frame.querySelector('.git-commit-file-bar button[aria-label="打开磁盘上的这个文件"]');
+    expect(openDiskBtn).not.toBeNull();
+    openDiskBtn.click();
+    await settled();
+    const modal = doc.querySelector('.fp-overlay:not(.fp-side)');
+    expect(modal).not.toBeNull();
+    expect(win.AnymuxBackStack.list().map((e) => e.id)).toEqual([
+      'fp-mobile-drawer',
+      expect.stringMatching(/^git-mobile-detail:/),
+      expect.stringMatching(/^git-mobile-file:/),
+      'fp-mobile-modal',
+    ]);
+
+    // 4a. UI Back step 1: close Modal -> returns to Single File Diff
+    modal.querySelector('.fp-btn-close').click();
+    await settled();
+    expect(doc.querySelector('.fp-overlay:not(.fp-side)')).toBeNull();
+    expect(frame.querySelector('.git-commit-file-bar')).not.toBeNull();
+    expect(win.AnymuxBackStack.list().map((e) => e.id)).toEqual([
+      'fp-mobile-drawer',
+      expect.stringMatching(/^git-mobile-detail:/),
+      expect.stringMatching(/^git-mobile-file:/),
+    ]);
+
+    // 4b. UI Back step 2: click "< 全部文件" -> returns to Commit Overview
+    const allFilesBtn = [...frame.querySelectorAll('.git-commit-file-bar button')].find((b) => b.textContent.includes('全部文件'));
+    expect(allFilesBtn).toBeTruthy();
+    allFilesBtn.click();
+    expect(frame.querySelector('.git-commit-file-bar')).toBeNull();
+    expect(frame.querySelector('.git-block').classList.contains('is-mobile-detail-open')).toBe(true);
+    expect(win.AnymuxBackStack.list().map((e) => e.id)).toEqual([
+      'fp-mobile-drawer',
+      expect.stringMatching(/^git-mobile-detail:/),
+    ]);
+
+    // 4c. UI Back step 3: click "< 返回列表" -> returns to Commit List
+    frame.querySelector('.git-mobile-detail-bar .git-mobile-back-btn').click();
+    expect(frame.querySelector('.git-block').classList.contains('is-mobile-detail-open')).toBe(false);
+    expect(win.AnymuxBackStack.list().map((e) => e.id)).toEqual(['fp-mobile-drawer']);
+
+    // 4d. UI Back step 4: click drawer "< 终端" -> closes drawer with zero leaked sentinels
+    doc.querySelector('.fp-mobile-drawer-close').click();
+    expect(win.FilePreview.isMobileDrawerOpen()).toBe(false);
+    expect(win.AnymuxBackStack.depth()).toBe(0);
+  });
+
+  it('unwinds File Modal -> Single File Diff -> Commit Overview -> Commit List -> Close Drawer via browser popstate (B-GIT-1 Option 1)', async () => {
+    const { win, doc } = setupMobileDock();
+    win.BlockHost.open('git', { path: '/repo' });
+    await settled();
+    const frame = win.BlockHost._test.instances()[0].frame;
+
+    [...frame.querySelectorAll('button')].find((b) => b.textContent.trim() === '历史').click();
+    await settled();
+    frame.querySelector('.git-log-row.has-commit').click();
+    await settled();
+    frame.querySelector('.git-commit-file-list .git-file').click();
+    await settled();
+    frame.querySelector('.git-commit-file-bar button[aria-label="打开磁盘上的这个文件"]').click();
+    await settled();
+
+    expect(doc.querySelector('.fp-overlay:not(.fp-side)')).not.toBeNull();
+    expect(win.AnymuxBackStack.depth()).toBe(4);
+
+    // Wait out any pending 0ms recycle timers so popstate events represent genuine hardware Back presses
+    await new Promise((r) => setTimeout(r, 30));
+
+    // Pop 1: File Modal -> Single File Diff
+    win.dispatchEvent(new win.PopStateEvent('popstate', { state: null }));
+    await settled();
+    expect(doc.querySelector('.fp-overlay:not(.fp-side)')).toBeNull();
+    expect(frame.querySelector('.git-commit-file-bar')).not.toBeNull();
+    expect(win.AnymuxBackStack.depth()).toBe(3);
+
+    // Pop 2: Single File Diff -> Commit Overview
+    win.dispatchEvent(new win.PopStateEvent('popstate', { state: null }));
+    expect(frame.querySelector('.git-commit-file-bar')).toBeNull();
+    expect(frame.querySelector('.git-block').classList.contains('is-mobile-detail-open')).toBe(true);
+    expect(win.AnymuxBackStack.depth()).toBe(2);
+
+    // Pop 3: Commit Overview -> Commit List
+    win.dispatchEvent(new win.PopStateEvent('popstate', { state: null }));
+    expect(frame.querySelector('.git-block').classList.contains('is-mobile-detail-open')).toBe(false);
+    expect(win.AnymuxBackStack.depth()).toBe(1);
+
+    // Pop 4: Commit List -> Close Drawer (zero leaked sentinels)
+    win.dispatchEvent(new win.PopStateEvent('popstate', { state: null }));
+    expect(win.FilePreview.isMobileDrawerOpen()).toBe(false);
+    expect(win.AnymuxBackStack.depth()).toBe(0);
+  });
+
+  it('offsets bringUp scroll and preview height by .git-mobile-detail-bar height so commit file bar does not hide under detail header (A-GIT-4)', async () => {
+    const { win } = setupMobileDock();
+    win.BlockHost.open('git', { path: '/repo' });
+    await settled();
+    const frame = win.BlockHost._test.instances()[0].frame;
+
+    [...frame.querySelectorAll('button')].find((b) => b.textContent.trim() === '历史').click();
+    await settled();
+    frame.querySelector('.git-log-row.has-commit').click();
+    await settled();
+
+    const detail = frame.querySelector('.git-log-detail');
+    Object.defineProperty(detail, 'clientHeight', { value: 640, configurable: true });
+    detail.getBoundingClientRect = () => ({ top: 48, bottom: 688, height: 640, left: 0, right: 375, width: 375 });
+    const detailBar = detail.querySelector('.git-mobile-detail-bar');
+    Object.defineProperty(detailBar, 'offsetHeight', { value: 53, configurable: true });
+    detailBar.getBoundingClientRect = () => ({ top: 48, bottom: 101, height: 53, left: 0, right: 375, width: 375 });
+
+    // Stub getBoundingClientRect for future .git-commit-file-bar nodes
+    const origGetRect = win.HTMLElement.prototype.getBoundingClientRect;
+    win.HTMLElement.prototype.getBoundingClientRect = function () {
+      if (this.classList && this.classList.contains('git-commit-file-bar')) {
+        return { top: 200 - detail.scrollTop, bottom: 244 - detail.scrollTop, height: 44, left: 0, right: 375, width: 375 };
+      }
+      return origGetRect.call(this);
+    };
+
+    try {
+      detail.scrollTop = 0;
+      frame.querySelector('.git-commit-file-list .git-file').click();
+      await settled();
+      const gitBlockEl = frame.querySelector('.git-block');
+      expect(gitBlockEl.style.getPropertyValue('--git-detail-bar-h')).toBe('53px');
+      // detail.scrollTop = 0 + (200 - 48 - 53 - 8) = 91 -> barEl visual top = 200 - 91 = 109 >= detailBar.bottom (101)
+      expect(detail.scrollTop).toBe(91);
+
+      // Switch to 预览 mode inside .git-commit-diffs -> preview height also accounts for detailBarH (53px)
+      const previewBtn = [...frame.querySelectorAll('.git-commit-diffs .git-view-switch button')].find((b) => b.textContent.trim() === '预览');
+      expect(previewBtn).toBeTruthy();
+      previewBtn.click();
+      await settled();
+      const previewBox = frame.querySelector('.git-commit-diffs .git-preview');
+      expect(previewBox).not.toBeNull();
+      expect(parseInt(previewBox.style.height, 10)).toBe(640 - 53 - 28);
+    } finally {
+      win.HTMLElement.prototype.getBoundingClientRect = origGetRect;
+    }
+  });
+
+  it('preserves expanded history limit and commit detail scrollTop across background status polls (A-GIT-7)', async () => {
+    const logLimits = [];
+    let dirtyFlag = false;
+    const rows300 = Array.from({ length: 300 }, (_, i) => ({
+      graph: '* ',
+      commit: {
+        hash: (i === 0 ? COMMIT : ('c' + String(i).padStart(39, '0'))),
+        short: 'c' + String(i).padStart(6, '0'),
+        refs: i === 0 ? ['HEAD -> main'] : [],
+        subject: 'commit ' + i,
+        author: 'T',
+        date: 'now',
+      },
+    }));
+    const context = setup({
+      '/api/git/status': () => ({
+        root: '/repo',
+        branch: 'main',
+        upstream: null,
+        ahead: 0,
+        behind: 0,
+        detached: false,
+        head: { hash: COMMIT, subject: 'second' },
+        files: dirtyFlag
+          ? [{ path: 'notes.md', staged: false, unstaged: true, index: ' ', worktree: 'M' }, { path: 'extra.txt', staged: false, unstaged: true, untracked: true, index: '?', worktree: '?' }]
+          : [{ path: 'notes.md', staged: false, unstaged: true, index: ' ', worktree: 'M' }],
+      }),
+      '/api/git/log': (q) => {
+        logLimits.push(Number(q.limit));
+        return { rows: rows300 };
+      },
+    });
+    await settled();
+    context.press('历史');
+    await settled();
+    expect(logLimits).toEqual([300]);
+
+    // Load more -> lastLogLimit becomes 800
+    const loadMoreBtn = [...context.frame().querySelectorAll('button')].find((b) => b.textContent.trim() === '加载更多');
+    expect(loadMoreBtn).toBeTruthy();
+    loadMoreBtn.click();
+    await settled();
+    expect(logLimits.at(-1)).toBe(800);
+
+    // Open commit detail and scroll down inside detail
+    context.frame().querySelector('.git-log-row.has-commit').click();
+    await settled();
+    const detail = context.frame().querySelector('.git-log-detail');
+    detail.scrollTop = 240;
+
+    // Trigger changed status poll on focus -> must preserve limit 800 (not 300) AND detail.scrollTop = 240
+    dirtyFlag = true;
+    context.win.dispatchEvent(new context.win.Event('focus'));
+    await settled();
+    expect(logLimits.at(-1)).toBe(800);
+    expect(context.frame().querySelector('.git-log-detail').scrollTop).toBe(240);
+  });
+
+  it('wires openActionDialog and openRefMenuFor to AnymuxBackStack and skips mobile dialog autofocus (A-GIT-12)', async () => {
+    const { win, doc } = setupMobileDock();
+    win.BlockHost.open('git', { path: '/repo' });
+    await settled();
+    const frame = win.BlockHost._test.instances()[0].frame;
+
+    [...frame.querySelectorAll('button')].find((b) => b.textContent.trim() === '历史').click();
+    await settled();
+
+    // 1. openRefMenuFor pushes L3 git-popover and closes via Back without closing drawer/detail
+    const refMoreBtn = frame.querySelector('.git-ref-more');
+    expect(refMoreBtn).not.toBeNull();
+    refMoreBtn.click();
+    expect(refMoreBtn.getAttribute('aria-expanded')).toBe('true');
+    expect(win.AnymuxBackStack.top().id).toMatch(/^git-popover:/);
+    expect(win.AnymuxBackStack.top().level).toBe(3);
+    expect(win.AnymuxBackStack.handleBack()).toBe(true);
+    expect(refMoreBtn.getAttribute('aria-expanded')).toBe('false');
+    expect(win.FilePreview.isMobileDrawerOpen()).toBe(true);
+
+    // 2. Open commit detail -> Commit Context Menu -> "创建标签…" opens openActionDialog (L4) with no mobile autofocus
+    frame.querySelector('.git-log-row.has-commit').click();
+    await settled();
+    frame.querySelector('.git-commit-more-btn').click();
+    const tagItem = [...doc.querySelectorAll('.git-tool-menu [role="menuitem"]')].find((b) => b.textContent.includes('创建标签'));
+    expect(tagItem).toBeTruthy();
+    tagItem.click();
+    await settled();
+
+    const dialog = doc.querySelector('.git-action-dialog');
+    expect(dialog).not.toBeNull();
+    const dialogInput = dialog.querySelector('input');
+    await new Promise((r) => setTimeout(r, 10));
+    expect(doc.activeElement).not.toBe(dialogInput);
+    expect(win.AnymuxBackStack.top().id).toMatch(/^git-action-dialog:/);
+    expect(win.AnymuxBackStack.top().level).toBe(4);
+
+    // Back closes only openActionDialog while keeping commit detail intact
+    expect(win.AnymuxBackStack.handleBack()).toBe(true);
+    await settled();
+    expect(doc.querySelector('.git-action-dialog')).toBeNull();
+    expect(frame.querySelector('.git-block').classList.contains('is-mobile-detail-open')).toBe(true);
+  });
+
+  it('cleans up drawer and git-mobile back entries without calling history.back() when leaving route via switchDockContext(null) / hashchange', async () => {
+    const { win } = setupMobileDock();
+    const backSpy = vi.spyOn(win.history, 'back');
+    const goSpy = vi.spyOn(win.history, 'go');
+
+    win.BlockHost.open('git', { path: '/repo' });
+    await settled();
+    const frame = win.BlockHost._test.instances()[0].frame;
+
+    [...frame.querySelectorAll('button')].find((b) => b.textContent.trim() === '历史').click();
+    await settled();
+    frame.querySelector('.git-log-row.has-commit').click();
+    await settled();
+    frame.querySelector('.git-commit-file-list .git-file').click();
+    await settled();
+    expect(win.AnymuxBackStack.depth()).toBe(3);
+
+    // Route change leaves #/terminal to #/settings -> ms-app tears down dock context(null, null)
+    win.location.hash = '#/settings';
+    win.dispatchEvent(new win.HashChangeEvent('hashchange'));
+    win.FilePreview.switchDockContext(null, null);
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(win.AnymuxBackStack.depth()).toBe(0);
+    expect(backSpy).not.toHaveBeenCalled();
+    expect(goSpy).not.toHaveBeenCalled();
   });
 });

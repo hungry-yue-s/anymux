@@ -49,6 +49,17 @@
     _recycleFromHref = '';
   }
 
+  function consumeOnePendingRecycle() {
+    if (_pendingRecycle <= 0) return false;
+    _pendingRecycle -= 1;
+    if (_pendingRecycle === 0) {
+      cancelPendingRecycle();
+    } else if (_suspendRecycleDepth === 0 && _recycleTimer === null) {
+      _recycleTimer = setTimeout(flushPendingRecycle, 0);
+    }
+    return true;
+  }
+
   function bumpSuppress(count) {
     if (count <= 0) return;
     _suppressPopCount += count;
@@ -127,9 +138,7 @@
   }
 
   function consumePendingSentinel() {
-    if (_pendingRecycle <= 0) return false;
-    cancelPendingRecycle();
-    return true;
+    return consumeOnePendingRecycle();
   }
 
   function suspendRecycle() {
@@ -182,9 +191,9 @@
 
     if (!isAndroidBridge() && global.history) {
       if (_pendingRecycle > 0 && typeof global.history.replaceState === 'function') {
-        // Reuse the pending sentinel slot instead of firing async history.back()
+        // Reuse one pending sentinel slot instead of firing async history.back()
         // followed by pushState, which would race and pop the new overlay.
-        cancelPendingRecycle();
+        consumeOnePendingRecycle();
         try {
           global.history.replaceState({ __anymuxBack: id, __anymuxSeq: entry.seq }, '');
           entry.hasSentinel = true;

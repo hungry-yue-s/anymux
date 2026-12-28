@@ -59,4 +59,32 @@ describe('file modal beside workbench tool tabs', () => {
     expect(registration.dispose).toHaveBeenCalledOnce();
   });
 
+  it('keeps file modals opened from inside the mobile dock drawer stacked above the drawer (A-GIT-2)', () => {
+    const filesCss = readFileSync('plugins/files/client/css/files.css', 'utf8');
+    const mobileFilesCss = readFileSync('plugins/files/client/css/mobile-files.css', 'utf8');
+    const dom = new JSDOM(
+      '<!doctype html><html><head><style>' + filesCss + '\n' + mobileFilesCss + '</style></head>'
+      + '<body class="fp-mobile-drawer-open">'
+      + '<div class="fp-overlay fp-side fp-dock fp-dock-mobile-drawer"></div>'
+      + '<div class="fp-overlay"></div>'
+      + '</body></html>',
+      { url: 'https://panel.test' },
+    );
+    const win = dom.window;
+    Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
+    win.matchMedia = (q) => ({ matches: q.includes('767px'), media: q });
+    const drawer = win.document.querySelector('.fp-dock-mobile-drawer');
+    const modal = win.document.querySelector('.fp-overlay:not(.fp-side)');
+    expect(filesCss).toMatch(/\.fp-dock\.fp-dock-mobile-drawer\s*\{[^}]*z-index:\s*var\(--z-mobile-drawer,\s*12000\)/);
+    expect(mobileFilesCss).toMatch(/body\.fp-mobile-drawer-open\s*>\s*\.fp-overlay:not\(\.fp-side\):not\(\.fp-chooser\)/);
+    expect(mobileFilesCss).toMatch(/body\.fp-mobile-drawer-closing\s*>\s*\.fp-overlay:not\(\.fp-side\):not\(\.fp-chooser\)[\s\S]*z-index:\s*12600/);
+    const stripped = mobileFilesCss.replace(/@media[^{]*\{([\s\S]*)\}\s*$/m, '$1');
+    const style = win.document.createElement('style');
+    style.textContent = stripped;
+    win.document.head.appendChild(style);
+    expect(win.getComputedStyle(modal).zIndex).toBe('12600');
+    expect(Number(win.getComputedStyle(modal).zIndex)).toBeGreaterThan(12000);
+    expect(drawer).not.toBeNull();
+    win.close();
+  });
 });

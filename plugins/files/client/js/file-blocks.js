@@ -117,6 +117,7 @@
     function markDirty() {
       if (dirty) return;
       dirty = true;
+      wrap.setAttribute('data-fp-dirty', '1');
       status.textContent = '● 未保存';
       status.classList.add('is-dirty');
     }
@@ -128,6 +129,7 @@
       }).then(function (data) {
         expected = { mtimeMs: data.mtimeMs, size: data.size };
         dirty = false;
+        wrap.removeAttribute('data-fp-dirty');
         done();
         toast('已保存 ' + (file.filename || ''));
         refresh();
@@ -137,6 +139,8 @@
         status.classList.add('is-error');
       });
     }
+    wrap.__fpEditorDirty = function () { return dirty; };
+    wrap.__fpEditorCancel = cancel;
     function cancel() {
       if (!dirty) { refresh(); return; }
       confirmAction({ title: '放弃未保存的修改？', confirmLabel: '放弃', danger: true }).then(function (ok) { if (ok) refresh(); });

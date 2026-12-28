@@ -729,8 +729,79 @@
 
     var wrapDiff = api.params.wrapDiff !== false;
     var mobileDetailOpen = false;
+    var mobileDetailPushed = false;
+    var mobileDetailLabel = '返回列表';
     var MOBILE_DETAIL_BACK_ID = 'git-mobile-detail:' + api.id;
+    var mobileFileOpen = false;
+    var mobileFilePushed = false;
+    var mobileFileCloseFn = null;
+    var MOBILE_FILE_BACK_ID = 'git-mobile-file:' + api.id;
     var lastMobileMode = isMobileMode();
+
+    function canUseDetailBackStack() {
+      if (!isMobileMode()) return false;
+      if (!root || !root.isConnected) return false;
+      if (root.closest && root.closest('[hidden], [data-fp-parked], .fp-dock-mobile-drawer-closing')) return false;
+      if (api && typeof api.isVisible === 'function' && !api.isVisible()) return false;
+      if (window.FilePreview && typeof window.FilePreview.isMobileDrawerOpen === 'function') {
+        var dockEl = root.closest ? root.closest('.fp-dock') : null;
+        if (dockEl && !window.FilePreview.isMobileDrawerOpen()) return false;
+      }
+      return true;
+    }
+
+    function clearDetailBackStack(removeOpts) {
+      var bs = window.AnymuxBackStack;
+      if (bs && typeof bs.remove === 'function') {
+        if (mobileFilePushed) {
+          mobileFilePushed = false;
+          bs.remove(MOBILE_FILE_BACK_ID, removeOpts);
+        }
+        if (mobileDetailPushed) {
+          mobileDetailPushed = false;
+          bs.remove(MOBILE_DETAIL_BACK_ID, removeOpts);
+        }
+      } else {
+        mobileFilePushed = false;
+        mobileDetailPushed = false;
+      }
+    }
+
+    function syncMobileBackStack() {
+      var bs = window.AnymuxBackStack;
+      if (!canUseDetailBackStack() || !mobileDetailOpen) {
+        clearDetailBackStack({ fromPopstate: false });
+        return;
+      }
+      if (!bs || typeof bs.push !== 'function') return;
+      if (!bs.has || !bs.has(MOBILE_DETAIL_BACK_ID)) {
+        mobileDetailPushed = Boolean(bs.push({
+          id: MOBILE_DETAIL_BACK_ID,
+          level: 1,
+          label: mobileDetailLabel || '返回列表',
+          onBack: function () { closeMobileDetail({ fromPopstate: true }); },
+        }));
+      } else {
+        mobileDetailPushed = true;
+      }
+      if (mobileFileOpen && typeof mobileFileCloseFn === 'function') {
+        if (!bs.has || !bs.has(MOBILE_FILE_BACK_ID)) {
+          mobileFilePushed = Boolean(bs.push({
+            id: MOBILE_FILE_BACK_ID,
+            level: 1,
+            label: '全部文件',
+            onBack: function () {
+              if (typeof mobileFileCloseFn === 'function') mobileFileCloseFn({ fromPopstate: true });
+            },
+          }));
+        } else {
+          mobileFilePushed = true;
+        }
+      } else if (mobileFilePushed && typeof bs.remove === 'function') {
+        mobileFilePushed = false;
+        bs.remove(MOBILE_FILE_BACK_ID, { fromPopstate: false });
+      }
+    }
 
     function closeMobileDetail(opts) {
       var openNoteEditor = root.querySelector('.blk-diff-note-editor');
@@ -738,28 +809,21 @@
         if (typeof openNoteEditor.__closeNoteEditor === 'function') openNoteEditor.__closeNoteEditor({ restoreFocus: false });
         else openNoteEditor.remove();
       }
-      var wasOpen = mobileDetailOpen || root.classList.contains('is-mobile-detail-open');
       mobileDetailOpen = false;
+      mobileFileOpen = false;
+      mobileFileCloseFn = null;
       root.classList.remove('is-mobile-detail-open');
-      if (wasOpen && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
-        var removeOpts = { fromPopstate: Boolean(opts && opts.fromPopstate) };
-        if (opts && opts.syncHistory === false) removeOpts.syncHistory = false;
-        window.AnymuxBackStack.remove(MOBILE_DETAIL_BACK_ID, removeOpts);
-      }
+      var removeOpts = { fromPopstate: Boolean(opts && opts.fromPopstate) };
+      if (opts && opts.syncHistory === false) removeOpts.syncHistory = false;
+      clearDetailBackStack(removeOpts);
     }
 
     function openMobileDetail(label) {
       if (!isMobileMode()) return;
       mobileDetailOpen = true;
+      mobileDetailLabel = label || '返回列表';
       root.classList.add('is-mobile-master-detail', 'is-mobile-detail-open');
-      if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
-        window.AnymuxBackStack.push({
-          id: MOBILE_DETAIL_BACK_ID,
-          level: 1,
-          label: label || '返回列表',
-          onBack: function () { closeMobileDetail({ fromPopstate: true }); },
-        });
-      }
+      syncMobileBackStack();
     }
 
     function makeMobileBackButton(label) {
@@ -779,6 +843,7 @@
         closeMobileDetail({ fromPopstate: false });
       } else {
         root.classList.toggle('is-mobile-detail-open', mobile && mobileDetailOpen);
+        if (mobile && mobileDetailOpen) syncMobileBackStack();
       }
       if (mobile !== lastMobileMode) {
         lastMobileMode = mobile;
@@ -1113,7 +1178,7 @@
         }
         syncCommitButton();
         if (pendingCommit) show('history');
-        if (!historyView.hidden && (force || changed)) loadHistory();
+        if (!historyView.hidden && (force || changed)) loadHistory(lastLogLimit || 300);
         if (!changesView.hidden) acknowledgeWorktree();
         if (diagnostic) diagnostic({ code: 'GIT_LOAD_OK', renderMs: performance.now() - renderAt, count: data.files.length });
       }).catch(function (err) {
@@ -1200,9 +1265,14 @@
         window.AnymuxBackStack.push({ id: GIT_POPOVER_BACK_ID, level: 3, label: label || '关闭菜单', onBack: onBack });
       }
     }
-    function removePopoverBack(fromPopstate) {
+    function removePopoverBack(fromPopstateOrOpts) {
+      var opts = (fromPopstateOrOpts && typeof fromPopstateOrOpts === 'object')
+        ? fromPopstateOrOpts
+        : { fromPopstate: Boolean(fromPopstateOrOpts) };
+      var removeOpts = { fromPopstate: Boolean(opts.fromPopstate) };
+      if (opts.syncHistory === false) removeOpts.syncHistory = false;
       if (window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
-        window.AnymuxBackStack.remove(GIT_POPOVER_BACK_ID, { fromPopstate: Boolean(fromPopstate) });
+        window.AnymuxBackStack.remove(GIT_POPOVER_BACK_ID, removeOpts);
       }
     }
     function closeWorktreeMenu(opts) {
@@ -1215,7 +1285,7 @@
       ctxTrigger.setAttribute('aria-expanded', 'false');
       document.removeEventListener('mousedown', onWtOutside, true);
       document.removeEventListener('keydown', onWtKeydown, true);
-      removePopoverBack(opts && opts.fromPopstate);
+      removePopoverBack(opts);
     }
     function onWtOutside(e) {
       if (wtMenu && !wtMenu.contains(e.target) && !ctxTrigger.contains(e.target)) closeWorktreeMenu();
@@ -1594,7 +1664,6 @@
       }
       actions.appendChild(iconButton('file', '打开文件', function (e) {
         e.stopPropagation();
-        closeMobileDetail({ syncHistory: false });
         if (window.FilePreview) FilePreview.openFile(rootPath(file.path), null);
       }));
       row.append(badge, name, actions);
@@ -1763,7 +1832,6 @@
         cTitle.appendChild(el('strong', '', cParts.name));
         if (cParts.dir) cTitle.appendChild(el('span', 'blk-muted', cParts.dir.replace(/\/$/, '')));
         cHead.append(makeMobileBackButton('返回列表'), cTitle, el('span', 'blk-pill is-conflict', '合并冲突'), iconButton('file', '打开文件', function () {
-          closeMobileDetail({ syncHistory: false });
           if (window.FilePreview) FilePreview.openFile(rootPath(file.path), null);
         }));
         showConflictResolver(file, cHead);
@@ -1799,7 +1867,6 @@
         var stats = el('span', 'blk-diff-stats');
         var scope = el('span', 'blk-pill', staged ? '已暂存' : (file.untracked ? '新文件' : '工作区'));
         head.append(makeMobileBackButton('返回列表'), title, stats, scope, viewSwitch(versions, mode, side, fileKey, function () { showDiff(true); }), iconButton('file', '打开文件', function () {
-          closeMobileDetail({ syncHistory: false });
           if (window.FilePreview) FilePreview.openFile(rootPath(file.path), null);
         }));
         disposePreviews(main);
@@ -1932,7 +1999,7 @@
       branchBtn.setAttribute('aria-expanded', 'false');
       document.removeEventListener('mousedown', onOutside, true);
       document.removeEventListener('keydown', onBranchKeydown, true);
-      removePopoverBack(opts && opts.fromPopstate);
+      removePopoverBack(opts);
     }
     function onOutside(e) {
       if (branchMenu && !branchMenu.contains(e.target) && !branchBtn.contains(e.target)) closeBranchMenu();
@@ -2148,7 +2215,7 @@
       if (cur.trigger) cur.trigger.setAttribute('aria-expanded', 'false');
       document.removeEventListener('mousedown', onToolMenuOutside, true);
       document.removeEventListener('keydown', onToolMenuKeydown, true);
-      removePopoverBack(opts && opts.fromPopstate);
+      removePopoverBack(opts);
     }
     function onToolMenuOutside(e) {
       if (!activeToolMenu) return;
@@ -2194,11 +2261,11 @@
       return true;
     }
 
-    function closeAllMenus() {
-      closeRefMenu();
-      closeBranchMenu();
-      closeWorktreeMenu();
-      closeToolMenu();
+    function closeAllMenus(opts) {
+      closeRefMenu(opts);
+      closeBranchMenu(opts);
+      closeWorktreeMenu(opts);
+      closeToolMenu(opts);
     }
 
     function toggleModeMenu() {
@@ -2353,9 +2420,32 @@
         box.appendChild(row);
         overlay.appendChild(box);
         document.body.appendChild(overlay);
-        function finish(val) {
+        var finished = false;
+        var dialogBackId = 'git-action-dialog:' + api.id;
+        var dialogBackPushed = Boolean(
+          isMobileMode()
+          && window.AnymuxBackStack
+          && typeof window.AnymuxBackStack.push === 'function'
+          && window.AnymuxBackStack.push({
+            id: dialogBackId,
+            level: 4,
+            label: options.title || '操作确认',
+            onBack: function (info) {
+              finish(null, { fromPopstate: Boolean(info && info.source === 'popstate') });
+            },
+          })
+        );
+        function finish(val, finishOpts) {
+          if (finished) return;
+          finished = true;
           overlay.remove();
-          if (previous && previous.focus && previous.isConnected) previous.focus({ preventScroll: true });
+          if (dialogBackPushed && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+            dialogBackPushed = false;
+            window.AnymuxBackStack.remove(dialogBackId, { fromPopstate: Boolean(finishOpts && finishOpts.fromPopstate) });
+          }
+          if (!isMobileMode() && previous && previous.focus && previous.isConnected) {
+            previous.focus({ preventScroll: true });
+          }
           resolve(val);
         }
         overlay.addEventListener('mousedown', function (e) { if (e.target === overlay) finish(null); });
@@ -2366,7 +2456,10 @@
             finish(options.value ? options.value() : true);
           }
         });
-        setTimeout(function () { (box.querySelector('select,input') || ok).focus(); }, 0);
+        setTimeout(function () {
+          if (finished || isMobileMode()) return;
+          (box.querySelector('select,input') || ok).focus();
+        }, 0);
       });
     }
 
@@ -2697,7 +2790,7 @@
       }
     }
 
-    function closeRefMenu() {
+    function closeRefMenu(opts) {
       if (!openRefMenu) return;
       var menu = openRefMenu;
       var trigger = openRefButton;
@@ -2710,6 +2803,7 @@
       if (trigger) trigger.setAttribute('aria-expanded', 'false');
       document.removeEventListener('mousedown', onRefMenuOutside, true);
       document.removeEventListener('keydown', onRefMenuKeydown, true);
+      removePopoverBack(opts);
     }
     function onRefMenuOutside(e) {
       if (openRefMenu && !openRefMenu.contains(e.target) && (!openRefButton || !openRefButton.contains(e.target))) {
@@ -2738,6 +2832,7 @@
       openRefButton = trigger;
       document.addEventListener('mousedown', onRefMenuOutside, true);
       document.addEventListener('keydown', onRefMenuKeydown, true);
+      pushPopoverBack('关闭引用菜单', function () { closeRefMenu({ fromPopstate: true }); });
     }
 
     // --- history ---
@@ -2912,6 +3007,8 @@
       var previousLog = historyView.querySelector('.git-log');
       var previousDetail = historyView.querySelector('.git-log-detail');
       var listTop = previousLog ? previousLog.scrollTop : 0;
+      var detailTop = previousDetail ? previousDetail.scrollTop : 0;
+      var detailLeft = previousDetail ? previousDetail.scrollLeft : 0;
       var openHash = previousDetail && previousDetail.__openCommit;
       if (!compareMode && openHash && data.rows.some(function (row) { return row.commit && row.commit.hash === openHash; })) {
         detail = previousDetail;
@@ -3393,6 +3490,10 @@
       traceGraph(openHash);
       if (openHash) log.setAttribute('aria-activedescendant', api.id + '-commit-' + openHash);
       log.scrollTop = listTop;
+      if (openHash) {
+        detail.scrollTop = detailTop;
+        detail.scrollLeft = detailLeft;
+      }
       if (compareMode && compareBase && compareHead) {
         openCompare(compareBase, compareHead, { openDetail: true });
       }
@@ -3439,7 +3540,10 @@
         if (requested) {
           var requestedLine = commitRows.find(function (line) { return line.id === api.id + '-commit-' + pendingCommit; });
           pendingCommit = null;
-          if (requestedLine) { openCommit(requested.commit, requestedLine, { openDetail: true }); requestedLine.scrollIntoView({ block: 'nearest' }); }
+          if (requestedLine) {
+            openCommit(requested.commit, requestedLine, { openDetail: canUseDetailBackStack() });
+            requestedLine.scrollIntoView({ block: 'nearest' });
+          }
         }
       }
       if (pendingJumpToHead) {
@@ -3468,11 +3572,29 @@
         }
 
         function bringUp(barEl, preview) {
-          detail.scrollTop += barEl.getBoundingClientRect().top - detail.getBoundingClientRect().top - 8;
-          if (preview) preview.style.height = Math.max(320, detail.clientHeight - barEl.offsetHeight - 28) + 'px';
+          var detailBar = detail.querySelector('.git-mobile-detail-bar');
+          var detailBarH = (detailBar && detailBar.offsetHeight)
+            || (detailBar && detailBar.getBoundingClientRect ? Math.round(detailBar.getBoundingClientRect().height) : 0)
+            || 0;
+          if (detailBarH > 0 && root.style) {
+            root.style.setProperty('--git-detail-bar-h', detailBarH + 'px');
+          }
+          detail.scrollTop += barEl.getBoundingClientRect().top - detail.getBoundingClientRect().top - detailBarH - 8;
+          if (preview) preview.style.height = Math.max(320, detail.clientHeight - detailBarH - barEl.offsetHeight - 28) + 'px';
         }
 
-        function showAll() {
+        function showAll(opts) {
+          mobileFileOpen = false;
+          mobileFileCloseFn = null;
+          if (mobileFilePushed && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+            mobileFilePushed = false;
+            window.AnymuxBackStack.remove(MOBILE_FILE_BACK_ID, {
+              fromPopstate: Boolean(opts && opts.fromPopstate),
+              syncHistory: !(opts && opts.syncHistory === false),
+            });
+          } else {
+            mobileFilePushed = false;
+          }
           markFile(null);
           stopLazyDiffs();
           disposePreviews(diffs);
@@ -3567,6 +3689,9 @@
 
         function showFile(file) {
           markFile(file);
+          mobileFileOpen = true;
+          mobileFileCloseFn = showAll;
+          syncMobileBackStack();
           stopLazyDiffs();
           var fileKey = scopeKey + '\u0000' + file.path;
           var versions = versionBuilder(file);
@@ -3583,7 +3708,6 @@
             title,
             viewSwitch(versions, mode, side, fileKey, function () { showFile(file); }),
             iconButton('file', '打开磁盘上的这个文件', function () {
-              closeMobileDetail({ syncHistory: false });
               if (window.FilePreview) FilePreview.openFile(rootPath(file.path), null);
             })
           );
@@ -4275,7 +4399,19 @@
       toolbar: right,
       dockMenuTitle: 'Git 操作',
       dockMenuItems: gitMoreEntries,
-      onShow: function () { syncMobileLayout(); acknowledgeWorktree(); acknowledgeCommit(); if (!firstLoad) load(false); },
+      onShow: function () {
+        syncMobileLayout();
+        syncMobileBackStack();
+        acknowledgeWorktree();
+        acknowledgeCommit();
+        if (!firstLoad) load(false);
+      },
+      onHide: function (opts) {
+        var hideOpts = { fromPopstate: false };
+        if (opts && opts.syncHistory === false) hideOpts.syncHistory = false;
+        closeAllMenus(hideOpts);
+        clearDetailBackStack(hideOpts);
+      },
       update: function (params) {
         if (params && params.commit) {
           pendingCommit = params.commit;

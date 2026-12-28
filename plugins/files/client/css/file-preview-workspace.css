@@ -182,8 +182,8 @@ body.fp-side-resizing .fp-side-resizer::after { width: 2px; left: 5px; backgroun
   flex-shrink: 0;
   min-width: 0;
   max-width: 204px;
-  height: 36px;
-  min-height: 36px;
+  height: 44px;
+  min-height: 44px;
   border: 1px solid var(--workspace-line, var(--fp-line));
   border-radius: 999px;
   background: color-mix(in srgb, var(--fp-panel) 78%, var(--fp-bg));
@@ -215,9 +215,11 @@ body.fp-side-resizing .fp-side-resizer::after { width: 2px; left: 5px; backgroun
   color: var(--fp-accent);
 }
 .fp-overlay.fp-side.fp-dock:is(.fp-dock-mobile-drawer, .fp-dock-mobile-drawer-closing) .fp-dock-tab-close {
-  width: 26px;
-  height: 26px;
-  margin-right: 5px;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  margin-right: 0;
   border-radius: 999px;
   opacity: 0.74;
   transform: scale(1);

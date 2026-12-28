@@ -572,5 +572,21 @@ describe('BlockHost & inline diff review note regressions', () => {
     ]) {
       expect(css).toContain(selector);
     }
+    expect(css).toContain('.git-block.is-mobile-master-detail .git-commit-file-bar.is-diff { top: var(--git-detail-bar-h, 53px); }');
+    expect(css).toMatch(/\.blk-picker-overlay\s*\{[^}]*var\(--mobile-viewport-top[^}]*var\(--mobile-viewport-height[^}]*env\(safe-area-inset-top/);
+    expect(css).toMatch(/\.blk-picker\s*\{[^}]*max-height:\s*calc\(var\(--mobile-viewport-height/);
+    for (const rule of [
+      '.blk-segmented .blk-btn { min-height: 44px; min-width: 44px; }',
+      '.git-view-switch .blk-segmented .blk-btn',
+      '.git-ref-more.blk-btn',
+      '.blk-picker-esc { min-height: 44px; min-width: 44px; }',
+      '.blk-option { min-height: 44px; }',
+      '.blk-db-mobile-select',
+      '.fp-md-code-btn',
+      '.git-commit-raw-toggle.blk-btn',
+    ]) {
+      expect(css).toContain(rule);
+    }
+    expect(css).toMatch(/\.git-block\.is-mobile-master-detail\.is-mobile-detail-open\s+\.git-mobile-back-btn\s*\{[^}]*min-height:\s*44px;/);
   });
 });

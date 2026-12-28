@@ -371,3 +371,45 @@ describe('Android native-client back bridge integration', () => {
     expect(win.__tmuxAndroidBack()).toBe(false);
   });
 });
+
+describe('AnymuxBackStack _pendingRecycle multi-sentinel accounting (A-SHELL-6)', () => {
+  it('decrements _pendingRecycle by 1 on push() and flushes remaining sentinels on the next tick', async () => {
+    const { stack } = setup({ mobile: true });
+    const backSpy = vi.spyOn(win.history, 'back');
+    const goSpy = vi.spyOn(win.history, 'go');
+    const replaceSpy = vi.spyOn(win.history, 'replaceState');
+
+    stack.push({ id: 'layer-1', level: 1 });
+    stack.push({ id: 'layer-2', level: 2 });
+    expect(stack.removeMatching(() => true)).toBe(2);
+
+    // Reusing one pending sentinel via push() leaves 1 sentinel to recycle asynchronously.
+    stack.push({ id: 'layer-3', level: 2 });
+    expect(replaceSpy).toHaveBeenCalledTimes(1);
+    expect(stack.depth()).toBe(1);
+
+    await waitTick();
+    expect(backSpy).toHaveBeenCalledTimes(1);
+    expect(goSpy).not.toHaveBeenCalled();
+
+    // Closing layer-3 schedules recycle of its own single sentinel cleanly.
+    expect(stack.remove('layer-3')).toBe(true);
+    await waitTick();
+    expect(backSpy).toHaveBeenCalledTimes(2);
+  });
+
+  it('decrements _pendingRecycle by 1 on consumePendingSentinel() and keeps timer for remaining sentinels', async () => {
+    const { stack } = setup({ mobile: true });
+    const backSpy = vi.spyOn(win.history, 'back');
+
+    stack.push({ id: 'layer-1', level: 1 });
+    stack.push({ id: 'layer-2', level: 2 });
+    expect(stack.removeMatching(() => true)).toBe(2);
+
+    expect(stack.consumePendingSentinel()).toBe(true);
+    await waitTick();
+    // Same URL -> 1 remaining sentinel is recycled via history.back().
+    expect(backSpy).toHaveBeenCalledTimes(1);
+    expect(stack.consumePendingSentinel()).toBe(false);
+  });
+});

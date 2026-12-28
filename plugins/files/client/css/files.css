@@ -1275,6 +1275,10 @@ html[data-backdrop-active][data-color-scheme="light"] .fp-menu {
   left: -12px;
 }
 
+.fp-mobile-edge-handle.is-empty::before {
+  left: -20px;
+}
+
 .fp-mobile-edge-handle.is-empty {
   width: 24px;
   min-height: 48px;
@@ -1406,8 +1410,8 @@ body:has(.ms-app:not(.mode-terminal)) .fp-mobile-edge-handle {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  height: 36px;
-  min-height: 36px;
+  height: 44px;
+  min-height: 44px;
   padding: 0 12px 0 8px;
   border: 1px solid color-mix(in srgb, var(--fp-accent, var(--accent-blue)) 32%, transparent);
   border-radius: 999px;
@@ -1457,8 +1461,8 @@ body:has(.ms-app:not(.mode-terminal)) .fp-mobile-edge-handle {
   flex-shrink: 0;
   min-width: 0;
   max-width: 204px;
-  height: 36px;
-  min-height: 36px;
+  height: 44px;
+  min-height: 44px;
   border: 1px solid var(--workspace-line, var(--fp-line, var(--border-subtle)));
   border-radius: 999px;
   background: color-mix(in srgb, var(--fp-panel, var(--bg-card)) 76%, var(--fp-bg, var(--bg-primary)));
@@ -1496,9 +1500,11 @@ body:has(.ms-app:not(.mode-terminal)) .fp-mobile-edge-handle {
 
 .fp-dock.fp-dock-mobile-drawer .fp-dock-tab-close,
 .fp-dock.fp-dock-mobile-drawer-closing .fp-dock-tab-close {
-  width: 26px;
-  height: 26px;
-  margin-right: 5px;
+  width: 44px;
+  min-width: 44px;
+  height: 44px;
+  min-height: 44px;
+  margin-right: 0;
   border-radius: 999px;
   opacity: 0.74;
   transform: scale(1);

@@ -219,7 +219,30 @@ body.blk-dragging .blk-mode-float > .blk-frame-head { cursor: grabbing; }
   .git-bar .blk-btn, .git-bar .blk-icon-btn,
   .browser-bar .blk-btn, .browser-bar .blk-icon-btn,
   .blk-toolbar .blk-btn, .blk-toolbar .blk-icon-btn { min-height: 44px; min-width: 44px; }
-  .blk-segmented .blk-btn { min-height: 36px; min-width: 36px; }
+  .blk-segmented .blk-btn { min-height: 44px; min-width: 44px; }
+  .git-commit-file-bar .blk-btn,
+  .git-commit-file-bar .blk-icon-btn,
+  .git-view-switch .blk-segmented .blk-btn,
+  .git-diff-head .blk-btn,
+  .git-diff-head .blk-icon-btn,
+  .git-ref-more.blk-btn,
+  .git-commit-raw-toggle.blk-btn,
+  .blk-picker-esc { min-height: 44px; min-width: 44px; }
+  .git-commit-card .git-commit-body.git-commit-md.fp-md-wrap .fp-md-code-btn,
+  .git-commit-card .git-commit-body.git-commit-md.fp-md-wrap .fp-md-code-fold-btn { min-height: 44px; min-width: 44px; }
+  .git-view-switch .blk-segmented .blk-btn { height: auto; }
+  .git-commit-file-list .git-file { min-height: 44px; height: auto; }
+  .blk-option { min-height: 44px; }
+  .blk-picker-overlay {
+    top: var(--mobile-viewport-top, 0px);
+    bottom: auto;
+    height: var(--mobile-viewport-height, 100dvh);
+    padding: max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+    box-sizing: border-box;
+  }
+  .blk-picker {
+    max-height: calc(var(--mobile-viewport-height, 100dvh) - max(12px, env(safe-area-inset-top, 0px)) - max(12px, env(safe-area-inset-bottom, 0px)) - 8px);
+  }
   .git-message,
   .blk-frame :is(input, textarea, select),
   .blk-db :is(input, textarea, select),
@@ -687,6 +710,7 @@ html[data-color-scheme="light"] .git-ref-menu { background: color-mix(in srgb, v
 .git-block.is-wrap-diff .blk-code { min-width: 0; overflow-wrap: anywhere; tab-size: 4; }
 .git-block .blk-ln { opacity: .85; }
 .git-commit-file-bar.is-diff { position: sticky; top: 0; z-index: 2; padding: 4px 0; background: var(--workspace-bg, var(--bg-primary)); }
+.git-block.is-mobile-master-detail .git-commit-file-bar.is-diff { top: var(--git-detail-bar-h, 53px); }
 .git-commit-diffs { padding: 12px 12px 28px; }
 .git-branch-menu { position: fixed; inset: auto; margin: 0; z-index: var(--z-block-menu, 13200); width: min(380px, calc(100vw - 16px)); }
 /* A file as its diff or as itself, through the file preview's renderers. */
@@ -772,8 +796,8 @@ html[data-color-scheme="light"] .git-ref-menu { background: color-mix(in srgb, v
   display: inline-flex;
   flex: none;
   white-space: nowrap;
-  min-height: 36px;
-  padding: 0 8px 0 4px;
+  min-height: 44px;
+  padding: 0 10px 0 6px;
 }
 .git-block.is-mobile-master-detail.is-mobile-detail-open .git-mobile-detail-bar {
   display: flex;
@@ -854,10 +878,10 @@ html[data-color-scheme="light"] .git-ref-menu { background: color-mix(in srgb, v
     min-height: 44px;
     font-size: 16px;
   }
-  .git-commit-card .git-commit-raw-toggle.blk-btn { min-height: 32px; padding: 0 10px; }
+  .git-commit-card .git-commit-raw-toggle.blk-btn { min-height: 44px; min-width: 44px; padding: 0 10px; }
   .git-commit-card .git-commit-body.git-commit-md.fp-md-wrap { max-width: 100%; overflow-x: hidden; }
   .git-commit-card .git-commit-body.git-commit-md.fp-md-wrap .fp-md-code-btn,
-  .git-commit-card .git-commit-body.git-commit-md.fp-md-wrap .fp-md-code-fold-btn { min-height: 32px; }
+  .git-commit-card .git-commit-body.git-commit-md.fp-md-wrap .fp-md-code-fold-btn { min-height: 44px; min-width: 44px; }
 }
 
 /* Repo & worktree context popover (opened from .git-ctx-trigger in .git-bar) */
@@ -1102,7 +1126,7 @@ html[data-color-scheme="light"] .git-ref-menu { background: color-mix(in srgb, v
   .blk-db-browse { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
   .blk-db-side { display: flex; gap: 4px; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--b-line); }
   .blk-db.blk-mobile-compact .blk-db-side { display: none; }
-  .blk-db-mobile-select { flex: 1 1 120px; min-width: 0; min-height: 40px; height: 40px; }
+  .blk-db-mobile-select { flex: 1 1 120px; min-width: 0; min-height: 44px; height: 44px; }
   .blk-list-row { width: auto; flex: none; }
   .blk-db .blk-toolbar { flex-wrap: wrap; }
   .blk-db.blk-mobile-compact .blk-toolbar,

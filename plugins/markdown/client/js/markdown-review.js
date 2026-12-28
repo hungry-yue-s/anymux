@@ -900,10 +900,33 @@
       win.addEventListener('fp:md-review-changed', onReviewChanged);
     }
 
+    if (shell) {
+      shell.__fpCloseTopMdReviewOverlay = function () {
+        if (popoverEl) {
+          closePopover();
+          return true;
+        }
+        if (mobileRailExpanded) {
+          setMobileRailExpanded(false);
+          return true;
+        }
+        return false;
+      };
+      shell.__fpCloseMdReviewOverlays = function () {
+        closePopover();
+        if (mobileRailExpanded) setMobileRailExpanded(false);
+        hideCapsule();
+      };
+    }
+
     renderRail();
 
     return function disposeMarkdownReview() {
       disposed = true;
+      if (shell) {
+        delete shell.__fpCloseTopMdReviewOverlay;
+        delete shell.__fpCloseMdReviewOverlays;
+      }
       if (selectionTimer) {
         clearTimeout(selectionTimer);
         selectionTimer = null;

@@ -2923,4 +2923,78 @@ describe('Slice 3C mobile Markdown preview/review/editor & file-blocks rework', 
 
     env.preview.close();
   });
+
+  it('closes md-find-bar, outline, and markdown-review overlays cleanly on dock tab switch, closeMobileDrawer, and switchDockContext', async () => {
+    const env = setupMarkdownEnv({
+      initialContent: '# One\n\nAlpha line\n\n## Two\n\nBeta line\n',
+      filePath: '/repo/one.md',
+    });
+    const { window, preview } = env;
+    Object.defineProperty(window, 'innerWidth', { value: 390, configurable: true });
+    window.MobileUI = { isMobile: () => true };
+
+    const backStack = [];
+    const removed = [];
+    window.AnymuxBackStack = {
+      push: vi.fn((entry) => {
+        const idx = backStack.findIndex((e) => e.id === entry.id);
+        if (idx >= 0) backStack.splice(idx, 1);
+        backStack.push(entry);
+        return true;
+      }),
+      remove: vi.fn((id, opts) => {
+        removed.push({ id, opts });
+        const idx = backStack.findIndex((e) => e.id === id);
+        if (idx >= 0) backStack.splice(idx, 1);
+        return true;
+      }),
+    };
+
+    preview.switchDockContext('local', '@0', 'inst-md');
+    await preview.openDocked('/repo/one.md', '%1');
+    await preview.openDocked('/repo/two.md', '%1');
+    preview.openDockTab();
+    await vi.waitFor(() => expect(window.document.querySelector('.fp-dock .fp-md-shell')).not.toBeNull());
+
+    const activePanel = window.document.querySelector('.fp-dock-panels .fp-modal:not([hidden])');
+    const shell = activePanel.querySelector('.fp-md-shell');
+    const outlineBtn = activePanel.querySelector('.fp-md-outline-toggle');
+    if (outlineBtn) outlineBtn.click();
+    window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true }));
+    const reviewBadge = shell.querySelector('.fp-md-review-badge');
+    if (reviewBadge) {
+      reviewBadge.hidden = false;
+      reviewBadge.click();
+    }
+    expect(shell.querySelector('.fp-md-find-bar').hidden).toBe(false);
+    expect(backStack.some((e) => e.id === 'md-find-bar')).toBe(true);
+
+    // 1. Switch dock tab away -> closes overlays and cleans BackStack without popstate
+    const tabs = [...window.document.querySelectorAll('.fp-dock-tab')];
+    const otherTab = tabs.find((t) => !t.closest('.fp-dock-tab-item.active'));
+    expect(otherTab).toBeTruthy();
+    otherTab.click();
+    await vi.waitFor(() => expect(window.document.querySelector('.fp-dock-panels .fp-modal:not([hidden])')).not.toBeNull());
+    expect(backStack.some((e) => e.id === 'md-find-bar' || e.id === 'fp-md-outline' || e.id === 'md-review-rail')).toBe(false);
+
+    // 2. Open overlays on new active tab and closeMobileDrawer() -> closes cleanly
+    await vi.waitFor(() => expect(window.document.querySelector('.fp-dock-panels .fp-modal:not([hidden]) .fp-md-shell')).not.toBeNull());
+    const secondPanel = window.document.querySelector('.fp-dock-panels .fp-modal:not([hidden])');
+    const secondShell = secondPanel.querySelector('.fp-md-shell');
+    window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true }));
+    expect(secondShell.querySelector('.fp-md-find-bar').hidden).toBe(false);
+    preview.closeMobileDrawer({ silent: true });
+    expect(secondShell.querySelector('.fp-md-find-bar').hidden).toBe(true);
+    expect(backStack.some((e) => e.id === 'md-find-bar')).toBe(false);
+
+    // 3. Open find bar again and switchDockContext -> closes cleanly before parking
+    preview.openDockTab();
+    await vi.waitFor(() => expect(window.document.querySelector('.fp-dock-panels .fp-modal:not([hidden]) .fp-md-shell')).not.toBeNull());
+    window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true }));
+    expect(backStack.some((e) => e.id === 'md-find-bar')).toBe(true);
+    await preview.switchDockContext('local', '@1', 'inst-md');
+    expect(backStack.some((e) => e.id === 'md-find-bar' || e.id === 'fp-mobile-drawer')).toBe(false);
+
+    preview.closeDocked();
+  });
 });

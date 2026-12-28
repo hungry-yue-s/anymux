@@ -831,4 +831,12 @@ describe('the bar above an agent document', () => {
     await settle();
     expect(closeDrawerSpy).toHaveBeenCalledTimes(1);
   });
+
+  it('enforces >=44px mobile touch targets on Agent Docs bar and proposal action buttons (A-GIT-11)', () => {
+    const css = readFileSync('plugins/agent-docs/client/css/agent-docs.css', 'utf8');
+    expect(css).toContain('@media (max-width: 767px), (pointer: coarse) and (max-height: 560px) and (max-width: 1023px)');
+    expect(css).toMatch(/\.ad-bar \.ad-row\s*\{[^}]*min-height:\s*44px;/);
+    expect(css).toMatch(/\.ad-bar \.ad-btn\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;/);
+    expect(css).toMatch(/\.ad-proposal \.ad-actions \.ad-btn\s*\{[^}]*min-height:\s*44px;/);
+  });
 });

@@ -877,12 +877,38 @@ var BlockHost = (function () {
   }
 
   /** A tab in the sidebar came to the front (null: a file preview did). */
+  function backRemoveOpts(fromPopstate, syncHistory) {
+    var o = { fromPopstate: Boolean(fromPopstate) };
+    if (syncHistory === false) o.syncHistory = false;
+    return o;
+  }
+
+  function notifyHide(instance, opts) {
+    if (!instance || !instance.impl || typeof instance.impl.onHide !== 'function') return;
+    try { instance.impl.onHide(opts); } catch (_) { /* hiding a block must not break host layout */ }
+  }
+
+  function onSidebarHide(opts) {
+    instances.forEach(function (instance) {
+      if (!instance.dockShown) return;
+      instance.dockShown = false;
+      captureScroll(instance);
+      notifyHide(instance, opts);
+    });
+  }
+
   function onSidebarChange(id) {
     var instance = instances.find(function (i) { return i.id === id; });
     var front = instance ? scopeOf(instance) : null;
     var clearedUnread = false;
     instances.forEach(function (other) {
-      if (other !== instance && other.mode === 'dock' && isHere(other)) captureScroll(other);
+      if (other !== instance && other.mode === 'dock') {
+        if (isHere(other)) captureScroll(other);
+        if (other.dockShown) {
+          other.dockShown = false;
+          notifyHide(other);
+        }
+      }
     });
     if (instance && instance.unread && document.visibilityState !== 'hidden') {
       instance.unread = false;
@@ -900,7 +926,10 @@ var BlockHost = (function () {
     if (instance && (clearedUnread || front)) {
       syncServerOp(front, { type: 'activate', key: 'block:' + (instance.key || instance.kind) });
     }
-    if (instance) restoreScroll(instance);
+    if (instance) {
+      instance.dockShown = true;
+      restoreScroll(instance);
+    }
     if (instance && instance.impl && typeof instance.impl.onShow === 'function') {
       try { instance.impl.onShow(); } catch (_) { /* a block's own refresh failing must not break the tabs */ }
     }
@@ -914,13 +943,13 @@ var BlockHost = (function () {
 
   var activeSheetBackId = null;
 
-  function syncSheetBackStack(activeSheet, fromPopstate) {
+  function syncSheetBackStack(activeSheet, fromPopstate, syncHistory) {
     var nextId = activeSheet ? ('blk-mobile-sheet:' + activeSheet.id) : null;
     if (activeSheetBackId && activeSheetBackId !== nextId) {
       var prevId = activeSheetBackId;
       activeSheetBackId = null;
       if (window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
-        window.AnymuxBackStack.remove(prevId, { fromPopstate: Boolean(fromPopstate) });
+        window.AnymuxBackStack.remove(prevId, backRemoveOpts(fromPopstate, syncHistory));
       }
     }
     if (nextId && activeSheetBackId !== nextId) {
@@ -936,7 +965,9 @@ var BlockHost = (function () {
     }
   }
 
-  function render() {
+  function render(opts) {
+    var syncHistory = !(opts && opts.fromHashChange);
+    var hideOpts = syncHistory ? undefined : { syncHistory: false };
     restoreHere();
     adoptUnbound();
     var main = layout();
@@ -955,7 +986,14 @@ var BlockHost = (function () {
       if (!isHere(instance)) {
         captureScroll(instance);
         frame.hidden = true;
-        instance.shown = false;
+        if (instance.shown) {
+          instance.shown = false;
+          notifyHide(instance, hideOpts);
+        }
+        if (instance.dockShown) {
+          instance.dockShown = false;
+          notifyHide(instance, hideOpts);
+        }
         return;
       }
       var mode = effectiveMode(instance);
@@ -963,7 +1001,10 @@ var BlockHost = (function () {
         captureScroll(instance);
         frame.hidden = true;
         if (frame.parentNode === document.body) frame.remove();
-        instance.shown = false;
+        if (instance.shown) {
+          instance.shown = false;
+          notifyHide(instance, hideOpts);
+        }
         return;
       }
       if (!compact) instance.sheetOpened = false;
@@ -1001,14 +1042,17 @@ var BlockHost = (function () {
         }
         instance.shown = true;
       } else {
-        instance.shown = false;
+        if (instance.shown) {
+          instance.shown = false;
+          notifyHide(instance, hideOpts);
+        }
       }
     });
     var visibleSheet = instances.find(function (i) {
       return isVisible(i) && effectiveMode(i) === 'sheet';
     }) || null;
     document.body.classList.toggle('blk-sheet-open', Boolean(visibleSheet));
-    syncSheetBackStack(visibleSheet, false);
+    syncSheetBackStack(visibleSheet, false, syncHistory);
   }
 
   function raise(instance) {
@@ -1234,9 +1278,10 @@ var BlockHost = (function () {
       resizeTimer = setTimeout(render, 80);
     });
     window.addEventListener('terminal-target-server', function () { render(); });
-    window.addEventListener('hashchange', function () { setTimeout(render, 0); });
+    window.addEventListener('hashchange', function () { setTimeout(function () { render({ fromHashChange: true }); }, 0); });
     if (sidebar()) {
       sidebar().onChange(onSidebarChange);
+      if (sidebar().onHide) sidebar().onHide(onSidebarHide);
     if (sidebar().onReorder) sidebar().onReorder(onSidebarReorder);
       sidebar().onWindowChange(render);
       sidebar().onWindowsGone(forgetWindows);

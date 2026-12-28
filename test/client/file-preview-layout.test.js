@@ -2784,7 +2784,12 @@ describe('Wave 7F-5 directory diff, popover & highlight timer cleanup', () => {
       expect(keydownCapture).toBe(1);
 
       live.setFile('name,value\nafter,2', 2000);
-      expect(await live.preview._test.refreshCurrent(false)).toBe(true);
+      expect(await live.preview._test.refreshCurrent(false)).toBe(false);
+      expect(doc.querySelector('.fp-colfilter-pop')).not.toBeNull();
+      expect(mousedownCapture).toBe(1);
+      expect(keydownCapture).toBe(1);
+
+      expect(await live.preview._test.refreshCurrent(true)).toBe(true);
       expect(doc.querySelector('.fp-colfilter-pop')).toBeNull();
       expect(mousedownCapture).toBe(0);
       expect(keydownCapture).toBe(0);
@@ -3142,5 +3147,360 @@ describe('Wave M4-C Mermaid lightbox a11y, directory keyboard nav, share revoke 
     preview.close();
     expect(backRemove).toHaveBeenCalledWith('fp-mobile-modal', { fromPopstate: false });
     dom.window.close();
+  });
+});
+
+describe('mobile file-preview audit fixes (A-GIT-6, A-GIT-8, A-GIT-9, A-GIT-11, A-GIT-12)', () => {
+  it('guards dirty plain-text .blk-editor on mobile back (A-GIT-6)', async () => {
+    const dom = new JSDOM('<!doctype html><body><div class="ms-app mode-terminal"></div></body>', {
+      url: 'https://panel.test/',
+      runScripts: 'outside-only',
+    });
+    const win = dom.window;
+    const doc = win.document;
+    Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
+    win.Api = { activeServerId: () => 'local', nodeUrl: (_s, p) => p };
+    win.fetch = vi.fn(async (url) => {
+      const s = String(url);
+      if (s.includes('/api/files/info')) {
+        return { status: 200, json: async () => ({ success: true, data: { absPath: '/tmp/live.csv', isText: true, isMarkdown: false, size: 19, mtimeMs: 1000 } }) };
+      }
+      if (s.includes('/api/files/content')) {
+        return { status: 200, json: async () => ({ success: true, data: { content: 'name,value\nbefore,1', language: null } }) };
+      }
+      throw new Error('Unexpected fetch: ' + s);
+    });
+    win.eval(fs.readFileSync('plugins/ui/client/js/blocks-kit.js', 'utf8'));
+    win.eval(fs.readFileSync('plugins/files/client/js/file-blocks.js', 'utf8'));
+    win.eval(source);
+
+    const showConfirmSpy = vi.fn().mockResolvedValue(false);
+    win.showConfirm = showConfirmSpy;
+    const backStack = [];
+    win.AnymuxBackStack = {
+      push: vi.fn((e) => {
+        const idx = backStack.findIndex((x) => x.id === e.id);
+        if (idx >= 0) backStack.splice(idx, 1);
+        backStack.push(e);
+        return true;
+      }),
+      remove: vi.fn((id) => {
+        const idx = backStack.findIndex((x) => x.id === id);
+        if (idx >= 0) backStack.splice(idx, 1);
+        return true;
+      }),
+    };
+
+    await win.FilePreview.openFile('/tmp/live.csv', '%1');
+    await flush();
+    const body = doc.querySelector('.fp-overlay .fp-body');
+    const actions = win.Blocks.previewActions({
+      absPath: '/tmp/live.csv',
+      filename: 'live.csv',
+      isText: true,
+      isMarkdown: false,
+      rawContent: 'name,value\nbefore,1',
+      size: 19,
+      mtimeMs: 1000,
+    }, { body, refresh: vi.fn() });
+    actions.find((a) => a.label === '编辑').run();
+    const ta = body.querySelector('.blk-editor-text');
+    expect(ta).not.toBeNull();
+    ta.value = 'dirty draft';
+    ta.dispatchEvent(new win.Event('input', { bubbles: true }));
+    expect(body.querySelector('.blk-editor').getAttribute('data-fp-dirty')).toBe('1');
+
+    // Triggering mobile modal back invokes confirm dialog via __fpEditorCancel instead of silently discarding
+    const entry = backStack.find((e) => e.id === 'fp-mobile-modal');
+    expect(entry).toBeTruthy();
+    entry.onBack({ source: 'popstate', id: 'fp-mobile-modal' });
+    await flush();
+    const dlgTitle = doc.querySelector('.blk-dialog-overlay .blk-dialog-title');
+    expect(dlgTitle && dlgTitle.textContent).toBe('放弃未保存的修改？');
+    expect(doc.querySelector('.fp-overlay .blk-editor')).not.toBeNull();
+    const cancelConfirm = [...doc.querySelectorAll('.blk-dialog-overlay button')].find((b) => b.textContent.trim() === '取消');
+    cancelConfirm.click();
+    await flush();
+    expect(doc.querySelector('.fp-overlay .blk-editor')).not.toBeNull();
+
+    win.FilePreview.close({ force: true });
+    win.close();
+  });
+
+  it('protects mobile dir tab and active dirty/sub-overlay drawer tabs across applyServerWindow (A-GIT-8)', async () => {
+    const dom = new JSDOM(
+      '<!doctype html><body><div class="ms-app mode-terminal"><main class="ms-main"><div class="terminal-view"></div></main></div></body>',
+      { url: 'https://panel.test/' }
+    );
+    const win = dom.window;
+    const doc = win.document;
+    Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
+    const csvText = 'colA,colB\n1,2\n3,4';
+    const customFetch = vi.fn((url) => {
+      const parsed = new URL(String(url), 'https://panel.test/');
+      const p = parsed.searchParams.get('path') || '';
+      if (parsed.pathname === '/api/files/info') {
+        if (p === '/root') {
+          return Promise.resolve({ status: 200, json: async () => ({ success: true, data: { isDirectory: true, absPath: '/root', size: 64, mtimeMs: 1000 } }) });
+        }
+        return Promise.resolve({
+          status: 200,
+          json: async () => ({ success: true, data: { absPath: p, isText: true, isMarkdown: false, size: 12, mtimeMs: 5 } }),
+        });
+      }
+      if (parsed.pathname === '/api/files/list') {
+        return Promise.resolve({
+          status: 200,
+          json: async () => ({ success: true, data: { absPath: '/root', parent: '/', entries: [], truncated: false, totalCount: 0 } }),
+        });
+      }
+      if (parsed.pathname === '/api/files/content') {
+        return Promise.resolve({
+          status: 200,
+          json: async () => ({ success: true, data: { content: p === '/table.csv' ? csvText : 'hello', language: null } }),
+        });
+      }
+      throw new Error('Unexpected fetch: ' + url);
+    });
+    new Function('window', 'document', 'fetch', source)(win, doc, customFetch);
+    const preview = win.FilePreview;
+
+    preview.switchDockContext('local', '@0', INSTANCE);
+    await preview.openMobileDirInDock('/root', '%1');
+    await flush();
+    expect(preview.isMobileDrawerOpen()).toBe(true);
+    expect(preview.listDockTabs().some((t) => t.path === '/root')).toBe(true);
+
+    // 1. Server window omits mobile dir tab -> dir tab MUST stay
+    preview.applyServerWindow('local', INSTANCE, '@0', {
+      items: [{ type: 'file', path: '/other.txt', paneId: '%1' }],
+      activeKey: 'file:/other.txt',
+    });
+    await flush();
+    expect(preview.listDockTabs().some((t) => t.path === '/root')).toBe(true);
+
+    // 2. Dirty editor inside open drawer -> kept in tabs and prevents active tab hijack, marking incoming tab unread
+    await preview.openDocked('/dirty.md', '%1');
+    await flush();
+    const dirtyTabBtn = [...doc.querySelectorAll('.fp-dock-tab')].find((t) => t.textContent.includes('dirty.md'));
+    expect(dirtyTabBtn).toBeTruthy();
+    dirtyTabBtn.click();
+    await flush();
+    const dirtyPanel = doc.querySelector('.fp-dock-panels .fp-modal:not([hidden])');
+    const ed = doc.createElement('div');
+    ed.className = 'fp-md-editor';
+    ed.setAttribute('data-fp-dirty', '1');
+    dirtyPanel.querySelector('.fp-body').appendChild(ed);
+
+    preview.applyServerWindow('local', INSTANCE, '@0', {
+      items: [
+        { type: 'file', path: '/dirty.md', paneId: '%1' },
+        { type: 'file', path: '/other.txt', paneId: '%1' },
+      ],
+      activeKey: 'file:/other.txt',
+    });
+    expect(preview.listDockTabs().some((t) => t.path === '/dirty.md')).toBe(true);
+    expect(doc.querySelector('.fp-dock-tab-item.active .fp-dock-tab').textContent).toContain('dirty.md');
+    expect(doc.querySelector('.fp-dock-tab-item.is-unread .fp-dock-tab').textContent).toContain('other.txt');
+
+    // 3. Active sub-overlay (.fp-colfilter-pop) on clean tab also defers auto-switch inside open drawer
+    ed.remove();
+    await preview.openDocked('/table.csv', '%1');
+    await flush();
+    const tableTabBtn = [...doc.querySelectorAll('.fp-dock-tab')].find((t) => t.textContent.includes('table.csv'));
+    expect(tableTabBtn).toBeTruthy();
+    tableTabBtn.click();
+    await flush();
+    doc.querySelector('.fp-dock .fp-colfilter-btn').click();
+    expect(doc.querySelector('.fp-colfilter-pop')).not.toBeNull();
+
+    preview.applyServerWindow('local', INSTANCE, '@0', {
+      items: [
+        { type: 'file', path: '/table.csv', paneId: '%1' },
+        { type: 'file', path: '/other.txt', paneId: '%1' },
+      ],
+      activeKey: 'file:/other.txt',
+    });
+    expect(doc.querySelector('.fp-dock-tab-item.active .fp-dock-tab').textContent).toContain('table.csv');
+    expect(doc.querySelector('.fp-dock-tab-item.is-unread .fp-dock-tab').textContent).toContain('other.txt');
+
+    preview.closeDocked();
+    win.close();
+  });
+
+  it('defers passive refresh for search focus, open outline, playing video, embedded review, and keeps XLSX sheet index (A-GIT-9)', async () => {
+    const live = createLivePreview({ visible: true });
+    const win = live.dom.window;
+    const doc = win.document;
+
+    // 1. Focused table search input defers passive refresh; blur resumes
+    await live.preview.openFile('/tmp/live.csv', '%1');
+    await flush();
+    const searchInput = doc.querySelector('.fp-table-search-input');
+    expect(searchInput).not.toBeNull();
+    searchInput.focus();
+    live.setFile('name,value\nupdated,2', 2000);
+    expect(await live.preview._test.refreshCurrent(false)).toBe(false);
+    searchInput.blur();
+    searchInput.dispatchEvent(new win.Event('blur'));
+    expect(await live.preview._test.refreshCurrent(false)).toBe(true);
+
+    // 2. Open .fp-md-outline.is-open defers passive refresh
+    const outlineMarker = doc.createElement('div');
+    outlineMarker.className = 'fp-md-outline is-open';
+    doc.querySelector('.fp-overlay .fp-body').appendChild(outlineMarker);
+    live.setFile('name,value\noutline,3', 3000);
+    expect(await live.preview._test.refreshCurrent(false)).toBe(false);
+    outlineMarker.classList.remove('is-open');
+    expect(await live.preview._test.refreshCurrent(false)).toBe(true);
+
+    // 3. Playing <video> defers passive refresh
+    const vid = doc.createElement('video');
+    Object.defineProperty(vid, 'paused', { value: false, configurable: true });
+    Object.defineProperty(vid, 'ended', { value: false, configurable: true });
+    doc.querySelector('.fp-overlay .fp-body').appendChild(vid);
+    live.setFile('name,value\nvideo,4', 4000);
+    expect(await live.preview._test.refreshCurrent(false)).toBe(false);
+    live.preview.close();
+
+    // 4. XLSX active sheet > 0 preserved across re-render
+    let xlsxMtime = 10;
+    const xlsxFetch = vi.fn(async (url) => {
+      const s = String(url);
+      if (s.includes('/api/files/info')) {
+        return { status: 200, json: async () => ({ success: true, data: { absPath: '/book.xlsx', isXlsx: true, size: 100, mtimeMs: xlsxMtime } }) };
+      }
+      if (s.includes('/api/files/raw')) {
+        return { ok: true, status: 200, arrayBuffer: async () => new ArrayBuffer(8) };
+      }
+      return { status: 200, json: async () => ({ success: true, data: {} }) };
+    });
+    const domX = new JSDOM('<!doctype html><body></body>', { url: 'https://panel.test/' });
+    const winX = domX.window;
+    const origAppendChild = winX.HTMLHeadElement.prototype.appendChild;
+    winX.HTMLHeadElement.prototype.appendChild = function (node) {
+      const res = origAppendChild.call(this, node);
+      if (node && node.tagName === 'SCRIPT') {
+        queueMicrotask(() => node.dispatchEvent(new winX.Event('load')));
+      }
+      return res;
+    };
+    winX.ExcelJS = {
+      Workbook: class {
+        constructor() {
+          const self = this;
+          this.xlsx = {
+            load: async () => self,
+          };
+        }
+        eachSheet(fn) {
+          const mk = (name) => ({
+            name,
+            actualRowCount: 2,
+            actualColumnCount: 1,
+            model: { merges: [] },
+            getColumn: () => ({ width: 12 }),
+            getRow: (r) => ({ getCell: () => ({ text: r === 1 ? 'Col' : name }) }),
+          });
+          fn(mk('First'));
+          fn(mk('Second'));
+        }
+      },
+    };
+    new Function('window', 'document', 'fetch', source)(winX, winX.document, xlsxFetch);
+    await winX.FilePreview.openFile('/book.xlsx', '%1');
+    await flush();
+    const sheetTabs = winX.document.querySelectorAll('.fp-xlsx-tab');
+    expect(sheetTabs).toHaveLength(2);
+    sheetTabs[1].click();
+    expect(sheetTabs[1].classList.contains('active')).toBe(true);
+    xlsxMtime = 20;
+    expect(await winX.FilePreview._test.refreshCurrent(true)).toBe(true);
+    const reloadedTabs = winX.document.querySelectorAll('.fp-xlsx-tab');
+    expect(reloadedTabs[1].classList.contains('active')).toBe(true);
+    expect(reloadedTabs[1].getAttribute('aria-selected')).toBe('true');
+    winX.FilePreview.close();
+    winX.close();
+
+    // 5. mountEmbedded checks AnymuxMarkdownReview.shouldDeferRefresh during background refresh interval
+    const domE = new JSDOM('<!doctype html><body><div id="host"></div></body>', { url: 'https://panel.test/' });
+    const winE = domE.window;
+    Object.defineProperty(winE.document, 'hidden', { value: false, configurable: true });
+    const intervals = [];
+    winE.setInterval = (fn) => { intervals.push(fn); return intervals.length; };
+    winE.clearInterval = () => {};
+    let mdInfoCalls = 0;
+    const deferReview = vi.fn(() => true);
+    winE.AnymuxMarkdownReview = { shouldDeferRefresh: deferReview, mount: () => () => {} };
+    const embFetch = vi.fn(async (url) => {
+      const s = String(url);
+      if (s.includes('/api/files/info')) {
+        mdInfoCalls += 1;
+        return { status: 200, json: async () => ({ success: true, data: { absPath: '/emb.md', isText: true, isMarkdown: false, size: 5, mtimeMs: mdInfoCalls } }) };
+      }
+      return { status: 200, json: async () => ({ success: true, data: { content: 'hello', language: null } }) };
+    });
+    new Function('window', 'document', 'fetch', source)(winE, winE.document, embFetch);
+    const emb = winE.FilePreview.mountEmbedded(winE.document.getElementById('host'), { serverId: 'local', path: '/emb.md', paneId: '%1' });
+    await flush();
+    const baselineCalls = mdInfoCalls;
+    expect(intervals.length).toBeGreaterThan(0);
+    intervals[0]();
+    expect(deferReview).toHaveBeenCalled();
+    expect(mdInfoCalls).toBe(baselineCalls);
+    emb.dispose();
+    winE.close();
+    win.close();
+  });
+
+  it('enforces >=44px mobile dock targets in CSS and skips openFilter autofocus while registering BackStack on mobile (A-GIT-11, A-GIT-12)', async () => {
+    const filesCss = fs.readFileSync('plugins/files/client/css/files.css', 'utf8');
+    const wsCss = fs.readFileSync('plugins/files/client/css/file-preview-workspace.css', 'utf8');
+    expect(filesCss).toMatch(/\.fp-mobile-edge-handle\.is-empty::before\s*\{[^}]*left:\s*-20px;/);
+    expect(filesCss).toMatch(/\.fp-mobile-drawer-close\s*\{[^}]*height:\s*44px;\s*min-height:\s*44px;/);
+    expect(filesCss).toMatch(/\.fp-dock\.fp-dock-mobile-drawer \.fp-dock-tab-item[^}]*height:\s*44px;\s*min-height:\s*44px;/);
+    expect(filesCss).toMatch(/\.fp-dock\.fp-dock-mobile-drawer \.fp-dock-tab-close[^}]*width:\s*44px;\s*min-width:\s*44px;\s*height:\s*44px;/);
+    expect(wsCss).toMatch(/\.fp-dock-tab-item\s*\{[^}]*height:\s*44px;\s*min-height:\s*44px;/);
+    expect(wsCss).toMatch(/\.fp-dock-tab-close\s*\{[^}]*width:\s*44px;\s*min-width:\s*44px;\s*height:\s*44px;/);
+
+    const live = createLivePreview({ visible: true });
+    const win = live.dom.window;
+    const doc = win.document;
+    Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
+    const backStack = [];
+    const removed = [];
+    win.AnymuxBackStack = {
+      push: vi.fn((entry) => { backStack.push(entry); return true; }),
+      remove: vi.fn((id, opts) => {
+        removed.push({ id, opts });
+        const idx = backStack.findIndex((e) => e.id === id);
+        if (idx >= 0) backStack.splice(idx, 1);
+        return true;
+      }),
+    };
+
+    await live.preview.openFile('/tmp/live.csv', '%1');
+    await flush();
+    doc.querySelector('.fp-colfilter-btn').click();
+    const pop = doc.querySelector('.fp-colfilter-pop');
+    const search = pop.querySelector('.fp-colfilter-search');
+    expect(pop).not.toBeNull();
+    // Does not pop soft keyboard automatically on mobile
+    expect(doc.activeElement).not.toBe(search);
+    expect(backStack.some((e) => e.id === 'fp-colfilter-pop' && e.level === 3)).toBe(true);
+
+    // Resize while search is manually focused (mobile soft keyboard opening) keeps popover open
+    search.focus();
+    win.dispatchEvent(new win.Event('resize'));
+    expect(doc.querySelector('.fp-colfilter-pop')).not.toBeNull();
+
+    // Popstate closes popover via AnymuxBackStack
+    const entry = backStack.find((e) => e.id === 'fp-colfilter-pop');
+    entry.onBack({ source: 'popstate', id: 'fp-colfilter-pop' });
+    expect(doc.querySelector('.fp-colfilter-pop')).toBeNull();
+    expect(removed.at(-1)).toEqual({ id: 'fp-colfilter-pop', opts: { fromPopstate: true } });
+
+    live.preview.close();
+    win.close();
   });
 });
