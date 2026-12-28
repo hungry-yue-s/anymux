@@ -1171,9 +1171,11 @@ function _createFabPanel(container) {
         });
       }
     } else if (window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
-      window.AnymuxBackStack.remove('fab-drawer', {
+      var removeOpts = {
         fromPopstate: Boolean(toggleOpts && toggleOpts.fromPopstate),
-      });
+      };
+      if (toggleOpts && toggleOpts.syncHistory === false) removeOpts.syncHistory = false;
+      window.AnymuxBackStack.remove('fab-drawer', removeOpts);
     }
     if (restoreTriggerFocus && fabEl) {
       fabEl.focus({ preventScroll: true });
@@ -1224,9 +1226,14 @@ function _createFabPanel(container) {
     syncSceneForActivePane(null, true, true);
   }
 
+  function onHashChange() {
+    toggleDrawer(false, { syncHistory: false });
+  }
+
   window.addEventListener('pane-cmd-changed', onPaneCmdChanged);
   window.addEventListener('agent-status-changed', onAgentStatusChanged);
   window.addEventListener('terminal-pane-selected', onPaneSelected);
+  window.addEventListener('hashchange', onHashChange);
 
   syncSceneForActivePane(null, true);
 
@@ -1236,7 +1243,7 @@ function _createFabPanel(container) {
     if (typeof terminalState !== 'undefined' && terminalState && terminalState._applyStickyInput === applyStickyInputFromTerminal) {
       terminalState._applyStickyInput = null;
     }
-    toggleDrawer(false);
+    toggleDrawer(false, { syncHistory: false });
     if (registeredFabOverlayCoord && typeof registeredFabOverlayCoord.unregister === 'function') {
       registeredFabOverlayCoord.unregister('fab-drawer');
     }
@@ -1251,6 +1258,7 @@ function _createFabPanel(container) {
     window.removeEventListener('pane-cmd-changed', onPaneCmdChanged);
     window.removeEventListener('agent-status-changed', onAgentStatusChanged);
     window.removeEventListener('terminal-pane-selected', onPaneSelected);
+    window.removeEventListener('hashchange', onHashChange);
     if (fabDrawerApi && fabDrawerApi.destroy) fabDrawerApi.destroy();
     fabDrawerApi = null;
     controlsEl.remove();
@@ -1398,8 +1406,12 @@ function _cleanupTerminalResources(preserveMobileControls) {
 }
 
 function _closeTerminalWs(ws) {
+  if (!ws) return;
   clearTimeout(ws._resizeTimer);
   clearTimeout(ws._connectTimer);
+  ws._aborted = true;
+  ws.onopen = ws.onmessage = ws.onerror = null;
+  ws.onclose = function () {};
   ws.close();
 }
 
@@ -1855,14 +1867,14 @@ function connectTerminalWs(paneId, term, nozoom, onReady) {
   }, connectTimeoutMs);
 
   ws.onopen = function () {
-    if (terminalState.term !== term) { _closeTerminalWs(ws); return; }
+    if (ws._aborted || terminalState.term !== term) { _closeTerminalWs(ws); return; }
     if (term._trace) term._trace.mark('wsOpen');
     // Send initial resize
     _syncTerminalSize(ws, term, true);
   };
 
   ws.onmessage = function (e) {
-    if (terminalState.term !== term) { _closeTerminalWs(ws); return; }
+    if (ws._aborted || terminalState.term !== term) { _closeTerminalWs(ws); return; }
     if (ws._ended) return;
     clearTimeout(ws._connectTimer);
     try {
@@ -1903,7 +1915,7 @@ function connectTerminalWs(paneId, term, nozoom, onReady) {
   ws.onclose = function (event) {
     clearTimeout(ws._connectTimer);
     if (terminalState.pendingWs === ws) terminalState.pendingWs = null;
-    if (terminalState.term !== term) return;
+    if (ws._aborted || terminalState.term !== term) return;
     if (ws._ended) return;
     // Clean close (1000) = tmux detached us: another client attached with `-d`
     // and took over, or the session ended. Reconnecting would just kick that
@@ -4107,10 +4119,12 @@ function _showReconnectOverlay(term, paneId, nozoom) {
   var spinner = overlay.querySelector('.terminal-reconnect-spinner');
   var retryBtn = overlay.querySelector('.terminal-reconnect-retry');
   var disposed = false;
+  var activeReconnectWs = null;
 
   function cleanupReconnectListeners() {
     if (disposed) return;
     disposed = true;
+    activeReconnectWs = null;
     if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
       window.removeEventListener('online', onOnline);
       window.removeEventListener('pageshow', onPageShow);
@@ -4124,6 +4138,7 @@ function _showReconnectOverlay(term, paneId, nozoom) {
     if (disposed || state.currentTab !== 'terminal' || terminalState.term !== term || !overlay.isConnected) return;
     if (terminalState.pendingWs) {
       if (!forceImmediate) return;
+      activeReconnectWs = null;
       _closeTerminalWs(terminalState.pendingWs);
       terminalState.pendingWs = null;
     }
@@ -4189,31 +4204,40 @@ function _showReconnectOverlay(term, paneId, nozoom) {
     // `open` only means the socket is up, it can still be refused. `ready` means
     // the pane is back, so the retries end and the next drop starts over.
     var ws = connectTerminalWs(paneId, term, nozoom, function () {
+      if (disposed || ws._aborted || ws !== activeReconnectWs) return;
+      clearTimeout(terminalState.reconnectTimer);
+      terminalState.reconnectTimer = null;
       cleanupReconnectListeners();
       if (terminalState._reconnectCleanup === cleanupReconnectListeners) terminalState._reconnectCleanup = null;
       if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
       if (terminalState.pendingWs === ws) terminalState.pendingWs = null;
+      activeReconnectWs = null;
       terminalState.ws = ws;
       ws.onclose = onDropped;
     });
     var onDropped = ws.onclose;
     // Registered at once, so a cleanup before `ready` can still close it.
     terminalState.pendingWs = ws;
+    activeReconnectWs = ws;
 
     ws.onclose = function (event) {
       clearTimeout(ws._connectTimer);
       if (terminalState.pendingWs === ws) terminalState.pendingWs = null;
+      if (disposed || ws._aborted || ws !== activeReconnectWs) return;
+      activeReconnectWs = null;
       // Stop retrying on a clean close — we were detached/taken over, not
       // dropped. Retrying here would re-trigger the ping-pong. (See the main
       // onclose handler for the full rationale.)
       if (ws._ended || (event && (event.code === 1000 || event.code === 1008 || event.code === 1013))) {
+        clearTimeout(terminalState.reconnectTimer);
+        terminalState.reconnectTimer = null;
         cleanupReconnectListeners();
         if (terminalState._reconnectCleanup === cleanupReconnectListeners) terminalState._reconnectCleanup = null;
         onDropped(event);
         return;
       }
       // Retry with exponential backoff
-      if (!disposed && state.currentTab === 'terminal' && terminalState.term === term) {
+      if (state.currentTab === 'terminal' && terminalState.term === term) {
         var delay = Math.min(baseDelay * Math.pow(1.5, attempt - 1), 10000);
         terminalState.reconnectTimer = setTimeout(tryReconnect, delay);
       }

@@ -473,4 +473,37 @@ describe('reconnecting a terminal', () => {
     expect(sockets.length).toBe(countOnCleanup);
     win.close();
   });
+
+  it('A-WB-2: detaches superseded pendingWs handlers on online/retry so aborted socket close cannot schedule duplicate reconnects', () => {
+    const { win, sockets, open, ready, drop, connected, overlays } = setup();
+    drop(connected());
+
+    // Start reconnect attempt 1: ws1 is still CONNECTING (pendingWs === ws1)
+    vi.advanceTimersByTime(1000);
+    const ws1 = sockets[1];
+    expect(win.eval('terminalState.pendingWs')).toBe(ws1);
+    const ws1OnClose = ws1.onclose;
+
+    // Trigger 'online' while ws1 is still CONNECTING -> aborts ws1 and immediately starts ws2
+    win.dispatchEvent(new win.Event('online'));
+    const ws2 = sockets[2];
+    expect(ws2).toBeDefined();
+    expect(ws1.readyState).toBe(3);
+    expect(ws1._aborted).toBe(true);
+    expect(win.eval('terminalState.pendingWs')).toBe(ws2);
+
+    // Even if ws1's superseded onclose handler fires asynchronously later, it must NOT overwrite pendingWs or arm reconnectTimer
+    ws1OnClose({ code: 1006 });
+    expect(win.eval('terminalState.pendingWs')).toBe(ws2);
+    expect(win.eval('terminalState.reconnectTimer')).toBeNull();
+
+    // ws2 succeeds -> overlay dismissed cleanly and no stray reconnect fires
+    open(ws2);
+    ready(ws2);
+    expect(overlays()).toHaveLength(0);
+    expect(win.eval('terminalState.ws')).toBe(ws2);
+    vi.advanceTimersByTime(60_000);
+    expect(sockets).toHaveLength(3);
+    win.close();
+  });
 });

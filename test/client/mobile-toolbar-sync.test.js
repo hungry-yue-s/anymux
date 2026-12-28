@@ -513,7 +513,7 @@ describe('mobile.css & mobile-terminal.css layout, touch targets, shadow, and gl
     expect(host.querySelector('[data-terminal-key="ctx"] .mobile-key-label').textContent).toBe('q');
   });
 
-  it('A-WB-4: closes legacy keypad drawer on external editable focusin, excludes checkbox/fab-form-overlay, and integrates AnymuxMobileOverlay + AnymuxBackStack', () => {
+  it('A-WB-4: closes legacy keypad drawer on external editable focusin, excludes checkbox/fab-form-overlay, and integrates AnymuxMobileOverlay + AnymuxBackStack', async () => {
     const { win, host } = bootLegacyDeck();
     win.MobileUI = { isMobile: () => true };
     win.eval(readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
@@ -571,9 +571,22 @@ describe('mobile.css & mobile-terminal.css layout, touch targets, shadow, and gl
     formInput.dispatchEvent(new win.FocusEvent('focusin', { bubbles: true }));
     expect(drawerMount.classList.contains('open')).toBe(true);
 
-    // Cleanup closes drawer and removes back-stack entry
+    // Cleanup & hashchange close drawer and remove back-stack entry WITHOUT invoking history.back()
+    const backSpy = vi.spyOn(win.history, 'back');
+    fab.click();
+    expect(win.AnymuxBackStack.has('fab-drawer')).toBe(true);
+    win.dispatchEvent(new win.HashChangeEvent('hashchange'));
+    expect(drawerMount.classList.contains('open')).toBe(false);
+    expect(win.AnymuxBackStack.has('fab-drawer')).toBe(false);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(backSpy).not.toHaveBeenCalled();
+
+    fab.click();
+    expect(win.AnymuxBackStack.has('fab-drawer')).toBe(true);
     cleanup();
     expect(win.AnymuxBackStack.has('fab-drawer')).toBe(false);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(backSpy).not.toHaveBeenCalled();
   });
 
   it('A-WB-10: applies sticky modifiers on legacy term.onData and activates web links synchronously in touchend', () => {

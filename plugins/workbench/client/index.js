@@ -1182,9 +1182,11 @@ export function createWorkbench(global, options = {}) {
           });
         }
       } else if (global.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
-        global.AnymuxBackStack.remove('fab-drawer', {
+        const removeOpts = {
           fromPopstate: Boolean(toggleOpts && toggleOpts.fromPopstate),
-        });
+        };
+        if (toggleOpts && toggleOpts.syncHistory === false) removeOpts.syncHistory = false;
+        global.AnymuxBackStack.remove('fab-drawer', removeOpts);
       }
       if (restoreTriggerFocus) trigger.focus?.({ preventScroll: true });
       global.clearTimeout(owner.fitTimer);
@@ -1271,17 +1273,19 @@ export function createWorkbench(global, options = {}) {
       owner.pendingRemoteStageView = null;
       owner.session?.applyStageViewPrefs?.(restored);
     };
+    const onHashChange = () => toggleDrawer(false, { syncHistory: false });
     global.addEventListener?.('agent-status-changed', onAgentStatusChanged);
     global.addEventListener?.('pane-cmd-changed', onPaneCmdChanged);
     global.addEventListener?.('anymux:mobile-viewport-changed', onMobileViewportChanged);
     global.addEventListener?.('anymux:stage-view-updated', onRemoteStageViewUpdated);
+    global.addEventListener?.('hashchange', onHashChange);
     upload.addEventListener('change', () => {
       const picked = Array.from(upload.files || []).filter(Boolean);
       try { upload.value = ''; } catch { /* ignore */ }
       void handleFiles(picked);
     });
     owner.triggerUpload = triggerUpload;
-    owner.tools = tools; owner.primaryStrip = primaryStrip; owner.closeDrawer = () => toggleDrawer(false);
+    owner.tools = tools; owner.primaryStrip = primaryStrip; owner.closeDrawer = (opts) => toggleDrawer(false, opts);
     const richBar = element('div', 'wb-mobile-rich-bar');
     richBar.hidden = true;
     const findBackTerminalPaneId = () => {
@@ -1322,8 +1326,9 @@ export function createWorkbench(global, options = {}) {
       global.removeEventListener?.('pane-cmd-changed', onPaneCmdChanged);
       global.removeEventListener?.('anymux:mobile-viewport-changed', onMobileViewportChanged);
       global.removeEventListener?.('anymux:stage-view-updated', onRemoteStageViewUpdated);
+      global.removeEventListener?.('hashchange', onHashChange);
       owner.session?.applyMobileKeyboardLift?.(0);
-      toggleDrawer(false);
+      toggleDrawer(false, { syncHistory: false });
       if (registeredFabOverlayCoord && typeof registeredFabOverlayCoord.unregister === 'function') {
         registeredFabOverlayCoord.unregister('fab-drawer');
       }
@@ -1777,7 +1782,7 @@ export function createWorkbench(global, options = {}) {
   }
   function parkOwner(owner, { exitTransition = null } = {}) {
     if (!owner) return;
-    owner.closeDrawer?.();
+    owner.closeDrawer?.({ syncHistory: false });
     if (owner.closeMenu) owner.closeMenu({ syncHistory: false });
     else if (owner.menu) owner.menu.open = false;
     global.clearTimeout(owner.fitTimer); owner.fitTimer = null;

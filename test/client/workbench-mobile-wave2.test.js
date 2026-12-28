@@ -1225,6 +1225,16 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
     expect(searchMenuItem).not.toBeUndefined();
     expect(searchMenuItem.hidden).toBe(false);
 
+    // Teardown / hashchange closes open fab-drawer with syncHistory: false (never triggers history.back)
+    const backSpy = vi.spyOn(win.history, 'back');
+    fab.click();
+    expect(win.AnymuxBackStack.has('fab-drawer')).toBe(true);
+    win.dispatchEvent(new win.HashChangeEvent('hashchange'));
+    expect(host.querySelector('#workbench-key-drawer').classList.contains('open')).toBe(false);
+    expect(win.AnymuxBackStack.has('fab-drawer')).toBe(false);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(backSpy).not.toHaveBeenCalled();
+
     // Switching back to plain zsh clears has-scene while preserving layout-grid
     currentAgent = null;
     sessions[0].context.command = 'zsh';
@@ -1316,6 +1326,14 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
       expect.stringContaining('/panes'),
       expect.objectContaining({ mode: 'standalone' }),
     );
+
+    fab.click();
+    expect(win.AnymuxBackStack.has('fab-drawer')).toBe(true);
+    api.park();
+    expect(host.querySelector('#workbench-key-drawer').classList.contains('open')).toBe(false);
+    expect(win.AnymuxBackStack.has('fab-drawer')).toBe(false);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(backSpy).not.toHaveBeenCalled();
 
     api.unmount();
     dom.window.close();
