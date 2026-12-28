@@ -198,10 +198,11 @@
   background: color-mix(in srgb, var(--accent-red) 15%, transparent);
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (pointer: coarse) and (max-height: 560px) and (max-width: 1023px) {
   .ms-modal.wt-modal {
-    width: 100vw;
-    max-height: 92dvh;
+    width: 100%;
+    max-height: calc(var(--mobile-viewport-height, 100dvh) - env(safe-area-inset-top, 0px) - 16px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
     border-radius: 14px 14px 0 0;
   }
   .wt-context-bar {

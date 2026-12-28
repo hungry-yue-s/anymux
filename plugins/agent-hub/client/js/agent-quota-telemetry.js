@@ -837,9 +837,18 @@
       + windowsHtml + prepaidHtml + extraHtml + detailHtml + '</article>';
   }
 
-  function renderPopoverContent(state) {
+  function renderPopoverContent(state, opts) {
     if (!state || !state.el) return;
     var doc = state.doc;
+    var force = Boolean(opts && opts.force);
+    var active = doc && doc.activeElement;
+    if (!force && active && state.el.contains(active) && active.matches && active.matches('.qp-server-select')) {
+      state.pendingRender = true;
+      return;
+    }
+    state.pendingRender = false;
+    var prevBody = state.el.querySelector('.qp-body');
+    var prevBodyScrollTop = prevBody ? prevBody.scrollTop : 0;
     var sid = state.serverId;
     var ui = getUiState();
     var snapshot = _snapshots.get(sid) || null;
@@ -876,6 +885,8 @@
       + '<div class="qp-foot">'
       + '<button type="button" class="blk-menu-item qp-console-link" data-qp-action="open-console">打开 Agent 控制台 →</button>'
       + '</div>';
+    var nextBody = state.el.querySelector('.qp-body');
+    if (nextBody && prevBodyScrollTop > 0) nextBody.scrollTop = prevBodyScrollTop;
 
     // Re-populate any expanded profile switchers from cached state
     state.expanded.forEach(function (pid) {
@@ -979,12 +990,32 @@
   }
 
   function onPopoverHashchange() {
-    closePopover();
+    closePopover({ syncHistory: false });
+  }
+
+  function syncSheetScrim(state) {
+    if (!state || !state.el || !state.doc || !state.doc.body) return;
+    var needsScrim = state.el.isConnected && state.el.classList.contains('is-sheet');
+    if (needsScrim) {
+      if (!state.scrimEl) {
+        var scrim = state.doc.createElement('div');
+        scrim.className = 'quota-sheet-scrim';
+        scrim.setAttribute('aria-hidden', 'true');
+        scrim.addEventListener('click', function () { closePopover(); });
+        state.scrimEl = scrim;
+      }
+      if (!state.scrimEl.isConnected && state.el.parentNode) {
+        state.el.parentNode.insertBefore(state.scrimEl, state.el);
+      }
+    } else if (state.scrimEl && state.scrimEl.parentNode) {
+      state.scrimEl.parentNode.removeChild(state.scrimEl);
+    }
   }
 
   function onPopoverResize() {
     if (_popoverState && _popoverState.el) {
       positionPopover(_popoverState.el, _popoverState.anchorEl);
+      syncSheetScrim(_popoverState);
     }
   }
 
@@ -1006,6 +1037,7 @@
     if (st.anchorEl && typeof st.anchorEl.setAttribute === 'function') {
       st.anchorEl.setAttribute('aria-expanded', 'false');
     }
+    if (st.scrimEl && st.scrimEl.parentNode) st.scrimEl.parentNode.removeChild(st.scrimEl);
     if (st.el && st.el.parentNode) st.el.parentNode.removeChild(st.el);
     if (st.doc) {
       st.doc.removeEventListener('mousedown', onPopoverOutsideMousedown, true);
@@ -1016,7 +1048,10 @@
       st.win.removeEventListener('resize', onPopoverResize);
     }
     if (global.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
-      global.AnymuxBackStack.remove('quota-popover', { fromPopstate: Boolean(opts && opts.fromPopstate) });
+      global.AnymuxBackStack.remove('quota-popover', {
+        fromPopstate: Boolean(opts && opts.fromPopstate),
+        syncHistory: opts ? opts.syncHistory : undefined,
+      });
     }
   }
 
@@ -1071,8 +1106,13 @@
         state.expanded.clear();
         state.profilesCache = {};
         state.loading = !_snapshots.has(state.serverId);
-        renderPopoverContent(state);
+        renderPopoverContent(state, { force: true });
         if (!_snapshots.has(state.serverId)) fetchSummary(state.serverId, false);
+      }
+    });
+    pop.addEventListener('focusout', function (ev) {
+      if (ev.target && ev.target.matches && ev.target.matches('.qp-server-select') && state.pendingRender && _popoverState === state) {
+        renderPopoverContent(state, { force: true });
       }
     });
 
@@ -1147,12 +1187,13 @@
       }
     });
 
-    renderPopoverContent(state);
+    renderPopoverContent(state, { force: true });
     doc.body.appendChild(pop);
     if (anchorEl && typeof anchorEl.setAttribute === 'function') {
       anchorEl.setAttribute('aria-expanded', 'true');
     }
     positionPopover(pop, anchorEl);
+    syncSheetScrim(state);
     if (global.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
       global.AnymuxBackStack.push({
         id: 'quota-popover',

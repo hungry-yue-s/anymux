@@ -779,10 +779,32 @@ describe('PerfPanel skeleton', () => {
 
     // metrics.css cleans dead .ss-* rules, keeps mobile arrow visible, and removes mobile 480px min-width
     const metricsCss = fs.readFileSync('plugins/metrics/client/css/metrics.css', 'utf8');
+    const telemetryCss = fs.readFileSync('plugins/metrics/client/css/perf-telemetry.css', 'utf8');
     expect(metricsCss).not.toContain('.ss-card');
     expect(metricsCss).toContain('.pp-wt-arrow { display: inline-flex;');
     expect(metricsCss).toContain('.pp-wt-drill tbody { display: block; width: 100%; min-width: 0; }');
+    expect(metricsCss).toContain('(pointer: coarse) and (max-height: 560px) and (max-width: 1023px)');
+    expect(telemetryCss).toContain('(pointer: coarse) and (max-height: 560px) and (max-width: 1023px)');
+    expect(telemetryCss).toContain('--mobile-viewport-height');
 
     win.PerfPanel.stop();
+
+    // Empty-history sampling SVG preserves aspect ratio so "采样中…" text is not distorted (A-SHELL-14)
+    const emptyDom = bootDom({
+      windowStats: {
+        capabilities: { processIo: true, systemCpu: true, systemMemory: true },
+        total: { cpuCount: 4, systemCpuPercent: 12, windowCpuPercent: 4, systemMemTotal: 8 * 1024 ** 3, systemMemUsed: 2 * 1024 ** 3, systemMemCached: 0, systemDiskIoBps: 0, hostname: 'host.test', load1: 0, uptime: 60 },
+        windows: [],
+        external: [],
+        disks: [],
+      },
+    });
+    emptyDom.window.document.getElementById('root').innerHTML = emptyDom.window.PerfPanel.renderSkeleton('performance');
+    emptyDom.window.PerfPanel.start('performance');
+    await flush();
+    const emptySvg = emptyDom.window.document.querySelector('.pp-trend-svg');
+    expect(emptySvg.textContent).toContain('采样中…');
+    expect(emptySvg.getAttribute('preserveAspectRatio')).toBe('xMidYMid meet');
+    emptyDom.window.PerfPanel.stop();
   });
 });

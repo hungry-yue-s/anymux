@@ -14,6 +14,58 @@
   var cleanupListeners = null;
   var activeMobileSheet = false;
   var activeMobileSubmenuOpen = false;
+  var suppressGhostClickUntil = 0;
+  var scrimIgnoreUntil = 0;
+  var cleanupGhostSuppression = null;
+
+  function clearGhostSuppression() {
+    suppressGhostClickUntil = 0;
+    if (cleanupGhostSuppression) {
+      cleanupGhostSuppression();
+      cleanupGhostSuppression = null;
+    }
+  }
+
+  function installGhostTapSuppression(doc) {
+    if (!doc) return;
+    clearGhostSuppression();
+    suppressGhostClickUntil = Date.now() + 800;
+    scrimIgnoreUntil = Date.now() + 350;
+    var timer = global.setTimeout(clearGhostSuppression, 800);
+    var onNewPointerOrTouch = function () {
+      scrimIgnoreUntil = 0;
+      clearGhostSuppression();
+    };
+    var onTouchEnd = function (event) {
+      if (Date.now() > suppressGhostClickUntil) {
+        clearGhostSuppression();
+        return;
+      }
+      if (event && event.cancelable) event.preventDefault();
+      if (event) event.stopPropagation();
+    };
+    var onClick = function (event) {
+      var within = Date.now() <= suppressGhostClickUntil;
+      clearGhostSuppression();
+      if (!within) return;
+      if (event && event.cancelable) event.preventDefault();
+      if (event) {
+        event.stopPropagation();
+        if (typeof event.stopImmediatePropagation === 'function') event.stopImmediatePropagation();
+      }
+    };
+    doc.addEventListener('touchend', onTouchEnd, { capture: true, passive: false });
+    doc.addEventListener('click', onClick, true);
+    doc.addEventListener('touchstart', onNewPointerOrTouch, { capture: true, passive: true });
+    doc.addEventListener('pointerdown', onNewPointerOrTouch, { capture: true, passive: true });
+    cleanupGhostSuppression = function () {
+      global.clearTimeout(timer);
+      doc.removeEventListener('touchend', onTouchEnd, { capture: true });
+      doc.removeEventListener('click', onClick, true);
+      doc.removeEventListener('touchstart', onNewPointerOrTouch, { capture: true });
+      doc.removeEventListener('pointerdown', onNewPointerOrTouch, { capture: true });
+    };
+  }
 
   function isMobileSheet() {
     if (global.MobileUI && typeof global.MobileUI.isMobile === 'function') {
@@ -32,6 +84,7 @@
     el.hidden = true;
     el.addEventListener('click', function (event) {
       event.stopPropagation();
+      if (Date.now() < scrimIgnoreUntil) return;
       close({ restoreFocus: false });
     });
     doc.body.appendChild(el);
@@ -534,6 +587,7 @@
         var pos = origin;
         cancel();
         if (!el || !el.isConnected) return;
+        installGhostTapSuppression(global.document);
         handler(el, {
           clientX: pos ? pos.x : 16,
           clientY: pos ? pos.y : 16,

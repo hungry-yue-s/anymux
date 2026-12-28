@@ -959,4 +959,57 @@ describe('AgentHub', () => {
 
     hub.stop();
   });
+
+  it('preserves mobile spark/model fold open state across repaints and pauses/defers polling while keyModalOpen (A-SHELL-9/14)', async () => {
+    vi.useFakeTimers();
+    try {
+      const { win, hub } = loadHub({
+        hub: { ccSwitch: { providers: [] }, codexSwitcher: { accounts: [] } },
+        claude: {
+          aggregate: { totalSessions: 1, totalMessages: 4, totalTokens: 5000 },
+          modelUsage: { 'claude-sonnet-4': { inputTokens: 3000, outputTokens: 2000 } },
+          recentSessions: [],
+        },
+        readings: { series: { 'claude:weekly': [[1735000000, 30], [1735086400, 48]] } },
+      });
+      win.MobileUI = { isMobile: () => true };
+      hub.start();
+      await vi.advanceTimersByTimeAsync(0);
+
+      win.document.querySelector('[data-agent-id="claude"]').click();
+      const modelFold = win.document.querySelector('details.ah-model-fold');
+      const sparkFold = win.document.querySelector('details.ah-spark-fold');
+      modelFold.open = true;
+      modelFold.dispatchEvent(new win.Event('toggle'));
+      sparkFold.open = true;
+      sparkFold.dispatchEvent(new win.Event('toggle'));
+
+      // Switching metric triggers paint(); both folds remain open
+      win.document.querySelector('[data-ah-action="set-metric"][data-metric="remaining"]').click();
+      expect(win.document.querySelector('details.ah-model-fold').open).toBe(true);
+      expect(win.document.querySelector('details.ah-spark-fold').open).toBe(true);
+
+      // Opening manual key modal preserves draft across polls and pauses background timer requests
+      win.document.querySelector('[data-ah-action="open-key-modal"]').click();
+      const deepseekInput = win.document.querySelector('[data-key-input="deepseek"]');
+      deepseekInput.focus();
+      deepseekInput.value = 'sk-draft-keep';
+      deepseekInput.dispatchEvent(new win.Event('input', { bubbles: true }));
+
+      const callsBeforePoll = win.Api.get.mock.calls.length;
+      await vi.advanceTimersByTimeAsync(31000);
+      expect(win.Api.get.mock.calls.length).toBe(callsBeforePoll);
+      expect(win.document.querySelector('[data-key-input="deepseek"]').value).toBe('sk-draft-keep');
+
+      // Closing key modal flushes deferred poll refresh
+      win.document.querySelector('[data-ah-action="close-key-modal"]').click();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(win.Api.get.mock.calls.length).toBeGreaterThan(callsBeforePoll);
+      expect(readFileSync('plugins/agent-hub/client/css/agent-hub.css', 'utf8')).toContain('(pointer: coarse) and (max-height: 560px) and (max-width: 1023px)');
+
+      hub.stop();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

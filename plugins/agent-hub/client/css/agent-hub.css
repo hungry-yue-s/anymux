@@ -625,7 +625,7 @@ html[data-backdrop-active] .ah-source-card.selected {
   .ah-activity-row { grid-template-columns: minmax(0, 1fr) 105px 110px auto; }
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (pointer: coarse) and (max-height: 560px) and (max-width: 1023px) {
   .agent-hub { gap: 15px; }
   .ah-actions { width: 100%; margin: 0; align-items: stretch; flex-direction: column; }
   .ah-actions > div { width: 100%; }

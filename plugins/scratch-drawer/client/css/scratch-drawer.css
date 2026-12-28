@@ -978,7 +978,7 @@ html[data-backdrop-active] .sd-header {
     right: 0;
     width: 100%;
     height: auto !important;
-    min-height: 44dvh;
+    min-height: min(44dvh, calc(var(--mobile-viewport-height, 100dvh) - env(safe-area-inset-top, 0px) - 24px));
     max-height: min(
       82dvh,
       calc(var(--mobile-viewport-height, 100dvh) - env(safe-area-inset-top, 0px) - 24px)
@@ -991,6 +991,46 @@ html[data-backdrop-active] .sd-header {
     border-radius: 16px 16px 0 0;
     transform: translateY(105%);
     padding-bottom: max(8px, env(safe-area-inset-bottom, 0px));
+  }
+  html.mobile-keyboard-open .sd-drawer,
+  html.mobile-keyboard-open .sd-drawer.is-positioned,
+  html.mobile-keyboard-open .sd-drawer.is-deck-detached,
+  html.mobile-keyboard-open body.terminal-active .sd-drawer,
+  html.mobile-keyboard-open body:has(.ms-app.mode-terminal) .sd-drawer {
+    padding-bottom: 8px;
+  }
+  .sd-drawer .sd-input,
+  .sd-drawer .sd-textarea,
+  .sd-drawer .sd-note-textarea,
+  .sd-drawer .sd-prompt-new,
+  .sd-drawer .sd-prompt-text,
+  .sd-drawer .sd-lookup-input,
+  .sd-drawer .sd-var-field .sd-input {
+    font-size: 16px;
+  }
+  .sd-word-chip {
+    min-height: 44px;
+    padding: 6px 12px;
+    font-size: 13px;
+    display: inline-flex;
+    align-items: center;
+  }
+  .sd-col-head {
+    flex-wrap: wrap;
+  }
+  .sd-col-head .sd-input {
+    min-height: 44px;
+  }
+  .sd-var-field {
+    min-height: 44px;
+  }
+  .sd-prompt-row input[type="checkbox"],
+  .sd-var-field input[type="checkbox"] {
+    min-width: 24px;
+    min-height: 24px;
+    width: 24px;
+    height: 24px;
+    margin: 10px 6px 10px 0;
   }
   .sd-drawer::before {
     content: "";
@@ -1022,13 +1062,25 @@ html[data-backdrop-active] .sd-header {
     display: none !important;
   }
   .sd-header {
-    padding: 6px 12px;
+    padding: 6px 8px;
+    gap: 4px;
     min-height: 48px;
+  }
+  .sd-sync-status[data-tone="saved"] {
+    display: none;
+  }
+  .sd-tabs {
+    gap: 2px;
+    flex: 1 1 auto;
   }
   .sd-tab,
   .sd-seg-btn,
   .sd-btn {
     min-height: 44px;
+  }
+  .sd-tab {
+    padding: 6px 8px;
+    font-size: 12.5px;
   }
   .sd-icon-btn {
     width: 44px;

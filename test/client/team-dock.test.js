@@ -962,4 +962,90 @@ describe('orchestration-ui listener cleanup, Tab focus trap, Escape yield & loca
     expect(win.AnymuxBackStack.handleBack()).toBe(true);
     expect(doc.getElementById('orch-modal-backdrop')).toBeNull();
   });
+
+  it('A-SHELL-5/6/9/10/16: registers TeamDock mobile sheet in AnymuxMobileOverlay, closes on hashchange, preserves scroll & select, handles 401/502, and aligns mobile CSS', async () => {
+    const mobileUiSrc = readFileSync(resolve('plugins/ui/client/js/mobile-ui.js'), 'utf8');
+    const backStackSrc = readFileSync(resolve('plugins/ui/client/js/mobile-back-stack.js'), 'utf8');
+    const orchCss = readFileSync(resolve('plugins/orchestration/client/css/orchestration.css'), 'utf8');
+    const orchUiSrc = readFileSync(resolve('plugins/orchestration/client/js/orchestration-ui.js'), 'utf8');
+
+    expect(orchCss).toContain('@media (max-width: 767px), (pointer: coarse) and (max-height: 560px) and (max-width: 1023px)');
+    expect(orchCss).toContain('width: 100%;');
+    expect(orchCss).not.toContain('width: 100vw;');
+    expect(orchCss).toContain('--mobile-viewport-height');
+    expect(orchCss).toContain('--mobile-viewport-top');
+    expect(orchCss).toContain('.am-mobile-sheet .am-roster-sub');
+    expect(orchCss).toContain('white-space: normal;');
+
+    const { win, doc } = bootTeamDockDom();
+    Object.defineProperty(win, 'innerWidth', { value: 390, writable: true, configurable: true });
+    win.eval(mobileUiSrc);
+    win.eval(backStackSrc);
+    const handleUnauthorized = vi.fn(async () => true);
+    win.Api = { activeServerId: () => 'local', nodeUrl: (_sid, p) => p, handleUnauthorized };
+
+    const otherL2Close = vi.fn();
+    win.AnymuxMobileOverlay.register('notifications', { level: 2, isOpen: () => true, close: otherL2Close });
+
+    const w1 = { id: 'w-m1', name: 'agent-1', parent_pane_id: '%94', pane_id: '%150', agent_type: 'claude', state: 'running' };
+    win.TeamDock.setSnapshot({ workers: [w1], gates: [] });
+    win.TeamDock.openMobileSheet({ paneId: '%94' });
+
+    const sheet = doc.getElementById('am-mobile-team-sheet');
+    expect(sheet).not.toBeNull();
+    expect(otherL2Close).toHaveBeenCalledOnce();
+
+    // Unchanged snapshot preserves exact sheet node and scrollTop
+    const bodyEl = sheet.querySelector('.am-mobile-sheet-body');
+    bodyEl.scrollTop = 120;
+    win.TeamDock.syncDom();
+    expect(doc.getElementById('am-mobile-team-sheet')).toBe(sheet);
+    expect(doc.querySelector('.am-mobile-sheet-body').scrollTop).toBe(120);
+
+    // Focused <select> defers rebuild until change/blur
+    const sel = sheet.querySelector('.am-compose-select');
+    sel.focus();
+    win.TeamDock.setSnapshot({ workers: [w1, { id: 'w-m2', name: 'agent-2', parent_pane_id: '%94', pane_id: '%151', state: 'running' }], gates: [] });
+    expect(doc.getElementById('am-mobile-team-sheet')).toBe(sheet);
+    expect(doc.querySelectorAll('.am-compose-select option')).toHaveLength(2);
+    sel.dispatchEvent(new win.Event('change'));
+    expect(doc.querySelectorAll('.am-compose-select option')).toHaveLength(3);
+    expect(doc.querySelector('.am-mobile-sheet-body').scrollTop).toBe(120);
+
+    // Opening another L2 overlay via AnymuxMobileOverlay closes TeamDock mobile sheet
+    win.AnymuxMobileOverlay.willOpen('notifications', { level: 2 });
+    expect(doc.getElementById('am-mobile-team-sheet')).toBeNull();
+    expect(win.AnymuxBackStack.has('team-dock-mobile-sheet')).toBe(false);
+
+    // hashchange closes TeamDock mobile sheet with syncHistory: false
+    win.TeamDock.openMobileSheet({ paneId: '%94' });
+    const removeSpy = vi.spyOn(win.AnymuxBackStack, 'remove');
+    win.dispatchEvent(new win.HashChangeEvent('hashchange'));
+    expect(doc.getElementById('am-mobile-team-sheet')).toBeNull();
+    expect(removeSpy).toHaveBeenCalledWith('team-dock-mobile-sheet', { fromPopstate: false, syncHistory: false });
+
+    // 401 & HTML 502 error handling in TeamDock.performAction / refresh
+    win.fetch = vi.fn(async () => ({
+      ok: false,
+      status: 401,
+      text: async () => '<html>502/401 HTML</html>',
+    }));
+    await expect(win.TeamDock.performAction('send-mail', { to: '@all', body: 'hi' })).rejects.toThrow('HTTP 401');
+    expect(handleUnauthorized).toHaveBeenCalledOnce();
+
+    // OrchestrationUI modal closes on hashchange with syncHistory: false
+    win.PanelSlots = { commands: { register: () => {}, list: () => [] }, headerActions: { register: () => {} } };
+    win.AppShell = { toast: vi.fn() };
+    win.Blocks = {};
+    win.eval(blocksKitSrc);
+    win.Blocks.ui.currentContext = () => ({ serverId: 'local' });
+    win.Blocks.ui.client = () => ({ get: vi.fn(async () => ({ runs: [], gates: [] })), post: vi.fn(async () => ({})) });
+    win.eval(orchUiSrc);
+    win.OrchestrationUI.open();
+    expect(doc.getElementById('orch-modal-backdrop')).not.toBeNull();
+    removeSpy.mockClear();
+    win.dispatchEvent(new win.HashChangeEvent('hashchange'));
+    expect(doc.getElementById('orch-modal-backdrop')).toBeNull();
+    expect(removeSpy).toHaveBeenCalledWith('orchestration-modal', { fromPopstate: false, syncHistory: false });
+  });
 });

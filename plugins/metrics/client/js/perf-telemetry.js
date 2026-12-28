@@ -1120,7 +1120,7 @@
 
   function onPopoverHashchange() {
     if (!_popoverState) return;
-    closePopover();
+    closePopover({ syncHistory: false });
   }
 
   function onPopoverResize() {
@@ -1152,7 +1152,10 @@
       prev.el.parentNode.removeChild(prev.el);
     }
     if (global.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
-      global.AnymuxBackStack.remove('perf-popover', { fromPopstate: Boolean(opts && opts.fromPopstate) });
+      global.AnymuxBackStack.remove('perf-popover', {
+        fromPopstate: Boolean(opts && opts.fromPopstate),
+        syncHistory: opts ? opts.syncHistory : undefined,
+      });
     }
     if (opts && opts.restoreFocus && prev.anchorEl && prev.anchorEl.isConnected && typeof prev.anchorEl.focus === 'function') {
       try {

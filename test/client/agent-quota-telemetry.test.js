@@ -411,4 +411,65 @@ describe('AgentQuotaTelemetry frontend twin telemetry layer', () => {
     expect(w.AnymuxBackStack.has('quota-popover')).toBe(false);
     expect(CSS_SRC).toContain('z-index: var(--z-mobile-sheet, 12500)');
   });
+
+  it('adds scrim for mobile sheet, preserves scrollTop, defers rerender while server select focused, and enforces 44px + coarse landscape CSS (A-SHELL-9/14/16)', () => {
+    const w = createDom({ innerWidth: 390 });
+    w.Store = {
+      getState: () => ({
+        entities: {
+          serversById: {
+            local: { id: 'local', name: '本机' },
+            remote: { id: 'remote', name: '远端' },
+          },
+        },
+        route: { name: 'terminal', params: { serverId: 'local' } },
+        ui: { agentQuotaMetric: 'used', agentQuotaMode: 'always' },
+      }),
+      subscribe: () => () => {},
+    };
+    w.MobileUI = { isMobile: () => true };
+    w.AgentQuotaTelemetry.setSnapshot('local', {
+      providers: {
+        claude: { provider: 'claude', name: 'Claude', status: 'ok', tightestWindow: { usedPercent: 45 } },
+      },
+    });
+    w.AgentQuotaTelemetry.openPopover(null, 'local');
+
+    const scrim = w.document.querySelector('.quota-sheet-scrim');
+    expect(scrim).not.toBeNull();
+    scrim.click();
+    expect(w.document.querySelector('.quota-popover')).toBeNull();
+    expect(w.document.querySelector('.quota-sheet-scrim')).toBeNull();
+
+    // Reopen, scroll .qp-body, and guard focused .qp-server-select against background snapshot rerenders
+    w.AgentQuotaTelemetry.openPopover(null, 'local');
+    const body = w.document.querySelector('.qp-body');
+    body.scrollTop = 92;
+    w.AgentQuotaTelemetry.setSnapshot('local', {
+      providers: {
+        claude: { provider: 'claude', name: 'Claude', status: 'ok', tightestWindow: { usedPercent: 52 } },
+      },
+    });
+    expect(w.document.querySelector('.qp-body').scrollTop).toBe(92);
+
+    const selectBefore = w.document.querySelector('.qp-server-select');
+    selectBefore.focus();
+    expect(w.document.activeElement).toBe(selectBefore);
+    w.AgentQuotaTelemetry.setSnapshot('local', {
+      providers: {
+        claude: { provider: 'claude', name: 'Claude', status: 'ok', tightestWindow: { usedPercent: 77 } },
+      },
+    });
+    expect(w.document.querySelector('.qp-server-select')).toBe(selectBefore);
+    expect(w.document.querySelector('.quota-popover').textContent).not.toContain('77%');
+
+    selectBefore.blur();
+    expect(w.document.querySelector('.quota-popover').textContent).toContain('77%');
+
+    expect(CSS_SRC).toContain('(pointer: coarse) and (max-height: 560px) and (max-width: 1023px)');
+    expect(CSS_SRC).toContain('.quota-sheet-scrim');
+    expect(CSS_SRC).toContain('.qp-server-select');
+    expect(CSS_SRC).toContain('min-height: 44px');
+    expect(CSS_SRC).toContain('.topbar-quota-chip.is-mobile::after');
+  });
 });

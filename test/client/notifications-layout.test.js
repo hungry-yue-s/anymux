@@ -504,8 +504,9 @@ describe('notification viewport layout', () => {
     expect(panel.querySelector('.notification-reply-input')).toBe(input);
     expect(input.value).toBe('still typing');
 
-    // Blur flushes deferred rerender while preserving draft text
+    // Blur flushes deferred rerender after touch-click grace window while preserving draft text
     input.blur();
+    await new Promise((r) => setTimeout(r, 170));
     const rerenderedInput = panel.querySelector('.notification-reply-input');
     expect(rerenderedInput).not.toBe(input);
     expect(rerenderedInput.value).toBe('still typing');
@@ -1129,5 +1130,140 @@ describe('notification real-time auto-clear & multi-server sync', () => {
     expect(deskPanel.classList.contains('notification-mobile-sheet')).toBe(false);
     expect(deskPanel.querySelector('.notification-close-btn')).toBeNull();
     expect(win.AnymuxMobileOverlay.willOpen).not.toHaveBeenCalled();
+  });
+
+  it('A-SHELL-1: routes notification jump and item clicks via workspace resolution + Router.go even from non-terminal routes, and keeps notice if unresolved', async () => {
+    dom = new JSDOM('<div class="ms-app"><button id="bell" class="workspace-notification">通知</button></div>', {
+      url: 'https://panel.example/#/settings/appearance',
+      runScripts: 'outside-only',
+    });
+    const win = dom.window;
+    win.innerWidth = 390;
+    win.MobileUI = { isMobile: () => true };
+    win.navigate = vi.fn();
+    win.Router = { current: () => ({ name: 'settings', params: { section: 'appearance' } }), go: vi.fn() };
+    win.Workbench = { selectPane: vi.fn() };
+    let ws = {
+      instanceId: '1:1',
+      sessions: [{
+        id: '$2', name: 'dev',
+        windows: [{ id: '@9', index: 4, name: 'server', panes: [{ id: '%19', index: 0, command: 'claude' }] }],
+      }],
+    };
+    win.AppShell = { workspace: vi.fn(() => ws), closeMobileWorkspaceSheet: vi.fn(), toast: vi.fn() };
+    win.Api = { activeServerId: () => 'local', nodeUrl: (_sid, p) => p, post: vi.fn(async () => ({ success: true })) };
+    win.api = { get: vi.fn(async () => ({ success: true, data: [] })), post: vi.fn(async () => ({})), delete: vi.fn(async () => ({})) };
+    win.eval(source);
+
+    win.NotificationPanel.handleServerPush([
+      { id: 'jump-btn-1', type: 'agent-event', state: 'waiting_attention', source: 'claude', session: 'dev', windowIndex: 4, windowName: 'server', paneId: '%19', reason: 'Confirm?', timestamp: Date.now(), read: false },
+      { id: 'item-only-1', type: 'agent-event', state: 'agent_stopped', source: 'codex', session: 'dev', windowIndex: 4, windowName: 'server', paneId: '%19', timestamp: Date.now() - 10, read: false },
+    ]);
+
+    const bell = win.document.getElementById('bell');
+    win.NotificationPanel.render({ stopPropagation() {} }, bell);
+    const panel = win.document.getElementById('notification-panel');
+    panel.querySelector('.notification-jump-btn[data-jump-id="jump-btn-1"]').click();
+    expect(win.Router.go).toHaveBeenCalledWith({
+      name: 'terminal',
+      params: { serverId: 'local', sessionId: '$2', windowId: '@9', paneId: '%19' },
+    });
+    expect(win.Workbench.selectPane).toHaveBeenCalledWith('%19');
+    expect(win.navigate).not.toHaveBeenCalled();
+
+    win.Router.go.mockClear();
+    win.NotificationPanel.render({ stopPropagation() {} }, bell);
+    win.document.querySelector('.notification-item[data-notif-id="item-only-1"]').click();
+    expect(win.Router.go).toHaveBeenCalledWith({
+      name: 'terminal',
+      params: { serverId: 'local', sessionId: '$2', windowId: '@9', paneId: '%19' },
+    });
+    expect(win.NotificationPanel.unreadCount()).toBe(0);
+
+    // If workspace cannot resolve target while Router.go is present, non-blocking notice is NOT dismissed
+    ws = null;
+    win.MsApp = { refreshWorkspace: vi.fn(async () => null) };
+    win.NotificationPanel.handleServerPush([
+      { id: 'unresolved-1', type: 'agent-event', state: 'agent_stopped', source: 'codex', session: 'ghost', windowIndex: 9, paneId: '%999', timestamp: Date.now(), read: false },
+    ]);
+    win.NotificationPanel.render({ stopPropagation() {} }, bell);
+    win.document.querySelector('.notification-item[data-notif-id="unresolved-1"]').click();
+    await new Promise((r) => setTimeout(r, 0));
+    expect(win.NotificationPanel.unreadCount()).toBe(1);
+  });
+
+  it('A-SHELL-2/9/10/16: delays blur rerender so reply tap succeeds, preserves .notification-needs-you scrollTop, manages inert/resize/Escape, and handles 401/HTML in _prefillReply', async () => {
+    const css = readFileSync('plugins/notifications/client/css/notifications.css', 'utf8');
+    expect(css).toContain('@media (max-width: 767px), (pointer: coarse) and (max-height: 560px) and (max-width: 1023px)');
+    expect(css).toContain('.notification-mobile-sheet .iq-step-back');
+
+    dom = new JSDOM('<div class="ms-app"><button id="bell" class="workspace-notification">通知</button></div><div class="cmd-palette-overlay"></div>', {
+      url: 'https://panel.example/', runScripts: 'outside-only',
+    });
+    const win = dom.window;
+    let mobile = true;
+    win.innerWidth = 390;
+    win.MobileUI = { isMobile: () => mobile };
+    const handleUnauthorized = vi.fn(async () => true);
+    win.Api = { activeServerId: () => 'local', nodeUrl: (_sid, p) => p, post: vi.fn(async () => ({})), handleUnauthorized };
+    win.api = { get: vi.fn(async () => ({ success: true, data: [] })), post: vi.fn(async () => ({})), delete: vi.fn(async () => ({})) };
+    win.AppShell = { toast: vi.fn(), workspace: () => ({ instanceId: '1:1', sessions: [{ id: '$1', name: 'work', windows: [{ id: '@1', index: 0, panes: [{ id: '%5', index: 0, command: 'claude' }] }] }] }) };
+    win.eval(readFileSync('plugins/ui/client/js/agent-status.js', 'utf8'));
+    win.eval(source);
+
+    win.NotificationPanel.handleServerPush([
+      { id: 'n-attn-1', type: 'agent-event', state: 'waiting_attention', source: 'claude', session: 'work', windowIndex: 0, paneId: '%5', reason: 'Approve?', timestamp: Date.now(), read: false },
+    ]);
+    const bell = win.document.getElementById('bell');
+    win.NotificationPanel.render({ stopPropagation() {} }, bell);
+    const panel = win.document.getElementById('notification-panel');
+    const app = win.document.querySelector('.ms-app');
+    expect(app.inert).toBe(true);
+
+    // Escape yields when .cmd-palette-overlay (without hidden) is open
+    win.document.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(win.document.getElementById('notification-panel')).not.toBeNull();
+    win.document.querySelector('.cmd-palette-overlay').hidden = true;
+
+    // Preserve .notification-needs-you scrollTop across rerender
+    const needsYouEl = panel.querySelector('.notification-needs-you');
+    needsYouEl.scrollTop = 75;
+    win.NotificationPanel.handleServerPush([
+      { id: 'n-hist-2', type: 'agent-event', state: 'agent_stopped', source: 'codex', session: 'work', windowIndex: 0, paneId: '%5', timestamp: Date.now() - 100, read: false },
+    ]);
+    expect(panel.querySelector('.notification-needs-you').scrollTop).toBe(75);
+
+    // Blur -> click submit within 50ms must NOT destroy form before _prefillReply runs
+    const input = panel.querySelector('.notification-reply-input');
+    input.focus();
+    input.value = 'continue';
+    win.NotificationPanel.handleServerPush([
+      { id: 'n-hist-3', type: 'agent-event', state: 'agent_stopped', source: 'codex', session: 'work', windowIndex: 0, paneId: '%5', timestamp: Date.now() - 200, read: false },
+    ]);
+    const form = panel.querySelector('.notification-reply-form');
+    const btn = form.querySelector('.notification-reply-btn');
+    win.fetch = vi.fn(async () => ({
+      ok: false,
+      status: 401,
+      text: async () => '<html><body>502 Bad Gateway</body></html>',
+    }));
+    input.dispatchEvent(new win.Event('blur'));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(form.isConnected).toBe(true);
+    expect(btn.isConnected).toBe(true);
+    form.dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
+    await new Promise((r) => setTimeout(r, 0));
+    expect(win.fetch).toHaveBeenCalledOnce();
+    expect(handleUnauthorized).toHaveBeenCalledOnce();
+    expect(win.AppShell.toast).toHaveBeenCalledWith('填入失败：填入失败（HTTP 401）');
+
+    // Mobile sheet stays open on mobile resize (soft keyboard), closes when rotating to desktop
+    win.dispatchEvent(new win.Event('resize'));
+    expect(win.document.getElementById('notification-panel')).not.toBeNull();
+    mobile = false;
+    win.innerWidth = 1024;
+    win.dispatchEvent(new win.Event('resize'));
+    expect(win.document.getElementById('notification-panel')).toBeNull();
+    expect(app.inert).toBe(false);
   });
 });

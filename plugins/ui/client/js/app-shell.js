@@ -2104,7 +2104,7 @@
         + '<div class="ms-mobile-host-section" data-host-section="quick-ssh" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--workspace-line,var(--border-subtle));">'
         + '<div class="ms-mobile-host-section-head" style="display:flex;align-items:center;justify-content:space-between;padding:0 4px 8px;font-size:12px;font-weight:600;color:var(--workspace-muted,var(--text-secondary));">'
         + '<span>快速 SSH 书签</span>'
-        + '<button type="button" class="ms-mobile-host-manage" data-action="mobile-ssh-manage" style="min-height:36px;padding:0 8px;border:0;border-radius:8px;background:transparent;color:var(--workspace-accent,var(--accent-blue));font:600 12px/1 inherit;cursor:pointer;">管理书签</button>'
+        + '<button type="button" class="ms-mobile-host-manage" data-action="mobile-ssh-manage" style="min-height:44px;padding:0 10px;border:0;border-radius:8px;background:transparent;color:var(--workspace-accent,var(--accent-blue));font:600 12px/1 inherit;cursor:pointer;">管理书签</button>'
         + '</div>'
         + '<div class="ms-mobile-host-list" role="list">' + sshHtml + '</div>'
         + '</div>';
@@ -2135,7 +2135,13 @@
         hosts.hidden = !hostMode;
         if (hostMode) {
           this._bindMobileHostListEvents(hosts);
-          hosts.innerHTML = this._renderMobileHostListHtml(activeId, 'mobile-workspace-select-host');
+          var nextHostHtml = this._renderMobileHostListHtml(activeId, 'mobile-workspace-select-host');
+          if (hosts._lastMobileHostHtml !== nextHostHtml) {
+            var prevHostScrollTop = hosts.scrollTop;
+            hosts._lastMobileHostHtml = nextHostHtml;
+            hosts.innerHTML = nextHostHtml;
+            hosts.scrollTop = prevHostScrollTop;
+          }
         }
       }
       if (tree) tree.hidden = hostMode;
@@ -2178,22 +2184,75 @@
       this.setMobileWorkspaceHostMode(!this._mobileWorkspaceHostMode);
     },
 
+    _bindMobileTreeTouchGuard: function (tree) {
+      if (!tree || tree._touchGuardBound) return;
+      tree._touchGuardBound = true;
+      var self = this;
+      var holdTimer = null;
+      var startPos = null;
+      var clearHold = function () {
+        if (holdTimer) {
+          global.clearTimeout(holdTimer);
+          holdTimer = null;
+        }
+        startPos = null;
+        if (tree._holdingSidebarTouch) {
+          tree._holdingSidebarTouch = false;
+          if (tree._pendingTreeSync) {
+            tree._pendingTreeSync = false;
+            self._renderMobileWorkspaceTree();
+          }
+        }
+      };
+      tree.addEventListener('touchstart', function (event) {
+        if (!event.touches || event.touches.length !== 1) { clearHold(); return; }
+        var row = event.target && event.target.closest && event.target.closest('[data-sidebar-entity]');
+        if (!row) return;
+        startPos = { x: event.touches[0].clientX, y: event.touches[0].clientY };
+        tree._holdingSidebarTouch = true;
+        if (holdTimer) global.clearTimeout(holdTimer);
+        holdTimer = global.setTimeout(clearHold, 650);
+      }, { passive: true, capture: true });
+      tree.addEventListener('touchmove', function (event) {
+        if (!startPos || !event.touches || event.touches.length !== 1) { clearHold(); return; }
+        if (Math.hypot(event.touches[0].clientX - startPos.x, event.touches[0].clientY - startPos.y) > 10) {
+          clearHold();
+        }
+      }, { passive: true, capture: true });
+      tree.addEventListener('touchend', clearHold, { passive: true, capture: true });
+      tree.addEventListener('touchcancel', clearHold, { passive: true, capture: true });
+    },
+
     _renderMobileWorkspaceTree: function () {
       var tree = el('ms-mobile-workspace-tree');
       if (!tree) return;
+      this._bindMobileTreeTouchGuard(tree);
       var route = global.Store.getState().route || {};
       var activeId = this.activeServerId();
       var nextHtml = this._renderTree(activeId, route, true);
       if (tree._lastMobileTreeHtml !== nextHtml) {
-        var prevScrollTop = tree.scrollTop;
-        tree._lastMobileTreeHtml = nextHtml;
-        tree.innerHTML = nextHtml;
-        tree.scrollTop = prevScrollTop;
-        if (global.AgentIcons && typeof global.AgentIcons.syncSpinnerPhases === 'function') {
-          global.AgentIcons.syncSpinnerPhases(tree);
-        }
-        if (global.PerfTelemetry && typeof global.PerfTelemetry.schedulePatch === 'function') {
-          global.PerfTelemetry.schedulePatch(tree);
+        var ctxOpenOnTree = Boolean(
+          global.ContextMenu
+          && typeof global.ContextMenu.isOpen === 'function'
+          && global.ContextMenu.isOpen()
+          && global.MsApp
+          && global.MsApp._sidebarContextOrigin
+          && tree.contains(global.MsApp._sidebarContextOrigin)
+        );
+        if (tree._holdingSidebarTouch || ctxOpenOnTree) {
+          tree._pendingTreeSync = true;
+        } else {
+          tree._pendingTreeSync = false;
+          var prevScrollTop = tree.scrollTop;
+          tree._lastMobileTreeHtml = nextHtml;
+          tree.innerHTML = nextHtml;
+          tree.scrollTop = prevScrollTop;
+          if (global.AgentIcons && typeof global.AgentIcons.syncSpinnerPhases === 'function') {
+            global.AgentIcons.syncSpinnerPhases(tree);
+          }
+          if (global.PerfTelemetry && typeof global.PerfTelemetry.schedulePatch === 'function') {
+            global.PerfTelemetry.schedulePatch(tree);
+          }
         }
       }
       var sheet = el('ms-mobile-workspace-sheet');
@@ -2834,7 +2893,13 @@
       var isStatus = this._mobileHostSheetMode === 'status';
       var currentId = isStatus ? this.statusServerId(route) : this.activeServerId();
       var itemAction = isStatus ? 'mobile-status-select-host' : 'mobile-workspace-select-host';
-      body.innerHTML = this._renderMobileHostListHtml(currentId, itemAction);
+      var nextHostHtml = this._renderMobileHostListHtml(currentId, itemAction);
+      if (body._lastMobileHostHtml !== nextHostHtml) {
+        var prevScrollTop = body.scrollTop;
+        body._lastMobileHostHtml = nextHostHtml;
+        body.innerHTML = nextHostHtml;
+        body.scrollTop = prevScrollTop;
+      }
     },
 
     openMobileHostSheet: function (options) {

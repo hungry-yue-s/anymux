@@ -15,6 +15,9 @@ var AgentHub = (function () {
   var loadToken = 0;
   var lastLoadedAt = 0;
   var visibilityBound = false;
+  var keyDrafts = {};
+  var pendingPollRefresh = false;
+  var pendingPollPaint = false;
 
   var state = {
     serverId: null,
@@ -35,6 +38,8 @@ var AgentHub = (function () {
     statusLineBusy: false,
     localMetric: null,
     localMode: null,
+    sparkFoldByAgent: {},
+    modelFoldByAgent: {},
   };
 
   function currentServerId() {
@@ -741,7 +746,7 @@ var AgentHub = (function () {
 
     if (isMobileViewport()) {
       return '<article class="ah-usage-card ah-spark-card">'
-        + '<details class="ah-mobile-fold ah-spark-fold">'
+        + '<details class="ah-mobile-fold ah-spark-fold" data-fold-agent="' + esc(agentId) + '"' + (state.sparkFoldByAgent[agentId] ? ' open' : '') + '>'
         + '<summary><strong>14 天趋势</strong><span>' + esc(seriesName) + ' · 最近 ' + Math.round(Number(lastPt[1]) || 0) + '%</span></summary>'
         + '<div class="ah-mobile-fold-body">' + sparkContent + '</div>'
         + '</details></article>';
@@ -830,7 +835,7 @@ var AgentHub = (function () {
           + '</td><td role="cell" data-label="缓存">' + fmt(model.cache) + '</td><td role="cell" data-label="总 Tokens">' + fmt(model.total) + '</td></tr>';
       }).join('') + '</tbody></table></div>' : '<div class="ah-account-message">本地日志尚未记录 Token 明细</div>';
     var details = models.length && isMobileViewport()
-      ? '<details class="ah-mobile-fold ah-model-fold"><summary><strong>模型用量</strong><span>' + models.length + ' 个模型 · 展开明细</span></summary><div class="ah-mobile-fold-body">' + tableHtml + '</div></details>'
+      ? '<details class="ah-mobile-fold ah-model-fold" data-fold-agent="' + esc(agent.id) + '"' + (state.modelFoldByAgent[agent.id] ? ' open' : '') + '><summary><strong>模型用量</strong><span>' + models.length + ' 个模型 · 展开明细</span></summary><div class="ah-mobile-fold-body">' + tableHtml + '</div></details>'
       : tableHtml;
     return '<div class="ah-usage-grid">' + (sharedQuota ? '' : '<article class="ah-usage-card"><div class="ah-usage-title"><strong>' + (agent.id === 'qoder' && profile && !profile.configureAction ? 'Qoder 月额度' : '额度') + '</strong></div>' + quota + '</article>')
       + '<article class="ah-usage-card"><div class="ah-usage-title"><strong>本地消耗</strong>' + (agent.usageScope ? '<span>' + esc(agent.usageScope) + '</span>' : '') + '</div><div class="ah-consumption">'
@@ -885,10 +890,13 @@ var AgentHub = (function () {
       + '<div class="ah-key-grid">'
       + manualProviders.map(function (p) {
         var cur = credList[p.id] || {};
+        var draft = keyDrafts[p.id] || {};
+        var selectedSite = draft.site != null ? draft.site : cur.site;
+        var draftKey = draft.apiKey != null ? draft.apiKey : '';
         var siteSelect = p.sites.length
           ? '<select class="ah-key-site" data-key-site="' + p.id + '" aria-label="' + esc(p.label) + ' 站点">'
             + p.sites.map(function (s) {
-              return '<option value="' + s.id + '"' + (cur.site === s.id ? ' selected' : '') + '>' + esc(s.label) + '</option>';
+              return '<option value="' + s.id + '"' + (selectedSite === s.id ? ' selected' : '') + '>' + esc(s.label) + '</option>';
             }).join('') + '</select>'
           : '';
         return '<div class="ah-key-item" data-key-provider="' + p.id + '">'
@@ -897,7 +905,7 @@ var AgentHub = (function () {
           + (cur.configured ? ('已配置 ' + esc(cur.keyHint || '')) : '未配置') + '</span></div>'
           + '<div class="ah-key-inputs">'
           + siteSelect
-          + '<input type="password" class="ah-key-input" data-key-input="' + p.id + '" placeholder="输入新密钥（仅存本机 0600 文件）">'
+          + '<input type="password" class="ah-key-input" data-key-input="' + p.id + '" value="' + esc(draftKey) + '" placeholder="输入新密钥（仅存本机 0600 文件）">'
           + '<button type="button" class="ms-btn primary compact" data-ah-action="save-key" data-provider-id="' + p.id + '"' + (state.keySaving ? ' disabled' : '') + '>保存</button>'
           + (cur.configured ? '<button type="button" class="ms-btn ghost compact" data-ah-action="delete-key" data-provider-id="' + p.id + '"' + (state.keySaving ? ' disabled' : '') + '>清除</button>' : '')
           + '</div></div>';
@@ -909,8 +917,38 @@ var AgentHub = (function () {
     return agents.find(function (agent) { return agent.id === state.selectedAgent; }) || agents[0];
   }
 
+  function syncDomStateToMemory() {
+    if (!root) return;
+    var sparkFold = root.querySelector('.ah-spark-fold');
+    if (sparkFold) {
+      var sa = sparkFold.getAttribute('data-fold-agent') || state.selectedAgent;
+      state.sparkFoldByAgent[sa] = Boolean(sparkFold.open);
+    }
+    var modelFold = root.querySelector('.ah-model-fold');
+    if (modelFold) {
+      var ma = modelFold.getAttribute('data-fold-agent') || state.selectedAgent;
+      state.modelFoldByAgent[ma] = Boolean(modelFold.open);
+    }
+    if (state.keyModalOpen) {
+      root.querySelectorAll('[data-key-provider]').forEach(function (item) {
+        var pid = item.getAttribute('data-key-provider');
+        if (!pid) return;
+        var inp = item.querySelector('[data-key-input]');
+        var sel = item.querySelector('[data-key-site]');
+        var cur = keyDrafts[pid] || {};
+        if (inp) cur.apiKey = inp.value;
+        if (sel && (cur.siteTouched || !cur.site)) cur.site = sel.value;
+        keyDrafts[pid] = cur;
+      });
+    }
+  }
+
   function paint() {
     if (!root || !root.isConnected) return;
+    syncDomStateToMemory();
+    pendingPollPaint = false;
+    var scrollHost = root.closest ? root.closest('.ms-content') : null;
+    var prevScrollTop = scrollHost ? scrollHost.scrollTop : 0;
     if (!state.hub && !state.quota && state.loading) {
       root.innerHTML = '<div class="ah-loading">正在汇总 Agent、运行身份与用量…</div>';
       return;
@@ -955,6 +993,7 @@ var AgentHub = (function () {
       + '<section><div class="section-head"><h3>' + esc(agent.name) + ' 运行身份</h3></div>' + renderProfiles(agent) + '</section>'
       + '<section><div class="section-head"><h3>额度与消耗</h3></div>' + renderUsage(agent) + '</section>'
       + '<section><div class="section-head"><h3>' + esc(agent.name) + ' 会话</h3></div>' + renderSessions(agent) + '</section>';
+    if (scrollHost && prevScrollTop > 0) scrollHost.scrollTop = prevScrollTop;
   }
 
   function unwrapData(resp) {
@@ -963,13 +1002,21 @@ var AgentHub = (function () {
     return resp.data && typeof resp.data === 'object' ? resp.data : resp;
   }
 
-  function load() {
+  function hasInteractiveFocusInRoot() {
+    if (!root || typeof document === 'undefined' || !document.activeElement) return false;
+    if (!root.contains(document.activeElement)) return false;
+    return Boolean(document.activeElement.matches && document.activeElement.matches('input, select, textarea'));
+  }
+
+  function load(opts) {
     var seq = mountSeq;
     var token = ++loadToken;
     var reqServerId = currentServerId();
+    var fromKeyAction = Boolean(opts && opts.fromKeyAction);
+    var fromPoll = Boolean(opts && opts.fromPoll);
     state.loading = true;
     state.error = null;
-    paint();
+    if (!fromPoll && !(state.keyModalOpen && !fromKeyAction)) paint();
 
     var prefs = uiPrefs();
     var query = [];
@@ -984,7 +1031,10 @@ var AgentHub = (function () {
         if (window.AgentQuotaTelemetry && typeof window.AgentQuotaTelemetry.setSnapshot === 'function') {
           window.AgentQuotaTelemetry.setSnapshot(reqServerId, qPayload);
         }
-        if (!state.hub) paint();
+        if (!state.hub) {
+          if ((state.keyModalOpen && !fromKeyAction) || hasInteractiveFocusInRoot()) pendingPollPaint = true;
+          else paint();
+        }
       }
       return resp;
     });
@@ -1026,7 +1076,11 @@ var AgentHub = (function () {
         return message !== 'loading' && message !== 'not_configured';
       });
       state.error = failed ? (failed.reason.message || '数据源暂时不可用') : null;
-      paint();
+      if ((state.keyModalOpen && !fromKeyAction) || hasInteractiveFocusInRoot()) {
+        pendingPollPaint = true;
+      } else {
+        paint();
+      }
     });
   }
 
@@ -1051,13 +1105,16 @@ var AgentHub = (function () {
       return;
     }
     if (action === 'open-key-modal') {
-      setKeyModalOpen(!state.keyModalOpen);
+      var nextOpen = !state.keyModalOpen;
+      setKeyModalOpen(nextOpen);
       paint();
+      if (!nextOpen) flushPendingPoll();
       return;
     }
     if (action === 'close-key-modal') {
       setKeyModalOpen(false);
       paint();
+      flushPendingPoll();
       return;
     }
     if (action === 'save-key') {
@@ -1075,10 +1132,11 @@ var AgentHub = (function () {
       paint();
       machineApi.post('/api/agent-quota/credentials/' + encodeURIComponent(kp), body)
         .then(function () {
+          delete keyDrafts[kp];
           window.AppShell.toast('凭据已保存');
           return machineApi.post('/api/agent-quota/refresh', { provider: kp }).catch(function () {});
         })
-        .then(function () { state.keySaving = false; return load(); })
+        .then(function () { state.keySaving = false; return load({ fromKeyAction: true }); })
         .catch(function (err) {
           state.keySaving = false;
           paint();
@@ -1095,10 +1153,11 @@ var AgentHub = (function () {
         : fetch(window.Api.activeUrl('/api/agent-quota/credentials/' + encodeURIComponent(dp)), { method: 'DELETE' }).then(function (r) { return r.json(); });
       Promise.resolve(delFn)
         .then(function () {
+          delete keyDrafts[dp];
           window.AppShell.toast('已清除凭据');
           return machineApi.post('/api/agent-quota/refresh', { provider: dp }).catch(function () {});
         })
-        .then(function () { state.keySaving = false; return load(); })
+        .then(function () { state.keySaving = false; return load({ fromKeyAction: true }); })
         .catch(function (err) {
           state.keySaving = false;
           paint();
@@ -1258,10 +1317,57 @@ var AgentHub = (function () {
     }
   }
 
+  function flushPendingPoll() {
+    if (state.keyModalOpen || hasInteractiveFocusInRoot()) return;
+    if (pendingPollRefresh) {
+      pendingPollRefresh = false;
+      pendingPollPaint = false;
+      load({ fromPoll: true });
+      return;
+    }
+    if (pendingPollPaint) {
+      pendingPollPaint = false;
+      paint();
+    }
+  }
+
+  function onToggle(event) {
+    var target = event && event.target;
+    if (!target || !target.classList) return;
+    var agentId = target.getAttribute && (target.getAttribute('data-fold-agent') || state.selectedAgent);
+    if (target.classList.contains('ah-spark-fold')) {
+      state.sparkFoldByAgent[agentId] = Boolean(target.open);
+    } else if (target.classList.contains('ah-model-fold')) {
+      state.modelFoldByAgent[agentId] = Boolean(target.open);
+    }
+  }
+
+  function onInputOrChange(event) {
+    var target = event && event.target;
+    if (!target) return;
+    if (target.matches && target.matches('[data-key-input]')) {
+      var pid = target.getAttribute('data-key-input');
+      keyDrafts[pid] = Object.assign({}, keyDrafts[pid], { apiKey: target.value });
+    } else if (target.matches && target.matches('[data-key-site]')) {
+      var spid = target.getAttribute('data-key-site');
+      keyDrafts[spid] = Object.assign({}, keyDrafts[spid], { site: target.value, siteTouched: true });
+    }
+  }
+
+  function onFocusOut() {
+    if (!state.keyModalOpen && (pendingPollPaint || pendingPollRefresh)) {
+      flushPendingPoll();
+    }
+  }
+
   function onVisibilityChange() {
     if (isDocumentHidden()) return;
     if (!root || !root.isConnected) return;
-    if (Date.now() - lastLoadedAt >= POLL_MS) load();
+    if (state.keyModalOpen || hasInteractiveFocusInRoot()) {
+      pendingPollRefresh = true;
+      return;
+    }
+    if (Date.now() - lastLoadedAt >= POLL_MS) load({ fromPoll: true });
   }
 
   var KEY_MODAL_BACK_ID = 'agent-hub-key-modal';
@@ -1270,6 +1376,7 @@ var AgentHub = (function () {
     var next = Boolean(open);
     var prev = Boolean(state.keyModalOpen);
     state.keyModalOpen = next;
+    if (!next) keyDrafts = {};
     if (next && !prev && window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
       window.AnymuxBackStack.push({
         id: KEY_MODAL_BACK_ID,
@@ -1278,6 +1385,7 @@ var AgentHub = (function () {
         onBack: function (ctx) {
           setKeyModalOpen(false, { fromPopstate: Boolean(ctx && ctx.source === 'popstate') });
           paint();
+          flushPendingPoll();
         },
       });
     } else if (!next && prev && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
@@ -1297,6 +1405,11 @@ var AgentHub = (function () {
     state.statusLine = null;
     state.error = null;
     state.loading = false;
+    state.sparkFoldByAgent = {};
+    state.modelFoldByAgent = {};
+    keyDrafts = {};
+    pendingPollRefresh = false;
+    pendingPollPaint = false;
     setKeyModalOpen(false, { syncHistory: false });
   }
 
@@ -1311,22 +1424,39 @@ var AgentHub = (function () {
     }
     state.serverId = activeServer;
     root.addEventListener('click', onClick);
+    root.addEventListener('toggle', onToggle, true);
+    root.addEventListener('input', onInputOrChange);
+    root.addEventListener('change', onInputOrChange);
+    root.addEventListener('focusout', onFocusOut);
     if (!visibilityBound && typeof document.addEventListener === 'function') {
       document.addEventListener('visibilitychange', onVisibilityChange);
       visibilityBound = true;
     }
     load();
     timer = setInterval(function () {
-      if (!isDocumentHidden()) load();
+      if (isDocumentHidden()) return;
+      if (state.keyModalOpen || hasInteractiveFocusInRoot()) {
+        pendingPollRefresh = true;
+        return;
+      }
+      load({ fromPoll: true });
     }, POLL_MS);
   }
 
   function stop() {
     mountSeq += 1;
+    pendingPollRefresh = false;
+    pendingPollPaint = false;
     setKeyModalOpen(false, { syncHistory: false });
     if (timer) clearInterval(timer);
     timer = null;
-    if (root) root.removeEventListener('click', onClick);
+    if (root) {
+      root.removeEventListener('click', onClick);
+      root.removeEventListener('toggle', onToggle, true);
+      root.removeEventListener('input', onInputOrChange);
+      root.removeEventListener('change', onInputOrChange);
+      root.removeEventListener('focusout', onFocusOut);
+    }
     root = null;
     if (visibilityBound && typeof document.removeEventListener === 'function') {
       document.removeEventListener('visibilitychange', onVisibilityChange);

@@ -112,7 +112,11 @@
 
 .am-mobile-overlay {
   position: fixed;
-  inset: 0;
+  top: var(--mobile-viewport-top, 0px);
+  bottom: auto;
+  left: 0;
+  right: 0;
+  height: var(--mobile-viewport-height, 100dvh);
   z-index: var(--z-mobile-sheet-backdrop, 12490);
   background: var(--ui-scrim, rgba(0, 0, 0, 0.45));
 }
@@ -120,9 +124,9 @@
   position: fixed;
   left: 0;
   right: 0;
-  bottom: 0;
+  bottom: max(0px, calc(100dvh - var(--mobile-viewport-height, 100dvh) - var(--mobile-viewport-top, 0px)));
   z-index: var(--z-mobile-sheet, 12500);
-  max-height: 84dvh;
+  max-height: min(84dvh, calc(var(--mobile-viewport-height, 100dvh) - env(safe-area-inset-top, 0px) - 24px));
   border-radius: 16px 16px 0 0;
   border-top: 1px solid var(--workspace-line-strong, var(--border));
   background: var(--workspace-panel, var(--bg-card));
@@ -132,6 +136,9 @@
   flex-direction: column;
   overflow: hidden;
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+html.mobile-keyboard-open .am-mobile-sheet {
+  padding-bottom: 8px;
 }
 .am-mobile-sheet-head {
   display: flex;
@@ -569,10 +576,12 @@ html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-acti
   font-size: 11.5px;
   padding: 0 8px;
 }
-@media (max-width: 767px) {
+@media (max-width: 767px), (pointer: coarse) and (max-height: 560px) and (max-width: 1023px) {
   .ms-modal.orch-modal {
-    width: 100vw;
-    max-height: 92dvh;
+    width: 100%;
+    max-width: 100%;
+    max-height: calc(var(--mobile-viewport-height, 100dvh) - env(safe-area-inset-top, 0px));
+    padding-bottom: env(safe-area-inset-bottom, 0px);
     border-radius: 14px 14px 0 0;
   }
   .orch-head-actions .blk-icon-btn,
@@ -581,11 +590,25 @@ html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-acti
   .am-slot-split-pair { display: none !important; }
   .am-slot-team-btn { display: inline-flex; }
   .am-footer-slot {
-    height: 44px;
+    height: auto;
     min-height: 44px;
-    padding: 0 10px;
+    flex-wrap: wrap;
+    padding: 4px 10px;
     gap: 6px;
     cursor: pointer;
+  }
+  .am-slot-actions {
+    flex-wrap: wrap;
+    flex: 0 1 auto;
+    max-width: 100%;
+  }
+  .am-btn.is-option,
+  .am-slot-actions .am-btn.is-option {
+    max-width: 100%;
+  }
+  .am-mobile-sheet .am-roster-sub {
+    white-space: normal;
+    word-break: break-word;
   }
   .am-compose-select, .am-compose-input { font-size: 16px; min-height: 44px; height: 44px; }
   .am-btn, .am-slot-icon-btn, .am-tool-btn, .am-slot-cycle { min-height: 44px; }

@@ -1904,9 +1904,9 @@ describe('ScratchDrawer Option B UI, triggers, keyboard, and page manifest', () 
 
   it('acts as an L2 mobile bottom sheet without injecting .sd-mobile-trigger, hides desktop-only controls, and integrates AnymuxBackStack + AnymuxMobileOverlay + AnymuxIcons', async () => {
     const { css } = readDrawerAssets();
-    expect(css).toMatch(/@media\s*\(max-width:\s*767px\)[\s\S]*z-index:\s*var\(--z-mobile-sheet,\s*12500\)/);
-    expect(css).toMatch(/@media\s*\(max-width:\s*767px\)[\s\S]*border-radius:\s*16px\s+16px\s+0\s+0/);
-    expect(css).toMatch(/@media\s*\(max-width:\s*767px\)[\s\S]*min-height:\s*44px/);
+    expect(css).toMatch(/@media\s*\(max-width:\s*767px\)[^\{]*\{[\s\S]*z-index:\s*var\(--z-mobile-sheet,\s*12500\)/);
+    expect(css).toMatch(/@media\s*\(max-width:\s*767px\)[^\{]*\{[\s\S]*border-radius:\s*16px\s+16px\s+0\s+0/);
+    expect(css).toMatch(/@media\s*\(max-width:\s*767px\)[^\{]*\{[\s\S]*min-height:\s*44px/);
 
     const iconCalls = [];
     const backEntries = [];
@@ -2033,5 +2033,104 @@ describe('ScratchDrawer Option B UI, triggers, keyboard, and page manifest', () 
     await new Promise((r) => setTimeout(r, 0));
     expect(doc.querySelector('[data-sd-prompt-id="pr_1"]')).toBeNull();
     expect(win.showConfirm).toHaveBeenCalledTimes(6);
+  });
+
+  it('A-SHELL-4/6/11/16: clamps ScratchDrawer mobile min-height, sets 16px mobile inputs, defers focused prompt/var rebuilds, flushes <400ms edits on blur/pagehide, skips chip focus & mobile previousFocus, and closes on mobile hashchange/resize', async () => {
+    vi.useFakeTimers();
+    const { css } = readDrawerAssets();
+    expect(css).toContain('min-height: min(44dvh, calc(var(--mobile-viewport-height, 100dvh) - env(safe-area-inset-top, 0px) - 24px));');
+    expect(css).toContain('html.mobile-keyboard-open .sd-drawer');
+    expect(css).toContain('padding-bottom: 8px;');
+    expect(css).toContain('font-size: 16px;');
+    expect(css).toContain('.sd-word-chip');
+    expect(css).toContain('.sd-sync-status[data-tone="saved"]');
+
+    let mobile = true;
+    const backRemove = vi.fn();
+    const ctx = setupDrawer({
+      width: 390,
+      height: 844,
+      beforeLoad: (w) => {
+        w.MobileUI = { isMobile: () => mobile };
+        w.AnymuxBackStack = { push: vi.fn(), remove: backRemove };
+      },
+    });
+    const { win, doc, drawer } = ctx;
+    const openerBtn = doc.getElementById('main-focus-target');
+    const openerFocusSpy = vi.spyOn(openerBtn, 'focus');
+    openerBtn.focus();
+    openerFocusSpy.mockClear();
+
+    // 1. Tapping recent-word chip on mobile opens Lookup WITHOUT focusing lookupInputEl
+    await drawer.open('lookup');
+    const chip = doc.querySelector('.sd-word-chip');
+    expect(chip).not.toBeNull();
+    chip.click();
+    expect(doc.activeElement).not.toBe(doc.querySelector('.sd-lookup-input'));
+
+    // 2. Closing on mobile skips previousFocus.focus(); mobile hashchange closes with syncHistory: false
+    drawer.close();
+    expect(openerFocusSpy).not.toHaveBeenCalled();
+
+    await drawer.open('scratchpad');
+    backRemove.mockClear();
+    win.dispatchEvent(new win.HashChangeEvent('hashchange'));
+    expect(drawer.isOpen()).toBe(false);
+    expect(backRemove).toHaveBeenCalledWith('scratch-drawer', { fromPopstate: false, syncHistory: false });
+
+    // 3. <400ms note edit flushes synchronously to outbox on pagehide
+    await drawer.open('scratchpad', { scope: 'global' });
+    const noteTa = doc.querySelector('.sd-note-textarea');
+    noteTa.focus();
+    noteTa.value = 'urgent unsaved mobile draft';
+    noteTa.dispatchEvent(new win.Event('input', { bubbles: true }));
+    win.dispatchEvent(new win.Event('pagehide'));
+    const savedOutbox = JSON.parse(win.localStorage.getItem('anymux_scratch_outbox_v1'));
+    expect(savedOutbox.globalNote.text).toBe('urgent unsaved mobile draft');
+
+    // 4. Focused prompt textarea (>400ms after input, so dirty cleared) & scrollTop survive WS push until blur
+    await drawer.open('scratchpad', { scope: 'prompts' });
+    await vi.advanceTimersByTimeAsync(10);
+    const promptList = doc.querySelector('.sd-prompt-list');
+    promptList.scrollTop = 90;
+    const promptTa = doc.querySelector('.sd-prompt-text');
+    promptTa.focus();
+    ctx.setServerState(makeInitialState({
+      revision: 99,
+      promptQueue: [
+        { id: 'pr_1', text: 'Run all tests and summarize failures', sent: false, createdAt: 10, updatedAt: 10 },
+        { id: 'pr_new', text: 'remote arrived', sent: false, createdAt: 20, updatedAt: 20 },
+      ],
+    }));
+    await drawer.handleStatusEvent({ type: 'scratch-drawer-changed', revision: 99 });
+    expect(doc.activeElement).toBe(promptTa);
+    expect(promptList.scrollTop).toBe(90);
+    promptTa.blur();
+    await vi.advanceTimersByTimeAsync(170);
+    expect(doc.querySelectorAll('.sd-prompt-text')).toHaveLength(2);
+    expect(doc.querySelector('.sd-prompt-list').scrollTop).toBe(90);
+
+    // 5. Focused snippet {{var}} input survives WS push until blur
+    await drawer.open('clips');
+    const varInp = doc.querySelector('[data-sd-var="port"]');
+    varInp.focus();
+    ctx.setServerState(makeInitialState({
+      revision: 100,
+      snippets: [
+        ...makeInitialState().snippets,
+        { id: 'sn_extra', title: 'Extra', text: 'ls', tags: [], useCount: 0, pinned: false, createdAt: 20, updatedAt: 20 },
+      ],
+    }));
+    await drawer.handleStatusEvent({ type: 'scratch-drawer-changed', revision: 100 });
+    expect(doc.activeElement).toBe(varInp);
+    varInp.blur();
+    await vi.advanceTimersByTimeAsync(170);
+    expect(doc.querySelector('[data-sd-snippet-id="sn_extra"]')).not.toBeNull();
+
+    // 6. Breakpoint resize from mobile -> desktop syncs open classes & desktop height
+    mobile = false;
+    Object.defineProperty(win, 'innerWidth', { value: 1280, configurable: true });
+    win.dispatchEvent(new win.Event('resize'));
+    expect(doc.querySelector('.sd-drawer').classList.contains('is-mobile-sheet')).toBe(false);
   });
 });

@@ -623,4 +623,37 @@ describe('command palette destinations and focus', () => {
     expect(win.location.hash).toBe('#/terminal/local/%241/%409/%259');
     expect(backCalls).toHaveLength(0);
   });
+
+  it('A-SHELL-8/16: syncs cmd-palette-is-mobile on resize and includes keyboard/landscape compaction in mobile.css', () => {
+    const mobileCss = readFileSync('plugins/ui/client/css/mobile.css', 'utf8');
+    expect(mobileCss).toContain('html.mobile-keyboard-open .cmd-palette-is-mobile .cmd-palette-heading { display:none; }');
+    expect(mobileCss).toContain('@media (pointer:coarse) and (max-height:560px)');
+    expect(mobileCss).toMatch(/\.cmd-palette-is-mobile\s+\.cmd-palette-tab\s*\{\s*min-height:44px;/);
+
+    const { win, doc, palette } = setup();
+    let mobile = false;
+    win.MobileUI = { isMobile: () => mobile };
+    win.eval(router);
+    win.eval(store);
+    win.Store.setServers([{ id: 'local', name: '本机' }]);
+    win.Store.setWorkspace('local', { sessions: [{ id: '$0', name: 'work', windows: [{ id: '@1', name: 'main', panes: [{ id: '%1', command: 'zsh' }] }] }] });
+
+    palette.open(doc.getElementById('opener'));
+    const overlay = doc.querySelector('.cmd-palette-overlay');
+    expect(overlay.classList.contains('cmd-palette-is-mobile')).toBe(false);
+    expect(doc.querySelector('.cmd-palette-close').textContent).toBe('Esc');
+
+    mobile = true;
+    win.dispatchEvent(new win.Event('resize'));
+    expect(overlay.classList.contains('cmd-palette-is-mobile')).toBe(true);
+    expect(doc.querySelector('.cmd-palette-close').textContent).toBe('取消');
+    expect(doc.querySelector('.cmd-palette-footer').hidden).toBe(true);
+
+    mobile = false;
+    win.dispatchEvent(new win.Event('resize'));
+    expect(overlay.classList.contains('cmd-palette-is-mobile')).toBe(false);
+    expect(doc.querySelector('.cmd-palette-close').textContent).toBe('Esc');
+    expect(doc.querySelector('.cmd-palette-footer').hidden).toBe(false);
+    palette.close();
+  });
 });

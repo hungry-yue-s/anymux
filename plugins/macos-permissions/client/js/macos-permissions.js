@@ -5,6 +5,14 @@
   var cachedStatus = null;
   var inflight = null;
   var focusBound = false;
+  var coldDeepLinkPending = Boolean(
+    (global.location && /macos-permissions/.test(String(global.location.hash || '')))
+    || (global.Router && typeof global.Router.current === 'function'
+      && global.Router.current()
+      && global.Router.current().name === 'settings'
+      && global.Router.current().params
+      && global.Router.current().params.section === 'macos-permissions')
+  );
   var nudgeDismissedInSession = false;
   var sessionNudgeDismissedInSession = false;
 
@@ -86,6 +94,19 @@
     if (!global.AppShell || !global.document) return;
     if (cachedStatus && cachedStatus.supported && !global.document.querySelector('[data-settings-section="macos-permissions"]')) {
       if (typeof global.AppShell.render === 'function') global.AppShell.render();
+    }
+    if (cachedStatus && cachedStatus.supported) {
+      var curRoute = global.Router && typeof global.Router.current === 'function' ? global.Router.current() : null;
+      var wantsPerms = Boolean(curRoute && curRoute.name === 'settings' && curRoute.params && curRoute.params.section === 'macos-permissions')
+        || (coldDeepLinkPending && curRoute && curRoute.name === 'settings');
+      if (wantsPerms) {
+        coldDeepLinkPending = false;
+        if (!global.document.querySelector('#macos-permissions-root') && global.MsApp && typeof global.MsApp._onRoute === 'function') {
+          global.MsApp._onRoute({ name: 'settings', params: { section: 'macos-permissions' } });
+        }
+      }
+    } else if (cachedStatus && !cachedStatus.supported) {
+      coldDeepLinkPending = false;
     }
   }
 
@@ -490,15 +511,27 @@
     if (stack) stack.appendChild(card);
   }
 
+  function paintHost(host, data) {
+    if (!host || (host._mpWasConnected && !host.isConnected)) return;
+    var nextHtml = renderPanel(data);
+    if (host._lastMpRenderedHtml === nextHtml) return;
+    var scrollHost = host.closest ? host.closest('.ms-content') : null;
+    var prevScrollTop = scrollHost ? scrollHost.scrollTop : 0;
+    host._lastMpRenderedHtml = nextHtml;
+    host.innerHTML = nextHtml;
+    if (scrollHost && prevScrollTop > 0) scrollHost.scrollTop = prevScrollTop;
+  }
+
   async function mount(view) {
     if (!view) return;
     var host = view.querySelector('#macos-permissions-root');
     if (!host) return;
+    host._mpWasConnected = Boolean(host.isConnected);
+    coldDeepLinkPending = false;
 
     var renderCurrent = async function (force) {
       var data = await fetchStatus(force);
-      if (!host.isConnected) return;
-      host.innerHTML = renderPanel(data);
+      paintHost(host, data);
     };
 
     if (!host.dataset.mpBound) {
@@ -584,7 +617,7 @@
       });
     }
 
-    if (cachedStatus) host.innerHTML = renderPanel(cachedStatus);
+    if (cachedStatus) paintHost(host, cachedStatus);
     await renderCurrent(true);
   }
 
@@ -610,9 +643,10 @@
     global.window.addEventListener('focus', function () {
       fetchStatus(true).then(function (data) {
         var host = global.document && global.document.querySelector('#macos-permissions-root');
-        if (host && host.isConnected && data) host.innerHTML = renderPanel(data);
+        if (host && host.isConnected && data) paintHost(host, data);
       });
     });
-    setTimeout(function () { fetchStatus(true); }, 1200);
+    if (coldDeepLinkPending) fetchStatus(true);
+    else setTimeout(function () { fetchStatus(true); }, 1200);
   }
 })(typeof window !== 'undefined' ? window : globalThis);

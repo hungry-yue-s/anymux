@@ -119,7 +119,10 @@
       mobileDetailOpen = false;
       modal.classList.remove('is-mobile-detail-open');
       if (wasOpen && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
-        window.AnymuxBackStack.remove(DETAIL_BACK_ID, { fromPopstate: Boolean(opts && opts.fromPopstate) });
+        window.AnymuxBackStack.remove(DETAIL_BACK_ID, {
+          fromPopstate: Boolean(opts && opts.fromPopstate),
+          syncHistory: opts ? opts.syncHistory : undefined,
+        });
       }
     }
 
@@ -183,6 +186,7 @@
       }
     }
     var isClosed = false;
+    function onHashChange() { close(false, { syncHistory: false }); }
     function close(restoreFocus, opts) {
       if (isClosed) return;
       isClosed = true;
@@ -190,6 +194,7 @@
       searchSeq += 1;
       detailSeq += 1;
       var fromPopstate = Boolean(opts && opts.fromPopstate);
+      var syncHistory = opts ? opts.syncHistory : undefined;
       var hadDetail = mobileDetailOpen || modal.classList.contains('is-mobile-detail-open');
       mobileDetailOpen = false;
       modal.classList.remove('is-mobile-detail-open');
@@ -197,13 +202,14 @@
         if (hadDetail && typeof window.AnymuxBackStack.removeMatching === 'function') {
           window.AnymuxBackStack.removeMatching(function (entry) {
             return entry && (entry.id === DETAIL_BACK_ID || entry.id === MODAL_BACK_ID);
-          }, { fromPopstate: fromPopstate });
+          }, { fromPopstate: fromPopstate, syncHistory: syncHistory });
         } else if (typeof window.AnymuxBackStack.remove === 'function') {
-          if (hadDetail) window.AnymuxBackStack.remove(DETAIL_BACK_ID, { fromPopstate: fromPopstate });
-          window.AnymuxBackStack.remove(MODAL_BACK_ID, { fromPopstate: fromPopstate });
+          if (hadDetail) window.AnymuxBackStack.remove(DETAIL_BACK_ID, { fromPopstate: fromPopstate, syncHistory: syncHistory });
+          window.AnymuxBackStack.remove(MODAL_BACK_ID, { fromPopstate: fromPopstate, syncHistory: syncHistory });
         }
       }
       document.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('hashchange', onHashChange);
       if (activeClose === close) activeClose = null;
       backdrop.remove();
       if (restoreFocus !== false && !mobile && prevFocus && prevFocus.isConnected && typeof prevFocus.focus === 'function') prevFocus.focus();
@@ -218,6 +224,7 @@
       });
     }
     document.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('hashchange', onHashChange);
     modal.querySelector('[data-sv-close]').addEventListener('click', function () { close(); });
     backdrop.addEventListener('click', function (e) { if (e.target === backdrop) close(); });
 

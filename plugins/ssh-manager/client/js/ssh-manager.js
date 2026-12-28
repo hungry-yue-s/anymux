@@ -118,8 +118,8 @@ var SshManager = (function () {
   function cleanup() {
     if (!current) return;
     current.disposed = true;
-    if (current.closeMoreMenu) current.closeMoreMenu();
-    if (current.closeModal) current.closeModal();
+    if (current.closeMoreMenu) current.closeMoreMenu({ syncHistory: false });
+    if (current.closeModal) current.closeModal({ syncHistory: false });
     current.root.remove();
     current = null;
   }
@@ -261,18 +261,24 @@ var SshManager = (function () {
         });
       }
     };
+    var onHashChange = function () { close({ syncHistory: false }); };
     var close = function (opts) {
       if (closed) return;
       closed = true;
+      window.removeEventListener('hashchange', onHashChange);
       form.querySelectorAll('input').forEach(function (input) { input.value = ''; });
       overlay.remove();
       if (ctx.closeModal === close) ctx.closeModal = null;
       if (window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
-        window.AnymuxBackStack.remove('ssh-modal', { fromPopstate: Boolean(opts && opts.fromPopstate) });
+        window.AnymuxBackStack.remove('ssh-modal', {
+          fromPopstate: Boolean(opts && opts.fromPopstate),
+          syncHistory: opts ? opts.syncHistory : undefined,
+        });
       }
       if (!isMobileViewport() && previousFocus && previousFocus.isConnected) previousFocus.focus();
     };
     ctx.closeModal = close;
+    window.addEventListener('hashchange', onHashChange);
     pushModalBack();
     overlay.querySelector('[data-action="cancel"]').onclick = function () { close(); };
     overlay.addEventListener('click', function (event) { if (event.target === overlay && !form.querySelector('fieldset').disabled) close(); });
@@ -330,19 +336,25 @@ var SshManager = (function () {
         + '</div></div>';
       (document.body || ctx.root).appendChild(overlay);
       var settled = false;
+      var onHashChange = function () { finish(false, { syncHistory: false }); };
       var finish = function (accepted, finishOpts) {
         if (settled) return;
         settled = true;
+        window.removeEventListener('hashchange', onHashChange);
         overlay.remove();
         if (ctx.closeModal === cancelClose) ctx.closeModal = null;
         if (window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
-          window.AnymuxBackStack.remove('ssh-confirm', { fromPopstate: Boolean(finishOpts && finishOpts.fromPopstate) });
+          window.AnymuxBackStack.remove('ssh-confirm', {
+            fromPopstate: Boolean(finishOpts && finishOpts.fromPopstate),
+            syncHistory: finishOpts ? finishOpts.syncHistory : undefined,
+          });
         }
         if (previousFocus && previousFocus.isConnected) previousFocus.focus();
         resolve(Boolean(accepted));
       };
       var cancelClose = function (closeOpts) { finish(false, closeOpts); };
       ctx.closeModal = cancelClose;
+      window.addEventListener('hashchange', onHashChange);
       if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
         window.AnymuxBackStack.push({
           id: 'ssh-confirm',
@@ -540,25 +552,52 @@ var SshManager = (function () {
     menu.setAttribute('role', 'menu');
     menu.innerHTML = '<button type="button" role="menuitem" data-ssh-more="import">导入备份</button>'
       + '<button type="button" role="menuitem" data-ssh-more="export">导出备份</button>';
-    var closeMenu = function () {
+    var mobileMenu = isMobileViewport();
+    var closeMenu = function (opts) {
       menu.remove();
       document.removeEventListener('click', onDocClick, true);
+      document.removeEventListener('keydown', onMenuKeyDown, true);
+      window.removeEventListener('hashchange', onMenuHashChange);
+      if (mobileMenu && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
+        window.AnymuxBackStack.remove('ssh-more-menu', {
+          fromPopstate: Boolean(opts && opts.fromPopstate),
+          syncHistory: opts ? opts.syncHistory : undefined,
+        });
+      }
       if (ctx.closeMoreMenu === closeMenu) ctx.closeMoreMenu = null;
       if (anchor) anchor.setAttribute('aria-expanded', 'false');
     };
     var onDocClick = function (ev) {
       if (!menu.contains(ev.target) && ev.target !== anchor) closeMenu();
     };
+    var onMenuKeyDown = function (ev) {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        closeMenu();
+        if (anchor && anchor.isConnected) anchor.focus();
+      }
+    };
+    var onMenuHashChange = function () { closeMenu({ syncHistory: false }); };
     menu.addEventListener('click', function (ev) {
       var item = ev.target.closest('[data-ssh-more]');
       if (!item) return;
       var kind = item.dataset.sshMore;
-      closeMenu();
+      closeMenu({ syncHistory: false });
       migrate(ctx, kind === 'export');
     });
     anchor.parentElement.appendChild(menu);
     anchor.setAttribute('aria-expanded', 'true');
     ctx.closeMoreMenu = closeMenu;
+    if (mobileMenu && window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
+      window.AnymuxBackStack.push({
+        id: 'ssh-more-menu',
+        level: 3,
+        label: '更多操作',
+        onBack: function (info) { closeMenu({ fromPopstate: Boolean(info && info.source === 'popstate') }); },
+      });
+    }
+    document.addEventListener('keydown', onMenuKeyDown, true);
+    window.addEventListener('hashchange', onMenuHashChange);
     setTimeout(function () { document.addEventListener('click', onDocClick, true); }, 0);
   }
 

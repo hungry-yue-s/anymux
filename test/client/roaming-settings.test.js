@@ -192,9 +192,9 @@ describe('roaming-settings.js progressive 4-step wizard', () => {
     expect(input.placeholder).toBe('如 198.51.100.0/24');
     input.value = '198.51.100.0/24, 203.0.0.0/8';
     view.querySelector('[data-roam-action="save-allow-cidrs"]').click();
-    await vi.waitFor(() => expect(view.querySelector('#roam-allow-cidrs').value).toBe('198.51.100.0/24, 203.0.0.0/8'));
+    await vi.waitFor(() => expect(view.querySelector('.roam-qr-url').textContent).toContain('allow=198.51.100.0/24,203.0.0.0/8'));
+    expect(view.querySelector('#roam-allow-cidrs').value).toBe('198.51.100.0/24, 203.0.0.0/8');
     expect(api.put).toHaveBeenCalledWith('/api/roaming/config', { relay: { allowCidrs: '198.51.100.0/24, 203.0.0.0/8' } });
-    expect(view.querySelector('.roam-qr-url').textContent).toContain('allow=198.51.100.0/24,203.0.0.0/8');
   });
 
   it('renders mobile-first summary card with CA download, check, copy current URL, folded host wizard, and 16px/44px CSS', async () => {
@@ -280,5 +280,68 @@ describe('roaming-settings.js progressive 4-step wizard', () => {
     expect(css).toContain('.roaming-host-wizard-fold');
     expect(css).toContain('.roam-root .appearance-segmented');
     expect(css).toMatch(/@media\s*\(max-width:\s*420px\)[\s\S]*\.roam-root \.appearance-segmented\s*\{[^}]*flex-direction:\s*column/);
+    expect(css).toContain('.roam-input-group {');
+    expect(css).toContain('min-width: 0;');
+    expect(css).toContain('.roam-root .appearance-disclosure > summary {');
+    expect(css).toContain('(pointer: coarse) and (max-height: 560px) and (max-width: 1023px)');
+  });
+
+  it('preserves unsaved wizard drafts across tab/step switches and skips DOM writes after unmount (A-SHELL-15/16)', async () => {
+    win = new JSDOM('<div class="ms-content"><div id="view"></div></div>', { url: 'https://192.168.1.20:7681/', runScripts: 'outside-only' }).window;
+    let resolveLateRefresh;
+    let callIdx = 0;
+    const baseStatus = sampleStatus({
+      relay: { pagesUrl: '', allowCidrs: [], siteDir: '/tmp/relay-site', siteRenderedAt: 0, siteStale: false },
+    });
+    win.Api = {
+      get: vi.fn(() => {
+        callIdx += 1;
+        if (callIdx === 1) return Promise.resolve(baseStatus);
+        return new Promise((resolve) => { resolveLateRefresh = resolve; });
+      }),
+      put: vi.fn(async () => baseStatus),
+      post: vi.fn(async () => ({})),
+    };
+    win.AppShell = { toast: vi.fn() };
+    win.eval(slotsSource);
+    win.eval(qrSource);
+    win.eval(settingsSource);
+
+    const section = win.PanelSlots.settingsSections.get('roaming');
+    const view = win.document.getElementById('view');
+    view.innerHTML = section.render();
+    await section.mount(view);
+
+    // Step 2: type DuckDNS draft, switch to Step 3 and back -> draft survives
+    view.querySelector('[data-roam-toggle="2"]').click();
+    const domainInput = view.querySelector('#roam-duck-domain');
+    const tokenInput = view.querySelector('#roam-duck-token');
+    domainInput.value = 'edited-box';
+    domainInput.dispatchEvent(new win.Event('input', { bubbles: true }));
+    tokenInput.value = 'secret-draft';
+    tokenInput.dispatchEvent(new win.Event('input', { bubbles: true }));
+
+    view.querySelector('[data-roam-toggle="3"]').click();
+    view.querySelector('[data-roam-access="browser"]').click();
+    const pagesInput = view.querySelector('#roam-pages-url');
+    pagesInput.value = 'https://draft.example/';
+    pagesInput.dispatchEvent(new win.Event('input', { bubbles: true }));
+
+    view.querySelector('[data-roam-access="android"]').click();
+    view.querySelector('[data-roam-access="browser"]').click();
+    expect(view.querySelector('#roam-pages-url').value).toBe('https://draft.example/');
+
+    view.querySelector('[data-roam-toggle="2"]').click();
+    expect(view.querySelector('#roam-duck-domain').value).toBe('edited-box');
+    expect(view.querySelector('#roam-duck-token').value).toBe('secret-draft');
+
+    // Start background refresh, unmount host before completion -> detached node stays untouched
+    view.querySelector('[data-roam-action="refresh"]').click();
+    const hostEl = view.querySelector('#roaming-settings-root');
+    const snapshotHtml = hostEl.innerHTML;
+    hostEl.remove();
+    resolveLateRefresh(sampleStatus({ duckdns: { ...baseStatus.duckdns, domain: 'server-reset' } }));
+    await new Promise((r) => win.setTimeout(r, 0));
+    expect(hostEl.innerHTML).toBe(snapshotHtml);
   });
 });

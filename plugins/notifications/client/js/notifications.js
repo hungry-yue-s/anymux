@@ -5,6 +5,8 @@ var NotificationPanel = (function () {
   var _isOpen = false;
   var _loaded = false;
   var _deferredRerender = false;
+  var _deferredRerenderTimer = null;
+  var _mobileAppWasInert = false;
   var MAX_NOTIFICATIONS = 200;
   var DOCUMENT_KEY = 'anymux_document_notifications_v1';
   var _documentOpeners = Object.create(null);
@@ -766,6 +768,15 @@ var NotificationPanel = (function () {
     _closePanel({ syncHistory: false, instant: true });
   }
 
+  function _onResize() {
+    if (!_isOpen) return;
+    var panel = document.getElementById('notification-panel');
+    var wasMobile = Boolean(panel && panel.classList.contains('notification-mobile-sheet'));
+    var nowMobile = window.MobileUI ? Boolean(window.MobileUI.isMobile()) : window.innerWidth < 768;
+    if (wasMobile && nowMobile) return;
+    _closePanel({ instant: wasMobile });
+  }
+
   function _ensureOverlayRegistered() {
     if (_overlayRegistered) return;
     if (window.AnymuxMobileOverlay && typeof window.AnymuxMobileOverlay.register === 'function') {
@@ -791,16 +802,20 @@ var NotificationPanel = (function () {
     }
     if (panel) panel.remove();
     if (overlay) overlay.remove();
+    var app = document.querySelector('.ms-app');
+    if (app) app.inert = Boolean(_mobileAppWasInert);
+    _mobileAppWasInert = false;
     if (_anchor) _anchor.setAttribute('aria-expanded', 'false');
     _anchor = null;
     _isOpen = false;
     _deferredRerender = false;
+    _cancelDeferredBlurRerender();
     _interactiveDrafts = Object.create(null);
     clearTimeout(_closeTimer);
     if (_closeHandler) document.removeEventListener('click', _closeHandler);
     _closeHandler = null;
     document.removeEventListener('keydown', _onKeydown, true);
-    window.removeEventListener('resize', _closePanel);
+    window.removeEventListener('resize', _onResize);
     window.removeEventListener('hashchange', _onHashChange);
     if (window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
       var removeOpts = syncHistory
@@ -812,7 +827,7 @@ var NotificationPanel = (function () {
 
   function _onKeydown(event) {
     if (event.key !== 'Escape') return;
-    if (document.querySelector('.modal-overlay, .blk-dialog-overlay')) return;
+    if (document.querySelector('.modal-overlay:not([hidden]), .ms-modal-backdrop:not([hidden]), .cmd-palette-overlay:not([hidden]), .seam-context-menu:not([hidden]), .blk-dialog-overlay:not([hidden])')) return;
     event.preventDefault();
     event.stopPropagation();
     var anchor = _anchor;
@@ -901,6 +916,29 @@ var NotificationPanel = (function () {
     return needsYou().some(function (n) { return n.id === replyId; });
   }
 
+  function _cancelDeferredBlurRerender() {
+    if (_deferredRerenderTimer !== null) {
+      clearTimeout(_deferredRerenderTimer);
+      _deferredRerenderTimer = null;
+    }
+  }
+
+  function _scheduleDeferredBlurRerender() {
+    _cancelDeferredBlurRerender();
+    if (!_deferredRerender || !_isOpen) return;
+    _deferredRerenderTimer = setTimeout(function () {
+      _deferredRerenderTimer = null;
+      if (!_deferredRerender || !_isOpen) return;
+      var panel = document.getElementById('notification-panel');
+      if (!panel) return;
+      if (_hasFocusedReplyInput(panel)) return;
+      if (panel.querySelector('.notification-reply-btn:disabled, .notification-reply-input:disabled, .iq-btn:disabled, .iq-input:disabled')) {
+        return;
+      }
+      _rerenderPanel(true);
+    }, 150);
+  }
+
   function _rerenderPanel(force) {
     var panel = document.getElementById('notification-panel');
     if (!panel) return;
@@ -908,6 +946,7 @@ var NotificationPanel = (function () {
       _deferredRerender = true;
       return;
     }
+    _cancelDeferredBlurRerender();
     _deferredRerender = false;
     _renderInto(panel, panel.classList.contains('notification-mobile-sheet'));
   }
@@ -945,6 +984,11 @@ var NotificationPanel = (function () {
 
       document.body.appendChild(overlay);
       document.body.appendChild(panel);
+      var app = document.querySelector('.ms-app');
+      if (app) {
+        _mobileAppWasInert = Boolean(app.inert);
+        app.inert = true;
+      }
       var mobileBell = anchor || (event && event.currentTarget);
       if (mobileBell && typeof mobileBell.setAttribute === 'function' && mobileBell !== document) {
         _anchor = mobileBell;
@@ -954,6 +998,7 @@ var NotificationPanel = (function () {
 
       overlay.addEventListener('click', function () { _closePanel(); });
       document.addEventListener('keydown', _onKeydown, true);
+      window.addEventListener('resize', _onResize);
       window.addEventListener('hashchange', _onHashChange);
       if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
         window.AnymuxBackStack.push({
@@ -1032,13 +1077,15 @@ var NotificationPanel = (function () {
         document.addEventListener('click', _closeHandler);
       }, 10);
       document.addEventListener('keydown', _onKeydown, true);
-      window.addEventListener('resize', _closePanel);
+      window.addEventListener('resize', _onResize);
       window.addEventListener('hashchange', _onHashChange);
     }
   }
 
   function _renderInto(container, isMobile) {
     var drafts = Object.create(null);
+    var prevNeedsYou = container.querySelector('.notification-needs-you');
+    var prevNeedsYouScrollTop = prevNeedsYou ? prevNeedsYou.scrollTop : 0;
     var prevList = container.querySelector('.notification-list');
     var prevScrollTop = prevList ? prevList.scrollTop : 0;
     container.querySelectorAll('.notification-reply-form').forEach(function (form) {
@@ -1150,6 +1197,8 @@ var NotificationPanel = (function () {
     };
 
     container.innerHTML = html;
+    var nextNeedsYou = container.querySelector('.notification-needs-you');
+    if (nextNeedsYou && prevNeedsYouScrollTop > 0) nextNeedsYou.scrollTop = prevNeedsYouScrollTop;
     var nextList = container.querySelector('.notification-list');
     if (nextList && prevScrollTop > 0) nextList.scrollTop = prevScrollTop;
     var closeBtn = container.querySelector('.notification-close-btn');
@@ -1263,7 +1312,11 @@ var NotificationPanel = (function () {
             }
           },
           onFocusChange: function (focused) {
-            if (!focused && _deferredRerender && _isOpen) _rerenderPanel(true);
+            if (focused) {
+              _cancelDeferredBlurRerender();
+            } else if (_deferredRerender && _isOpen) {
+              _scheduleDeferredBlurRerender();
+            }
           },
         });
       });
@@ -1274,14 +1327,18 @@ var NotificationPanel = (function () {
       var input = form.querySelector('.notification-reply-input');
       if (rid && input && drafts[rid]) input.value = drafts[rid];
       if (input) {
+        input.addEventListener('focus', function () {
+          _cancelDeferredBlurRerender();
+        });
         input.addEventListener('blur', function () {
-          if (_deferredRerender && _isOpen) _rerenderPanel(true);
+          if (_deferredRerender && _isOpen) _scheduleDeferredBlurRerender();
         });
       }
       form.addEventListener('click', function (event) { event.stopPropagation(); });
       form.addEventListener('submit', function (event) {
         event.preventDefault();
         event.stopPropagation();
+        _cancelDeferredBlurRerender();
         var id = form.getAttribute('data-reply-id');
         var notice = findNoticeById(id);
         var text = input ? input.value : '';
@@ -1329,14 +1386,23 @@ var NotificationPanel = (function () {
         var paneId = el.getAttribute('data-pane-id') || '';
         var notice = _notifications.find(function (n) { return n.id === id; });
         _closePanel({ instant: true });
+        var hasNavTarget = Boolean(
+          notice && (
+            notice.paneId
+            || notice.windowId
+            || notice.sessionId
+            || (notice.windowIndex !== '' && notice.windowIndex !== null && notice.windowIndex !== undefined)
+            || (typeof navigate === 'function' && winIdx !== '' && winIdx !== null && winIdx !== 'undefined' && winIdx !== 'null')
+          )
+        );
         if (notice && isPreview(notice)) {
           _openPreview(notice);
         } else if (notice && _isStaleAgentNotice(notice)) {
           markRead(id);
           if (window.AppShell && AppShell.toast) AppShell.toast('原窗格所属 tmux 已重启，无法跳转');
-        } else if (notice && (notice.paneId || (typeof navigate === 'function' && winIdx !== '' && winIdx !== null))) {
+        } else if (hasNavTarget) {
           _jumpToNotice(notice);
-        } else if (typeof navigate === 'function' && winIdx !== '' && winIdx !== null) {
+        } else if (typeof navigate === 'function' && winIdx !== '' && winIdx !== null && winIdx !== 'undefined' && winIdx !== 'null') {
           markRead(id);
           navigate('terminal', { currentSession: sess, currentWindow: winIdx, currentPane: paneId || null });
         } else {
@@ -1387,33 +1453,156 @@ var NotificationPanel = (function () {
     }
   }
 
-  function _jumpToNotice(notice) {
-    if (!notice) return;
-    var sid = _noticeServerId(notice);
-    var keepBlocking = _isBlockingNotice(notice) && _isLiveBlockingPane(sid, notice.paneId);
-    if (!keepBlocking) {
-      markRead(notice.id);
-      if (!isPreview(notice) && !notice._ephemeral && !_isBlockingNotice(notice)) {
-        if (_removeLocalById(notice.id)) {
-          if (window.Api && typeof Api.post === 'function' && typeof Api.nodeUrl === 'function') {
-            _sendServerDismiss(sid, [notice.id]);
+  function _resolveFromWorkspace(workspace, hints) {
+    var sessions = (workspace && Array.isArray(workspace.sessions)) ? workspace.sessions : [];
+    var matchedSession = null;
+    var matchedWindow = null;
+    if (hints.paneId) {
+      for (var si = 0; si < sessions.length && !matchedWindow; si++) {
+        var wins = sessions[si].windows || [];
+        for (var wi = 0; wi < wins.length && !matchedWindow; wi++) {
+          var panes = wins[wi].panes || [];
+          for (var pi = 0; pi < panes.length; pi++) {
+            if (panes[pi] && panes[pi].id === hints.paneId) {
+              matchedSession = sessions[si];
+              matchedWindow = wins[wi];
+              break;
+            }
           }
-          _updateBadge();
-          _syncAttention();
         }
       }
     }
+    if (!matchedWindow) {
+      matchedSession = sessions.find(function (s) {
+        return (hints.sessionId && s.id === hints.sessionId) || (hints.sessionName && s.name === hints.sessionName);
+      }) || null;
+      if (matchedSession) {
+        matchedWindow = (matchedSession.windows || []).find(function (w) {
+          return (hints.windowId && w.id === hints.windowId)
+            || (hints.windowIndex !== '' && String(w.index) === hints.windowIndex);
+        }) || null;
+      }
+    }
+    if (matchedSession && matchedWindow) {
+      return { sessionId: matchedSession.id, windowId: matchedWindow.id };
+    }
+    return null;
+  }
+
+  function _navigateToTerminalTarget(target, options) {
+    var opts = options || {};
+    var serverId = String(target.serverId || _activeServerId());
+    var sessionId = String(target.sessionId || '');
+    var windowId = String(target.windowId || '');
+    var paneId = String(target.paneId || '');
+    var sessionName = String(target.sessionName || '');
+    var rawWindowIndex = target.windowIndex;
+    var windowIndex = rawWindowIndex !== undefined && rawWindowIndex !== null && rawWindowIndex !== ''
+      ? String(rawWindowIndex)
+      : '';
+
+    function finish(resolved) {
+      var finalSessionId = (resolved && resolved.sessionId) || sessionId;
+      var finalWindowId = (resolved && resolved.windowId) || windowId;
+      var hasRouter = Boolean(window.Router && typeof window.Router.go === 'function');
+      if (hasRouter && finalSessionId && finalWindowId) {
+        if (typeof opts.onResolved === 'function') opts.onResolved();
+        if (opts.closePanel !== false) _closePanel({ instant: true });
+        if (window.AppShell && typeof AppShell.closeMobileWorkspaceSheet === 'function') {
+          AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
+        }
+        var params = { serverId: serverId, sessionId: finalSessionId, windowId: finalWindowId };
+        if (paneId) params.paneId = paneId;
+        window.Router.go({ name: 'terminal', params: params });
+        if (paneId && window.Workbench && typeof window.Workbench.selectPane === 'function') {
+          window.Workbench.selectPane(paneId);
+        }
+        return true;
+      }
+      if (!hasRouter && typeof navigate === 'function' && sessionName && windowIndex !== '') {
+        if (typeof opts.onResolved === 'function') opts.onResolved();
+        if (opts.closePanel !== false) _closePanel({ instant: true });
+        if (paneId && window.Workbench && typeof window.Workbench.selectPane === 'function') {
+          window.Workbench.selectPane(paneId);
+        }
+        navigate('terminal', { currentSession: sessionName, currentWindow: rawWindowIndex, currentPane: paneId || null });
+        return true;
+      }
+      if (!hasRouter && paneId && window.Workbench && typeof window.Workbench.selectPane === 'function') {
+        if (typeof opts.onResolved === 'function') opts.onResolved();
+        if (opts.closePanel !== false) _closePanel({ instant: true });
+        window.Workbench.selectPane(paneId);
+        return true;
+      }
+      return false;
+    }
+
+    if ((!sessionId || !windowId) && window.AppShell && typeof AppShell.workspace === 'function') {
+      var workspace = AppShell.workspace(serverId);
+      if (workspace) {
+        return finish(_resolveFromWorkspace(workspace, {
+          paneId: paneId,
+          sessionId: sessionId,
+          sessionName: sessionName,
+          windowId: windowId,
+          windowIndex: windowIndex,
+        }));
+      }
+      if (window.MsApp && typeof window.MsApp.refreshWorkspace === 'function') {
+        return Promise.resolve(window.MsApp.refreshWorkspace(serverId, { shared: true }))
+          .then(function (loaded) {
+            return finish(_resolveFromWorkspace(loaded || AppShell.workspace(serverId), {
+              paneId: paneId,
+              sessionId: sessionId,
+              sessionName: sessionName,
+              windowId: windowId,
+              windowIndex: windowIndex,
+            }));
+          }, function () {
+            return finish(null);
+          });
+      }
+    }
+    return finish(null);
+  }
+
+  function _dismissNoticeAfterJump(notice, sid) {
+    if (!notice) return;
+    var keepBlocking = _isBlockingNotice(notice) && _isLiveBlockingPane(sid, notice.paneId);
+    if (keepBlocking) return;
+    markRead(notice.id);
+    if (!isPreview(notice) && !notice._ephemeral && !_isBlockingNotice(notice)) {
+      if (_removeLocalById(notice.id)) {
+        if (window.Api && typeof Api.post === 'function' && typeof Api.nodeUrl === 'function') {
+          _sendServerDismiss(sid, [notice.id]);
+        }
+        _updateBadge();
+        _syncAttention();
+      }
+    }
+  }
+
+  function _jumpToNotice(notice) {
+    if (!notice) return false;
+    var sid = _noticeServerId(notice);
     if (_isStaleAgentNotice(notice)) {
+      markRead(notice.id);
       if (window.AppShell && AppShell.toast) AppShell.toast('原窗格所属 tmux 已重启，无法跳转');
-      return;
+      return false;
     }
-    if (notice.paneId && window.Workbench && window.Workbench.selectPane) {
-      window.Workbench.selectPane(notice.paneId);
-    }
-    var hasWindowIndex = notice.windowIndex !== '' && notice.windowIndex !== null && notice.windowIndex !== undefined;
-    if (typeof navigate === 'function' && hasWindowIndex) {
-      navigate('terminal', { currentSession: notice.session, currentWindow: notice.windowIndex, currentPane: notice.paneId || null });
-    }
+    return _navigateToTerminalTarget({
+      serverId: sid,
+      sessionId: notice.sessionId || '',
+      windowId: notice.windowId || '',
+      paneId: notice.paneId || '',
+      sessionName: notice.session || '',
+      windowIndex: notice.windowIndex,
+    }, {
+      closePanel: false,
+      onResolved: function () {
+        _dismissNoticeAfterJump(notice, sid);
+      },
+    });
   }
 
   function openNativeTarget(payload) {
@@ -1432,8 +1621,7 @@ var NotificationPanel = (function () {
     var serverId = String(
       payload.serverId
       || (existing && existing.serverId)
-      || (window.Api && typeof window.Api.activeServerId === 'function' && window.Api.activeServerId())
-      || 'local'
+      || _activeServerId()
     );
     var sessionId = String(payload.sessionId || (existing && existing.sessionId) || '');
     var windowId = String(payload.windowId || (existing && existing.windowId) || '');
@@ -1453,83 +1641,38 @@ var NotificationPanel = (function () {
       if (paneId) markReadByPane(paneId);
     }
 
-    function resolveFromWorkspace(workspace) {
-      var sessions = (workspace && Array.isArray(workspace.sessions)) ? workspace.sessions : [];
-      var matchedSession = null;
-      var matchedWindow = null;
-      if (paneId) {
-        for (var si = 0; si < sessions.length && !matchedWindow; si++) {
-          var wins = sessions[si].windows || [];
-          for (var wi = 0; wi < wins.length && !matchedWindow; wi++) {
-            var panes = wins[wi].panes || [];
-            for (var pi = 0; pi < panes.length; pi++) {
-              if (panes[pi] && panes[pi].id === paneId) {
-                matchedSession = sessions[si];
-                matchedWindow = wins[wi];
-                break;
-              }
-            }
-          }
-        }
-      }
-      if (!matchedWindow) {
-        matchedSession = sessions.find(function (s) {
-          return (sessionId && s.id === sessionId) || (sessionName && s.name === sessionName);
-        }) || null;
-        if (matchedSession) {
-          matchedWindow = (matchedSession.windows || []).find(function (w) {
-            return (windowId && w.id === windowId)
-              || (windowIndex !== '' && String(w.index) === windowIndex);
-          }) || null;
-        }
-      }
-      if (matchedSession && matchedWindow) {
-        sessionId = matchedSession.id;
-        windowId = matchedWindow.id;
-      }
-    }
+    return Promise.resolve(_navigateToTerminalTarget({
+      serverId: serverId,
+      sessionId: sessionId,
+      windowId: windowId,
+      paneId: paneId,
+      sessionName: sessionName,
+      windowIndex: windowIndex,
+    }, {
+      closePanel: true,
+      onResolved: acknowledgeNotice,
+    }));
+  }
 
-    function finishRoute() {
-      if (window.Router && typeof window.Router.go === 'function' && sessionId && windowId) {
-        acknowledgeNotice();
-        _closePanel({ instant: true });
-        if (window.AppShell && typeof AppShell.closeMobileWorkspaceSheet === 'function') {
-          AppShell.closeMobileWorkspaceSheet({ restoreFocus: false });
+  function _readErrorDetail(res) {
+    if (!res) return Promise.resolve('');
+    if (typeof res.text === 'function') {
+      return Promise.resolve(res.text()).then(function (txt) {
+        if (!txt) return '';
+        try {
+          var parsed = JSON.parse(txt);
+          return (parsed && ((parsed.error && (parsed.error.message || parsed.error)) || parsed.message)) || '';
+        } catch (_) {
+          return '';
         }
-        var params = { serverId: serverId, sessionId: sessionId, windowId: windowId };
-        if (paneId) params.paneId = paneId;
-        window.Router.go({ name: 'terminal', params: params });
-        if (paneId && window.Workbench && typeof window.Workbench.selectPane === 'function') {
-          window.Workbench.selectPane(paneId);
-        }
-        return true;
-      }
-      if (typeof navigate === 'function' && sessionName && windowIndex !== '') {
-        acknowledgeNotice();
-        _closePanel({ instant: true });
-        navigate('terminal', { currentSession: sessionName, currentWindow: windowIndex, currentPane: paneId || null });
-        return true;
-      }
-      return false;
+      }, function () { return ''; });
     }
-
-    if ((!sessionId || !windowId) && window.AppShell && typeof AppShell.workspace === 'function') {
-      var workspace = AppShell.workspace(serverId);
-      if (workspace) {
-        resolveFromWorkspace(workspace);
-        return Promise.resolve(finishRoute());
-      }
-      if (window.MsApp && typeof window.MsApp.refreshWorkspace === 'function') {
-        return Promise.resolve(window.MsApp.refreshWorkspace(serverId, { shared: true }))
-          .then(function (loaded) {
-            resolveFromWorkspace(loaded || AppShell.workspace(serverId));
-            return finishRoute();
-          }, function () {
-            return finishRoute();
-          });
-      }
+    if (typeof res.json === 'function') {
+      return Promise.resolve(res.json()).then(function (parsed) {
+        return (parsed && ((parsed.error && (parsed.error.message || parsed.error)) || parsed.message)) || '';
+      }, function () { return ''; });
     }
-    return Promise.resolve(finishRoute());
+    return Promise.resolve('');
   }
 
   function _prefillReply(notice, rawText) {
@@ -1551,7 +1694,14 @@ var NotificationPanel = (function () {
       headers: headers,
       body: JSON.stringify(payload),
     }).then(function (res) {
-      if (!res.ok) throw new Error('填入失败');
+      if (res && res.status === 401 && window.Api && typeof Api.handleUnauthorized === 'function') {
+        Api.handleUnauthorized(url, headers);
+      }
+      if (!res || !res.ok) {
+        return _readErrorDetail(res).then(function (detail) {
+          throw new Error(detail || ('填入失败（HTTP ' + ((res && res.status) || 0) + '）'));
+        });
+      }
       _jumpToNotice(notice);
       var targetLabel = _formatPaneLabel(notice) || notice.windowName || '窗格';
       if (window.AppShell && AppShell.toast) AppShell.toast('已填入 ' + targetLabel + '，请在终端按回车发送');

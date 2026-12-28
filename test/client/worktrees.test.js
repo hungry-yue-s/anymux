@@ -161,5 +161,21 @@ describe('worktrees-ui modal browse-dir close & Tab focus trap', () => {
     expect(branches.join(' ')).not.toContain('detached');
     expect(win.AnymuxBackStack.handleBack()).toBe(true);
     expect(doc.getElementById('wt-modal-backdrop')).toBeNull();
+
+    // Reopen and close via hashchange -> closes cleanly without triggering history.back
+    const removeSpy = vi.spyOn(win.AnymuxBackStack, 'remove');
+    const backSpy = vi.spyOn(win.history, 'back');
+    win.PanelSlots.commands.list().find((c) => c.id === 'worktrees').run();
+    await new Promise((r) => setTimeout(r, 15));
+    expect(doc.getElementById('wt-modal-backdrop')).not.toBeNull();
+    win.dispatchEvent(new win.Event('hashchange'));
+    expect(doc.getElementById('wt-modal-backdrop')).toBeNull();
+    expect(removeSpy).toHaveBeenCalledWith('worktrees-modal', expect.objectContaining({ syncHistory: false }));
+    expect(backSpy).not.toHaveBeenCalled();
+
+    const wtCss = readFileSync('plugins/worktrees/client/css/worktrees.css', 'utf8');
+    expect(wtCss).toContain('(pointer: coarse) and (max-height: 560px) and (max-width: 1023px)');
+    expect(wtCss).not.toContain('width: 100vw');
+    expect(wtCss).toContain('--mobile-viewport-height');
   });
 });

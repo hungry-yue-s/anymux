@@ -89,7 +89,7 @@ html[data-backdrop-active] .ssh-more-menu {
   -webkit-backdrop-filter: blur(var(--glass-float-blur, 14px)) saturate(var(--glass-float-sat, 165%));
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (pointer: coarse) and (max-height: 560px) and (max-width: 1023px) {
   .ssh-view { padding: 16px 14px calc(32px + env(safe-area-inset-bottom, 0px)); }
   .ssh-header { align-items: flex-start; gap: 12px; margin-bottom: 16px; }
   .ssh-header h1 { font-size: 22px; }
@@ -104,10 +104,14 @@ html[data-backdrop-active] .ssh-more-menu {
   .ssh-toolbar > button { width: 100%; min-height: 44px; font-size: 14px; }
   .ssh-view .btn,
   .ssh-dialog .modal-btn { min-height: 44px; padding: 0 14px; font-size: 13.5px; }
+  .ssh-group summary { min-height: 44px; display: flex; align-items: center; padding: 10px 0; }
+  .ssh-replace { min-height: 44px; align-items: center; }
+  .ssh-replace input { min-width: 20px; min-height: 20px; margin-top: 0; }
   .ssh-field .modal-input { min-height: 44px; font-size: 16px; }
   .ssh-dialog .ssh-show-password { min-height: 40px; min-width: 44px; }
   .ssh-keychain { grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 14px 16px; }
   .ssh-keychain .ssh-actions { justify-content: flex-end; }
-  .ssh-dialog { padding: 20px 18px; }
+  .ssh-dialog { width: 100%; max-width: 100%; max-height: calc(var(--mobile-viewport-height, 100dvh) - env(safe-area-inset-top, 0px) - 24px); padding: 20px 18px calc(20px + env(safe-area-inset-bottom, 0px)); }
+  .ssh-confirm-dialog { width: 100%; max-width: 100%; }
   .ssh-dialog .ssh-form-grid { grid-template-columns: 1fr; }
 }

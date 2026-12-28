@@ -332,4 +332,47 @@ describe('Unified 5-zone ContextMenu', () => {
     w.dispatchEvent(new w.Event('blur'));
     expect(w.ContextMenu.isOpen()).toBe(false);
   });
+
+  it('A-SHELL-3: suppresses trailing touchend and synthetic ghost click after long-press opens mobile context sheet', () => {
+    vi.useFakeTimers();
+    const w = setupDom();
+    Object.defineProperty(w, 'innerWidth', { value: 390, configurable: true });
+    w.MobileUI = { isMobile: () => true };
+    const rowClick = vi.fn();
+    const actionSpy = vi.fn();
+    const row = w.document.createElement('button');
+    row.className = 'rail-target';
+    row.addEventListener('click', rowClick);
+    w.document.body.append(row);
+
+    const dispose = w.ContextMenu.installLongPress(w.document, '.rail-target', () => {
+      w.ContextMenu.open({
+        label: '会话操作',
+        items: [{ id: 'kill', label: '关闭会话', danger: true, action: actionSpy }],
+      });
+    }, 500);
+
+    const start = new w.Event('touchstart', { bubbles: true });
+    Object.defineProperty(start, 'touches', { value: [{ clientX: 60, clientY: 80 }] });
+    row.dispatchEvent(start);
+    vi.advanceTimersByTime(500);
+    expect(w.ContextMenu.isOpen()).toBe(true);
+
+    // Lifting finger fires touchend + synthetic click on scrim or item; both must be suppressed
+    const end = new w.Event('touchend', { bubbles: true, cancelable: true });
+    row.dispatchEvent(end);
+    expect(end.defaultPrevented).toBe(true);
+    const scrim = w.document.getElementById('seam-context-scrim');
+    scrim.dispatchEvent(new w.MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(w.ContextMenu.isOpen()).toBe(true);
+    expect(rowClick).not.toHaveBeenCalled();
+
+    // A genuine subsequent tap (starting with touchstart/pointerdown) can still trigger a menu item
+    const item = w.document.querySelector('[data-ctx-action="kill"]');
+    item.dispatchEvent(new w.Event('touchstart', { bubbles: true }));
+    item.click();
+    expect(actionSpy).toHaveBeenCalledOnce();
+    expect(w.ContextMenu.isOpen()).toBe(false);
+    dispose();
+  });
 });

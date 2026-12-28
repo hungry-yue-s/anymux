@@ -544,3 +544,72 @@ it('hardens mobile confirm fallback in macos-permissions, deferred blob revoke i
   expect(capturedTextarea.getAttribute('inputmode')).toBe('none');
   mrDom.window.close();
 });
+
+it('preserves scroll & wraps <pre> in panel-plugins, aligns coarse-landscape plugin CSS, and closes session-vault cleanly on hashchange (A-SHELL-5/6/9/16)', async () => {
+  const mrCss = readFileSync('plugins/managed-resources/client/css/managed-resources.css', 'utf8');
+  const spCss = readFileSync('plugins/session-protection/client/css/session-protection.css', 'utf8');
+  const svCss = readFileSync('plugins/session-vault/client/css/session-vault.css', 'utf8');
+  for (const css of [mrCss, spCss, svCss]) {
+    expect(css).toContain('(pointer: coarse) and (max-height: 560px) and (max-width: 1023px)');
+  }
+  expect(mrCss).toContain('.managed-skill > div {');
+  expect(mrCss).toContain('overflow-wrap: anywhere;');
+  expect(svCss).not.toContain('width: 100vw;');
+  expect(svCss).toContain('--mobile-viewport-height');
+
+  // panel-plugins preserves .ms-content scrollTop across remount() and wraps long MCP config <pre>
+  const ppDom = new JSDOM('<div class="ms-content"><div id="root"></div></div>', { runScripts: 'outside-only', url: 'https://panel.test/' });
+  const ppWin = ppDom.window;
+  ppWin.AppShell = { escape: (s) => String(s ?? ''), toast: vi.fn() };
+  ppWin.Api = {
+    get: vi.fn(async (path) => {
+      if (path === '/api/plugins') {
+        return { plugins: [{ id: 'tmux-agent', name: 'Tmux Agent', version: '0.1.0', description: 'test', installed: true, enabled: true }] };
+      }
+      if (path === '/api/plugins/tmux-agent/connection') {
+        return { url: 'http://example.invalid/' + 'a'.repeat(120), config: { url: 'x'.repeat(100) }, skill: '# S' };
+      }
+      return { runtime: { path: '/managed/tmux', available: true }, skills: [], instructions: [] };
+    }),
+    post: vi.fn(async () => ({})),
+  };
+  loadSlots(ppWin);
+  const content = ppWin.document.querySelector('.ms-content');
+  const root = ppWin.document.getElementById('root');
+  await ppWin.ManagementPage.mount(root);
+  root.querySelector('[data-managed="connection"]').click();
+  await vi.waitFor(() => expect(root.querySelector('[data-connection="tmux-agent"] pre')).not.toBeNull());
+  const pre = root.querySelector('[data-connection="tmux-agent"] pre');
+  expect(pre.getAttribute('style')).toContain('overflow-wrap:anywhere');
+
+  content.scrollTop = 140;
+  root.querySelector('[data-managed="plugin-disable"]').click();
+  await vi.waitFor(() => expect(content.scrollTop).toBe(140));
+  ppDom.window.close();
+
+  // session-vault hashchange dismissal omits history.back
+  const svDom = new JSDOM('<!doctype html><html><body></body></html>', { runScripts: 'outside-only', url: 'https://panel.test/' });
+  const svWin = svDom.window;
+  svWin.innerWidth = 390;
+  svWin.MobileUI = { isMobile: () => true };
+  svWin.eval(readFileSync('plugins/ui/client/js/mobile-back-stack.js', 'utf8'));
+  const removeSpy = vi.spyOn(svWin.AnymuxBackStack, 'remove');
+  const backSpy = vi.spyOn(svWin.history, 'back');
+  svWin.PanelSlots = {
+    commands: { _c: [], register: (c) => svWin.PanelSlots.commands._c.push(c) },
+  };
+  svWin.Blocks = {
+    ui: {
+      currentContext: () => ({ serverId: 'local' }),
+      client: () => ({ get: vi.fn(async () => ({ sessions: [], total: 0 })), post: vi.fn(async () => ({})) }),
+    },
+  };
+  svWin.eval(readFileSync('plugins/session-vault/client/js/session-vault-ui.js', 'utf8'));
+  svWin.PanelSlots.commands._c.find((c) => c.id === 'session-vault').run();
+  expect(svWin.document.getElementById('sv-modal-backdrop')).not.toBeNull();
+  svWin.dispatchEvent(new svWin.Event('hashchange'));
+  expect(svWin.document.getElementById('sv-modal-backdrop')).toBeNull();
+  expect(removeSpy).toHaveBeenCalledWith('session-vault-modal', expect.objectContaining({ syncHistory: false }));
+  expect(backSpy).not.toHaveBeenCalled();
+  svDom.window.close();
+});

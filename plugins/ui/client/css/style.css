@@ -3970,7 +3970,7 @@ html[data-color-scheme="light"] .monitor-page-toggle-track::after {
 
 .detail-row {
   display: grid;
-  grid-template-columns: 130px 1fr;
+  grid-template-columns: 130px minmax(0, 1fr);
   gap: 16px;
   padding: 12px 0;
   border-bottom: 1px solid var(--border-subtle);
@@ -3985,7 +3985,7 @@ html[data-color-scheme="light"] .monitor-page-toggle-track::after {
   color: var(--text-muted);
 }
 
-.detail-row > strong {
+.detail-row > * {
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -4525,7 +4525,7 @@ html[data-color-scheme="light"] .monitor-page-toggle-track::after {
   }
 
   .detail-row {
-    grid-template-columns: 105px 1fr;
+    grid-template-columns: 105px minmax(0, 1fr);
   }
 
   .ms-popover {
@@ -4794,7 +4794,6 @@ html[data-color-scheme="light"] .monitor-page-toggle-track::after {
   .agent-hub { gap: 15px; }
   .ah-actions > div { width: 100%; }
   .ah-actions .ms-btn { flex: 1; }
-  .ah-activity-row > span:not(.ah-session-profile),
   .ah-activity-row time { display: none; }
 }
 

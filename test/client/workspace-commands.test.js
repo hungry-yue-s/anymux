@@ -165,4 +165,24 @@ describe('workspace-commands P0-6 & P1 picker hardening', () => {
     expect(doc.querySelector('.blk-picker-overlay')).toBeNull();
     expect(win.AnymuxBackStack.has('workspace-picker')).toBe(false);
   });
+
+  it('A-SHELL-6: ThemePicker "外观设置 →" navigates directly to settings appearance section', () => {
+    const { win, doc } = bootWorkspaceCommands();
+    win.Theme = {
+      list: () => [{ id: 'tokyo-night', name: 'Tokyo Night', colorScheme: 'dark', vars: { '--bg': '#1a1b26', '--text': '#c0caf5', '--accent': '#7aa2f7' } }],
+      getThemeList: () => [{ id: 'tokyo-night', name: 'Tokyo Night', colorScheme: 'dark', vars: { '--bg': '#1a1b26', '--text': '#c0caf5', '--accent': '#7aa2f7' } }],
+      getCurrent: () => 'tokyo-night',
+      current: () => 'tokyo-night',
+      getMode: () => 'manual',
+      getSurfaceMode: () => 'solid',
+      previewTheme: vi.fn(),
+      clearPreview: vi.fn(),
+      apply: vi.fn(),
+    };
+    win.Blocks.openThemePicker();
+    const moreBtn = [...doc.querySelectorAll('.theme-picker-chip')].find((b) => b.textContent.includes('外观设置'));
+    expect(moreBtn).toBeTruthy();
+    moreBtn.click();
+    expect(win.Router.go).toHaveBeenCalledWith({ name: 'settings', params: { section: 'appearance' } });
+  });
 });

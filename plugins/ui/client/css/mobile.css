@@ -63,7 +63,7 @@
     font-size:15.5px; font-weight:600; letter-spacing:-.02em; color:var(--workspace-text);
   }
   .mobile-host-pill {
-    display:inline-flex; align-items:center; gap:6px; max-width:100%; min-height:38px;
+    display:inline-flex; align-items:center; gap:6px; max-width:100%; min-height:44px;
     padding:0 12px 0 11px; border:1px solid var(--workspace-line-strong); border-radius:999px;
     background:var(--workspace-panel); color:var(--workspace-text);
     font:600 13.5px/1 inherit; cursor:pointer;
@@ -149,7 +149,7 @@
   .ms-app .mobile-pane-strip .pane-pill.active::after { display:none; }
   .ms-app .ms-content {
     width:100%; max-width:100%; flex:1 1 auto; min-height:0; min-width:0;
-    padding:20px max(16px,env(safe-area-inset-right,0px)) 24px max(16px,env(safe-area-inset-left,0px));
+    padding:20px max(16px,env(safe-area-inset-right,0px)) calc(24px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));
     overflow:auto; overscroll-behavior:contain; scrollbar-gutter:auto;
   }
   .ms-app.mode-terminal .ms-content.terminal-mode { height:auto; padding:0; overflow:hidden; }
@@ -368,7 +368,7 @@
   .ms-mobile-workspace-tree .tree-add-button,
   .ms-mobile-workspace-tree .tree-view-toggle { min-width:44px; min-height:44px; width:44px; height:44px; flex:0 0 44px; border:0; background:none; color:var(--workspace-muted); }
   .ms-mobile-workspace-tree .tree-view-toggle.is-mobile-pill {
-    width:auto; min-width:auto; min-height:36px; height:36px; flex:0 0 auto;
+    width:auto; min-width:auto; min-height:44px; height:auto; flex:0 0 auto;
     display:inline-flex; align-items:center; gap:5px; padding:0 10px;
     border:1px solid var(--workspace-line); border-radius:999px;
     background:var(--workspace-panel); color:var(--workspace-muted);
@@ -397,7 +397,7 @@
   .mobile-server-operations summary::-webkit-details-marker { display:none; }
   .mobile-server-operations>div { position:absolute; z-index:35; right:0; top:48px; min-width:160px; display:grid; gap:4px; padding:8px; border:1px solid var(--workspace-line-strong); border-radius:var(--radius-float,12px); background:color-mix(in srgb,var(--workspace-panel) 84%,transparent); backdrop-filter:blur(16px) saturate(160%); -webkit-backdrop-filter:blur(16px) saturate(160%); box-shadow:var(--ui-shadow-md); }
   html[data-color-scheme="light"] .mobile-server-operations>div { background:color-mix(in srgb,var(--workspace-panel) 88%,rgba(255,255,255,.24)); }
-  .ms-app .tabs { position:sticky; top:-20px; z-index:20; display:flex; flex-wrap:nowrap; gap:4px; margin:0 0 24px; padding:8px 0; overflow-x:auto; scrollbar-width:none; background:var(--workspace-bg); border:0; }
+  .ms-app .tabs { position:sticky; top:0; z-index:20; display:flex; flex-wrap:nowrap; gap:4px; margin:0 0 24px; padding:8px 0; overflow-x:auto; scrollbar-width:none; background:var(--workspace-bg); border:0; }
   .mobile-settings-nav { display:none!important; }
   .ms-mobile-settings-home { display:flex; flex-direction:column; gap:18px; padding-bottom:calc(16px + env(safe-area-inset-bottom,0px)); }
   .ms-settings-group { display:flex; flex-direction:column; gap:8px; }
@@ -475,7 +475,7 @@
   .ms-mobile-account-card .workspace-missing-actions .ms-btn.danger { width:100%; min-height:46px; justify-content:center; }
   .ms-terminal-reset-actions { display:flex; flex-wrap:wrap; gap:8px; }
   .ms-terminal-reset-actions .ms-btn { flex:1 1 auto; }
-  .status-standalone .ms-app .tabs { top:-16px; }
+  .status-standalone .ms-app .tabs { top:0; }
   .ms-app .tab,.mobile-settings-nav button { flex:1 0 auto; min-height:44px; padding:8px 12px; border:0; border-radius:12px; background:none; color:var(--workspace-muted); font:inherit; font-size:13px; text-align:center; white-space:nowrap; }
   .ms-app .tab.active,.mobile-settings-nav button[aria-current="page"] { color:var(--workspace-accent); background:var(--workspace-hover); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--workspace-accent) 45%,transparent); font-weight:600; }
   html:is([data-wallpaper-active],[data-native-transparency]) .ms-app .tabs,
@@ -573,6 +573,37 @@
   .notification-mobile-sheet .notification-panel-title>svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
   .notification-mobile-sheet .notification-clear-btn { min-height:44px; }
   .notification-sheet-overlay { position:fixed; inset:0; z-index:calc(var(--z-mobile-sheet,var(--z-sheet,12500)) - 1); background:var(--ui-scrim,var(--ui-backdrop-scrim)); }
+  .modal-overlay,
+  .ms-modal-backdrop {
+    z-index:var(--z-mobile-dialog,14000);
+    top:var(--mobile-viewport-top,0px); bottom:auto;
+    height:var(--mobile-viewport-height,100dvh);
+    padding:12px;
+  }
+  .ms-modal-backdrop:has(.sv-modal,.wt-modal,.ports-modal,.auto-modal,.orch-modal) {
+    padding:0;
+    align-items:end;
+    justify-items:stretch;
+  }
+  .modal-box {
+    min-width:0; width:min(400px,100%); max-width:100%;
+    max-height:calc(var(--mobile-viewport-height,100dvh) - 24px);
+    overflow-y:auto; overscroll-behavior:contain;
+  }
+  .ms-modal {
+    max-height:calc(var(--mobile-viewport-height,100dvh) - 24px);
+  }
+  .ms-modal-backdrop:has(.sv-modal,.wt-modal,.ports-modal,.auto-modal,.orch-modal) .ms-modal {
+    max-height:calc(var(--mobile-viewport-height,100dvh) - env(safe-area-inset-top,0px));
+  }
+  .quota-setting-row { flex-direction:column; align-items:stretch; gap:10px; }
+  .quota-setting-pills { width:100%; }
+  .quota-setting-pills .ms-btn { flex:1 1 auto; }
+  .wallpaper-toggle-inline { min-height:44px; }
+  .appearance-disclosure > summary { min-height:44px; display:flex; align-items:center; }
+  .accent-color-input { width:44px; height:44px; }
+  .theme-card-delete,
+  .wallpaper-delete-btn { width:44px; height:44px; display:inline-flex; align-items:center; justify-content:center; font-size:16px; }
 }
 @media (max-width:480px) {
   .ms-app .ah-source-grid { grid-template-columns:1fr; }
@@ -607,21 +638,6 @@
   .ms-app.mode-terminal .mobile-header .mobile-pane-strip .pane-pill.active {
     flex:0 0 44px; min-width:44px; min-height:44px; gap:2px; padding:0 2px!important; border-radius:10px;
   }
-  .modal-overlay,
-  .ms-modal-backdrop {
-    z-index:var(--z-mobile-dialog,14000);
-    top:var(--mobile-viewport-top,0px); bottom:auto;
-    height:var(--mobile-viewport-height,100dvh);
-    padding:12px;
-  }
-  .modal-box {
-    min-width:0; width:min(400px,100%); max-width:100%;
-    max-height:calc(var(--mobile-viewport-height,100dvh) - 24px);
-    overflow-y:auto; overscroll-behavior:contain;
-  }
-  .ms-modal {
-    max-height:calc(var(--mobile-viewport-height,100dvh) - 24px);
-  }
 }
 /* Search stays inside the visible viewport when an IME or a landscape phone
    makes it shorter; only the results scroll. */
@@ -639,7 +655,7 @@
 .cmd-palette-is-mobile .cmd-palette-heading span { color:var(--workspace-muted); font-size:12px; }
 .cmd-palette-is-mobile .cmd-palette-input-wrap { flex:none; padding:0 12px 10px 16px; gap:4px; border:0; min-height:0; }
 .cmd-palette-is-mobile .cmd-palette-tabs { padding:0 16px 12px; gap:6px; border-bottom-color:var(--workspace-line); }
-.cmd-palette-is-mobile .cmd-palette-tab { min-height:32px; padding:5px 13px; font-size:13px; }
+.cmd-palette-is-mobile .cmd-palette-tab { min-height:44px; padding:8px 13px; font-size:13px; }
 .cmd-palette-is-mobile .cmd-palette-search-field { min-height:48px; padding:0 12px; gap:8px; border:1px solid var(--workspace-line-strong); border-radius:14px; background:var(--workspace-panel); }
 .cmd-palette-is-mobile .cmd-palette-search-field:focus-within { border-color:var(--workspace-accent); box-shadow:0 0 0 1px var(--workspace-accent); }
 .cmd-palette-is-mobile .cmd-palette-input { width:100%; padding:12px 0; font-size:16px; }
@@ -657,6 +673,20 @@
 .cmd-palette-is-mobile .cmd-palette-item-kind { display:block; flex:none; color:var(--workspace-muted); font-size:11px; }
 .cmd-palette-is-mobile .cmd-palette-item-active { box-shadow:none; background:var(--workspace-hover); }
 .cmd-palette-overlay.cmd-palette-is-mobile .cmd-palette-footer { display:none; }
+html.mobile-keyboard-open .cmd-palette-is-mobile .cmd-palette-heading { display:none; }
+html.mobile-keyboard-open .cmd-palette-is-mobile .cmd-palette-input-wrap { padding:8px 10px 6px 12px; }
+html.mobile-keyboard-open .cmd-palette-is-mobile .cmd-palette-tabs { padding:0 12px 8px; }
+html.mobile-keyboard-open .cmd-palette-is-mobile .cmd-palette-tab { min-height:36px; padding:4px 10px; }
+html.mobile-keyboard-open .cmd-palette-is-mobile .cmd-palette-status { padding:6px 16px 4px; }
+html.mobile-keyboard-open .cmd-palette-is-mobile .cmd-palette-item { min-height:52px; padding:8px 12px; }
+@media (pointer:coarse) and (max-height:560px) {
+  .cmd-palette-is-mobile .cmd-palette-heading { display:none; }
+  .cmd-palette-is-mobile .cmd-palette-input-wrap { padding:8px 10px 6px 12px; }
+  .cmd-palette-is-mobile .cmd-palette-tabs { padding:0 12px 8px; }
+  .cmd-palette-is-mobile .cmd-palette-tab { min-height:36px; padding:4px 10px; }
+  .cmd-palette-is-mobile .cmd-palette-status { padding:6px 16px 4px; }
+  .cmd-palette-is-mobile .cmd-palette-item { min-height:52px; padding:8px 12px; }
+}
 /* Keep the header geometry stable when Cancel takes focus from the IME. */
 /* A phone keyboard can make portrait viewports short; landscape phones keep the clean 52px header without a dock. */
 @media (pointer:coarse) and (min-width:768px) and (max-height:560px) and (max-width:1023px) {

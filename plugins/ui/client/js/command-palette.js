@@ -577,6 +577,7 @@ var CommandPalette = (function () {
       }
     });
     document.addEventListener('focusin', trapFocus);
+    window.addEventListener('resize', onPaletteResize);
     if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
       window.AnymuxBackStack.push({
         id: 'command-palette',
@@ -635,6 +636,21 @@ var CommandPalette = (function () {
     if (_overlay && !_overlay.contains(event.target)) _input.focus();
   }
 
+  function onPaletteResize() {
+    if (!_overlay) return;
+    var mobile = isMobileLayout();
+    _overlay.classList.toggle('cmd-palette-is-mobile', mobile);
+    var modal = _overlay.querySelector('.cmd-palette-modal');
+    if (modal) modal.classList.toggle('cmd-palette-mobile', mobile);
+    var closeBtn = _overlay.querySelector('.cmd-palette-close');
+    if (closeBtn) closeBtn.textContent = mobile ? '取消' : 'Esc';
+    var footer = _overlay.querySelector('.cmd-palette-footer');
+    if (footer) {
+      footer.hidden = mobile;
+      if (!mobile && !footer.innerHTML) footer.innerHTML = footerHints();
+    }
+  }
+
   function close(restoreFocus) {
     if (!_overlay) return;
     var fromPopstate = false;
@@ -645,6 +661,7 @@ var CommandPalette = (function () {
     }
     var opener = _opener;
     document.removeEventListener('focusin', trapFocus);
+    window.removeEventListener('resize', onPaletteResize);
     _overlay.remove();
     _overlay = _input = _results = _status = _opener = _clear = _modeChip = _tabs = null;
     _all = _panes = _hosts = _items = [];

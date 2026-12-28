@@ -1268,10 +1268,10 @@
     }
   }
 
-  function commitPatch(patch) {
+  function commitPatch(patch, opts) {
     applyOptimisticPatch(patch);
     enqueueIntoOutbox(patch);
-    renderFromState();
+    renderFromState(opts);
     return flushOutbox();
   }
 
@@ -1624,7 +1624,7 @@
       renderedWindowCtx = null;
     }
 
-    if (isPrompts) renderPromptQueue();
+    if (isPrompts) renderPromptQueue(opts);
   }
 
   function cancelPromptSaveTimer(id) {
@@ -1680,7 +1680,68 @@
     onConfirm();
   }
 
-  function renderPromptQueue() {
+  function flushPendingNotes() {
+    var pending = [];
+    noteSaveTimers.forEach(function (entry, timerKey) {
+      pending.push({ timerKey: timerKey, entry: entry });
+    });
+    pending.forEach(function (item) {
+      if (item.entry && item.entry.timer) global.clearTimeout(item.entry.timer);
+      noteSaveTimers.delete(item.timerKey);
+      if (item.entry && typeof item.entry.flush === 'function') {
+        item.entry.flush();
+      }
+    });
+  }
+
+  function flushPendingPromptSavesWithoutRebuild() {
+    var ops = drainAllPendingPromptUpserts();
+    if (!ops.length) return;
+    var patch = { promptOps: ops };
+    applyOptimisticPatch(patch);
+    enqueueIntoOutbox(patch);
+    flushOutbox();
+  }
+
+  function flushAllPendingSaves() {
+    flushPendingNotes();
+    flushPendingPromptSavesWithoutRebuild();
+  }
+
+  var pendingPromptRenderOnBlur = false;
+  var pendingPromptRenderTimer = null;
+  var pendingSnippetRenderOnBlur = false;
+  var pendingSnippetRenderTimer = null;
+
+  function scheduleDeferredPromptRender() {
+    if (pendingPromptRenderTimer !== null) global.clearTimeout(pendingPromptRenderTimer);
+    pendingPromptRenderTimer = global.setTimeout(function () {
+      pendingPromptRenderTimer = null;
+      if (!pendingPromptRenderOnBlur) return;
+      if (promptListEl && global.document && promptListEl.contains(global.document.activeElement)
+        && global.document.activeElement.matches && global.document.activeElement.matches('input,textarea,select')) {
+        return;
+      }
+      pendingPromptRenderOnBlur = false;
+      renderPromptQueue();
+    }, 150);
+  }
+
+  function scheduleDeferredSnippetRender() {
+    if (pendingSnippetRenderTimer !== null) global.clearTimeout(pendingSnippetRenderTimer);
+    pendingSnippetRenderTimer = global.setTimeout(function () {
+      pendingSnippetRenderTimer = null;
+      if (!pendingSnippetRenderOnBlur) return;
+      if (snippetListEl && global.document && snippetListEl.contains(global.document.activeElement)
+        && global.document.activeElement.matches && global.document.activeElement.matches('input,textarea,select')) {
+        return;
+      }
+      pendingSnippetRenderOnBlur = false;
+      renderSnippets();
+    }, 150);
+  }
+
+  function renderPromptQueue(opts) {
     if (!promptListEl || !global.document) return;
     var doc = global.document;
     var activeEl = doc.activeElement;
@@ -1688,6 +1749,12 @@
     var activeId = activeRow ? (activeRow.dataset.sdPromptId || null) : null;
     var activeIsTextarea = Boolean(activeEl && activeEl.classList && activeEl.classList.contains('sd-prompt-text'));
     if (activeIsTextarea && activeId && dirty.promptIds.has(activeId)) return;
+    if (!(opts && opts.forceListRebuild) && activeEl && promptListEl.contains(activeEl) && activeEl.matches && activeEl.matches('input,textarea,select')) {
+      pendingPromptRenderOnBlur = true;
+      return;
+    }
+    pendingPromptRenderOnBlur = false;
+    var prevPromptScrollTop = promptListEl.scrollTop;
 
     promptListEl.replaceChildren();
     var list = state.promptQueue || [];
@@ -1713,9 +1780,19 @@
         var pendingText = takePendingPromptText(item.id);
         var upsert = { id: item.id, sent: cb.checked };
         if (pendingText !== null) upsert.text = pendingText;
-        commitPatch({ promptOps: [{ op: 'upsert', item: upsert }] });
+        commitPatch({ promptOps: [{ op: 'upsert', item: upsert }] }, { forceListRebuild: true });
       });
 
+      ta.addEventListener('focus', function () {
+        if (pendingPromptRenderTimer !== null) {
+          global.clearTimeout(pendingPromptRenderTimer);
+          pendingPromptRenderTimer = null;
+        }
+      });
+      ta.addEventListener('blur', function () {
+        flushPendingPromptSavesWithoutRebuild();
+        if (pendingPromptRenderOnBlur) scheduleDeferredPromptRender();
+      });
       ta.addEventListener('input', function () {
         cancelPromptSaveTimer(item.id);
         item.text = ta.value;
@@ -1753,7 +1830,7 @@
       delBtn.addEventListener('click', function () {
         runWithDeleteConfirm('删除 Prompt', '确定删除该条待发 Prompt？', function () {
           cancelPromptSaveTimer(item.id);
-          commitPatch({ promptOps: [{ op: 'delete', id: item.id }] });
+          commitPatch({ promptOps: [{ op: 'delete', id: item.id }] }, { forceListRebuild: true });
         });
       });
 
@@ -1761,6 +1838,7 @@
       card.append(row, acts);
       promptListEl.appendChild(card);
     });
+    if (prevPromptScrollTop > 0) promptListEl.scrollTop = prevPromptScrollTop;
   }
 
   function reorderPrompt(index, delta) {
@@ -1771,7 +1849,7 @@
     var moved = list.splice(index, 1)[0];
     list.splice(target, 0, moved);
     ops.push({ op: 'reorder', ids: list.map(function (i) { return i.id; }) });
-    commitPatch({ promptOps: ops });
+    commitPatch({ promptOps: ops }, { forceListRebuild: true });
   }
 
   // --- Lookup Tab ------------------------------------------------------------
@@ -1814,7 +1892,7 @@
       var chip = el(doc, 'button', 'sd-word-chip', w);
       chip.type = 'button';
       chip.addEventListener('click', function () {
-        openLookup(w);
+        openLookup(w, { fromChip: true, focusInput: false });
       });
       recentWordsEl.appendChild(chip);
     });
@@ -2346,9 +2424,18 @@
 
   // --- Snippets & Clip Ring Tab ----------------------------------------------
 
-  function renderSnippets() {
+  function renderSnippets(opts) {
     if (!snippetListEl || !global.document) return;
     var doc = global.document;
+    var activeEl = doc.activeElement;
+    if (!(opts && opts.forceListRebuild) && activeEl && snippetListEl.contains(activeEl) && activeEl.matches && activeEl.matches('input,textarea,select')) {
+      pendingSnippetRenderOnBlur = true;
+      return;
+    }
+    pendingSnippetRenderOnBlur = false;
+    var clipsLayout = snippetListEl.closest ? snippetListEl.closest('.sd-clips-layout') : null;
+    var prevClipsScrollTop = clipsLayout ? clipsLayout.scrollTop : 0;
+    var prevSnippetScrollTop = snippetListEl.scrollTop;
     snippetListEl.replaceChildren();
     var q = snippetSearchQuery.trim().toLowerCase();
     var list = (state.snippets || []).slice().filter(function (s) {
@@ -2399,6 +2486,15 @@
           inp.placeholder = vName;
           inp.value = varMap[vName] || '';
           inp.dataset.sdVar = vName;
+          inp.addEventListener('focus', function () {
+            if (pendingSnippetRenderTimer !== null) {
+              global.clearTimeout(pendingSnippetRenderTimer);
+              pendingSnippetRenderTimer = null;
+            }
+          });
+          inp.addEventListener('blur', function () {
+            if (pendingSnippetRenderOnBlur) scheduleDeferredSnippetRender();
+          });
           inp.addEventListener('input', function () {
             varMap[vName] = inp.value;
             refreshCodePreview();
@@ -2439,7 +2535,7 @@
       delBtn.addEventListener('click', function () {
         var label = item.title || '未命名片段';
         runWithDeleteConfirm('删除常用片段', '确定删除片段「' + label + '」？', function () {
-          commitPatch({ snippetOps: [{ op: 'delete', id: item.id }] });
+          commitPatch({ snippetOps: [{ op: 'delete', id: item.id }] }, { forceListRebuild: true });
         });
       });
 
@@ -2447,6 +2543,8 @@
       card.appendChild(acts);
       snippetListEl.appendChild(card);
     });
+    if (prevSnippetScrollTop > 0) snippetListEl.scrollTop = prevSnippetScrollTop;
+    if (clipsLayout && prevClipsScrollTop > 0) clipsLayout.scrollTop = prevClipsScrollTop;
   }
 
   function openSnippetForm(item) {
@@ -2463,6 +2561,9 @@
   function renderClipRing() {
     if (!clipListEl || !global.document) return;
     var doc = global.document;
+    var clipsLayout = clipListEl.closest ? clipListEl.closest('.sd-clips-layout') : null;
+    var prevClipsScrollTop = clipsLayout ? clipsLayout.scrollTop : 0;
+    var prevClipScrollTop = clipListEl.scrollTop;
     clipListEl.replaceChildren();
     var list = state.clipRing || [];
     if (!list.length) {
@@ -2517,6 +2618,8 @@
       card.appendChild(acts);
       clipListEl.appendChild(card);
     });
+    if (prevClipScrollTop > 0) clipListEl.scrollTop = prevClipScrollTop;
+    if (clipsLayout && prevClipsScrollTop > 0) clipsLayout.scrollTop = prevClipsScrollTop;
   }
 
   async function captureTmuxBuffer() {
@@ -2606,7 +2709,7 @@
     renderScratchpadPanel(opts);
     renderRecentWords();
     renderLookupResult();
-    renderSnippets();
+    renderSnippets(opts);
     renderClipRing();
   }
 
@@ -2741,15 +2844,19 @@
   function close(options) {
     if (!isOpenFlag) return;
     var opts = options || {};
+    flushAllPendingSaves();
     isOpenFlag = false;
     syncOpenClasses();
     if (global.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
-      global.AnymuxBackStack.remove('scratch-drawer', { fromPopstate: Boolean(opts.fromPopstate) });
+      var removeOpts = opts.syncHistory === false
+        ? { fromPopstate: Boolean(opts.fromPopstate), syncHistory: false }
+        : { fromPopstate: Boolean(opts.fromPopstate) };
+      global.AnymuxBackStack.remove('scratch-drawer', removeOpts);
     }
     if (shellWs && shellWs.readyState === WebSocket.OPEN) {
       shellWs.send(JSON.stringify({ type: 'visibility', visible: false }));
     }
-    if (opts.restoreFocus !== false && previousFocus && previousFocus.isConnected && typeof previousFocus.focus === 'function') {
+    if (opts.restoreFocus !== false && !isMobileViewport(global.document) && previousFocus && previousFocus.isConnected && typeof previousFocus.focus === 'function') {
       var hiddenOrigin = previousFocus.closest && previousFocus.closest('[hidden], .is-parked, [inert]');
       if (!hiddenOrigin) {
         try { previousFocus.focus({ preventScroll: true }); } catch (_err) { /* ignore */ }
@@ -2767,13 +2874,16 @@
     return open(tab);
   }
 
-  function openLookup(query) {
+  function openLookup(query, options) {
     var q = String(query || '').trim();
-    var promise = open('lookup', { focusInput: true });
+    var opts = options || {};
+    var mobile = isMobileViewport(global.document);
+    var shouldFocus = !(mobile && opts.fromChip) && opts.focusInput !== false;
+    var promise = open('lookup', { focusInput: shouldFocus });
     if (lookupInputEl) {
       lookupInputEl.value = q;
       handleLookupInput(true);
-      lookupInputEl.focus();
+      if (shouldFocus) lookupInputEl.focus();
     }
     return promise;
   }
@@ -2918,6 +3028,9 @@
     noteTextareaEl.addEventListener('input', function () {
       scheduleSaveActiveNote(noteTextareaEl.value, false);
     });
+    noteTextareaEl.addEventListener('blur', function () {
+      flushPendingNotes();
+    });
 
     promptAddBoxEl = el(doc, 'div', 'sd-prompt-add');
     promptAddBoxEl.hidden = true;
@@ -2940,7 +3053,7 @@
           op: 'upsert',
           item: { id: makeClientId('pr'), text: val, sent: false, createdAt: now, updatedAt: now },
         }],
-      });
+      }, { forceListRebuild: true });
     });
     promptAddBoxEl.append(promptNewInputEl, addPromptBtn);
 
@@ -3069,7 +3182,7 @@
     snippetSearchEl.style.maxWidth = '150px';
     snippetSearchEl.addEventListener('input', function () {
       snippetSearchQuery = snippetSearchEl.value;
-      renderSnippets();
+      renderSnippets({ forceListRebuild: true });
     });
     var newSnippetBtn = el(doc, 'button', 'sd-btn is-sm', '+ 新建');
     newSnippetBtn.type = 'button';
@@ -3130,7 +3243,7 @@
       };
       snippetFormOpen = false;
       snippetFormEl.hidden = true;
-      commitPatch({ snippetOps: [{ op: 'upsert', item: item }] });
+      commitPatch({ snippetOps: [{ op: 'upsert', item: item }] }, { forceListRebuild: true });
     });
 
     snippetListEl = el(doc, 'div', 'sd-col-list');
@@ -3372,7 +3485,11 @@
       }
     }, true);
 
+    doc.addEventListener('visibilitychange', function () {
+      if (doc.visibilityState === 'hidden') flushAllPendingSaves();
+    });
     if (typeof global.addEventListener === 'function') {
+      global.addEventListener('pagehide', flushAllPendingSaves);
       global.addEventListener('terminal-target-server', function () {
         handleRuntimeContextChange(true);
       });
@@ -3385,12 +3502,26 @@
         scheduleLayoutSync();
       });
       global.addEventListener('hashchange', function () {
+        if (isOpenFlag && isMobileViewport(doc)) {
+          close({ syncHistory: false, restoreFocus: false });
+          return;
+        }
         handleRuntimeContextChange(false);
         scheduleLayoutSync();
       });
       global.addEventListener('resize', function () {
         syncDrawerLayout();
         if (!drawerEl || !isOpenFlag) return;
+        var mobile = isMobileViewport(doc);
+        if (drawerEl.classList.contains('is-mobile-sheet') !== mobile) {
+          renderFromState();
+          syncOpenClasses();
+          return;
+        }
+        if (mobile) {
+          drawerEl.style.height = '';
+          return;
+        }
         var h = clampDrawerHeight(state.prefs.height || 340);
         if (state.prefs.activeTab === 'shell' && h < SHELL_MIN_HEIGHT) {
           h = clampDrawerHeight(SHELL_MIN_HEIGHT);

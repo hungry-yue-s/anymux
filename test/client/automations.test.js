@@ -119,6 +119,9 @@ describe('automations-ui modal Tab focus trap & Escape close', () => {
     });
     const win = dom.window;
     const doc = win.document;
+    if (typeof win.requestAnimationFrame !== 'function') {
+      win.requestAnimationFrame = (fn) => setTimeout(fn, 0);
+    }
     Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
     loadSlots(win, { sections: false });
     win.eval(mobileUiSrc);
@@ -148,11 +151,28 @@ describe('automations-ui modal Tab focus trap & Escape close', () => {
 
     toggle.click();
     expect(form.hidden).toBe(false);
+    expect(doc.activeElement).toBe(form.querySelector('input[name="name"]'));
     const presets = [...doc.querySelectorAll('[data-auto-preset]')];
     expect(presets).toHaveLength(4);
     presets[2].click();
     expect(form.querySelector('input[name="schedule"]').value).toBe('0 9 * * *');
 
+    const styleCss = doc.getElementById('anymux-automations-style').textContent;
+    expect(styleCss).not.toContain('.auto-list{order:-1}');
+    expect(styleCss).toContain('(pointer:coarse) and (max-height:560px) and (max-width:1023px)');
+    expect(styleCss).not.toContain('width:100vw');
+    expect(styleCss).toContain('--mobile-viewport-height');
+
+    const removeSpy = vi.spyOn(win.AnymuxBackStack, 'remove');
+    const backSpy = vi.spyOn(win.history, 'back');
+    win.dispatchEvent(new win.Event('hashchange'));
+    expect(doc.getElementById('auto-modal-backdrop')).toBeNull();
+    expect(removeSpy).toHaveBeenCalledWith('automations-modal', expect.objectContaining({ syncHistory: false }));
+    expect(backSpy).not.toHaveBeenCalled();
+
+    // Verify BackStack dismissal also works after reopening
+    win.PanelSlots.commands.list().find((c) => c.id === 'automations').run();
+    await new Promise((r) => setTimeout(r, 15));
     expect(win.AnymuxBackStack.handleBack()).toBe(true);
     expect(doc.getElementById('auto-modal-backdrop')).toBeNull();
   });

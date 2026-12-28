@@ -142,7 +142,7 @@ html[data-color-scheme="light"] .seam-context-menu {
   background: var(--workspace-line, var(--border-subtle));
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (pointer: coarse) and (max-height: 560px) and (max-width: 1023px) {
   .seam-context-menu {
     min-width: 220px;
     padding: 6px;

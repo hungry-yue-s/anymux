@@ -342,7 +342,7 @@ var PerfPanel = (function () {
   function renderTrendChart() {
     var pts = (state.history && state.history.points) || [];
     if (pts.length === 0) {
-      return '<svg viewBox="0 0 540 200" preserveAspectRatio="none" class="pp-trend-svg"><text x="270" y="100" text-anchor="middle" fill="var(--text-muted)" font-size="12">采样中…</text></svg>';
+      return '<svg viewBox="0 0 540 200" preserveAspectRatio="xMidYMid meet" class="pp-trend-svg"><text x="270" y="100" text-anchor="middle" fill="var(--text-muted)" font-size="12">采样中…</text></svg>';
     }
     var t = (state.snapshot && state.snapshot.total) || {};
     var memMax = t.systemMemTotal || 1;

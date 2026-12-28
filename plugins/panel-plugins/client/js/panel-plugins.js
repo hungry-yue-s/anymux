@@ -46,21 +46,25 @@
   }
 
   async function mount(host, page) {
+    const wasConnected = Boolean(host && host.isConnected);
+    const scrollHost = host && host.closest ? host.closest('.ms-content') : null;
+    const prevScrollTop = scrollHost ? scrollHost.scrollTop : 0;
     const remount = () => mount(host, page);
     host.innerHTML = '<p role="status">正在读取管理状态…</p>';
     let plugins;
     try {
       plugins = await global.Api.get('/api/plugins');
     } catch (error) {
-      if (host.isConnected) host.innerHTML = '<p role="alert">' + esc(error.message) + '</p>' + button('重试', 'refresh');
+      if (!wasConnected || host.isConnected) host.innerHTML = '<p role="alert">' + esc(error.message) + '</p>' + button('重试', 'refresh');
       host.onclick = (event) => {
         if (event.target.closest('[data-managed="refresh"]')) remount();
       };
       return;
     }
-    if (!host.isConnected) return;
+    if (wasConnected && !host.isConnected) return;
     host.innerHTML = '<div class="section"><div class="section-head"><h3>插件</h3></div>'
       + plugins.plugins.map(pluginCard).join('') + '</div>';
+    if (scrollHost && prevScrollTop > 0) scrollHost.scrollTop = prevScrollTop;
 
     host.onclick = async (event) => {
       const target = event.target.closest('[data-managed]');
@@ -72,7 +76,7 @@
         if (action === 'connection') {
           const data = await global.Api.get('/api/plugins/' + target.dataset.id + '/connection');
           const container = host.querySelector('[data-connection="' + target.dataset.id + '"]');
-          container.innerHTML = '<p>MCP 地址（Streamable HTTP）</p><pre>' + esc(data.url) + '</pre><pre>' + esc(JSON.stringify(data.config, null, 2))
+          container.innerHTML = '<p>MCP 地址（Streamable HTTP）</p><pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%">' + esc(data.url) + '</pre><pre style="white-space:pre-wrap;overflow-wrap:anywhere;max-width:100%">' + esc(JSON.stringify(data.config, null, 2))
             + '</pre><p>开启认证时请在客户端配置 Bearer token；此处不导出凭据。</p>'
             + button('下载 SKILL.md', 'download-skill', 'data-id="' + esc(target.dataset.id) + '"');
           container.dataset.skill = data.skill;

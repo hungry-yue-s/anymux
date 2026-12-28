@@ -31,15 +31,35 @@
       if (existingToken && typeof fetch === 'function') {
         document.documentElement.classList.add('auth-checking');
         window.__earlyAuthToken = existingToken;
-        window.__earlyAuthCheck = fetch('/api/auth/check', {
-          headers: { 'Authorization': 'Bearer ' + existingToken },
-        }).then(function (res) {
+        var authAbortCtrl = typeof AbortController === 'function' ? new AbortController() : null;
+        var earlyAuthTimeoutId = null;
+        var checkOpts = { headers: { 'Authorization': 'Bearer ' + existingToken } };
+        if (authAbortCtrl) {
+          try {
+            Object.defineProperty(checkOpts, 'signal', { value: authAbortCtrl.signal, enumerable: false, configurable: true });
+          } catch (_e) {}
+        }
+        var earlyAuthFetch = fetch('/api/auth/check', checkOpts).then(function (res) {
           if (!res || !res.ok) return { ok: false, data: null };
           return res.json().catch(function () { return null; }).then(function (body) {
             return { ok: true, data: body && body.data ? body.data : null };
           });
         }).catch(function () {
           return { ok: false, data: null };
+        });
+        var earlyAuthTimer = new Promise(function (resolve) {
+          earlyAuthTimeoutId = setTimeout(function () {
+            if (authAbortCtrl) {
+              try { authAbortCtrl.abort(); } catch (_e) {}
+            }
+            resolve({ ok: false, data: null, timedOut: true });
+          }, 2500);
+        });
+        window.__earlyAuthCheck = Promise.race([earlyAuthFetch, earlyAuthTimer]).finally(function () {
+          if (earlyAuthTimeoutId) {
+            clearTimeout(earlyAuthTimeoutId);
+            earlyAuthTimeoutId = null;
+          }
         });
       }
     } catch (_e) {}
@@ -182,7 +202,7 @@
       display: inline-flex;
       align-items: center;
       gap: 10px;
-      min-height: 40px;
+      min-height: 44px;
       margin: 2px 0 18px;
       font-size: 13.5px;
       color: var(--login-secondary);
@@ -246,10 +266,11 @@
       .login-field input { font-size: 16px; min-height: 48px; }
       .login-btn { min-height: 48px; font-size: 16px; }
     }
-    @media (max-width: 520px) {
+    @media (max-width: 520px), (pointer: coarse) and (max-height: 560px) and (max-width: 1023px) {
       .login-wrapper {
         align-items: start;
         padding-top: max(48px, env(safe-area-inset-top));
+        padding-bottom: max(24px, env(safe-area-inset-bottom));
       }
       .login-card {
         padding: 0;
@@ -452,6 +473,9 @@
       function showError(msg) {
         errorEl.textContent = msg;
         errorEl.classList.add('visible');
+        if (typeof errorEl.scrollIntoView === 'function') {
+          try { errorEl.scrollIntoView({ block: 'nearest' }); } catch (_e) {}
+        }
       }
     })();
   </script>

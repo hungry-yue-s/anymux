@@ -49,6 +49,7 @@
     composeTargetByPane: new Map(),
     composeDraftByPane: new Map(),
     questionDraftByWorker: new Map(),
+    refreshError: '',
   };
 
   var MOBILE_SHEET_BACK_ID = 'team-dock-mobile-sheet';
@@ -86,6 +87,9 @@
   var _pillSigByPane = new Map();
   var _popSigByPane = new Map();
   var _slotSigByPane = new Map();
+  var _mobileSheetSig = '';
+  var _mobileOverlayRegistered = false;
+  var _mobileSheetSelectDeferRender = false;
 
   function confirmDestructive(options) {
     var confirmFn = global.Blocks && global.Blocks.ui && typeof global.Blocks.ui.confirmAction === 'function'
@@ -244,6 +248,7 @@
 
   function requestJson(method, path, body) {
     if (typeof global.fetch !== 'function') return Promise.resolve({ success: false, data: null });
+    var url = buildUrl(path);
     var headers = Object.assign(
       {},
       (typeof global.Auth !== 'undefined' && global.Auth.headers) ? global.Auth.headers() : {},
@@ -251,16 +256,34 @@
     );
     var opts = { method: method, headers: headers };
     if (body !== undefined) opts.body = JSON.stringify(body);
-    return global.fetch(buildUrl(path), opts).then(function (res) {
-      return res.json().then(function (payload) {
-        if (!res.ok) {
-          var err = new Error((payload && payload.error && payload.error.message) || payload?.error || ('HTTP ' + res.status));
-          err.status = res.status;
-          err.code = payload && (payload.code || (payload.error && payload.error.code)) || '';
+    return global.fetch(url, opts).then(function (res) {
+      if (res && res.status === 401 && global.Api && typeof global.Api.handleUnauthorized === 'function') {
+        global.Api.handleUnauthorized(url, headers);
+      }
+      function finalize(payload) {
+        if (!res || !res.ok || (payload && typeof payload === 'object' && payload.success === false)) {
+          var msg = (payload && typeof payload === 'object' && ((payload.error && (payload.error.message || payload.error)) || payload.message))
+            || ('HTTP ' + ((res && res.status) || 0));
+          var err = new Error(msg);
+          err.status = (res && res.status) || 0;
+          err.code = (payload && typeof payload === 'object' && (payload.code || (payload.error && payload.error.code))) || '';
           throw err;
         }
-        return payload && payload.data !== undefined ? payload.data : payload;
-      });
+        return payload && typeof payload === 'object' && payload.data !== undefined ? payload.data : payload;
+      }
+      if (res && typeof res.text === 'function') {
+        return res.text().then(function (txt) {
+          var parsed = null;
+          if (txt) {
+            try { parsed = JSON.parse(txt); } catch (_) { parsed = null; }
+          }
+          return finalize(parsed);
+        });
+      }
+      if (res && typeof res.json === 'function') {
+        return res.json().then(finalize, function () { return finalize(null); });
+      }
+      return finalize(null);
     });
   }
 
@@ -1002,6 +1025,14 @@
     sel.value = state.composeTargetByPane.get(paneId) || '@all';
     sel.addEventListener('change', function () {
       state.composeTargetByPane.set(paneId, sel.value);
+      if (_mobileSheetSelectDeferRender) renderMobileSheet({ ignoreSelectFocus: true });
+    });
+    sel.addEventListener('blur', function () {
+      if (_mobileSheetSelectDeferRender) {
+        global.setTimeout(function () {
+          if (_mobileSheetSelectDeferRender && state.mobileSheetOpen) renderMobileSheet({ ignoreSelectFocus: true });
+        }, 0);
+      }
     });
 
     var input = doc.createElement('input');
@@ -1269,10 +1300,24 @@
     };
   }
 
+  function ensureMobileOverlayRegistered() {
+    if (_mobileOverlayRegistered) return;
+    if (global.AnymuxMobileOverlay && typeof global.AnymuxMobileOverlay.register === 'function') {
+      global.AnymuxMobileOverlay.register(MOBILE_SHEET_BACK_ID, {
+        level: 2,
+        isOpen: function () { return Boolean(state.mobileSheetOpen && doc && doc.getElementById('am-mobile-team-sheet')); },
+        close: function () { closeMobileSheet(); },
+      });
+      _mobileOverlayRegistered = true;
+    }
+  }
+
   function closeMobileSheet(opts) {
     var wasOpen = state.mobileSheetOpen;
     state.mobileSheetOpen = false;
     state.mobileSheetPaneId = null;
+    _mobileSheetSig = '';
+    _mobileSheetSelectDeferRender = false;
     if (doc) {
       var overlay = doc.getElementById('am-mobile-team-overlay');
       var sheet = doc.getElementById('am-mobile-team-sheet');
@@ -1280,11 +1325,17 @@
       if (sheet) sheet.remove();
     }
     if (wasOpen && global.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
-      global.AnymuxBackStack.remove(MOBILE_SHEET_BACK_ID, { fromPopstate: Boolean(opts && opts.fromPopstate) });
+      var removeOpts = { fromPopstate: Boolean(opts && opts.fromPopstate) };
+      if (opts && opts.syncHistory === false) removeOpts.syncHistory = false;
+      global.AnymuxBackStack.remove(MOBILE_SHEET_BACK_ID, removeOpts);
     }
   }
 
-  function renderMobileSheet() {
+  function gateSignature(g) {
+    return [g.id || '', g.status || '', g.title || '', g.question || '', (g.options || []).join(',')].join('\u0001');
+  }
+
+  function renderMobileSheet(opts) {
     if (!doc || !state.mobileSheetOpen) return;
     var scope = resolveMobileScope(state.mobileSheetPaneId);
     var paneId = scope.paneId;
@@ -1295,6 +1346,24 @@
       : workers.slice();
 
     var existingSheet = doc.getElementById('am-mobile-team-sheet');
+    var existingSelect = existingSheet ? existingSheet.querySelector('.am-compose-select') : null;
+    if (!(opts && opts.ignoreSelectFocus) && existingSelect && doc.activeElement === existingSelect) {
+      _mobileSheetSelectDeferRender = true;
+      return;
+    }
+    _mobileSheetSelectDeferRender = false;
+
+    var sheetSig = paneId
+      + '|' + (state.refreshError || '')
+      + '|' + ordered.map(workerSignature).join('\u0003')
+      + '|' + gates.map(gateSignature).join('\u0003');
+    if (existingSheet && existingSheet.parentNode === doc.body && _mobileSheetSig === sheetSig) {
+      return;
+    }
+    _mobileSheetSig = sheetSig;
+
+    var prevBody = existingSheet ? existingSheet.querySelector('.am-mobile-sheet-body') : null;
+    var prevScrollTop = prevBody ? prevBody.scrollTop : 0;
     var prevInput = existingSheet ? existingSheet.querySelector('.am-compose-input') : null;
     var prevWasFocused = Boolean(prevInput && doc.activeElement === prevInput);
     var prevSelStart = prevWasFocused ? prevInput.selectionStart : null;
@@ -1324,7 +1393,9 @@
     var titleEl = doc.createElement('strong');
     titleEl.textContent = '团队与审批 (' + workers.length + ')';
     var subEl = doc.createElement('small');
-    subEl.textContent = gates.length > 0 ? (gates.length + ' 项待决策审批') : (workers.length > 0 ? '查看成员与发送消息' : '当前无活跃子 Agent');
+    subEl.textContent = state.refreshError
+      ? ('同步失败：' + state.refreshError)
+      : (gates.length > 0 ? (gates.length + ' 项待决策审批') : (workers.length > 0 ? '查看成员与发送消息' : '当前无活跃子 Agent'));
     titleWrap.append(titleEl, subEl);
 
     var closeBtn = doc.createElement('button');
@@ -1503,6 +1574,14 @@
     sel.value = state.composeTargetByPane.get(paneId) || '@all';
     sel.addEventListener('change', function () {
       state.composeTargetByPane.set(paneId, sel.value);
+      if (_mobileSheetSelectDeferRender) renderMobileSheet({ ignoreSelectFocus: true });
+    });
+    sel.addEventListener('blur', function () {
+      if (_mobileSheetSelectDeferRender) {
+        global.setTimeout(function () {
+          if (_mobileSheetSelectDeferRender && state.mobileSheetOpen) renderMobileSheet({ ignoreSelectFocus: true });
+        }, 0);
+      }
     });
 
     var input = doc.createElement('input');
@@ -1555,6 +1634,7 @@
       if (existingSheet) existingSheet.remove();
       doc.body.appendChild(sheet);
     }
+    if (prevScrollTop > 0) body.scrollTop = prevScrollTop;
 
     if (prevWasFocused) {
       input.focus({ preventScroll: true });
@@ -1567,12 +1647,15 @@
   function openMobileSheet(opts) {
     if (!doc) return false;
     opts = opts || {};
+    if (!_initialized) init();
+    ensureMobileOverlayRegistered();
     if (global.AnymuxMobileOverlay && typeof global.AnymuxMobileOverlay.willOpen === 'function') {
       global.AnymuxMobileOverlay.willOpen(MOBILE_SHEET_BACK_ID, { level: 2 });
     }
     state.mobileSheetPaneId = opts.paneId || null;
     state.mobileSheetOpen = true;
     state.openPopoverPaneId = null;
+    _mobileSheetSig = '';
     renderMobileSheet();
     if (global.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
       global.AnymuxBackStack.push({
@@ -1706,11 +1789,19 @@
     _initialRefreshDone = true;
     if (typeof global.fetch !== 'function') return Promise.resolve(getSnapshot());
     var seq = ++_refreshSeq;
+    var lastErr = '';
     return Promise.all([
-      requestJson('GET', '/api/orchestration/workers').catch(function () { return null; }),
-      requestJson('GET', '/api/orchestration/gates?status=pending').catch(function () { return null; }),
+      requestJson('GET', '/api/orchestration/workers').catch(function (err) {
+        if (err && err.message) lastErr = err.message;
+        return null;
+      }),
+      requestJson('GET', '/api/orchestration/gates?status=pending').catch(function (err) {
+        if (!lastErr && err && err.message) lastErr = err.message;
+        return null;
+      }),
     ]).then(function (pair) {
       if (_disposed || seq !== _refreshSeq) return getSnapshot();
+      state.refreshError = (!pair[0] && !pair[1]) ? (lastErr || '刷新失败') : '';
       var nextWorkers = pair[0] && Array.isArray(pair[0].workers) ? pair[0].workers : state.workers;
       var nextGates = pair[1] && Array.isArray(pair[1].gates) ? pair[1].gates : state.gates;
       setSnapshot({ workers: nextWorkers, gates: nextGates });
@@ -1756,7 +1847,20 @@
     if (pill && typeof pill.focus === 'function') pill.focus({ preventScroll: true });
   }
 
+  function onHashChange() {
+    if (state.mobileSheetOpen) {
+      closeMobileSheet({ syncHistory: false });
+    }
+  }
+
   function onViewportChange() {
+    if (state.openPopoverPaneId && isMobileMode()) {
+      state.openPopoverPaneId = null;
+      state.frozenOrder = null;
+      syncDom();
+    } else if (state.mobileSheetOpen && !isMobileMode()) {
+      closeMobileSheet();
+    }
     if (!state.openPopoverPaneId || !doc) return;
     var pop = doc.getElementById(popoverIdFor(state.openPopoverPaneId));
     if (!pop) return;
@@ -1875,10 +1979,12 @@
     if (!doc || _initialized) return;
     _initialized = true;
     _disposed = false;
+    ensureMobileOverlayRegistered();
     attachObserver();
     doc.addEventListener('click', onDocumentClick);
     doc.addEventListener('keydown', onDocumentKeydown, true);
     doc.addEventListener('visibilitychange', onVisibilityChange);
+    global.addEventListener?.('hashchange', onHashChange);
     global.addEventListener?.('resize', onViewportChange);
     global.addEventListener?.('scroll', onViewportChange, { capture: true, passive: true });
     global.addEventListener?.('anymux:orchestration-event', scheduleRefresh);
@@ -1918,9 +2024,11 @@
     state.composeTargetByPane.clear();
     state.composeDraftByPane.clear();
     state.questionDraftByWorker.clear();
+    state.refreshError = '';
     _pillSigByPane.clear();
     _popSigByPane.clear();
     _slotSigByPane.clear();
+    global.removeEventListener?.('hashchange', onHashChange);
     global.removeEventListener?.('resize', onViewportChange);
     global.removeEventListener?.('scroll', onViewportChange, true);
     global.removeEventListener?.('anymux:orchestration-event', scheduleRefresh);

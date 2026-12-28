@@ -126,13 +126,18 @@
       }
     }
     var isClosed = false;
+    function onHashChange() { close(false, { syncHistory: false }); }
     function close(restoreFocus, opts) {
       if (isClosed) return;
       isClosed = true;
       if (mobile && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
-        window.AnymuxBackStack.remove(BACK_ID, { fromPopstate: Boolean(opts && opts.fromPopstate) });
+        window.AnymuxBackStack.remove(BACK_ID, {
+          fromPopstate: Boolean(opts && opts.fromPopstate),
+          syncHistory: opts ? opts.syncHistory : undefined,
+        });
       }
       document.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('hashchange', onHashChange);
       if (activeClose === close) activeClose = null;
       backdrop.remove();
       if (restoreFocus !== false && !mobile && prevFocus && prevFocus.isConnected && typeof prevFocus.focus === 'function') prevFocus.focus();
@@ -147,6 +152,7 @@
       });
     }
     document.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('hashchange', onHashChange);
     var closeBtn = modal.querySelector('[data-ports-close]');
     closeBtn.addEventListener('click', function () { close(); });
     backdrop.addEventListener('click', function (e) { if (e.target === backdrop) close(); });

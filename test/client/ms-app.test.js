@@ -3593,4 +3593,76 @@ describe('MsApp Phase 1 mobile shell navigation, in-place host switching, settin
       ctx.win.close();
     }
   });
+
+  it('keeps history on mobile-back, guards slider drags from appearance rerenders, patches connection incrementally, and drops stale async routes (A-SHELL-6/7/12)', async () => {
+    const ctx = loadStatusShell();
+    try {
+      const { win, MsApp, Store, Router, document } = ctx;
+      let isMobile = true;
+      win.MobileUI = { isMobile: () => isMobile };
+      MsApp._bindEvents();
+
+      // A-SHELL-6 #4: mobile-back pushes real history (does not replace)
+      Router.go({ name: 'settings', params: { section: 'appearance' } });
+      await MsApp._onRoute(Router.current());
+      const goSpy = vi.spyOn(Router, 'go');
+      await MsApp._handleAction('mobile-back', document.createElement('button'));
+      expect(goSpy).toHaveBeenCalledWith({ name: 'settings', params: {} });
+      expect(goSpy.mock.calls.at(-1)).toHaveLength(1);
+      goSpy.mockRestore();
+
+      // A-SHELL-7: pointer/touch drag on slider blocks anymux-appearance-change even when focus is body
+      const origTheme = win.Theme;
+      win.eval(readFileSync('plugins/ui/client/js/theme.js', 'utf8'));
+      const setFontSpy = vi.spyOn(win.Theme, 'setTerminalTypography').mockImplementation(() => {
+        document.dispatchEvent(new win.Event('anymux-appearance-change'));
+      });
+      Router.go({ name: 'settings', params: { section: 'terminal' } });
+      await MsApp._onRoute(Router.current());
+      const refreshSpy = vi.spyOn(win.ServersPage, 'refreshAppearanceSection');
+      const slider = document.querySelector('input[type="range"][data-appearance-slider="terminal.fontSize"]');
+      expect(slider).not.toBeNull();
+      document.body.focus();
+      slider.dispatchEvent(new win.Event('pointerdown', { bubbles: true }));
+      document.dispatchEvent(new win.Event('anymux-appearance-change'));
+      expect(refreshSpy).not.toHaveBeenCalled();
+
+      win.dispatchEvent(new win.Event('pointerup'));
+      slider.value = '16';
+      slider.dispatchEvent(new win.Event('input', { bubbles: true }));
+      expect(setFontSpy).toHaveBeenCalled();
+      expect(refreshSpy).not.toHaveBeenCalled();
+
+      // Once drag & handler end, an external appearance change refreshes cleanly
+      document.dispatchEvent(new win.Event('anymux-appearance-change'));
+      expect(refreshSpy).toHaveBeenCalledTimes(1);
+      win.Theme = origTheme;
+
+      // A-SHELL-12: connection section patches hero incrementally while refreshMetrics settles and preserves surrounding DOM + scrollTop
+      const resolvers = [];
+      const origRefreshMetrics = MsApp.refreshMetrics;
+      MsApp.refreshMetrics = () => new Promise((resolve) => { resolvers.push(resolve); });
+      Router.go({ name: 'server', params: { serverId: 'api-linux', section: 'connection' } });
+      const routePromise = MsApp._onRoute(Router.current());
+      const view = document.getElementById('ms-view');
+      await vi.waitFor(() => expect(resolvers.length).toBeGreaterThan(0));
+      const connGridBefore = view.querySelector('.connection-remote');
+      expect(connGridBefore).not.toBeNull();
+      view.scrollTop = 96;
+      Store.setHealth('api-linux', { state: 'online', latencyMs: 88, capabilities: {} });
+      while (resolvers.length) resolvers.shift()();
+      await routePromise;
+      MsApp.refreshMetrics = origRefreshMetrics;
+      const heroAfter = view.querySelector('.server-hero');
+      expect(heroAfter.textContent).toContain('88');
+      expect(view.querySelector('.connection-remote')).toBe(connGridBefore);
+      expect(view.scrollTop).toBe(96);
+
+      // A-SHELL-12: stale async ssh/settings mount checks _routeGeneration
+      expect(MS_APP).toMatch(/await global\.SshManager\.render\(view\);\s+if \(generation !== this\._routeGeneration\) return;/);
+      expect(MS_APP).toMatch(/await settings\.mount\(view\);\s+if \(generation !== this\._routeGeneration\) return;/);
+    } finally {
+      ctx.win.close();
+    }
+  });
 });

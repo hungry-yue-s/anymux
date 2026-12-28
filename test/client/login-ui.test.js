@@ -170,4 +170,41 @@ describe('shared desktop and mobile login', () => {
     const target = new URL(win.__navigate.mock.calls[0][0]);
     expect(target.searchParams.get('theme')).toBe('frost-peak');
   });
+
+  it('aborts hung early auth checks after 2.5s, aligns coarse-landscape safe areas & 44px controls, and scrolls error into view (A-SHELL-9/15/16)', async () => {
+    vi.useFakeTimers();
+    try {
+      let aborted = false;
+      const fetch = vi.fn((url, init) => {
+        if (url === '/api/auth/check') {
+          if (init && init.signal) {
+            init.signal.addEventListener('abort', () => { aborted = true; });
+          }
+          return new Promise(() => {});
+        }
+        return Promise.resolve({ json: async () => ({ success: false, error: '凭证无效' }) });
+      });
+      const doc = setup(fetch, { stored: { tmux_auth_token: 'slow-token' } });
+      expect(doc.documentElement.classList.contains('auth-checking')).toBe(true);
+
+      await vi.advanceTimersByTimeAsync(2500);
+      expect(aborted).toBe(true);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(doc.documentElement.classList.contains('auth-checking')).toBe(false);
+
+      const errorEl = doc.querySelector('#login-error');
+      const scrollSpy = vi.fn();
+      errorEl.scrollIntoView = scrollSpy;
+      submitTrusted(doc);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(errorEl.classList.contains('visible')).toBe(true);
+      expect(scrollSpy).toHaveBeenCalled();
+
+      expect(html).toContain('(pointer: coarse) and (max-height: 560px) and (max-width: 1023px)');
+      expect(html).toContain('min-height: 44px;');
+      expect(html).toContain('env(safe-area-inset-bottom)');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
 });

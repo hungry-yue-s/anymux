@@ -606,4 +606,34 @@ describe('ServersPage Wave 2B cohesion, semantics and clutter purge', () => {
     expect(ctx.doc.activeElement).toBe(tabs[0]);
     expect(tabs[0].getAttribute('tabindex')).toBe('0');
   });
+
+  it('enforces sticky tabs, safe-area padding, mobile modal clamping, 44px touch targets, and clean detail rows (A-SHELL-5/13/14/16)', () => {
+    const mobileCss = readFileSync(clientPath('css/mobile.css'), 'utf8');
+    const styleCss = readFileSync(clientPath('css/style.css'), 'utf8');
+
+    // A-SHELL-5: modal rules moved out of max-width: 420px and use width:100% + --mobile-viewport-height
+    expect(mobileCss).not.toMatch(/@media\s*\(max-width:\s*420px\)[\s\S]*?\.modal-overlay/);
+    expect(mobileCss).toContain('.ms-modal-backdrop:has(.sv-modal,.wt-modal,.ports-modal,.auto-modal,.orch-modal)');
+    expect(mobileCss).toContain('--mobile-viewport-height');
+
+    // A-SHELL-13: sticky tabs top: 0 and .ms-content safe-area bottom padding
+    expect(mobileCss).toContain('.ms-app .tabs { position:sticky; top:0;');
+    expect(mobileCss).toContain('.status-standalone .ms-app .tabs { top:0; }');
+    expect(mobileCss).toContain('calc(24px + env(safe-area-inset-bottom,0px))');
+
+    // A-SHELL-16: sub-44px mobile touch targets & wrapping fixes
+    expect(mobileCss).toContain('.mobile-host-pill');
+    expect(mobileCss).toContain('.tree-view-toggle.is-mobile-pill');
+    expect(mobileCss).toContain('.quota-setting-row');
+    expect(mobileCss).toContain('.wallpaper-toggle-inline');
+    expect(mobileCss).toContain('.appearance-disclosure > summary');
+    expect(mobileCss).toContain('.accent-color-input');
+    expect(mobileCss).toContain('.theme-card-delete');
+    expect(mobileCss).toContain('.wallpaper-delete-btn');
+    expect(styleCss).toContain('minmax(0, 1fr)');
+    expect(styleCss).toContain('overflow-wrap: anywhere');
+
+    // A-SHELL-14: legacy .ah-activity-row selector removed from style.css mobile breakpoint
+    expect(styleCss).not.toContain('.ah-activity-row > span:not(.ah-session-profile)');
+  });
 });

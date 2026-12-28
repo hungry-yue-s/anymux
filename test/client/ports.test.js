@@ -171,5 +171,20 @@ describe('ports-ui SSH forward command, remote browser URL & Tab focus trap', ()
     expect(doc.querySelector('.ports-ssh-fold summary').textContent).toContain('SSH 转发');
     expect(win.AnymuxBackStack.handleBack()).toBe(true);
     expect(doc.getElementById('ports-modal-backdrop')).toBeNull();
+
+    // Reopen and verify hashchange closes without history.back(), plus coarse-landscape CSS clamping
+    const removeSpy = vi.spyOn(win.AnymuxBackStack, 'remove');
+    const backSpy = vi.spyOn(win.history, 'back');
+    cmd.run();
+    await new Promise((r) => setTimeout(r, 15));
+    win.dispatchEvent(new win.Event('hashchange'));
+    expect(doc.getElementById('ports-modal-backdrop')).toBeNull();
+    expect(removeSpy).toHaveBeenCalledWith('ports-modal', expect.objectContaining({ syncHistory: false }));
+    expect(backSpy).not.toHaveBeenCalled();
+
+    const portsCss = readFileSync('plugins/ports/client/css/ports.css', 'utf8');
+    expect(portsCss).toContain('(pointer: coarse) and (max-height: 560px) and (max-width: 1023px)');
+    expect(portsCss).not.toContain('width: 100vw');
+    expect(portsCss).toContain('--mobile-viewport-height');
   });
 });

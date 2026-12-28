@@ -202,7 +202,7 @@
   to { transform: translate3d(0, 0, 0); }
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (pointer: coarse) and (max-height: 560px) and (max-width: 1023px) {
   .notification-sheet-overlay {
     position: fixed;
     inset: 0;
@@ -318,6 +318,11 @@
     min-height: 44px;
     padding: 8px 12px;
     font-size: 13px;
+  }
+
+  .notification-mobile-sheet .iq-step-back {
+    min-width: 44px;
+    min-height: 44px;
   }
 
   .notification-mobile-sheet .iq-input {

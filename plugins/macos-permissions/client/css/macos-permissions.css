@@ -269,7 +269,7 @@ html[data-backdrop-active] .macos-perm-nudge {
   box-shadow: var(--glass-float-shadow), var(--glass-scroll-specular);
 }
 
-@media (max-width: 767px) {
+@media (max-width: 767px), (pointer: coarse) and (max-height: 560px) and (max-width: 1023px) {
   .macos-perm-banner {
     flex-direction: column;
     align-items: stretch;

@@ -376,6 +376,7 @@
         view.classList.remove('terminal-mode');
         global.AppShell.setHeader('全局', 'SSH 管理', '');
         await global.SshManager.render(view);
+        if (generation !== this._routeGeneration) return;
         return;
       }
 
@@ -390,7 +391,10 @@
         view.innerHTML = global.ServersPage.renderSettings(route);
         if (!mobile || requestedSection) {
           const settings = global.AppShell.settingsSection(global.ServersPage.settingsSection);
-          if (settings && typeof settings.mount === 'function') await settings.mount(view);
+          if (settings && typeof settings.mount === 'function') {
+            await settings.mount(view);
+            if (generation !== this._routeGeneration) return;
+          }
         }
         return;
       }
@@ -415,7 +419,11 @@
         }
         // The performance and agent components address "the server in view".
         if (global.TerminalTarget.serverId !== serverId) global.TerminalTarget.set({ serverId });
-        const wasBasic = Boolean(global.AppShell.health(serverId).node?.installed === false);
+        const initialHealth = global.AppShell.health(serverId);
+        const wasBasic = Boolean(initialHealth.node?.installed === false);
+        const wasHealthState = initialHealth.state;
+        const wasCaps = JSON.stringify(initialHealth.capabilities || null);
+        const wasPaths = JSON.stringify(initialHealth.paths || null);
         view.classList.remove('terminal-mode');
         view.innerHTML = global.ServersPage.renderServer(route);
         this._mountServerSection(route);
@@ -427,8 +435,14 @@
         await Promise.all(global.AppShell.servers().map((s) => this.refreshMetrics(s.id)));
         // The route may have moved on while those two were in flight.
         if (generation !== this._routeGeneration || !global.Router.isSame(global.Router.current(), route)) return;
-        const isNowBasic = Boolean(global.AppShell.health(serverId).node?.installed === false);
-        if (this._mountedSection && section !== 'connection' && wasBasic === isNowBasic) {
+        const nextHealth = global.AppShell.health(serverId);
+        const isNowBasic = Boolean(nextHealth.node?.installed === false);
+        const connectionUnchanged = section === 'connection'
+          && wasBasic === isNowBasic
+          && wasHealthState === nextHealth.state
+          && wasCaps === JSON.stringify(nextHealth.capabilities || null)
+          && wasPaths === JSON.stringify(nextHealth.paths || null);
+        if ((connectionUnchanged || (this._mountedSection && section !== 'connection')) && wasBasic === isNowBasic) {
           const currentHero = view.querySelector('.server-hero');
           if (currentHero && typeof global.ServersPage.renderServerHero === 'function') {
             const tmp = global.document.createElement('div');
@@ -437,9 +451,20 @@
           }
           return;
         }
+        const prevScrollTop = view.scrollTop;
+        const openDetails = section === 'connection'
+          ? Array.from(view.querySelectorAll('details')).map((d) => Boolean(d.open))
+          : [];
         this._unmountServerSection();
         view.innerHTML = global.ServersPage.renderServer(route);
         this._mountServerSection(route);
+        if (openDetails.length) {
+          const nextDetails = view.querySelectorAll('details');
+          openDetails.forEach((isOpen, idx) => {
+            if (isOpen && nextDetails[idx]) nextDetails[idx].open = true;
+          });
+        }
+        if (prevScrollTop > 0) view.scrollTop = prevScrollTop;
         return;
       }
 
@@ -1154,6 +1179,11 @@
               this._sidebarContextOrigin = null;
             }
             this._sidebarContextUsingShared = false;
+            const mobileTree = global.document.getElementById('ms-mobile-workspace-tree');
+            if (mobileTree && mobileTree._pendingTreeSync) {
+              mobileTree._pendingTreeSync = false;
+              global.AppShell?._renderMobileWorkspaceTree?.();
+            }
           },
         });
         return;
@@ -1274,11 +1304,37 @@
           global.ServersPage._openDisclosures[disclosure] = Boolean(event.target.open);
         }
       }, true);
+      this._draggingAppearanceInput = false;
+      const startAppearanceDrag = (event) => {
+        if (event.target && event.target.closest && event.target.closest('[data-appearance-card] input')) {
+          this._draggingAppearanceInput = true;
+        }
+      };
+      const endAppearanceDrag = () => {
+        this._draggingAppearanceInput = false;
+      };
+      global.document.addEventListener('pointerdown', startAppearanceDrag, true);
+      global.document.addEventListener('touchstart', startAppearanceDrag, { capture: true, passive: true });
+      global.document.addEventListener('pointerup', endAppearanceDrag, true);
+      global.document.addEventListener('pointercancel', endAppearanceDrag, true);
+      global.document.addEventListener('touchend', endAppearanceDrag, { capture: true, passive: true });
+      global.document.addEventListener('touchcancel', endAppearanceDrag, { capture: true, passive: true });
+      global.addEventListener('pointerup', endAppearanceDrag, true);
+      global.addEventListener('pointercancel', endAppearanceDrag, true);
+      global.addEventListener('touchend', endAppearanceDrag, { capture: true, passive: true });
+      global.addEventListener('touchcancel', endAppearanceDrag, { capture: true, passive: true });
+      global.addEventListener('blur', endAppearanceDrag);
+
       global.document.addEventListener('input', (event) => {
         if (!global.Theme) return;
         if (event.target.id === 'appearance-accent-picker' && typeof global.Theme.setAccentOverride === 'function') {
-          global.Theme.setAccentOverride(event.target.value);
-          global.ServersPage?.updateAppearancePreview?.();
+          this._handlingAppearanceAction = true;
+          try {
+            global.Theme.setAccentOverride(event.target.value);
+            global.ServersPage?.updateAppearancePreview?.();
+          } finally {
+            this._handlingAppearanceAction = false;
+          }
           return;
         }
         const sliderSpec = event.target.dataset && event.target.dataset.appearanceSlider;
@@ -1293,16 +1349,21 @@
           }
           const patch = {};
           patch[key] = val;
-          if (group === 'surface' && typeof global.Theme.setSurface === 'function') {
-            global.Theme.setSurface(patch);
-          } else if (group === 'terminal' && typeof global.Theme.setTerminalTypography === 'function') {
-            global.Theme.setTerminalTypography(patch);
-          } else if (group === 'glass' && typeof global.Theme.setGlass === 'function') {
-            global.Theme.setGlass(patch);
-          } else if (group === 'wallpaper' && typeof global.Theme.setWallpaper === 'function') {
-            global.Theme.setWallpaper(patch);
+          this._handlingAppearanceAction = true;
+          try {
+            if (group === 'surface' && typeof global.Theme.setSurface === 'function') {
+              global.Theme.setSurface(patch);
+            } else if (group === 'terminal' && typeof global.Theme.setTerminalTypography === 'function') {
+              global.Theme.setTerminalTypography(patch);
+            } else if (group === 'glass' && typeof global.Theme.setGlass === 'function') {
+              global.Theme.setGlass(patch);
+            } else if (group === 'wallpaper' && typeof global.Theme.setWallpaper === 'function') {
+              global.Theme.setWallpaper(patch);
+            }
+            global.ServersPage?.updateAppearancePreview?.();
+          } finally {
+            this._handlingAppearanceAction = false;
           }
-          global.ServersPage?.updateAppearancePreview?.();
         }
       });
       global.document.addEventListener('change', (event) => {
@@ -1337,7 +1398,7 @@
         }
       });
       global.document.addEventListener('anymux-appearance-change', () => {
-        if (this._handlingAppearanceAction) return;
+        if (this._handlingAppearanceAction || this._draggingAppearanceInput) return;
         const route = global.Router && global.Router.current ? global.Router.current() : null;
         const curSec = global.ServersPage?.settingsSection;
         if (!route || route.name !== 'settings' || (curSec !== 'appearance' && curSec !== 'terminal')) return;
@@ -2140,13 +2201,13 @@
         global.AppShell.closeMobileHostSheet?.({ restoreFocus: false });
         const currentRoute = global.Router.current();
         if (currentRoute && currentRoute.name === 'settings' && currentRoute.params && currentRoute.params.section) {
-          global.Router.go({ name: 'settings', params: {} }, { replace: true });
+          global.Router.go({ name: 'settings', params: {} });
           return;
         }
         const target = typeof global.AppShell.lastTerminalRoute === 'function'
           ? global.AppShell.lastTerminalRoute(currentRoute)
           : { name: 'terminal', params: { serverId: global.AppShell.terminalHomeServerId(currentRoute) } };
-        global.Router.go(target, { replace: true });
+        global.Router.go(target);
         return;
       }
       if (action === 'mobile-status-host-picker') {

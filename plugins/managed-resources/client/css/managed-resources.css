@@ -144,7 +144,25 @@
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 767px) {
+.managed-skill > div {
+  min-width: 0;
+}
+
+.managed-skill .mono,
+.managed-skill-meta,
+.managed-card pre {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.managed-card pre {
+  white-space: pre-wrap;
+  overflow-x: auto;
+}
+
+@media (max-width: 767px), (pointer: coarse) and (max-height: 560px) and (max-width: 1023px) {
   .managed-skill {
     flex-direction: column;
     align-items: stretch;

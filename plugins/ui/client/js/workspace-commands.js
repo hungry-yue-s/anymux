@@ -339,7 +339,7 @@
         picker.close('commit');
         if (typeof globalThis.ServersPage !== 'undefined') globalThis.ServersPage.settingsSection = 'appearance';
         if (typeof Router !== 'undefined' && Router.go) {
-          Router.go({ name: 'settings', params: {} });
+          Router.go({ name: 'settings', params: { section: 'appearance' } });
         } else {
           window.location.hash = '#settings';
         }

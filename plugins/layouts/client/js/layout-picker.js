@@ -72,7 +72,7 @@ var LayoutPicker = (function () {
     var style = document.createElement('style');
     style.id = 'layout-picker-styles';
     style.textContent = [
-      '.lp-view-popover{position:fixed;top:46px;right:12px;width:min(500px,calc(100vw - 16px));max-height:calc(100dvh - 64px);z-index:12000;border-radius:14px;border:1px solid var(--workspace-line-strong,var(--border,#3b4261));background:color-mix(in srgb,var(--workspace-panel,var(--bg-card,#1a1b26)) 96%,transparent);box-shadow:0 24px 64px rgba(0,0,0,0.45),inset 0 1px 0 rgba(255,255,255,0.16);display:flex;flex-direction:column;overflow:hidden;color:var(--workspace-text,var(--text-primary,#c0caf5));}',
+      '.lp-view-popover{position:fixed;top:46px;right:12px;width:min(500px,calc(100vw - 16px));max-height:calc(var(--mobile-viewport-height, 100dvh) - 64px);z-index:12000;border-radius:14px;border:1px solid var(--workspace-line-strong,var(--border,#3b4261));background:color-mix(in srgb,var(--workspace-panel,var(--bg-card,#1a1b26)) 96%,transparent);box-shadow:0 24px 64px rgba(0,0,0,0.45),inset 0 1px 0 rgba(255,255,255,0.16);display:flex;flex-direction:column;overflow:hidden;color:var(--workspace-text,var(--text-primary,#c0caf5));}',
       'html[data-color-scheme="light"] .lp-view-popover{box-shadow:0 20px 56px rgba(15,23,42,0.16),0 4px 14px rgba(15,23,42,0.08),inset 0 1px 0 rgba(255,255,255,0.72);}',
       '.lp-view-popover[hidden]{display:none !important;}',
       'html[data-backdrop-active] .lp-view-popover{border-radius:16px;border-color:var(--glass-outer-stroke);background:var(--glass-float-sheen),var(--glass-float-bg);backdrop-filter:blur(var(--glass-float-blur,14px)) saturate(var(--glass-float-sat,185%)) brightness(var(--glass-float-bright,1.08));-webkit-backdrop-filter:blur(var(--glass-float-blur,14px)) saturate(var(--glass-float-sat,185%)) brightness(var(--glass-float-bright,1.08));box-shadow:var(--glass-float-shadow);}',
@@ -209,7 +209,9 @@ var LayoutPicker = (function () {
     if (!popover || popover.hidden) return;
     var margin = 8;
     var vw = window.innerWidth || 1024;
-    var vh = window.innerHeight || 768;
+    var vv = window.visualViewport;
+    var vh = (vv && typeof vv.height === 'number') ? vv.height : (window.innerHeight || 768);
+    var vTop = (vv && typeof vv.offsetTop === 'number') ? vv.offsetTop : 0;
     var popRect = typeof popover.getBoundingClientRect === 'function' ? popover.getBoundingClientRect() : null;
     var popW = (popRect && popRect.width > 0) ? popRect.width : Math.min(500, Math.max(0, vw - margin * 2));
     var maxLeft = Math.max(margin, vw - popW - margin);
@@ -217,18 +219,25 @@ var LayoutPicker = (function () {
     if (anchor && typeof anchor.getBoundingClientRect === 'function') {
       var r = anchor.getBoundingClientRect();
       if (r.width > 0 && r.height > 0) {
-        var top = Math.min(Math.max(margin, Math.round(r.bottom + 8)), Math.max(margin, vh - 120));
+        var top = Math.min(Math.max(vTop + margin, Math.round(r.bottom + 8)), Math.max(vTop + margin, vTop + vh - 120));
         var desiredLeft = Math.round(r.right - popW);
         var clampedLeft = Math.max(margin, Math.min(desiredLeft, maxLeft));
         popover.style.top = top + 'px';
         popover.style.left = clampedLeft + 'px';
         popover.style.right = 'auto';
+        popover.style.maxHeight = Math.max(160, Math.round(vTop + vh - top - margin)) + 'px';
         return;
       }
     }
-    popover.style.top = '46px';
+    var fallbackTop = Math.round(vTop + 46);
+    popover.style.top = fallbackTop + 'px';
     popover.style.left = Math.round(maxLeft) + 'px';
     popover.style.right = 'auto';
+    popover.style.maxHeight = Math.max(160, Math.round(vTop + vh - fallbackTop - margin)) + 'px';
+  }
+
+  function onHashChange() {
+    close();
   }
 
   function onDocClick(e) {
@@ -372,6 +381,7 @@ var LayoutPicker = (function () {
     document.addEventListener('click', onDocClick);
     document.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('resize', placePopover);
+    window.addEventListener('hashchange', onHashChange);
 
     renderPopover();
     placePopover();
@@ -394,6 +404,7 @@ var LayoutPicker = (function () {
     document.removeEventListener('click', onDocClick);
     document.removeEventListener('keydown', onKeyDown, true);
     window.removeEventListener('resize', placePopover);
+    window.removeEventListener('hashchange', onHashChange);
 
     var prev = returnFocusEl;
     returnFocusEl = null;

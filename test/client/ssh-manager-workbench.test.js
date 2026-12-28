@@ -151,5 +151,30 @@ describe('local features on the plugin workbench', () => {
       ]),
     }));
     win.SshManager.cleanup();
+
+    // A-SHELL-5/6/9/16: coarse-landscape CSS, 44px targets, Escape on fallback more-menu, cleanup({syncHistory:false})
+    expect(css).toContain('(pointer: coarse) and (max-height: 560px) and (max-width: 1023px)');
+    expect(css).toContain('.ssh-group summary { min-height: 44px;');
+    expect(css).toContain('.ssh-replace { min-height: 44px;');
+    expect(css).toContain('--mobile-viewport-height');
+
+    const removeCalls = [];
+    win.ContextMenu = undefined;
+    win.AnymuxBackStack = { push: vi.fn(), remove: (id, opts) => removeCalls.push([id, opts]) };
+    Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
+    await win.SshManager.render(win.document.getElementById('content'));
+    await tick();
+    const moreBtn = win.document.querySelector('[data-action="more"]');
+    moreBtn.click();
+    expect(win.document.querySelector('.ssh-more-menu')).not.toBeNull();
+    win.document.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(win.document.querySelector('.ssh-more-menu')).toBeNull();
+    expect(win.document.activeElement).toBe(moreBtn);
+
+    win.document.querySelector('[data-action="add"]').click();
+    expect(win.document.querySelector('.ssh-overlay')).not.toBeNull();
+    win.SshManager.cleanup();
+    expect(win.document.querySelector('.ssh-overlay')).toBeNull();
+    expect(removeCalls).toContainEqual(['ssh-modal', { fromPopstate: false, syncHistory: false }]);
   });
 });

@@ -59,7 +59,7 @@
       '.auto-actions{display:flex;gap:6px;flex-wrap:wrap}',
       '.auto-modal .ms-btn.danger{color:var(--accent-red);border-color:color-mix(in srgb,var(--accent-red) 42%,var(--workspace-line,var(--border)));background:color-mix(in srgb,var(--accent-red) 8%,transparent)}',
       '.auto-modal .ms-btn.danger:hover,.auto-modal .ms-btn.danger:focus-visible{color:var(--accent-red);border-color:var(--accent-red);background:color-mix(in srgb,var(--accent-red) 15%,transparent)}',
-      '@media (max-width:767px){.ms-modal.auto-modal{width:100vw;max-height:92dvh;border-radius:14px 14px 0 0}.auto-create-toggle{display:inline-flex;width:100%;justify-content:center}.auto-list{order:-1}.auto-input{height:44px;font-size:16px;flex:1 1 100%}.auto-modal .ms-btn,.auto-preset-btn{min-height:44px}.auto-actions{width:100%}.auto-actions .ms-btn{flex:1 1 auto}}',
+      '@media (max-width:767px),(pointer:coarse) and (max-height:560px) and (max-width:1023px){.ms-modal.auto-modal{width:100%;max-height:calc(var(--mobile-viewport-height,100dvh) - env(safe-area-inset-top,0px) - 16px);padding-bottom:env(safe-area-inset-bottom,0px);border-radius:14px 14px 0 0}.auto-create-toggle{display:inline-flex;width:100%;justify-content:center}.auto-input{height:44px;font-size:16px;flex:1 1 100%}.auto-modal .ms-btn,.auto-preset-btn{min-height:44px}.auto-actions{width:100%}.auto-actions .ms-btn{flex:1 1 auto}}',
     ].join('');
     document.head.appendChild(style);
   }
@@ -147,6 +147,11 @@
         formEl.hidden = !nextOpen;
         createToggleBtn.setAttribute('aria-expanded', String(nextOpen));
         createToggleBtn.textContent = nextOpen ? '收起新建表单' : '+ 新建定时任务';
+        if (nextOpen) {
+          if (typeof formEl.scrollIntoView === 'function') formEl.scrollIntoView({ block: 'nearest' });
+          var firstInput = formEl.querySelector('input');
+          if (firstInput && typeof firstInput.focus === 'function') firstInput.focus({ preventScroll: true });
+        }
       });
     }
     var scheduleInput = formEl ? formEl.querySelector('input[name="schedule"]') : null;
@@ -189,13 +194,18 @@
       }
     }
     var isClosed = false;
+    function onHashChange() { close(false, { syncHistory: false }); }
     function close(restoreFocus, opts) {
       if (isClosed) return;
       isClosed = true;
       if (mobile && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
-        window.AnymuxBackStack.remove(BACK_ID, { fromPopstate: Boolean(opts && opts.fromPopstate) });
+        window.AnymuxBackStack.remove(BACK_ID, {
+          fromPopstate: Boolean(opts && opts.fromPopstate),
+          syncHistory: opts ? opts.syncHistory : undefined,
+        });
       }
       document.removeEventListener('keydown', onKeyDown, true);
+      window.removeEventListener('hashchange', onHashChange);
       if (activeClose === close) activeClose = null;
       backdrop.remove();
       if (restoreFocus !== false && !mobile && prevFocus && prevFocus.isConnected && typeof prevFocus.focus === 'function') prevFocus.focus();
@@ -210,6 +220,7 @@
       });
     }
     document.addEventListener('keydown', onKeyDown, true);
+    window.addEventListener('hashchange', onHashChange);
     modal.querySelector('[data-auto-close]').addEventListener('click', function () { close(); });
     backdrop.addEventListener('click', function (e) { if (e.target === backdrop) close(); });
 

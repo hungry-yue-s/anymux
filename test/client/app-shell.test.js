@@ -3000,4 +3000,63 @@ describe('native titlebar drag regions', () => {
       vi.useRealTimers();
     }
   });
+
+  it('memoizes mobile host/workspace sheets, enforces 44px manage action, and defers workspace tree rerenders during ContextMenu (A-SHELL-12/16)', () => {
+    const ctx = loadShell();
+    const { win, Shell, Store, document: doc } = ctx;
+    try {
+      Object.defineProperty(win, 'innerWidth', { value: 390, writable: true, configurable: true });
+      win.MobileUI = { isMobile: () => true };
+      seedLocalTmux(Store);
+      Store.setRoute({ name: 'server', params: { serverId: 'local', section: 'overview' } });
+      Shell.render();
+
+      // Host sheet memoization & scroll preservation
+      Shell.openMobileHostSheet({ mode: 'status' });
+      const hostBody = doc.getElementById('ms-mobile-host-sheet-body');
+      const hostCardBefore = hostBody.querySelector('[data-action="mobile-status-select-host"]');
+      hostBody.scrollTop = 72;
+      Shell._syncMobileHostSheet();
+      expect(hostBody.querySelector('[data-action="mobile-status-select-host"]')).toBe(hostCardBefore);
+      expect(hostBody.scrollTop).toBe(72);
+      Shell.closeMobileHostSheet();
+
+      // Workspace sheet host strip memoization + 44px manage button + ContextMenu deferral
+      let menuOpen = false;
+      win.ContextMenu = { isOpen: () => menuOpen, close: vi.fn() };
+      Shell.openMobileWorkspaceSheet();
+      const wsHosts = doc.getElementById('ms-mobile-workspace-hosts');
+      wsHosts.scrollLeft = 40;
+      const hostPillBefore = wsHosts.firstElementChild;
+      Shell._syncMobileWorkspaceHostView();
+      expect(wsHosts.firstElementChild).toBe(hostPillBefore);
+      expect(wsHosts.scrollLeft).toBe(40);
+
+      // Defer workspace tree rerender while ContextMenu is open on a tree row
+      const tree = doc.getElementById('ms-mobile-workspace-tree');
+      const firstRowBefore = tree.querySelector('.tree-item');
+      win.MsApp = { _sidebarContextOrigin: firstRowBefore };
+      menuOpen = true;
+      Store.setWorkspace('local', {
+        serverId: 'local',
+        provider: 'tmux',
+        sessions: [{
+          id: '$0',
+          name: 'Renamed Session',
+          active: true,
+          windows: [{ id: '@0', index: 0, name: 'new-win', active: true, panes: [{ id: '%0', active: true, command: 'zsh', cwd: '/tmp' }] }],
+        }],
+      });
+      Shell._renderMobileWorkspaceTree();
+      expect(tree.querySelector('.tree-item')).toBe(firstRowBefore);
+
+      // Clearing menuOpen allows tree rerender to apply the updated workspace
+      menuOpen = false;
+      Shell._renderMobileWorkspaceTree();
+      expect(tree.textContent).toContain('Renamed Session');
+      expect(readFileSync('plugins/ui/client/js/app-shell.js', 'utf8')).toContain('min-height:44px');
+    } finally {
+      win.close();
+    }
+  });
 });

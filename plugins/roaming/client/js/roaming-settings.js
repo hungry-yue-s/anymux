@@ -12,6 +12,8 @@
     }
   }
 
+  var refreshSeq = 0;
+
   var state = {
     status: null,
     checks: null,
@@ -26,6 +28,26 @@
     qrMode: 'android',
     exportResult: null,
     error: '',
+    drafts: {
+      duckEnabled: null,
+      duckDomain: '',
+      duckToken: '',
+      allowCidrs: '',
+      pagesUrl: '',
+    },
+    dirty: {
+      duckEnabled: false,
+      duckDomain: false,
+      duckToken: false,
+      allowCidrs: false,
+      pagesUrl: false,
+    },
+    rendered: {
+      duckEnabled: null,
+      duckDomain: '',
+      allowCidrs: '',
+      pagesUrl: '',
+    },
   };
 
   function isMobile() {
@@ -252,16 +274,19 @@
 
   function renderStep2Body(status) {
     var d = status.duckdns;
+    var duckEnabled = state.dirty.duckEnabled ? Boolean(state.drafts.duckEnabled) : Boolean(d.enabled);
+    var duckDomain = state.dirty.duckDomain ? state.drafts.duckDomain : (d.domain || '');
+    var duckToken = state.dirty.duckToken ? state.drafts.duckToken : '';
     return '<label class="roam-switch">'
-      + '<input type="checkbox" id="roam-duck-enabled"' + (d.enabled ? ' checked' : '') + '>'
+      + '<input type="checkbox" id="roam-duck-enabled"' + (duckEnabled ? ' checked' : '') + '>'
       + '<span>启用 DuckDNS 动态域名（DHCP 换 IP 自动跟踪）</span>'
       + '</label>'
       + '<div class="roam-grid">'
       + '<label class="roam-field"><span>子域名</span>'
-      + '<div class="roam-input-group"><input id="roam-duck-domain" type="text" autocapitalize="none" spellcheck="false" placeholder="mybox" value="' + esc(d.domain) + '"><span class="roam-input-suffix">.duckdns.org</span></div>'
+      + '<div class="roam-input-group"><input id="roam-duck-domain" type="text" autocapitalize="none" spellcheck="false" placeholder="mybox" value="' + esc(duckDomain) + '"><span class="roam-input-suffix">.duckdns.org</span></div>'
       + '</label>'
       + '<label class="roam-field"><span>DuckDNS Token</span>'
-      + '<input id="roam-duck-token" type="password" autocomplete="off" placeholder="' + (d.hasToken ? '已保存，留空保留原 Token' : '从 duckdns.org 复制 Token') + '">'
+      + '<input id="roam-duck-token" type="password" autocomplete="off" value="' + esc(duckToken) + '" placeholder="' + (d.hasToken ? '已保存，留空保留原 Token' : '从 duckdns.org 复制 Token') + '">'
       + '</label>'
       + '</div>'
       + '<div class="roam-actions">'
@@ -275,9 +300,10 @@
 
   function renderAllowCidrsEditor(status) {
     var current = (status.relay && Array.isArray(status.relay.allowCidrs)) ? status.relay.allowCidrs.join(', ') : '';
+    var allowCidrsVal = state.dirty.allowCidrs ? state.drafts.allowCidrs : current;
     return '<div class="roam-cidr-section">'
       + '<label class="roam-field"><span>额外允许的内网网段（CIDR，可选）</span>'
-      + '<input id="roam-allow-cidrs" type="text" autocapitalize="none" spellcheck="false" placeholder="如 198.51.100.0/24" value="' + esc(current) + '">'
+      + '<input id="roam-allow-cidrs" type="text" autocapitalize="none" spellcheck="false" placeholder="如 198.51.100.0/24" value="' + esc(allowCidrsVal) + '">'
       + '</label>'
       + '<div class="roam-actions">'
       + '<button type="button" class="ms-btn" data-roam-action="save-allow-cidrs"' + (state.busyAction === 'save-allow-cidrs' ? ' disabled' : '') + '>'
@@ -309,9 +335,10 @@
         ? '<p class="roam-inline-note">配置目录已有导出产物：<code>' + esc(status.relay.siteDir) + '</code>' + (status.relay.siteStale ? '（配置已变更，建议重新生成）' : '') + '</p>'
         : '');
 
+    var pagesUrlVal = state.dirty.pagesUrl ? state.drafts.pagesUrl : (status.relay.pagesUrl || '');
     return seg
       + '<label class="roam-field"><span>静态跳转页 HTTPS 地址（支持任意自定义域名或 GitHub Pages）</span>'
-      + '<input id="roam-pages-url" type="url" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="https://relay.example.com/ 或 https://you.github.io/relay/" value="' + esc(status.relay.pagesUrl) + '">'
+      + '<input id="roam-pages-url" type="url" inputmode="url" autocapitalize="none" spellcheck="false" placeholder="https://relay.example.com/ 或 https://you.github.io/relay/" value="' + esc(pagesUrlVal) + '">'
       + '</label>'
       + '<div class="roam-actions">'
       + '<button type="button" class="ms-btn primary" data-roam-action="save-relay"' + (state.busyAction === 'save-relay' ? ' disabled' : '') + '>'
@@ -445,8 +472,40 @@
       + '</section>';
   }
 
+  function captureDrafts(host) {
+    if (!host || !state.status) return;
+    var enabledEl = host.querySelector('#roam-duck-enabled');
+    var domainEl = host.querySelector('#roam-duck-domain');
+    var tokenEl = host.querySelector('#roam-duck-token');
+    var cidrsEl = host.querySelector('#roam-allow-cidrs');
+    var pagesEl = host.querySelector('#roam-pages-url');
+    if (enabledEl && state.rendered.duckEnabled !== null && Boolean(enabledEl.checked) !== Boolean(state.rendered.duckEnabled)) {
+      state.drafts.duckEnabled = Boolean(enabledEl.checked);
+      state.dirty.duckEnabled = true;
+    }
+    if (domainEl && domainEl.value !== state.rendered.duckDomain) {
+      state.drafts.duckDomain = domainEl.value;
+      state.dirty.duckDomain = true;
+    }
+    if (tokenEl && (state.dirty.duckToken || Boolean(tokenEl.value))) {
+      state.drafts.duckToken = tokenEl.value;
+      state.dirty.duckToken = Boolean(tokenEl.value);
+    }
+    if (cidrsEl && cidrsEl.value !== state.rendered.allowCidrs) {
+      state.drafts.allowCidrs = cidrsEl.value;
+      state.dirty.allowCidrs = true;
+    }
+    if (pagesEl && pagesEl.value !== state.rendered.pagesUrl) {
+      state.drafts.pagesUrl = pagesEl.value;
+      state.dirty.pagesUrl = true;
+    }
+  }
+
   function renderInto(host) {
-    if (!host) return;
+    if (!host || (host._roamWasConnected && !host.isConnected)) return;
+    captureDrafts(host);
+    var scrollHost = host.closest ? host.closest('.ms-content') : null;
+    var prevScrollTop = scrollHost ? scrollHost.scrollTop : 0;
     if (state.loading && !state.status) {
       host.innerHTML = '<div class="roam-root"><div class="intro roam-head"><h2>手机与漫游</h2></div><div class="ms-card" style="padding:18px">正在读取连接状态…</div></div>';
       return;
@@ -498,6 +557,14 @@
           state.mobileCaGuideOpen = Boolean(caGuideFold.open);
         });
       }
+      var mobEnabled = host.querySelector('#roam-duck-enabled');
+      var mobDomain = host.querySelector('#roam-duck-domain');
+      var mobCidrs = host.querySelector('#roam-allow-cidrs');
+      var mobPages = host.querySelector('#roam-pages-url');
+      state.rendered.duckEnabled = mobEnabled ? Boolean(mobEnabled.checked) : null;
+      state.rendered.duckDomain = mobDomain ? mobDomain.value : '';
+      state.rendered.allowCidrs = mobCidrs ? mobCidrs.value : '';
+      state.rendered.pagesUrl = mobPages ? mobPages.value : '';
       return;
     }
 
@@ -508,6 +575,15 @@
       + renderAllowlistBanner(s)
       + wizardHtml
       + '</div>';
+    var nextEnabled = host.querySelector('#roam-duck-enabled');
+    var nextDomain = host.querySelector('#roam-duck-domain');
+    var nextCidrs = host.querySelector('#roam-allow-cidrs');
+    var nextPages = host.querySelector('#roam-pages-url');
+    state.rendered.duckEnabled = nextEnabled ? Boolean(nextEnabled.checked) : null;
+    state.rendered.duckDomain = nextDomain ? nextDomain.value : '';
+    state.rendered.allowCidrs = nextCidrs ? nextCidrs.value : '';
+    state.rendered.pagesUrl = nextPages ? nextPages.value : '';
+    if (scrollHost && prevScrollTop > 0) scrollHost.scrollTop = prevScrollTop;
   }
 
   async function downloadCaCert() {
@@ -527,21 +603,26 @@
 
   async function refresh(host) {
     if (!global.Api || typeof global.Api.get !== 'function') return;
+    var seq = ++refreshSeq;
     state.loading = true;
     state.error = '';
     renderInto(host);
     var startedAt = global.performance && typeof global.performance.now === 'function' ? global.performance.now() : Date.now();
     try {
-      state.status = await global.Api.get('/api/roaming/status');
+      var nextStatus = await global.Api.get('/api/roaming/status');
+      if (seq !== refreshSeq || (host._roamWasConnected && !host.isConnected)) return;
+      state.status = nextStatus;
       var endedAt = global.performance && typeof global.performance.now === 'function' ? global.performance.now() : Date.now();
       state.latencyMs = Math.max(1, Math.round(endedAt - startedAt));
       if (state.status && state.status.relay && state.status.relay.pagesUrl && state.expandedStep === null) {
         state.accessMode = 'browser';
       }
     } catch (err) {
+      if (seq !== refreshSeq || (host._roamWasConnected && !host.isConnected)) return;
       state.latencyMs = null;
       state.error = (err && err.message) || '未能读取漫游连接状态';
     } finally {
+      if (seq !== refreshSeq || (host._roamWasConnected && !host.isConnected)) return;
       state.loading = false;
       renderInto(host);
     }
@@ -550,6 +631,17 @@
   function bindHost(host) {
     if (!host || host._roamingBound) return;
     host._roamingBound = true;
+    var syncDraftEvent = function (event) {
+      var t = event && event.target;
+      if (!t || !t.id) return;
+      if (t.id === 'roam-duck-enabled') { state.drafts.duckEnabled = Boolean(t.checked); state.dirty.duckEnabled = true; }
+      else if (t.id === 'roam-duck-domain') { state.drafts.duckDomain = t.value; state.dirty.duckDomain = true; }
+      else if (t.id === 'roam-duck-token') { state.drafts.duckToken = t.value; state.dirty.duckToken = Boolean(t.value); }
+      else if (t.id === 'roam-allow-cidrs') { state.drafts.allowCidrs = t.value; state.dirty.allowCidrs = true; }
+      else if (t.id === 'roam-pages-url') { state.drafts.pagesUrl = t.value; state.dirty.pagesUrl = true; }
+    };
+    host.addEventListener('input', syncDraftEvent);
+    host.addEventListener('change', syncDraftEvent);
     host.addEventListener('click', async function (event) {
       var toggle = event.target.closest('[data-roam-toggle]');
       if (toggle) {
@@ -663,6 +755,10 @@
           };
           if (dnsDraft.token) payload.duckdns.token = dnsDraft.token;
           state.status = await global.Api.put('/api/roaming/config', payload);
+          state.dirty.duckEnabled = false;
+          state.dirty.duckDomain = false;
+          state.dirty.duckToken = false;
+          state.drafts.duckToken = '';
           if (payload.duckdns.enabled) {
             var syncRes = await global.Api.post('/api/roaming/sync', {});
             if (syncRes && syncRes.status) state.status = syncRes.status;
@@ -674,6 +770,9 @@
           state.status = await global.Api.put('/api/roaming/config', {
             duckdns: { enabled: false, clearToken: true },
           });
+          state.dirty.duckEnabled = false;
+          state.dirty.duckToken = false;
+          state.drafts.duckToken = '';
           toast('DuckDNS Token 已清除');
         } else if (action === 'allow-cidr') {
           if (clickedCidr) {
@@ -684,6 +783,7 @@
             state.status = await global.Api.put('/api/roaming/config', {
               relay: { allowCidrs: existingCidrs },
             });
+            state.dirty.allowCidrs = false;
             state.checks = null;
             toast('已放行网段 ' + clickedCidr + '，配对码已更新');
           }
@@ -691,6 +791,7 @@
           state.status = await global.Api.put('/api/roaming/config', {
             relay: { allowCidrs: allowCidrsDraft },
           });
+          state.dirty.allowCidrs = false;
           state.checks = null;
           toast(allowCidrsDraft ? '允许网段已保存' : '已清空额外允许网段');
         } else if (action === 'save-relay') {
@@ -699,6 +800,8 @@
           state.status = await global.Api.put('/api/roaming/config', {
             relay: relayPayload,
           });
+          state.dirty.pagesUrl = false;
+          if (hasAllowCidrsInput) state.dirty.allowCidrs = false;
           toast('跳转页地址已实时生效');
         } else if (action === 'export-relay') {
           var expRes = await global.Api.post('/api/roaming/export-relay', {});
@@ -715,7 +818,7 @@
         toast((err && err.message) || '操作失败');
       } finally {
         state.busyAction = '';
-        renderInto(host);
+        if (!host._roamWasConnected || host.isConnected) renderInto(host);
       }
     });
   }
@@ -723,6 +826,7 @@
   async function mount(view) {
     var host = view ? view.querySelector('#roaming-settings-root') : (global.document && global.document.querySelector('#roaming-settings-root'));
     if (!host) return;
+    host._roamWasConnected = Boolean(host.isConnected);
     bindHost(host);
     await refresh(host);
   }
