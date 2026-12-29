@@ -3503,12 +3503,16 @@ describe('mobile Git preview audit fixes & B-GIT-1 Option 1 step-by-step navigat
     await Promise.resolve();
     await Promise.resolve();
     expect(restoreSettled).toBe(true);
+    expect(counts.wheelRem).toBe(1);
+    expect(counts.touchRem).toBe(1);
     expect(deferredResolvers).toHaveLength(3);
     expect(detail.scrollTop).toBe(0);
 
-    // Settling active deferred fetches after cancel MUST NOT overwrite detail.scrollTop
+    // Settling active deferred fetches after cancel MUST NOT overwrite detail.scrollTop or double-detach
     while (deferredResolvers.length) deferredResolvers.shift()();
     await settled();
+    expect(counts.wheelRem).toBe(1);
+    expect(counts.touchRem).toBe(1);
     expect(detail.scrollTop).toBe(0);
   });
 
