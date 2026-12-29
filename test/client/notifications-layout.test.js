@@ -1388,4 +1388,138 @@ describe('notification real-time auto-clear & multi-server sync', () => {
     expect(panelNoPending.classList.contains('has-pending-needs-you')).toBe(false);
     expect(panelNoPending.querySelector('.notification-list').hidden).toBe(false);
   });
+
+  it('W3-CODEX-L6: resize-close removes AnymuxBackStack entry even after MobileUI.isMobile() switches to false', () => {
+    dom = new JSDOM('<div class="ms-app"><button id="bell" class="workspace-notification">通知</button></div>', {
+      url: 'https://panel.example/',
+      runScripts: 'outside-only',
+    });
+    const win = dom.window;
+    let isMobile = true;
+    win.innerWidth = 390;
+    win.MobileUI = { isMobile: () => isMobile };
+    const removeSpy = vi.fn();
+    win.AnymuxBackStack = { push: vi.fn(), remove: removeSpy };
+    win.AppShell = { toast: vi.fn(), workspace: () => null };
+    win.api = { get: vi.fn(async () => ({ success: true, data: [] })), post: vi.fn(async () => ({})), delete: vi.fn(async () => ({})) };
+    win.eval(source);
+
+    const bell = win.document.getElementById('bell');
+    win.NotificationPanel.render({ stopPropagation() {} }, bell);
+    expect(win.AnymuxBackStack.push).toHaveBeenCalledTimes(1);
+
+    // Resize across breakpoint flips isMobile() to false BEFORE Notifications resize listener runs
+    isMobile = false;
+    win.innerWidth = 1024;
+    win.dispatchEvent(new win.Event('resize'));
+    expect(removeSpy).toHaveBeenCalledWith('notifications', { fromPopstate: false });
+  });
+
+  it('W3-CODEX-L9: cancels stale async jump navigation and notice dismissal if panel closes or newer jump starts', async () => {
+    dom = new JSDOM('<div class="ms-app"><button id="bell" class="workspace-notification">通知</button></div>', {
+      url: 'https://panel.example/',
+      runScripts: 'outside-only',
+    });
+    const win = dom.window;
+    win.innerWidth = 390;
+    win.MobileUI = { isMobile: () => true };
+
+    const pendingRefreshes = [];
+    const routerGoSpy = vi.fn();
+    const postSpy = vi.fn(async () => ({}));
+    let loadedWorkspace = null;
+
+    win.Router = { go: routerGoSpy };
+    win.AnymuxBackStack = { push: vi.fn(), remove: vi.fn() };
+    win.AppShell = { toast: vi.fn(), workspace: () => loadedWorkspace, closeMobileWorkspaceSheet: vi.fn() };
+    win.MsApp = {
+      refreshWorkspace: vi.fn(() => new Promise((resolve) => {
+        pendingRefreshes.push(resolve);
+      })),
+    };
+    win.Api = { activeServerId: () => 'local', nodeUrl: (_sid, p) => p, post: postSpy };
+    win.api = { get: vi.fn(async () => ({ success: true, data: [] })), post: postSpy, delete: vi.fn(async () => ({})) };
+    win.eval(source);
+
+    const noticeA = {
+      id: 'notice-a',
+      type: 'agent-event',
+      state: 'waiting_attention',
+      source: 'claude',
+      session: 'alpha',
+      windowIndex: 0,
+      paneId: '%11',
+      reason: 'Approve A?',
+      timestamp: Date.now(),
+      read: false,
+    };
+    const noticeB = {
+      id: 'notice-b',
+      type: 'agent-event',
+      state: 'waiting_attention',
+      source: 'codex',
+      session: 'beta',
+      windowIndex: 1,
+      paneId: '%22',
+      reason: 'Approve B?',
+      timestamp: Date.now() - 10,
+      read: false,
+    };
+    win.NotificationPanel.handleServerPush([noticeA, noticeB]);
+
+    const bell = win.document.getElementById('bell');
+    win.NotificationPanel.render({ stopPropagation() {} }, bell);
+    let panel = win.document.getElementById('notification-panel');
+    panel.querySelector('.notification-jump-btn[data-jump-id="notice-a"]').click();
+    expect(pendingRefreshes).toHaveLength(1);
+
+    // Dismissing the sheet (e.g. Back button) before refresh resolves cancels navigation & preserves unread notice
+    win.NotificationPanel.close();
+    pendingRefreshes[0]({
+      sessions: [{ id: '$1', name: 'alpha', windows: [{ id: '@1', index: 0, panes: [{ id: '%11', index: 0 }] }] }],
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(routerGoSpy).not.toHaveBeenCalled();
+    expect(noticeA.read).toBe(false);
+
+    // Re-open, click jump on A, then supersede with jump on B before A resolves
+    win.NotificationPanel.render({ stopPropagation() {} }, bell);
+    panel = win.document.getElementById('notification-panel');
+    panel.querySelector('.notification-jump-btn[data-jump-id="notice-a"]').click();
+    panel.querySelector('.notification-jump-btn[data-jump-id="notice-b"]').click();
+    expect(pendingRefreshes).toHaveLength(3);
+
+    pendingRefreshes[1]({
+      sessions: [{ id: '$1', name: 'alpha', windows: [{ id: '@1', index: 0, panes: [{ id: '%11', index: 0 }] }] }],
+    });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(routerGoSpy).not.toHaveBeenCalled();
+    expect(noticeA.read).toBe(false);
+
+    loadedWorkspace = {
+      sessions: [{ id: '$2', name: 'beta', windows: [{ id: '@2', index: 1, panes: [{ id: '%22', index: 0 }] }] }],
+    };
+    pendingRefreshes[2](loadedWorkspace);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(routerGoSpy).toHaveBeenCalledTimes(1);
+    expect(routerGoSpy).toHaveBeenCalledWith({
+      name: 'terminal',
+      params: { serverId: 'local', sessionId: '$2', windowId: '@2', paneId: '%22' },
+    });
+  });
+
+  it('W3-CODEX-V20 + V23: enforces full --mobile-viewport-height under open keyboard and safe-area landscape gutters', () => {
+    const css = readFileSync('plugins/notifications/client/css/notifications.css', 'utf8');
+    const mobileCss = readFileSync('plugins/ui/client/css/mobile.css', 'utf8');
+
+    expect(css).toMatch(/html\.mobile-keyboard-open\s+\.notification-panel\.notification-mobile-sheet\s*\{[^}]*max-height:\s*var\(--mobile-viewport-height,\s*100dvh\);/);
+    expect(mobileCss).toMatch(/html\.mobile-keyboard-open\s+\.notification-panel\.notification-mobile-sheet\s*\{\s*max-height:var\(--mobile-viewport-height,100dvh\);\s*\}/);
+    expect(css).toContain('padding: 6px max(8px, env(safe-area-inset-right, 0px)) 8px max(16px, env(safe-area-inset-left, 0px));');
+    expect(css).toContain('padding: 8px max(12px, env(safe-area-inset-right, 0px)) 10px max(12px, env(safe-area-inset-left, 0px));');
+    expect(css).toContain('padding-left: max(14px, env(safe-area-inset-left, 0px));');
+    expect(css).toContain('padding-left: max(24px, env(safe-area-inset-left, 0px));');
+  });
 });

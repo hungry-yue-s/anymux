@@ -1158,4 +1158,53 @@ describe('orchestration-ui listener cleanup, Tab focus trap, Escape yield & loca
     expect(doc.getElementById('am-mobile-team-sheet')).not.toBeNull();
     win.TeamDock.closeMobileSheet();
   });
+
+  it('W3-CODEX-L10 + V20 + V21: keeps mobile compose input mounted and focused across passive refreshes and adds landscape safe-area padding', () => {
+    const mobileUiSrc = readFileSync(resolve('plugins/ui/client/js/mobile-ui.js'), 'utf8');
+    const { win, doc } = bootTeamDockDom();
+    Object.defineProperty(win, 'innerWidth', { get: () => 390, configurable: true });
+    win.eval(mobileUiSrc);
+
+    const makeWorker = (id, status, subtext) => ({
+      id,
+      name: 'worker-' + id,
+      parent_pane_id: '%94',
+      pane_id: '%200',
+      agent_type: 'claude',
+      state: 'running',
+      unread_attention: 1,
+      agentStatus: { status, updatedAt: 1000, reason: subtext },
+      created_at: 10,
+    });
+
+    win.TeamDock.setSnapshot({ workers: [makeWorker('1', 'running', 'step 1')], gates: [] });
+    const teamBtn = doc.querySelector('.seam-pane[data-pane-id="%94"] [data-slot-action="open-mobile-sheet"]');
+    teamBtn.click();
+
+    const sheet = doc.getElementById('am-mobile-team-sheet');
+    expect(sheet).not.toBeNull();
+    const input = sheet.querySelector('.am-compose-input');
+    expect(input).not.toBeNull();
+    input.focus();
+    input.value = '正在输入中文回复';
+    input.dispatchEvent(new win.Event('input', { bubbles: true }));
+    input.dispatchEvent(new win.Event('compositionstart', { bubbles: true }));
+
+    // Passive snapshot update arrives mid-composition
+    win.TeamDock.setSnapshot({ workers: [makeWorker('1', 'running', 'step 2 updated')], gates: [] });
+    win.TeamDock.syncDom();
+
+    expect(doc.getElementById('am-mobile-team-sheet')).toBe(sheet);
+    expect(sheet.querySelector('.am-compose-input')).toBe(input);
+    expect(doc.activeElement).toBe(input);
+    expect(input.value).toBe('正在输入中文回复');
+    expect(sheet.querySelector('.am-mobile-sheet-body').textContent).toContain('step 2 updated');
+    win.TeamDock.closeMobileSheet();
+
+    const orchCss = readFileSync('plugins/orchestration/client/css/orchestration.css', 'utf8');
+    expect(orchCss).toContain('padding: 8px max(14px, env(safe-area-inset-right, 0px)) 8px max(14px, env(safe-area-inset-left, 0px));');
+    expect(orchCss).toContain('padding: 12px max(14px, env(safe-area-inset-right, 0px)) 12px max(14px, env(safe-area-inset-left, 0px));');
+    expect(orchCss).toContain('padding: 10px max(12px, env(safe-area-inset-right, 0px)) 10px max(12px, env(safe-area-inset-left, 0px));');
+    expect(orchCss).toContain('padding: 7px max(10px, env(safe-area-inset-right, 0px)) 7px max(10px, env(safe-area-inset-left, 0px));');
+  });
 });

@@ -1352,4 +1352,80 @@ describe('wallpapers, glass engine, auto scheme, custom themes & typography', ()
       expect(css, name).toContain('@media (prefers-reduced-transparency: reduce)'.replace(/:\s*/, css.includes('prefers-reduced-transparency:reduce') ? ':' : ': '));
     }
   });
+
+  it('W3-CODEX-L13 + V24: reapplies active surface/wallpaper attributes on matchMedia profile switch and raises mobile chrome tint floor', () => {
+    dom = new JSDOM('<!doctype html><html><body></body></html>', {
+      runScripts: 'outside-only',
+      url: 'https://anymux.test/',
+    });
+    const win = dom.window;
+    let widthMatches = false;
+    const widthListeners = [];
+    const coarseListeners = [];
+    win.matchMedia = vi.fn((query) => {
+      if (query === '(max-width: 767px)') {
+        return {
+          get matches() { return widthMatches; },
+          media: query,
+          addEventListener(_type, fn) { widthListeners.push(fn); },
+          removeEventListener: vi.fn(),
+        };
+      }
+      return {
+        matches: false,
+        media: query,
+        addEventListener(_type, fn) { coarseListeners.push(fn); },
+        removeEventListener: vi.fn(),
+      };
+    });
+
+    win.eval(themeSource);
+    const Theme = win.Theme;
+    const root = win.document.documentElement;
+
+    // Configure desktop 'web' profile with wallpaper + low sidebarTint to test floor
+    expect(Theme.getDeviceProfileKey()).toBe('web');
+    const wallpapers = Theme.getBuiltInWallpapers();
+    expect(wallpapers.length).toBeGreaterThan(0);
+    Theme.setSurface({ mode: 'wallpaper', wallpaperId: wallpapers[0].id, sidebarTint: 30, blurRadius: 16 });
+
+    expect(root.hasAttribute('data-wallpaper-active')).toBe(true);
+    expect(win.document.getElementById('anymux-wallpaper-backdrop')?.hidden).toBe(false);
+
+    // W3-CODEX-V24: mobile chrome alpha respects raised minimum floor (66% blur dark / 72% blur light; 80%/84% unblurred)
+    expect(root.style.getPropertyValue('--anymux-mobile-chrome-alpha')).toBe('66%');
+    Theme.setSurface({ mode: 'wallpaper', wallpaperId: wallpapers[0].id, sidebarTint: 30, blurRadius: 0 });
+    expect(root.style.getPropertyValue('--anymux-mobile-chrome-alpha')).toBe('80%');
+    Theme.apply('misty-ink');
+    expect(root.style.getPropertyValue('--anymux-mobile-chrome-alpha')).toBe('84%');
+    Theme.setSurface({ mode: 'wallpaper', wallpaperId: wallpapers[0].id, sidebarTint: 30, blurRadius: 16 });
+    expect(root.style.getPropertyValue('--anymux-mobile-chrome-alpha')).toBe('72%');
+    Theme.apply('aurora-starlight');
+
+    // Cross matchMedia breakpoint from desktop -> mobile: configure mobile as solid (no wallpaper)
+    widthMatches = true;
+    widthListeners.forEach((fn) => fn({ matches: true }));
+    expect(Theme.getDeviceProfileKey()).toBe('mobile');
+    Theme.setSurface({ mode: 'solid', wallpaperId: null, sidebarTint: 30, blurRadius: 16 });
+    expect(root.hasAttribute('data-wallpaper-active')).toBe(false);
+    expect(win.document.getElementById('anymux-wallpaper-backdrop')?.hidden).toBe(true);
+
+    // Cross back from mobile -> desktop: web wallpaper attributes & backdrop restore immediately
+    widthMatches = false;
+    widthListeners.forEach((fn) => fn({ matches: false }));
+    expect(Theme.getDeviceProfileKey()).toBe('web');
+    expect(root.hasAttribute('data-wallpaper-active')).toBe(true);
+    expect(win.document.getElementById('anymux-wallpaper-backdrop')?.hidden).toBe(false);
+
+    // Cross back to mobile again: mobile solid profile re-clears wallpaper attributes without manual re-apply
+    widthMatches = true;
+    widthListeners.forEach((fn) => fn({ matches: true }));
+    expect(Theme.getDeviceProfileKey()).toBe('mobile');
+    expect(root.hasAttribute('data-wallpaper-active')).toBe(false);
+    expect(win.document.getElementById('anymux-wallpaper-backdrop')?.hidden).toBe(true);
+
+    const mobileCss = readFileSync('plugins/ui/client/css/mobile.css', 'utf8');
+    expect(mobileCss).toContain('--anymux-mobile-chrome-alpha,72%');
+    expect(mobileCss).toContain('--anymux-mobile-chrome-alpha,78%');
+  });
 });

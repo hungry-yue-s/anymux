@@ -17,6 +17,9 @@ var NotificationPanel = (function () {
   var _seenAgentPanes = Object.create(null);
   var FALLBACK_SYNC_DELAY_MS = 150;
   var _interactiveDrafts = Object.create(null);
+  var _jumpGen = 0;
+  var _panelJumpGen = 0;
+  var _pendingPanelJumpNoticeId = null;
   function isPreview(n) { return n.type === 'document' || n.type === 'git'; }
   function _activeServerId() {
     return (window.Api && typeof Api.activeServerId === 'function' && Api.activeServerId()) || 'local';
@@ -488,6 +491,8 @@ var NotificationPanel = (function () {
   }
 
   function clearAll() {
+    ++_panelJumpGen;
+    _pendingPanelJumpNoticeId = null;
     _notifications = [];
     _documents = [];
     _documentOpeners = Object.create(null);
@@ -812,6 +817,8 @@ var NotificationPanel = (function () {
   }
 
   function _closePanel(opts) {
+    ++_panelJumpGen;
+    _pendingPanelJumpNoticeId = null;
     var fromPopstate = Boolean(opts && typeof opts === 'object' && opts.fromPopstate === true);
     var syncHistory = !(opts && typeof opts === 'object' && opts.syncHistory === false);
     var instant = Boolean(opts && typeof opts === 'object' && opts.instant === true);
@@ -986,6 +993,8 @@ var NotificationPanel = (function () {
         _closePanel();
         return;
       }
+      ++_panelJumpGen;
+      _pendingPanelJumpNoticeId = null;
 
       _flushClosingSheet();
       _ensureOverlayRegistered();
@@ -1045,6 +1054,8 @@ var NotificationPanel = (function () {
         _closePanel();
         return;
       }
+      ++_panelJumpGen;
+      _pendingPanelJumpNoticeId = null;
 
       var panel = document.createElement('div');
       panel.id = 'notification-panel';
@@ -1278,6 +1289,10 @@ var NotificationPanel = (function () {
         var id = btn.getAttribute('data-dismiss-id');
         var notice = findNoticeById(id);
         if (!notice) return;
+        if (_pendingPanelJumpNoticeId === notice.id) {
+          ++_panelJumpGen;
+          _pendingPanelJumpNoticeId = null;
+        }
         var sid = _noticeServerId(notice);
         if (notice.paneId && window.AgentStatus && typeof AgentStatus.acknowledge === 'function') {
           AgentStatus.acknowledge(sid, {
@@ -1519,6 +1534,9 @@ var NotificationPanel = (function () {
 
   function _navigateToTerminalTarget(target, options) {
     var opts = options || {};
+    var jumpGen = ++_jumpGen;
+    var requirePanelOpen = Boolean(opts.fromPanel);
+    var panelGen = requirePanelOpen ? _panelJumpGen : 0;
     var serverId = String(target.serverId || _activeServerId());
     var sessionId = String(target.sessionId || '');
     var windowId = String(target.windowId || '');
@@ -1529,7 +1547,14 @@ var NotificationPanel = (function () {
       ? String(rawWindowIndex)
       : '';
 
+    function isJumpActive() {
+      if (jumpGen !== _jumpGen) return false;
+      if (requirePanelOpen && (!_isOpen || panelGen !== _panelJumpGen)) return false;
+      return true;
+    }
+
     function finish(resolved) {
+      if (!isJumpActive()) return false;
       var finalSessionId = (resolved && resolved.sessionId) || sessionId;
       var finalWindowId = (resolved && resolved.windowId) || windowId;
       var hasRouter = Boolean(window.Router && typeof window.Router.go === 'function');
@@ -1619,6 +1644,7 @@ var NotificationPanel = (function () {
       if (window.AppShell && AppShell.toast) AppShell.toast('原窗格所属 tmux 已重启，无法跳转');
       return false;
     }
+    _pendingPanelJumpNoticeId = notice.id;
     return _navigateToTerminalTarget({
       serverId: sid,
       sessionId: notice.sessionId || '',
@@ -1628,7 +1654,9 @@ var NotificationPanel = (function () {
       windowIndex: notice.windowIndex,
     }, {
       closePanel: true,
+      fromPanel: true,
       onResolved: function () {
+        _pendingPanelJumpNoticeId = null;
         _dismissNoticeAfterJump(notice, sid);
       },
     });

@@ -466,4 +466,58 @@ describe('roaming-settings.js progressive 4-step wizard', () => {
     await vi.waitFor(() => expect(fallbackClicked).toHaveLength(1));
     expect(fallbackClicked[0]).toEqual({ href: 'blob:https://192.168.1.20:7681/ca-fallback', download: 'anymux-ca.crt' });
   });
+
+  it('W3-CODEX-L14: preserves focused form inputs and patches error banner/status in place when background refresh fails after state.status exists', async () => {
+    win = new JSDOM('<div id="view"></div>', { url: 'https://192.168.1.20:7681/', runScripts: 'outside-only' }).window;
+    const status = sampleStatus({
+      relay: { pagesUrl: 'https://relay.example/', allowCidrs: ['10.0.0.0/8'], siteDir: '/tmp/relay-site', siteRenderedAt: 0, siteStale: false },
+    });
+    let failRefresh = false;
+    let rejectPending = null;
+    const api = {
+      get: vi.fn((path) => {
+        if (path !== '/api/roaming/status') return Promise.resolve({});
+        if (!failRefresh) return Promise.resolve(status);
+        return new Promise((_resolve, reject) => { rejectPending = reject; });
+      }),
+      put: vi.fn(async () => status),
+      post: vi.fn(async () => ({ items: [] })),
+    };
+    win.Api = api;
+    win.AppShell = { toast: vi.fn() };
+    win.eval(slotsSource);
+    win.eval(qrSource);
+    win.eval(settingsSource);
+
+    const sec = win.PanelSlots.settingsSections.get('roaming');
+    const view = win.document.getElementById('view');
+    view.innerHTML = sec.render();
+    await sec.mount(view);
+
+    const urlInput = view.querySelector('#roam-pages-url');
+    expect(urlInput).not.toBeNull();
+    urlInput.focus();
+    urlInput.value = 'https://draft.example/';
+    urlInput.dispatchEvent(new win.Event('input', { bubbles: true }));
+    urlInput.setSelectionRange(6, 11);
+
+    // Start delayed failing refresh while user is editing focused input
+    failRefresh = true;
+    view.querySelector('[data-roam-action="refresh"]').click();
+    expect(view.querySelector('#roam-pages-url')).toBe(urlInput);
+    expect(win.document.activeElement).toBe(urlInput);
+
+    rejectPending(new Error('gateway timeout'));
+    await vi.waitFor(() => {
+      const banner = view.querySelector('[data-roam-error-banner="1"]');
+      return Boolean(banner && banner.textContent.includes('gateway timeout'));
+    });
+
+    // Input node, focus, typed draft, and caret selection remain intact without full innerHTML wipe
+    expect(view.querySelector('#roam-pages-url')).toBe(urlInput);
+    expect(win.document.activeElement).toBe(urlInput);
+    expect(urlInput.value).toBe('https://draft.example/');
+    expect(urlInput.selectionStart).toBe(6);
+    expect(urlInput.selectionEnd).toBe(11);
+  });
 });

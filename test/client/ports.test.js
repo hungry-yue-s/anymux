@@ -186,5 +186,6 @@ describe('ports-ui SSH forward command, remote browser URL & Tab focus trap', ()
     expect(portsCss).toContain('(pointer: coarse) and (max-height: 560px) and (max-width: 1023px)');
     expect(portsCss).not.toContain('width: 100vw');
     expect(portsCss).toContain('--mobile-viewport-height');
+    expect(portsCss).toContain('padding: 12px max(16px, env(safe-area-inset-right, 0px)) 12px max(16px, env(safe-area-inset-left, 0px));');
   });
 });

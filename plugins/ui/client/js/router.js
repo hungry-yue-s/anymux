@@ -11,6 +11,7 @@
   var started = false;
   var hashListener = null;
   var lastRoute = null;
+  var goGeneration = 0;
 
   function defaultRoute() {
     return { name: 'terminal', params: { serverId: DEFAULT_SERVER_ID } };
@@ -163,11 +164,7 @@
     notify(route);
   }
 
-  function go(route, opts) {
-    var loc = getLocation();
-    if (!loc) return;
-    var target = serialize(route);
-    if ((loc.hash || '') === target) return;
+  function commitNavigation(loc, target, opts) {
     var consumedSentinel = Boolean(
       global.AnymuxBackStack
       && typeof global.AnymuxBackStack.consumePendingSentinel === 'function'
@@ -178,6 +175,25 @@
       return;
     }
     loc.hash = target;
+  }
+
+  function go(route, opts) {
+    var loc = getLocation();
+    if (!loc) return;
+    var target = serialize(route);
+    if ((loc.hash || '') === target) return;
+    var gen = ++goGeneration;
+    var backStack = global.AnymuxBackStack;
+    if (backStack && typeof backStack.drainBeforeNavigation === 'function') {
+      backStack.drainBeforeNavigation(function () {
+        if (gen !== goGeneration) return;
+        var currentLoc = getLocation();
+        if (!currentLoc || (currentLoc.hash || '') === target) return;
+        commitNavigation(currentLoc, target, opts);
+      });
+      return;
+    }
+    commitNavigation(loc, target, opts);
   }
 
   function subscribe(fn) {
@@ -210,6 +226,7 @@
   function stop() {
     if (!started) return;
     started = false;
+    ++goGeneration;
     if (hashListener && global && typeof global.removeEventListener === 'function') {
       global.removeEventListener('hashchange', hashListener);
     }

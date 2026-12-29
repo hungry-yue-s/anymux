@@ -584,6 +584,21 @@ html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-acti
     padding-bottom: env(safe-area-inset-bottom, 0px);
     border-radius: 14px 14px 0 0;
   }
+  .orch-head {
+    padding: 8px max(14px, env(safe-area-inset-right, 0px)) 8px max(14px, env(safe-area-inset-left, 0px));
+  }
+  .orch-body {
+    padding: 12px max(14px, env(safe-area-inset-right, 0px)) 12px max(14px, env(safe-area-inset-left, 0px));
+  }
+  .am-mobile-sheet-head {
+    padding: 12px max(14px, env(safe-area-inset-right, 0px)) 12px max(14px, env(safe-area-inset-left, 0px));
+  }
+  .am-mobile-sheet-body {
+    padding: 10px max(12px, env(safe-area-inset-right, 0px)) 10px max(12px, env(safe-area-inset-left, 0px));
+  }
+  .am-compose.am-mobile-compose {
+    padding: 7px max(10px, env(safe-area-inset-right, 0px)) 7px max(10px, env(safe-area-inset-left, 0px));
+  }
   .orch-head-actions .blk-icon-btn,
   .orch-modal button,
   .orch-modal .blk-btn { min-width: 44px; min-height: 44px; }

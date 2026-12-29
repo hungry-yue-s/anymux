@@ -304,4 +304,58 @@ describe('session-vault-ui debounce, out-of-order seq guard & Tab focus trap', (
     await new Promise((r) => setTimeout(r, 15));
     expect(doc.querySelector('[data-sv-list]').scrollTop).toBe(0);
   });
+
+  it('W3-CODEX-L12 + V21: invalidates in-flight search response immediately on query input/change before debounce fires and adds mobile safe-area gutters', async () => {
+    vi.useFakeTimers();
+    const pending = [];
+    const get = vi.fn((path, params) => {
+      if (path === '/api/session-vault/search' || path === '/api/session-vault/sessions') {
+        return new Promise((resolve) => { pending.push({ path, params, resolve }); });
+      }
+      return Promise.resolve({ totals: { sessions: 0 } });
+    });
+
+    const { win, doc } = bootSessionVault(get);
+    const cmd = win.PanelSlots.commands.list().find((c) => c.id === 'session-vault');
+    cmd.run();
+
+    expect(pending).toHaveLength(1);
+    pending[0].resolve({ sessions: [{ id: 's0', title: 'Initial', provider: 'claude' }] });
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Fire an active search for 'old'
+    const input = doc.querySelector('.sv-search');
+    input.value = 'old';
+    input.dispatchEvent(new win.Event('input', { bubbles: true }));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(pending).toHaveLength(2);
+    expect(pending[1].params.q).toBe('old');
+
+    // Type a newer query BEFORE 'old' resolves and BEFORE the 200ms debounce timer fires
+    input.value = 'new';
+    input.dispatchEvent(new win.Event('input', { bubbles: true }));
+    // Only 'old' and 's0' are in flight; new debounced timer hasn't fired yet
+    expect(pending).toHaveLength(2);
+
+    // Stale 'old' response arrives during debounce window -> MUST be ignored cleanly
+    pending[1].resolve({ sessions: [{ id: 'stale-old', title: 'Stale Old Match', provider: 'codex' }] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(doc.querySelector('.sv-item[data-sv-id="stale-old"]')).toBeNull();
+    expect(doc.querySelector('.sv-list').textContent).not.toContain('Stale Old Match');
+
+    // Also test direct 'change' (without preceding 'input') invalidates in-flight search
+    await vi.advanceTimersByTimeAsync(200);
+    expect(pending).toHaveLength(3);
+    expect(pending[2].params.q).toBe('new');
+    input.value = 'newer-change';
+    input.dispatchEvent(new win.Event('change', { bubbles: true }));
+    pending[2].resolve({ sessions: [{ id: 'stale-new', title: 'Stale New Match', provider: 'claude' }] });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(doc.querySelector('.sv-item[data-sv-id="stale-new"]')).toBeNull();
+
+    const svCss = readFileSync('plugins/session-vault/client/css/session-vault.css', 'utf8');
+    expect(svCss).toContain('padding: 12px max(16px, env(safe-area-inset-right, 0px)) 12px max(16px, env(safe-area-inset-left, 0px));');
+    expect(svCss).toContain('padding: 8px max(12px, env(safe-area-inset-right, 0px)) 8px max(12px, env(safe-area-inset-left, 0px));');
+    expect(svCss).toContain('padding: 0 max(12px, env(safe-area-inset-right, 0px)) 16px max(12px, env(safe-area-inset-left, 0px));');
+  });
 });

@@ -3665,4 +3665,52 @@ describe('MsApp Phase 1 mobile shell navigation, in-place host switching, settin
       ctx.win.close();
     }
   });
+
+  it('W3-CODEX-L5: mobile host selection drains multi-sentinel AnymuxBackStack via Router.go before committing destination hash', async () => {
+    const ctx = loadStatusShell();
+    try {
+      const { win, MsApp, Store, Router, document } = ctx;
+      win.MobileUI = { isMobile: () => true };
+      Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
+      Store.setWorkspace('local', { serverId: 'local', provider: 'tmux', sessions: [] });
+      Store.setRoute({ name: 'terminal', params: { serverId: 'local' } });
+      Router.start();
+
+      const order = [];
+      let pendingSentinels = 2;
+      win.AnymuxBackStack = {
+        drainBeforeNavigation(fn) {
+          order.push(`drain:start:${pendingSentinels}`);
+          pendingSentinels = 1;
+          order.push(`drain:end:${pendingSentinels}`);
+          fn();
+        },
+        consumePendingSentinel() {
+          if (pendingSentinels <= 0) return false;
+          pendingSentinels -= 1;
+          order.push('consume');
+          return true;
+        },
+      };
+      const closeWsSpy = vi.spyOn(win.AppShell, 'closeMobileWorkspaceSheet').mockImplementation(() => {
+        order.push('close:ws');
+      });
+      const closeHostSpy = vi.spyOn(win.AppShell, 'closeMobileHostSheet').mockImplementation(() => {
+        order.push('close:host');
+      });
+
+      const node = document.createElement('button');
+      node.dataset.serverId = 'api-linux';
+      const initialHistoryLen = win.history.length;
+      await MsApp._handleAction('mobile-workspace-select-host', node);
+
+      expect(order).toEqual(['close:ws', 'close:host', 'drain:start:2', 'drain:end:1', 'consume']);
+      expect(win.location.hash).toBe('#/terminal/api-linux');
+      expect(win.history.length).toBe(initialHistoryLen);
+      expect(closeWsSpy).toHaveBeenCalledWith({ restoreFocus: false });
+      expect(closeHostSpy).toHaveBeenCalledWith({ restoreFocus: false });
+    } finally {
+      ctx.win.close();
+    }
+  });
 });

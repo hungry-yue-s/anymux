@@ -511,4 +511,12 @@ describe('AgentQuotaTelemetry frontend twin telemetry layer', () => {
       expect(rows[1].querySelector('[data-qp-activate="account"]')).not.toBeNull();
     });
   });
+
+  it('W3-CODEX-V21 + V24: gives mobile quota chip an unclipped >=44px hit box with ::after pill and safe-area gutters on mobile popovers', () => {
+    const perfCss = readFileSync('plugins/metrics/client/css/perf-telemetry.css', 'utf8');
+    expect(CSS_SRC).toMatch(/\.topbar-quota-chip\.is-mobile\s*\{[\s\S]*?height:\s*44px;[\s\S]*?overflow:\s*visible;/);
+    expect(CSS_SRC).toMatch(/\.topbar-quota-chip\.is-mobile::after\s*\{[\s\S]*?height:\s*26px;/);
+    expect(CSS_SRC).toContain('padding: 12px max(14px, env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px));');
+    expect(perfCss).toContain('padding: 12px max(14px, env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px));');
+  });
 });

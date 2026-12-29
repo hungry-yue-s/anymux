@@ -2189,25 +2189,48 @@
       tree._touchGuardBound = true;
       var self = this;
       var holdTimer = null;
+      var clickFlushTimer = null;
       var startPos = null;
+      var flushPendingTreeSync = function () {
+        if (tree._holdingSidebarTouch || tree._awaitingTapClick) return;
+        if (!tree._pendingTreeSync) return;
+        tree._pendingTreeSync = false;
+        if (tree.isConnected && tree.id === 'ms-mobile-workspace-tree') {
+          self._renderMobileWorkspaceTree();
+        }
+      };
+      var cancelClickFlush = function () {
+        if (clickFlushTimer) {
+          global.clearTimeout(clickFlushTimer);
+          clickFlushTimer = null;
+        }
+        tree._awaitingTapClick = false;
+      };
+      var scheduleClickFlush = function (delayMs) {
+        if (clickFlushTimer) global.clearTimeout(clickFlushTimer);
+        clickFlushTimer = global.setTimeout(function () {
+          clickFlushTimer = null;
+          tree._awaitingTapClick = false;
+          flushPendingTreeSync();
+        }, delayMs);
+      };
       var clearHold = function () {
         if (holdTimer) {
           global.clearTimeout(holdTimer);
           holdTimer = null;
         }
+        cancelClickFlush();
         startPos = null;
         if (tree._holdingSidebarTouch) {
           tree._holdingSidebarTouch = false;
-          if (tree._pendingTreeSync) {
-            tree._pendingTreeSync = false;
-            self._renderMobileWorkspaceTree();
-          }
+          flushPendingTreeSync();
         }
       };
       tree.addEventListener('touchstart', function (event) {
         if (!event.touches || event.touches.length !== 1) { clearHold(); return; }
         var row = event.target && event.target.closest && event.target.closest('[data-sidebar-entity]');
         if (!row) return;
+        cancelClickFlush();
         startPos = { x: event.touches[0].clientX, y: event.touches[0].clientY };
         tree._holdingSidebarTouch = true;
         if (holdTimer) global.clearTimeout(holdTimer);
@@ -2219,7 +2242,28 @@
           clearHold();
         }
       }, { passive: true, capture: true });
-      tree.addEventListener('touchend', clearHold, { passive: true, capture: true });
+      tree.addEventListener('touchend', function () {
+        if (holdTimer) {
+          global.clearTimeout(holdTimer);
+          holdTimer = null;
+        }
+        if (!startPos) {
+          clearHold();
+          return;
+        }
+        startPos = null;
+        if (tree._holdingSidebarTouch) {
+          tree._holdingSidebarTouch = false;
+          // Defer pending tree rebuild until synthetic click dispatches to the tapped row.
+          tree._awaitingTapClick = true;
+          scheduleClickFlush(400);
+        }
+      }, { passive: true, capture: true });
+      tree.addEventListener('click', function () {
+        if (tree._awaitingTapClick || clickFlushTimer) {
+          scheduleClickFlush(0);
+        }
+      });
       tree.addEventListener('touchcancel', clearHold, { passive: true, capture: true });
     },
 
@@ -2239,7 +2283,7 @@
           && global.MsApp._sidebarContextOrigin
           && tree.contains(global.MsApp._sidebarContextOrigin)
         );
-        if (tree._holdingSidebarTouch || ctxOpenOnTree) {
+        if (tree._holdingSidebarTouch || tree._awaitingTapClick || ctxOpenOnTree) {
           tree._pendingTreeSync = true;
         } else {
           tree._pendingTreeSync = false;

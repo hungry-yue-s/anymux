@@ -3142,4 +3142,109 @@ describe('native titlebar drag regions', () => {
       vi.useRealTimers();
     }
   });
+
+  it('W3-CODEX-L8: defers pending mobile workspace tree rebuild across touchend until synthetic click completes', () => {
+    vi.useFakeTimers();
+    const ctx = loadShell();
+    const { win, Shell, Store, document: doc } = ctx;
+    try {
+      seedLocalTmux(Store);
+      Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
+      Shell.render();
+      Shell.openMobileWorkspaceSheet();
+
+      const tree = doc.getElementById('ms-mobile-workspace-tree');
+      expect(tree).not.toBeNull();
+      const targetBtn = tree.querySelector('[data-sidebar-entity="window"][data-window="@2"] .tree-item')
+        || tree.querySelector('[data-sidebar-entity="window"][data-window="@2"]');
+      expect(targetBtn).not.toBeNull();
+
+      const clickedIds = [];
+      tree.addEventListener('click', (ev) => {
+        const hit = ev.target.closest('[data-sidebar-entity="window"]');
+        if (hit && targetBtn.isConnected) clickedIds.push(hit.dataset.window);
+      });
+
+      const mkTouch = (type, x, y) => {
+        const ev = new win.Event(type, { bubbles: true, cancelable: true });
+        ev.touches = type === 'touchend' ? [] : [{ clientX: x, clientY: y }];
+        ev.changedTouches = [{ clientX: x, clientY: y }];
+        return ev;
+      };
+
+      // Finger touches down on row
+      targetBtn.dispatchEvent(mkTouch('touchstart', 50, 90));
+      expect(tree._holdingSidebarTouch).toBe(true);
+
+      // Passive workspace poll arrives while finger is down
+      Store.setWorkspace('local', {
+        serverId: 'local',
+        provider: 'tmux',
+        transport: 'local',
+        persistence: 'tmux',
+        pendingProvider: null,
+        revision: 2,
+        actions: TMUX_ACTIONS,
+        sessions: [{
+          id: '$0',
+          name: 'DataAnt',
+          active: true,
+          windows: [
+            { id: '@0', index: 1, name: '三绿', active: true, panes: [{ id: '%95', command: 'codex' }] },
+            { id: '@2', index: 2, name: '风控点总结-已刷新', active: false, panes: [{ id: '%12', command: 'fish' }] },
+          ],
+        }],
+      });
+      Shell._renderMobileWorkspaceTree();
+      expect(tree._pendingTreeSync).toBe(true);
+      expect(targetBtn.isConnected).toBe(true);
+
+      // Finger lifts: row MUST remain mounted while browser prepares synthetic click
+      targetBtn.dispatchEvent(mkTouch('touchend', 50, 90));
+      expect(tree._holdingSidebarTouch).toBe(false);
+      expect(tree._awaitingTapClick).toBe(true);
+      expect(targetBtn.isConnected).toBe(true);
+      expect(tree.textContent).not.toContain('风控点总结-已刷新');
+
+      // Synthetic click fires against still-connected tapped button
+      targetBtn.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+      expect(clickedIds).toEqual(['@2']);
+
+      // Deferred tree update flushes right after click event loop tick
+      vi.advanceTimersByTime(0);
+      expect(tree._awaitingTapClick).toBe(false);
+      expect(tree._pendingTreeSync).toBe(false);
+      expect(tree.textContent).toContain('风控点总结-已刷新');
+
+      // 400ms safety fallback flushes even if no synthetic click ever arrives
+      const refreshedBtn = tree.querySelector('[data-sidebar-entity="window"][data-window="@2"]');
+      refreshedBtn.dispatchEvent(mkTouch('touchstart', 50, 90));
+      Store.setWorkspace('local', {
+        serverId: 'local',
+        provider: 'tmux',
+        transport: 'local',
+        persistence: 'tmux',
+        pendingProvider: null,
+        revision: 3,
+        actions: TMUX_ACTIONS,
+        sessions: [{
+          id: '$0',
+          name: 'DataAnt',
+          active: true,
+          windows: [
+            { id: '@0', index: 1, name: '三绿', active: true, panes: [{ id: '%95', command: 'codex' }] },
+            { id: '@2', index: 2, name: '二次轮询更新', active: false, panes: [{ id: '%12', command: 'fish' }] },
+          ],
+        }],
+      });
+      Shell._renderMobileWorkspaceTree();
+      refreshedBtn.dispatchEvent(mkTouch('touchend', 50, 90));
+      expect(tree.textContent).not.toContain('二次轮询更新');
+      vi.advanceTimersByTime(400);
+      expect(tree.textContent).toContain('二次轮询更新');
+    } finally {
+      win.close();
+      vi.useRealTimers();
+    }
+  });
 });

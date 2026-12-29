@@ -616,9 +616,13 @@ describe('ServersPage Wave 2B cohesion, semantics and clutter purge', () => {
     expect(mobileCss).toContain('.ms-modal-backdrop:has(.sv-modal,.wt-modal,.ports-modal,.auto-modal,.orch-modal)');
     expect(mobileCss).toContain('--mobile-viewport-height');
 
-    // A-SHELL-13: sticky tabs top: 0 and .ms-content safe-area bottom padding
-    expect(mobileCss).toContain('.ms-app .tabs { position:sticky; top:0;');
-    expect(mobileCss).toContain('.status-standalone .ms-app .tabs { top:0; }');
+    // W3-VIS-5 + W3-CODEX-V15 + A-SHELL-13: sticky tabs align flush at .ms-content top edge with frosted wallpaper backing and safe-area bottom padding
+    expect(mobileCss).toContain('--ms-content-pad-top:20px;');
+    expect(mobileCss).toContain('top:calc(-1 * var(--ms-content-pad-top,20px));');
+    expect(mobileCss).toContain('margin:0 calc(-1 * var(--ms-content-pad-right,16px)) 20px calc(-1 * var(--ms-content-pad-left,16px));');
+    expect(mobileCss).toContain('.status-standalone .ms-app .tabs { top:calc(-1 * var(--ms-content-pad-top,16px)); }');
+    expect(mobileCss).toContain('html:is([data-wallpaper-active],[data-native-transparency],[data-backdrop-active]) .ms-app .tabs');
+    expect(mobileCss).toContain('background:color-mix(in srgb,var(--workspace-bg) 95%,transparent);');
     expect(mobileCss).toContain('calc(24px + env(safe-area-inset-bottom,0px))');
 
     // A-SHELL-16: sub-44px mobile touch targets & wrapping fixes
@@ -632,6 +636,11 @@ describe('ServersPage Wave 2B cohesion, semantics and clutter purge', () => {
     expect(mobileCss).toContain('.wallpaper-delete-btn');
     expect(styleCss).toContain('minmax(0, 1fr)');
     expect(styleCss).toContain('overflow-wrap: anywhere');
+
+    // W3-CODEX-V20 + V21: landscape safe-area gutters on full-width dialog/backdrop/workspace sheets
+    expect(mobileCss).toContain('padding:12px max(16px,env(safe-area-inset-right,0px)) calc(12px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));');
+    expect(mobileCss).toContain('.ms-modal-backdrop:has(.sv-modal,.wt-modal,.ports-modal,.auto-modal,.orch-modal) .ms-dialog-head');
+    expect(mobileCss).toContain('padding:12px max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));');
 
     // A-SHELL-14: legacy .ah-activity-row selector removed from style.css mobile breakpoint
     expect(styleCss).not.toContain('.ah-activity-row > span:not(.ah-session-profile)');

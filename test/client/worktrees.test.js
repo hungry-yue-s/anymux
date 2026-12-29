@@ -177,5 +177,8 @@ describe('worktrees-ui modal browse-dir close & Tab focus trap', () => {
     expect(wtCss).toContain('(pointer: coarse) and (max-height: 560px) and (max-width: 1023px)');
     expect(wtCss).not.toContain('width: 100vw');
     expect(wtCss).toContain('--mobile-viewport-height');
+    expect(wtCss).toContain('padding: 12px max(16px, env(safe-area-inset-right, 0px)) 12px max(16px, env(safe-area-inset-left, 0px));');
+    expect(wtCss).toContain('padding: 6px max(12px, env(safe-area-inset-right, 0px)) 6px max(12px, env(safe-area-inset-left, 0px));');
+    expect(wtCss).toContain('padding: 14px max(16px, env(safe-area-inset-right, 0px)) 14px max(16px, env(safe-area-inset-left, 0px));');
   });
 });

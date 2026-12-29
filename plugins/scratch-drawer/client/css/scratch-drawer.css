@@ -1061,10 +1061,15 @@ html[data-backdrop-active] .sd-header {
   .sd-resizer {
     display: none !important;
   }
-  .sd-header {
-    padding: 6px 8px;
+  .sd-header,
+  .sd-drawer.is-compact .sd-header {
+    padding: 6px max(8px, env(safe-area-inset-right, 0px)) 6px max(8px, env(safe-area-inset-left, 0px));
     gap: 4px;
     min-height: 48px;
+  }
+  .sd-panel,
+  .sd-drawer.is-compact .sd-panel {
+    padding: 10px max(12px, env(safe-area-inset-right, 0px)) 10px max(12px, env(safe-area-inset-left, 0px));
   }
   .sd-sync-status[data-tone="saved"] {
     display: none;

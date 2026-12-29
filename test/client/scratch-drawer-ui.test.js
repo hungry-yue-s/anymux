@@ -2177,4 +2177,54 @@ describe('ScratchDrawer Option B UI, triggers, keyboard, and page manifest', () 
     expect(apiCalls.post.some((c) => c.path.endsWith('/api/scratch-drawer/shell/run'))).toBe(false);
     expect(toasts.some((t) => String(t.msg).includes('剪贴板'))).toBe(true);
   });
+
+  it('W3-CODEX-L6 + V20: reconciles ScratchDrawer AnymuxBackStack entry across desktop<->mobile resize and preserves safe-area header/panel gutters', async () => {
+    let mobile = false;
+    const stackEntries = new Set();
+    const pushSpy = vi.fn((entry) => { stackEntries.add(entry.id); });
+    const removeSpy = vi.fn((id) => { stackEntries.delete(id); });
+    const hasSpy = vi.fn((id) => stackEntries.has(id));
+    const willOpenSpy = vi.fn();
+
+    const ctx = setupDrawer({
+      width: 1280,
+      height: 800,
+      beforeLoad: (w) => {
+        w.MobileUI = { isMobile: () => mobile };
+        w.AnymuxBackStack = { push: pushSpy, remove: removeSpy, has: hasSpy };
+        w.AnymuxMobileOverlay = { register: vi.fn(), willOpen: willOpenSpy };
+      },
+    });
+    const { win, doc, drawer } = ctx;
+
+    // Open on desktop: no mobile sheet, no BackStack entry pushed
+    await drawer.open();
+    expect(drawer.isOpen()).toBe(true);
+    const drawerEl = doc.querySelector('.sd-drawer');
+    expect(drawerEl).not.toBeNull();
+    expect(drawerEl.classList.contains('is-mobile-sheet')).toBe(false);
+    expect(pushSpy).not.toHaveBeenCalled();
+
+    // Resize desktop -> mobile while drawer stays open: pushes BackStack entry once
+    mobile = true;
+    Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
+    win.dispatchEvent(new win.Event('resize'));
+    expect(drawerEl.classList.contains('is-mobile-sheet')).toBe(true);
+    expect(willOpenSpy).toHaveBeenCalledWith('scratch-drawer', { level: 2 });
+    expect(pushSpy).toHaveBeenCalledTimes(1);
+    expect(pushSpy.mock.calls[0][0].id).toBe('scratch-drawer');
+    expect(stackEntries.has('scratch-drawer')).toBe(true);
+
+    // Resize mobile -> desktop while drawer stays open: removes BackStack entry cleanly
+    mobile = false;
+    Object.defineProperty(win, 'innerWidth', { value: 1280, configurable: true });
+    win.dispatchEvent(new win.Event('resize'));
+    expect(drawerEl.classList.contains('is-mobile-sheet')).toBe(false);
+    expect(removeSpy).toHaveBeenCalledWith('scratch-drawer', { fromPopstate: false });
+    expect(stackEntries.has('scratch-drawer')).toBe(false);
+
+    const sdCss = readDrawerAssets().css;
+    expect(sdCss).toContain('padding: 6px max(8px, env(safe-area-inset-right, 0px)) 6px max(8px, env(safe-area-inset-left, 0px));');
+    expect(sdCss).toContain('padding: 10px max(12px, env(safe-area-inset-right, 0px)) 10px max(12px, env(safe-area-inset-left, 0px));');
+  });
 });

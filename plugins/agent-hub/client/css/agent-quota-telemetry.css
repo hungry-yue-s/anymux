@@ -101,24 +101,88 @@
 .topbar-quota-chip.is-mobile {
   order: 1;
   position: relative;
-  height: 26px;
-  min-height: 26px;
-  padding: 0 6px;
+  isolation: isolate;
+  height: 44px;
+  min-height: 44px;
+  min-width: 44px;
+  padding: 0 9px;
+  justify-content: center;
   font-size: 11px;
+  background: transparent;
+  border-color: transparent;
+  overflow: visible;
+}
+
+.topbar-quota-chip.is-mobile > * {
+  position: relative;
+  z-index: 1;
 }
 
 .topbar-quota-chip.is-mobile::after {
   content: '';
   position: absolute;
-  inset: -9px -4px;
+  left: 2px;
+  right: 2px;
+  top: 50%;
+  height: 26px;
+  transform: translateY(-50%);
+  border-radius: var(--ui-radius-sm, 6px);
+  background: color-mix(in srgb, var(--workspace-text, var(--text-primary)) 5.5%, transparent);
+  border: 1px solid color-mix(in srgb, var(--workspace-text, var(--text-primary)) 10%, transparent);
+  pointer-events: none;
+  z-index: 0;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+:where(html[data-color-scheme="light"]) .topbar-quota-chip.is-mobile,
+:where(html[data-backdrop-active]) .topbar-quota-chip.is-mobile,
+:where(html[data-backdrop-active][data-color-scheme="light"]) .topbar-quota-chip.is-mobile,
+.topbar-quota-chip.is-mobile:hover,
+:where(html[data-backdrop-active]) .topbar-quota-chip.is-mobile:hover,
+.topbar-quota-chip.is-mobile[aria-expanded="true"] {
+  background: transparent;
+  border-color: transparent;
+}
+
+:where(html[data-color-scheme="light"]) .topbar-quota-chip.is-mobile::after {
+  background: color-mix(in srgb, var(--workspace-text, var(--text-primary)) 4.5%, transparent);
+  border-color: color-mix(in srgb, var(--workspace-text, var(--text-primary)) 11%, transparent);
+}
+
+:where(html:is([data-backdrop-active],[data-wallpaper-active],[data-native-transparency])) .topbar-quota-chip.is-mobile::after {
+  background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 84%, transparent);
+  border-color: var(--glass-hairline, color-mix(in srgb, var(--workspace-text, var(--text-primary)) 18%, transparent));
+}
+
+:where(html:is([data-backdrop-active],[data-wallpaper-active],[data-native-transparency])[data-color-scheme="light"]) .topbar-quota-chip.is-mobile::after {
+  background: color-mix(in srgb, #ffffff 82%, var(--workspace-panel, #f8f9fb));
+  border-color: var(--glass-hairline, color-mix(in srgb, var(--workspace-text, var(--text-primary)) 18%, transparent));
+}
+
+.topbar-quota-chip.is-mobile:hover::after {
+  background: color-mix(in srgb, var(--workspace-text, var(--text-primary)) 10%, transparent);
+  border-color: color-mix(in srgb, var(--workspace-text, var(--text-primary)) 16%, transparent);
+}
+
+.topbar-quota-chip.is-mobile[aria-expanded="true"]::after {
+  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 16%, transparent);
+  border-color: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 46%, transparent);
 }
 
 .mobile-header:has(.seam-mobile-header-switcher) .topbar-quota-chip.is-mobile {
   flex: 0 0 auto;
-  border-radius: 999px;
-  padding: 0 5px;
+  padding: 0 8px;
   font-size: 10.5px;
-  overflow: hidden;
+  overflow: visible;
+}
+
+.mobile-header:has(.seam-mobile-header-switcher) .topbar-quota-chip.is-mobile::after {
+  border-radius: 999px;
+}
+
+.topbar-quota-chip.is-mobile .quota-alert-dot {
+  top: 10px;
+  right: 6px;
 }
 
 .quota-seg {
@@ -523,7 +587,7 @@ html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-acti
     max-height: min(82dvh, calc(var(--mobile-viewport-height, 100dvh) - env(safe-area-inset-top, 0px) - 24px));
     z-index: var(--z-mobile-sheet, 12500);
     border-radius: 16px 16px 0 0;
-    padding: 12px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+    padding: 12px max(14px, env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px));
   }
 
   .blk-menu.quota-popover.is-sheet .qp-server-select {

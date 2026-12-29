@@ -239,6 +239,10 @@
     overflow: hidden;
   }
 
+  html.mobile-keyboard-open .notification-panel.notification-mobile-sheet {
+    max-height: var(--mobile-viewport-height, 100dvh);
+  }
+
   .notification-panel.notification-mobile-sheet::before {
     content: none;
   }
@@ -265,14 +269,16 @@
 
   .notification-mobile-sheet .notification-panel-header {
     flex: 0 0 auto;
-    padding: 6px 8px 8px 16px;
+    padding: 6px max(8px, env(safe-area-inset-right, 0px)) 8px max(16px, env(safe-area-inset-left, 0px));
     background: transparent;
     border-bottom: 1px solid var(--border-subtle);
   }
 
   .notification-mobile-sheet .notification-needs-you {
     flex: 0 1 auto;
+    min-height: 0;
     max-height: 55%;
+    padding: 8px max(12px, env(safe-area-inset-right, 0px)) 10px max(12px, env(safe-area-inset-left, 0px));
     overflow-y: auto;
     overscroll-behavior: contain;
   }
@@ -284,9 +290,15 @@
     overscroll-behavior: contain;
   }
 
+  .notification-mobile-sheet .notification-empty {
+    padding-left: max(24px, env(safe-area-inset-left, 0px));
+    padding-right: max(24px, env(safe-area-inset-right, 0px));
+  }
+
   html.mobile-keyboard-open .notification-mobile-sheet .notification-needs-you {
     max-height: none;
     flex: 1 1 auto;
+    min-height: 0;
   }
 
   html.mobile-keyboard-open .notification-mobile-sheet.has-pending-needs-you .notification-list,
@@ -302,6 +314,8 @@
 
   .notification-mobile-sheet .notification-item {
     min-height: 44px;
+    padding-left: max(14px, env(safe-area-inset-left, 0px));
+    padding-right: max(14px, env(safe-area-inset-right, 0px));
     display: flex;
     flex-direction: column;
     justify-content: center;

@@ -503,6 +503,7 @@
 
     function scheduleSearch() {
       clearSearchTimer();
+      ++searchSeq;
       searchTimer = setTimeout(function () {
         searchTimer = null;
         refreshList();
@@ -517,6 +518,14 @@
       refreshList();
     });
     modal.querySelector('[data-sv-query]').addEventListener('input', function () {
+      lastUiState.query = searchInput.value;
+      lastUiState.scrollTop = 0;
+      pendingRestoreScrollTop = 0;
+      if (listEl) listEl.scrollTop = 0;
+      scheduleSearch();
+    });
+    modal.querySelector('[data-sv-query]').addEventListener('change', function () {
+      if (searchInput.value === lastUiState.query) return;
       lastUiState.query = searchInput.value;
       lastUiState.scrollTop = 0;
       pendingRestoreScrollTop = 0;

@@ -148,9 +148,18 @@
   .ms-app .mobile-pane-strip .pane-pill.active { background:var(--workspace-hover); color:var(--workspace-accent); }
   .ms-app .mobile-pane-strip .pane-pill.active::after { display:none; }
   .ms-app .ms-content {
+    --ms-content-pad-top:20px;
+    --ms-content-pad-left:max(16px,env(safe-area-inset-left,0px));
+    --ms-content-pad-right:max(16px,env(safe-area-inset-right,0px));
     width:100%; max-width:100%; flex:1 1 auto; min-height:0; min-width:0;
-    padding:20px max(16px,env(safe-area-inset-right,0px)) calc(24px + env(safe-area-inset-bottom,0px)) max(16px,env(safe-area-inset-left,0px));
+    padding:var(--ms-content-pad-top) var(--ms-content-pad-right) calc(24px + env(safe-area-inset-bottom,0px)) var(--ms-content-pad-left);
     overflow:auto; overscroll-behavior:contain; scrollbar-gutter:auto;
+  }
+  .status-standalone .ms-app .ms-content {
+    --ms-content-pad-top:16px;
+    --ms-content-pad-left:max(16px,env(safe-area-inset-left,0px));
+    --ms-content-pad-right:max(16px,env(safe-area-inset-right,0px));
+    padding:var(--ms-content-pad-top) var(--ms-content-pad-right) calc(16px + env(safe-area-inset-bottom,0px)) var(--ms-content-pad-left);
   }
   .ms-app.mode-terminal .ms-content.terminal-mode { height:auto; padding:0; overflow:hidden; }
   .ms-app .terminal-stage,.ms-app .terminal-stage .terminal-view { height:100%; min-height:0; max-width:100%; }
@@ -166,18 +175,21 @@
   }
   html[data-wallpaper-active] .ms-app .mobile-header::before {
     content:""; position:absolute; inset:0; z-index:-1; pointer-events:none;
-    background:linear-gradient(180deg,rgba(255,255,255,.055),transparent),color-mix(in srgb,var(--workspace-sidebar) var(--anymux-sidebar-alpha,24%),transparent);
+    background:linear-gradient(180deg,rgba(255,255,255,.055),transparent),color-mix(in srgb,var(--workspace-sidebar) var(--anymux-mobile-chrome-alpha,72%),transparent);
     backdrop-filter:blur(var(--glass-chrome-blur,16px)) saturate(var(--glass-chrome-sat,165%)) brightness(var(--glass-chrome-bright,1.05));
     -webkit-backdrop-filter:blur(var(--glass-chrome-blur,16px)) saturate(var(--glass-chrome-sat,165%)) brightness(var(--glass-chrome-bright,1.05));
   }
   html[data-wallpaper-active][data-color-scheme="light"] .ms-app .mobile-header::before {
-    background:linear-gradient(180deg,rgba(255,255,255,.34),transparent),color-mix(in srgb,var(--workspace-sidebar) var(--anymux-sidebar-alpha,28%),transparent);
+    background:linear-gradient(180deg,rgba(255,255,255,.34),transparent),color-mix(in srgb,var(--workspace-sidebar) var(--anymux-mobile-chrome-alpha,78%),transparent);
   }
   html[data-native-transparency] .ms-app .mobile-header {
-    background:color-mix(in srgb,var(--workspace-sidebar) 14%,transparent);
+    background:color-mix(in srgb,var(--workspace-sidebar) 72%,transparent);
     backdrop-filter:none;
     -webkit-backdrop-filter:none;
     border-color:var(--glass-hairline);
+  }
+  html[data-native-transparency][data-color-scheme="light"] .ms-app .mobile-header {
+    background:color-mix(in srgb,var(--workspace-sidebar) 78%,transparent);
   }
   html[data-wallpaper-active] .mobile-host-pill,
   html[data-wallpaper-active] .ms-mobile-sheet-nav button,
@@ -399,7 +411,14 @@
   .mobile-server-operations summary::-webkit-details-marker { display:none; }
   .mobile-server-operations>div { position:absolute; z-index:35; right:0; top:48px; min-width:160px; display:grid; gap:4px; padding:8px; border:1px solid var(--workspace-line-strong); border-radius:var(--radius-float,12px); background:color-mix(in srgb,var(--workspace-panel) 84%,transparent); backdrop-filter:blur(16px) saturate(160%); -webkit-backdrop-filter:blur(16px) saturate(160%); box-shadow:var(--ui-shadow-md); }
   html[data-color-scheme="light"] .mobile-server-operations>div { background:color-mix(in srgb,var(--workspace-panel) 88%,rgba(255,255,255,.24)); }
-  .ms-app .tabs { position:sticky; top:0; z-index:20; display:flex; flex-wrap:nowrap; gap:4px; margin:0 0 24px; padding:8px 0; overflow-x:auto; scrollbar-width:none; background:var(--workspace-bg); border:0; }
+  .ms-app .tabs {
+    position:sticky; top:calc(-1 * var(--ms-content-pad-top,20px)); z-index:20;
+    display:flex; flex-wrap:nowrap; gap:4px;
+    margin:0 calc(-1 * var(--ms-content-pad-right,16px)) 20px calc(-1 * var(--ms-content-pad-left,16px));
+    padding:8px var(--ms-content-pad-right,16px) 8px var(--ms-content-pad-left,16px);
+    overflow-x:auto; scrollbar-width:none;
+    background:var(--workspace-bg); border:0; border-bottom:1px solid var(--workspace-line); border-radius:0;
+  }
   .mobile-settings-nav { display:none!important; }
   .ms-mobile-settings-home { display:flex; flex-direction:column; gap:18px; padding-bottom:calc(16px + env(safe-area-inset-bottom,0px)); }
   .ms-settings-group { display:flex; flex-direction:column; gap:8px; }
@@ -477,12 +496,20 @@
   .ms-mobile-account-card .workspace-missing-actions .ms-btn.danger { width:100%; min-height:46px; justify-content:center; }
   .ms-terminal-reset-actions { display:flex; flex-wrap:wrap; gap:8px; }
   .ms-terminal-reset-actions .ms-btn { flex:1 1 auto; }
-  .status-standalone .ms-app .tabs { top:0; }
+  .status-standalone .ms-app .tabs { top:calc(-1 * var(--ms-content-pad-top,16px)); }
   .ms-app .tab,.mobile-settings-nav button { flex:1 0 auto; min-height:44px; padding:8px 12px; border:0; border-radius:12px; background:none; color:var(--workspace-muted); font:inherit; font-size:13px; text-align:center; white-space:nowrap; }
   .ms-app .tab.active,.mobile-settings-nav button[aria-current="page"] { color:var(--workspace-accent); background:var(--workspace-hover); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--workspace-accent) 45%,transparent); font-weight:600; }
-  html:is([data-wallpaper-active],[data-native-transparency]) .ms-app .tabs,
+  html:is([data-wallpaper-active],[data-native-transparency],[data-backdrop-active]) .ms-app .tabs {
+    background:color-mix(in srgb,var(--workspace-bg) 95%,transparent);
+    backdrop-filter:blur(max(14px,var(--anymux-sidebar-blur,16px))) saturate(var(--anymux-wp-saturate,135%));
+    -webkit-backdrop-filter:blur(max(14px,var(--anymux-sidebar-blur,16px))) saturate(var(--anymux-wp-saturate,135%));
+    border:0;
+    border-bottom:1px solid color-mix(in srgb,var(--workspace-line) 75%,transparent);
+    border-radius:0;
+    padding:8px var(--ms-content-pad-right,16px) 8px var(--ms-content-pad-left,16px);
+  }
   html:is([data-wallpaper-active],[data-native-transparency]) .mobile-settings-nav {
-    background:color-mix(in srgb,var(--workspace-bg) 58%,transparent);
+    background:color-mix(in srgb,var(--workspace-bg) 95%,transparent);
     backdrop-filter:blur(14px) saturate(var(--anymux-wp-saturate,135%));
     -webkit-backdrop-filter:blur(14px) saturate(var(--anymux-wp-saturate,135%));
     border:1px solid color-mix(in srgb,var(--workspace-line) 70%,transparent);
@@ -570,7 +597,23 @@
     padding-top:env(safe-area-inset-top,0px); padding-bottom:0; background:var(--workspace-panel); color:var(--workspace-text);
     box-shadow:var(--ui-shadow-sheet,var(--ui-shadow-md));
   }
-  .notification-mobile-sheet .notification-panel-header { padding:12px 16px; }
+  html.mobile-keyboard-open .notification-panel.notification-mobile-sheet {
+    max-height:var(--mobile-viewport-height,100dvh);
+  }
+  .notification-mobile-sheet .notification-panel-header {
+    padding:12px max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));
+  }
+  .notification-mobile-sheet .notification-needs-you {
+    padding:8px max(12px,env(safe-area-inset-right,0px)) 10px max(12px,env(safe-area-inset-left,0px));
+  }
+  .notification-mobile-sheet .notification-item {
+    padding-left:max(14px,env(safe-area-inset-left,0px));
+    padding-right:max(14px,env(safe-area-inset-right,0px));
+  }
+  .notification-mobile-sheet .notification-empty {
+    padding-left:max(24px,env(safe-area-inset-left,0px));
+    padding-right:max(24px,env(safe-area-inset-right,0px));
+  }
   .notification-mobile-sheet .notification-panel-title { display:flex; align-items:center; gap:8px; }
   .notification-mobile-sheet .notification-panel-title>svg { width:18px; height:18px; fill:none; stroke:currentColor; stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; }
   .notification-mobile-sheet .notification-clear-btn { min-height:44px; }
@@ -580,7 +623,7 @@
     z-index:var(--z-mobile-dialog,14000);
     top:var(--mobile-viewport-top,0px); bottom:auto;
     height:var(--mobile-viewport-height,100dvh);
-    padding:12px;
+    padding:max(12px,env(safe-area-inset-top,0px)) max(12px,env(safe-area-inset-right,0px)) max(12px,env(safe-area-inset-bottom,0px)) max(12px,env(safe-area-inset-left,0px));
   }
   .ms-modal-backdrop:has(.sv-modal,.wt-modal,.ports-modal,.auto-modal,.orch-modal) {
     padding:0;
@@ -597,6 +640,12 @@
   }
   .ms-modal-backdrop:has(.sv-modal,.wt-modal,.ports-modal,.auto-modal,.orch-modal) .ms-modal {
     max-height:calc(var(--mobile-viewport-height,100dvh) - env(safe-area-inset-top,0px));
+  }
+  .ms-modal-backdrop:has(.sv-modal,.wt-modal,.ports-modal,.auto-modal,.orch-modal) .ms-dialog-head {
+    padding:12px max(16px,env(safe-area-inset-right,0px)) 12px max(16px,env(safe-area-inset-left,0px));
+  }
+  .ms-modal-backdrop:has(.sv-modal,.wt-modal,.ports-modal,.auto-modal,.orch-modal) .ms-dialog-body {
+    padding:14px max(16px,env(safe-area-inset-right,0px)) 14px max(16px,env(safe-area-inset-left,0px));
   }
   .quota-setting-row { flex-direction:column; align-items:stretch; gap:10px; }
   .quota-setting-pills { width:100%; }
@@ -711,6 +760,7 @@ html.mobile-keyboard-open .cmd-palette-is-mobile .cmd-palette-item { min-height:
   html[data-wallpaper-active][data-color-scheme="light"] .ms-app .mobile-header,
   html[data-wallpaper-active][data-color-scheme="light"] .ms-app .mobile-header::before,
   html[data-native-transparency] .ms-app .mobile-header,
+  html[data-native-transparency][data-color-scheme="light"] .ms-app .mobile-header,
   html[data-wallpaper-active] .ms-mobile-workspace-sheet,
   html[data-wallpaper-active][data-color-scheme="light"] .ms-mobile-workspace-sheet {
     background:var(--workspace-sidebar);
@@ -723,7 +773,7 @@ html.mobile-keyboard-open .cmd-palette-is-mobile .cmd-palette-item { min-height:
     backdrop-filter:none;
     -webkit-backdrop-filter:none;
   }
-  html:is([data-wallpaper-active],[data-native-transparency]) .ms-app .tabs,
+  html:is([data-wallpaper-active],[data-native-transparency],[data-backdrop-active]) .ms-app .tabs,
   html:is([data-wallpaper-active],[data-native-transparency]) .mobile-settings-nav {
     background:var(--workspace-bg);
     backdrop-filter:none;

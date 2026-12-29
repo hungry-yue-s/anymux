@@ -917,12 +917,29 @@ var Theme = (function () {
   var mobileWidthMedia = null;
   var mobileCoarseMedia = null;
   var mobileMediaMatches = false;
+  var themeInitialized = false;
+  var lastAppliedProfile = null;
 
   function refreshMobileMediaMatch() {
     mobileMediaMatches = Boolean(
       (mobileWidthMedia && mobileWidthMedia.matches)
       || (mobileCoarseMedia && mobileCoarseMedia.matches)
     );
+  }
+
+  function handleDeviceProfileChange() {
+    refreshMobileMediaMatch();
+    if (!themeInitialized) return;
+    var nextProfile = getDeviceProfileKey();
+    if (nextProfile === lastAppliedProfile) return;
+    previewThemeId = null;
+    state.terminal = stripTerminalMeta(activeTerminal(nextProfile));
+    applyThemeInternal(getCurrent(), { persist: false, sync: false, notifyNative: false });
+    dispatchEventSafe('tmux-glass-change');
+    dispatchEventSafe('tmux-transparency-change');
+    dispatchEventSafe('tmux-wallpaper-change', { wallpaper: getWallpaper() });
+    dispatchEventSafe('tmux-typography-change', { typography: getTerminalTypography() });
+    dispatchEventSafe('anymux-appearance-change');
   }
 
   function bindMobileMediaListeners() {
@@ -942,9 +959,9 @@ var Theme = (function () {
       var addListener = function (mql) {
         if (!mql) return;
         if (typeof mql.addEventListener === 'function') {
-          mql.addEventListener('change', refreshMobileMediaMatch);
+          mql.addEventListener('change', handleDeviceProfileChange);
         } else if (typeof mql.addListener === 'function') {
-          mql.addListener(refreshMobileMediaMatch);
+          mql.addListener(handleDeviceProfileChange);
         }
       };
       addListener(mobileWidthMedia);
@@ -1710,6 +1727,9 @@ var Theme = (function () {
     root.style.setProperty('--anymux-wp-scrim', 'rgba(' + bgRgb.join(', ') + ', ' + (optical.terminalTint / 100).toFixed(3) + ')');
     root.style.setProperty('--anymux-wp-noise-opacity', (optical.noiseOpacity / 100).toFixed(3));
     root.style.setProperty('--anymux-sidebar-alpha', optical.sidebarTint + '%');
+    var isLightScheme = compiled.colorScheme === 'light';
+    var mobileChromeFloor = optical.blurRadius > 0 ? (isLightScheme ? 72 : 66) : (isLightScheme ? 84 : 80);
+    root.style.setProperty('--anymux-mobile-chrome-alpha', Math.max(optical.sidebarTint, mobileChromeFloor) + '%');
     root.style.setProperty('--anymux-sidebar-blur', (optical.blurRadius > 0 ? Math.max(16, Math.round(optical.blurRadius * 0.85)) : 0) + 'px');
     root.style.setProperty('--anymux-float-blur', (optical.blurRadius > 0 ? Math.max(22, Math.min(40, Math.round(optical.blurRadius * 1.35))) : 0) + 'px');
     root.style.setProperty('--anymux-pane-inactive-dim', typo.inactivePaneDim + '%');
@@ -1782,6 +1802,7 @@ var Theme = (function () {
     root.setAttribute('data-theme', resolved);
     root.style.colorScheme = t.colorScheme;
     root.setAttribute('data-color-scheme', t.colorScheme);
+    lastAppliedProfile = getDeviceProfileKey();
     applyVisualBackdrop(resolved);
 
     if (opts.persist !== false) {
@@ -2604,6 +2625,13 @@ var Theme = (function () {
   // Apply saved theme immediately on load without bumping updatedAt or pushing to server.
   applyThemeInternal(getCurrent(), { persist: false, sync: false, notifyNative: false });
   applyNativeAppearance(false);
+  themeInitialized = true;
+  lastAppliedProfile = getDeviceProfileKey();
+
+  if (typeof window.addEventListener === 'function') {
+    window.addEventListener('anymux:mobile-viewport-changed', handleDeviceProfileChange);
+    window.addEventListener('resize', handleDeviceProfileChange);
+  }
 
   if (typeof window.matchMedia === 'function') {
     try {

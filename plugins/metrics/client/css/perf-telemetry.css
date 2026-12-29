@@ -1098,7 +1098,7 @@ body.fp-side-open .topbar-perf-chip.is-off .perf-ico,
     max-height: min(82dvh, calc(var(--mobile-viewport-height, 100dvh) - env(safe-area-inset-top, 0px) - 24px));
     z-index: var(--z-mobile-sheet, 12500);
     border-radius: 16px 16px 0 0;
-    padding: 12px 14px calc(14px + env(safe-area-inset-bottom, 0px));
+    padding: 12px max(14px, env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px));
   }
 
   .blk-menu.perf-popover.is-sheet .blk-btn-small.perf-pop-close {

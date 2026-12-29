@@ -2741,6 +2741,32 @@
     }
   }
 
+  function reconcileBackStack(mobile, opts) {
+    if (mobile) {
+      if (!isOpenFlag) return;
+      ensureMobileOverlayRegistered();
+      if (!(opts && opts.skipWillOpen) && global.AnymuxMobileOverlay && typeof global.AnymuxMobileOverlay.willOpen === 'function') {
+        global.AnymuxMobileOverlay.willOpen('scratch-drawer', { level: 2 });
+      }
+      if (global.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
+        if (typeof global.AnymuxBackStack.has !== 'function' || !global.AnymuxBackStack.has('scratch-drawer')) {
+          global.AnymuxBackStack.push({
+            id: 'scratch-drawer',
+            level: 2,
+            label: '便签',
+            onBack: function (info) {
+              close({ fromPopstate: Boolean(info && info.source === 'popstate') });
+            },
+          });
+        }
+      }
+      return;
+    }
+    if (global.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
+      global.AnymuxBackStack.remove('scratch-drawer', { fromPopstate: false });
+    }
+  }
+
   var mobileOverlayRegistered = false;
   function ensureMobileOverlayRegistered() {
     if (mobileOverlayRegistered) return;
@@ -2818,15 +2844,8 @@
     renderFromState();
     syncOpenClasses();
 
-    if (global.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
-      global.AnymuxBackStack.push({
-        id: 'scratch-drawer',
-        level: 2,
-        label: '便签',
-        onBack: function (info) {
-          close({ fromPopstate: Boolean(info && info.source === 'popstate') });
-        },
-      });
+    if (isMobileViewport(global.document)) {
+      reconcileBackStack(true, { skipWillOpen: true });
     }
 
     if (requestedTab && VALID_TABS.has(requestedTab) && !opts.skipPersistTab && (!hasServerState || requestedTab !== prevActiveTab)) {
@@ -3523,6 +3542,7 @@
         if (drawerEl.classList.contains('is-mobile-sheet') !== mobile) {
           renderFromState();
           syncOpenClasses();
+          reconcileBackStack(mobile);
           return;
         }
         if (mobile) {

@@ -501,6 +501,48 @@
     }
   }
 
+  function renderErrorBanner() {
+    if (!state.error) return '';
+    return '<div class="roam-banner roam-banner-alert" role="alert" data-roam-error-banner="1">'
+      + '<div class="roam-banner-text">刷新失败：' + esc(state.error) + '</div>'
+      + '</div>';
+  }
+
+  function renderMobileLatencyText() {
+    return typeof state.latencyMs === 'number' ? (state.latencyMs + ' ms') : '待检测';
+  }
+
+  function patchRefreshInPlace(host) {
+    if (!host || !state.status) return false;
+    var root = host.querySelector('.roam-root');
+    if (!root) return false;
+    var isMob = isMobile();
+    if (root.classList.contains('roam-mobile') !== isMob) return false;
+
+    var refreshBtn = host.querySelector('[data-roam-action="refresh"]');
+    if (refreshBtn) refreshBtn.disabled = Boolean(state.loading);
+
+    var errorSlot = host.querySelector('[data-roam-error-slot="1"]');
+    if (errorSlot) errorSlot.innerHTML = renderErrorBanner();
+
+    var statusSlot = host.querySelector('[data-roam-status-slot="1"]');
+    if (statusSlot) statusSlot.innerHTML = renderStatusStrip(state.status);
+
+    var allowlistSlot = host.querySelector('[data-roam-allowlist-slot="1"]');
+    if (allowlistSlot) allowlistSlot.innerHTML = renderAllowlistBanner(state.status);
+
+    var latencyEl = host.querySelector('[data-roam-latency="1"]');
+    if (latencyEl) latencyEl.textContent = renderMobileLatencyText();
+
+    return true;
+  }
+
+  function hasFocusedFormControl(host) {
+    var doc = global.document;
+    var active = doc && doc.activeElement;
+    return Boolean(host && active && host.contains(active) && active.matches && active.matches('input, textarea, select'));
+  }
+
   function renderInto(host) {
     if (!host || (host._roamWasConnected && !host.isConnected)) return;
     captureDrafts(host);
@@ -513,7 +555,7 @@
     if (!state.status) {
       host.innerHTML = '<div class="roam-root"><div class="intro roam-head"><h2>手机与漫游</h2>'
         + '<button type="button" class="ms-btn" data-roam-action="refresh">重试</button></div>'
-        + '<div class="ms-card" style="padding:18px">' + esc(state.error || '未能读取漫游连接状态') + '</div></div>';
+        + '<div class="ms-card" role="alert" data-roam-error-banner="1" style="padding:18px">' + esc(state.error || '未能读取漫游连接状态') + '</div></div>';
       return;
     }
 
@@ -532,7 +574,8 @@
       host.innerHTML = '<div class="roam-root roam-mobile">'
         + '<div class="intro roam-head"><h2>手机连接与证书</h2>'
         + '<button type="button" class="ms-btn" data-roam-action="refresh"' + (state.loading ? ' disabled' : '') + '>刷新</button></div>'
-        + renderAllowlistBanner(s)
+        + '<div data-roam-error-slot="1">' + renderErrorBanner() + '</div>'
+        + '<div data-roam-allowlist-slot="1">' + renderAllowlistBanner(s) + '</div>'
         + renderMobileHero(s)
         + '<details class="roaming-host-wizard-fold"' + (state.hostWizardOpen ? ' open' : '') + '>'
         + '<summary class="roaming-host-wizard-summary">'
@@ -540,7 +583,7 @@
         + '<span class="roaming-host-wizard-hint">证书签发 · DuckDNS · 跳转页 · 配对二维码</span>'
         + '</summary>'
         + '<div class="roaming-host-wizard-body">'
-        + renderStatusStrip(s)
+        + '<div data-roam-status-slot="1">' + renderStatusStrip(s) + '</div>'
         + wizardHtml
         + '</div>'
         + '</details>'
@@ -571,8 +614,9 @@
     host.innerHTML = '<div class="roam-root">'
       + '<div class="intro roam-head"><h2>手机与漫游</h2>'
       + '<button type="button" class="ms-btn" data-roam-action="refresh"' + (state.loading ? ' disabled' : '') + '>刷新状态</button></div>'
-      + renderStatusStrip(s)
-      + renderAllowlistBanner(s)
+      + '<div data-roam-error-slot="1">' + renderErrorBanner() + '</div>'
+      + '<div data-roam-status-slot="1">' + renderStatusStrip(s) + '</div>'
+      + '<div data-roam-allowlist-slot="1">' + renderAllowlistBanner(s) + '</div>'
       + wizardHtml
       + '</div>';
     var nextEnabled = host.querySelector('#roam-duck-enabled');
@@ -665,8 +709,11 @@
     var seq = ++refreshSeq;
     state.loading = true;
     state.error = '';
-    renderInto(host);
+    if (!state.status || !patchRefreshInPlace(host)) {
+      renderInto(host);
+    }
     var startedAt = global.performance && typeof global.performance.now === 'function' ? global.performance.now() : Date.now();
+    var failed = false;
     try {
       var nextStatus = await global.Api.get('/api/roaming/status');
       if (seq !== refreshSeq || (host._roamWasConnected && !host.isConnected)) return;
@@ -678,12 +725,17 @@
       }
     } catch (err) {
       if (seq !== refreshSeq || (host._roamWasConnected && !host.isConnected)) return;
+      failed = true;
       state.latencyMs = null;
       state.error = (err && err.message) || '未能读取漫游连接状态';
     } finally {
       if (seq !== refreshSeq || (host._roamWasConnected && !host.isConnected)) return;
       state.loading = false;
-      renderInto(host);
+      if (state.status && (failed || hasFocusedFormControl(host))) {
+        if (!patchRefreshInPlace(host)) renderInto(host);
+      } else {
+        renderInto(host);
+      }
     }
   }
 
