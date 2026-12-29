@@ -1,7 +1,7 @@
 import { createViewStore, newId, validateWindowTarget } from './model.js';
 import { SeamWindowSession } from './seam-window-session.js';
 import { TileRegistry, TILE_KIND_META, isDockableTileKind, parseTilePayload } from './tile-registry.js';
-import { openPanePicker, PANE_PICKER_KINDS } from './pane-picker.js';
+import { closeActivePanePicker, openPanePicker, PANE_PICKER_KINDS } from './pane-picker.js';
 import { openHistory } from './history.js';
 import { registerWorkbenchShell } from './shell.js';
 import { STAGE_MODE_ICONS, STAGE_MODE_LABELS } from './stage-view.js';
@@ -337,24 +337,44 @@ export function createWorkbench(global, options = {}) {
     promptingPaneChoice = true;
     try {
       const cur = context();
+      const openOwner = mounted;
+      const openGeneration = generation;
+      const openServerId = cur.serverId || 'local';
+      const openWindowId = cur.windowId || '';
+      const openInstanceId = openOwner?.session?.target?.instanceId || viewNow()?.instanceId || '';
       const targetPane = options.paneId || cur.paneId || null;
-      const paneMeta = targetPane ? mounted?.session?.getPaneMeta?.(targetPane) : null;
+      const paneMeta = targetPane ? openOwner?.session?.getPaneMeta?.(targetPane) : null;
       const dockTabs = typeof global.FilePreview?.listDockTabs === 'function'
         ? global.FilePreview.listDockTabs()
         : [];
+      const consumedAnchor = openOwner?.session?.consumeInteractiveAnchor?.() || null;
+      const fallbackActive = (doc.activeElement && doc.activeElement !== doc.body && doc.activeElement !== doc.documentElement)
+        ? doc.activeElement
+        : null;
       const choice = await openPanePicker(global, {
         title: options.title || '新建 / 分窗',
+        mode: options.mode || undefined,
+        anchorEl: options.anchorEl || consumedAnchor || fallbackActive,
         defaultDirection: options.defaultDirection || 'horizontal',
         defaultKind: options.defaultKind || 'terminal',
         allowStandalone: Boolean(options.allowStandalone),
         hidePlacement: Boolean(options.hidePlacement),
-        serverId: cur.serverId || 'local',
+        hideAgents: Boolean(options.hideAgents || options.mode === 'switch'),
+        serverId: openServerId,
         paneId: targetPane,
         cwd: options.cwd || paneMeta?.cwd || cur.cwd || '',
         dockTabs,
         defaultPayload: options.defaultPayload || null,
         maxLabelLen: PANE_LABEL_MAX_LEN,
       });
+      const afterCtx = context();
+      const afterInst = mounted?.session?.target?.instanceId || viewNow()?.instanceId || '';
+      const stillSameContext = mounted === openOwner
+        && generation === openGeneration
+        && (afterCtx.serverId || 'local') === openServerId
+        && (afterCtx.windowId || '') === openWindowId
+        && afterInst === openInstanceId;
+      if (!stillSameContext) return null;
       if (choice === null) {
         if (!mobile()) mounted?.session?.focus?.();
         return null;
@@ -673,6 +693,7 @@ export function createWorkbench(global, options = {}) {
             title: '打开网页预览',
             defaultKind: 'browser',
             hidePlacement: true,
+            hideAgents: true,
             paneId: targetPane,
           });
           if (!choice) return null;
@@ -1434,10 +1455,12 @@ export function createWorkbench(global, options = {}) {
       },
       onAction: (action, detail = {}) => {
         if (mounted !== owner) return;
-        const uiInteractive = Boolean(detail.interactive) || Boolean(owner.session?.consumeInteractiveAction?.(action));
+        const uiInteractive = Boolean(owner.session?.consumeInteractiveAction?.(action)) || Boolean(detail.interactive);
+        const consumedAnchor = owner.session?.consumeInteractiveAnchor?.() || null;
+        const uiAnchor = detail.anchorEl || consumedAnchor;
         const run = async () => {
           if (action === 'add-pane') {
-            let { kind, paneId, label, mode, payload } = detail;
+            let { kind, paneId, label, mode, payload, agent } = detail;
             let resolvedDirection = null;
             if (uiInteractive) {
               const allowStandalone = Boolean(owner.session?.parkedStageSupported);
@@ -1447,6 +1470,7 @@ export function createWorkbench(global, options = {}) {
                 allowStandalone,
                 paneId,
                 defaultKind: kind || 'terminal',
+                anchorEl: uiAnchor,
               });
               if (!choice) return null;
               if (choice.action === 'promote-dock') {
@@ -1455,6 +1479,7 @@ export function createWorkbench(global, options = {}) {
               kind = choice.kind;
               label = choice.label;
               payload = choice.payload;
+              agent = choice.agent || '';
               resolvedDirection = choice.direction;
             }
             if (mobile() && kind && kind !== 'terminal') {
@@ -1479,7 +1504,7 @@ export function createWorkbench(global, options = {}) {
               if (kind && kind !== 'terminal') {
                 return api.splitRich({ direction: 'horizontal', paneId, kind, payload, label, skipPicker: true, ...parkedOpts });
               }
-              return api.split('horizontal', paneId, { label, skipPicker: true, ...parkedOpts });
+              return api.split('horizontal', paneId, { label, ...(agent ? { agent } : {}), skipPicker: true, ...parkedOpts });
             }
             let direction = resolvedDirection === 'vertical' || resolvedDirection === 'horizontal' ? resolvedDirection : null;
             if (!direction) {
@@ -1499,16 +1524,18 @@ export function createWorkbench(global, options = {}) {
             if (kind && kind !== 'terminal') {
               return api.splitRich({ direction, paneId, kind, payload, label, skipPicker: true });
             }
-            return api.split(direction, paneId, { label, skipPicker: true });
+            return api.split(direction, paneId, { label, ...(agent ? { agent } : {}), skipPicker: true });
           }
           if (action === 'split') {
             return api.split(detail.direction || 'horizontal', detail.paneId, {
               label: detail.label,
               interactive: uiInteractive,
+              anchorEl: uiAnchor,
               skipPicker: detail.skipPicker,
               allowStandalone: detail.allowStandalone,
               cwd: detail.cwd,
               command: detail.command,
+              agent: detail.agent,
               onBeforeRequest: () => owner.session?.recordStageSplitIntent?.(detail.direction === 'vertical' ? 'bottom' : 'right', detail.paneId),
             });
           }
@@ -1546,7 +1573,10 @@ export function createWorkbench(global, options = {}) {
             const targetPane = detail.paneId || context().paneId;
             const choice = await promptPaneChoice({
               title: '切换窗格类型',
+              mode: 'switch',
               hidePlacement: true,
+              hideAgents: true,
+              anchorEl: uiAnchor,
               defaultKind: detail.currentKind || 'terminal',
               paneId: targetPane,
               defaultPayload: detail.defaultPayload || null,
@@ -1764,6 +1794,7 @@ export function createWorkbench(global, options = {}) {
   }
   function disposeOwner(owner) {
     if (!owner) return;
+    if (owner === mounted) closeActivePanePicker(doc, { restoreFocus: false });
     owner.toolsCleanup?.(); owner.uploadCleanup?.(); for (const reader of owner.histories.values()) reader.close();
     global.clearTimeout(owner.fitTimer);
     global.clearTimeout(owner.hideTimer);
@@ -1786,6 +1817,7 @@ export function createWorkbench(global, options = {}) {
   }
   function parkOwner(owner, { exitTransition = null } = {}) {
     if (!owner) return;
+    closeActivePanePicker(doc, { restoreFocus: false });
     owner.closeDrawer?.({ syncHistory: false });
     if (owner.closeMenu) owner.closeMenu({ syncHistory: false });
     else if (owner.menu) owner.menu.open = false;
@@ -1949,6 +1981,7 @@ export function createWorkbench(global, options = {}) {
       }
       let switchedDir = null;
       if (mounted) {
+        closeActivePanePicker(doc, { restoreFocus: false });
         const prev = mounted;
         mounted = null;
         generation++;
@@ -2058,16 +2091,19 @@ export function createWorkbench(global, options = {}) {
         return item;
       };
       menu.append(
-        command('新建 / 分窗…', () => api.split('horizontal', null, { interactive: true, allowStandalone: Boolean(owner.session?.parkedStageSupported) }), { roleKey: 'new-or-split' }),
-        command('左右分割', () => api.split('horizontal', null, { interactive: true }), { desktopOnly: true }),
-        command('上下分割', () => api.split('vertical', null, { interactive: true }), { desktopOnly: true }),
+        command('新建 / 分窗…', () => api.split('horizontal', null, { interactive: true, allowStandalone: Boolean(owner.session?.parkedStageSupported), anchorEl: summary }), { roleKey: 'new-or-split' }),
+        command('左右分割', () => api.split('horizontal', null, { interactive: true, anchorEl: summary }), { desktopOnly: true }),
+        command('上下分割', () => api.split('vertical', null, { interactive: true, anchorEl: summary }), { desktopOnly: true }),
         command('切换窗格类型…', async () => {
           const cur = context();
           const curMeta = cur.paneId ? owner.session?.getPaneMeta?.(cur.paneId) : null;
           const curKind = curMeta?.kind || 'terminal';
           const choice = await promptPaneChoice({
             title: '切换窗格类型',
+            mode: 'switch',
             hidePlacement: true,
+            hideAgents: true,
+            anchorEl: summary,
             defaultKind: curKind,
             paneId: cur.paneId,
             defaultPayload: curKind !== 'terminal' ? parseTilePayload(curMeta?.payload) : null,
@@ -2343,6 +2379,8 @@ export function createWorkbench(global, options = {}) {
       generation++;
       pendingOpenViewId = null;
       pendingFocusPane = null;
+      closeActivePanePicker(doc, { restoreFocus: false });
+      generation++;
       lastRenderedStageModeSig = null;
       const prev = mounted;
       mounted = null;
@@ -2364,6 +2402,7 @@ export function createWorkbench(global, options = {}) {
       }
     },
     unmount() {
+      closeActivePanePicker(doc, { restoreFocus: false });
       flushPendingStageViewSaves({ keepalive: false });
       clearParkIdleTimer();
       generation++; const owner = mounted; mounted = null;
@@ -2380,18 +2419,26 @@ export function createWorkbench(global, options = {}) {
     },
     async split(direction = 'horizontal', targetPaneId = null, options = {}) {
       if (!['horizontal', 'vertical'].includes(direction)) throw new Error('无效分割方向');
+      const preOwner = mounted;
+      const preGeneration = generation;
+      const preCtx = context();
+      const preServerId = preCtx.serverId || 'local';
+      const preWindowId = preCtx.windowId || '';
+      const preInstanceId = preOwner?.session?.target?.instanceId || viewNow()?.instanceId || '';
       const shouldPick = options?.interactive === true
         || (options?.label === undefined && !options?.skipPicker && typeof global.showPrompt === 'function');
       let resolvedKind = 'terminal';
       let resolvedDirection = direction;
       let label = '';
       let payload = '';
+      let agent = typeof options?.agent === 'string' ? options.agent.trim() : '';
       if (shouldPick) {
-        const allowStandalone = options?.allowStandalone ?? Boolean(mounted?.session?.parkedStageSupported);
+        const allowStandalone = options?.allowStandalone ?? Boolean(preOwner?.session?.parkedStageSupported);
         const choice = await promptPaneChoice({
           title: mobile() ? '新建 / 打开' : '新建 / 分窗',
-          defaultDirection: mobile() && allowStandalone ? 'standalone' : direction,
+          defaultDirection: (options?.allowStandalone || mobile()) && allowStandalone ? 'standalone' : direction,
           allowStandalone,
+          anchorEl: options?.anchorEl || null,
           paneId: targetPaneId,
         });
         if (!choice) return null;
@@ -2405,10 +2452,19 @@ export function createWorkbench(global, options = {}) {
         resolvedDirection = choice.direction || direction;
         label = choice.label || '';
         payload = choice.payload ?? '';
+        agent = choice.agent || '';
       } else {
         const prompted = await promptPaneLabel(options?.label, { title: '新建窗格' });
         if (prompted === null) return null;
         label = prompted;
+      }
+      const afterCtx = context();
+      const afterInst = mounted?.session?.target?.instanceId || viewNow()?.instanceId || '';
+      if (mounted !== preOwner || generation !== preGeneration
+        || (afterCtx.serverId || 'local') !== preServerId
+        || (afterCtx.windowId || '') !== preWindowId
+        || afterInst !== preInstanceId) {
+        return null;
       }
       if (resolvedKind !== 'terminal') {
         if (mobile()) {
@@ -2448,7 +2504,11 @@ export function createWorkbench(global, options = {}) {
         });
       }
       const selected = await api.focusedContext();
-      if (context().key !== selected.key) throw new Error('工作台焦点已变化，请重新分窗');
+      if (mounted !== preOwner || generation !== preGeneration
+        || (selected.serverId || 'local') !== preServerId
+        || context().key !== selected.key) {
+        throw new Error('工作台焦点已变化，请重新分窗');
+      }
       const owner = mounted;
       const standaloneOpts = resolvedDirection === 'standalone' && owner?.session?.parkedStageSupported
         ? buildStandalonePaneOpts(owner)
@@ -2471,20 +2531,32 @@ export function createWorkbench(global, options = {}) {
         ...(options?.cwd ? { cwd: options.cwd } : {}),
         ...(options?.command ? { command: options.command } : {}),
         ...(label ? { label } : {}),
+        ...(agent ? { agent } : {}),
       });
       if (created?.id && shouldFocusNewPane && mounted === owner) {
         owner?.session?.confirmStageNewPane?.(created.id, { mode: effectiveMode });
+      }
+      if (created?.agentLaunchStatus === 'failed') {
+        const agentName = created.agent || agent || 'Agent';
+        notify(`窗格已创建，但启动 ${agentName} 失败，请在窗格内手动核对${created.agentLaunchError ? `：${created.agentLaunchError}` : ''}`);
       }
       return created;
     },
     async splitRich({ direction = 'horizontal', paneId = null, kind = 'browser', payload = '', label, mode, keepStage, cols, rows, cwd, command, skipPicker = false, onBeforeRequest } = {}) {
       if (!['horizontal', 'vertical'].includes(direction)) throw new Error('无效分割方向');
+      const richOwner = mounted;
+      const richGeneration = generation;
+      const richServerId = context().serverId || 'local';
       const resolvedLabel = skipPicker
         ? (typeof label === 'string' ? label.trim().slice(0, PANE_LABEL_MAX_LEN) : '')
         : await promptPaneLabel(label, { title: richPanePromptTitle(kind) });
       if (resolvedLabel === null) return null;
       const selected = await api.focusedContext();
-      if (context().key !== selected.key) throw new Error('工作台焦点已变化，请重新分窗');
+      if (mounted !== richOwner || generation !== richGeneration
+        || (selected.serverId || 'local') !== richServerId
+        || context().key !== selected.key) {
+        throw new Error('工作台焦点已变化，请重新分窗');
+      }
       const owner = mounted;
       const effectiveMode = mode === 'standalone' ? 'standalone' : 'split';
       const shouldFocusNewPane = effectiveMode === 'standalone' || mobile();
@@ -3107,6 +3179,7 @@ export function createWorkbench(global, options = {}) {
         pendingFocusPane = null;
       }
       if (mounted?.viewId === id) {
+        closeActivePanePicker(doc, { restoreFocus: false });
         generation++; const owner = mounted; mounted = null;
         pendingFocusPane = null;
         lastRenderedStageModeSig = null;

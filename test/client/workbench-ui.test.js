@@ -767,6 +767,61 @@ describe('native workbench UI', () => {
     await session.options.onAction('open-git-preview', { paneId: '%1', mode: 'replace' });
     expect(f.win.showPrompt).not.toHaveBeenCalled();
 
+    // 7. Interactive add-pane -> 1-click Agent row posts agent + label to workspace API
+    const origGet = f.win.Api.get;
+    f.win.Api.get = vi.fn(async (url) => {
+      if (String(url).includes('/api/workspace/agents')) {
+        return { agents: [{ id: 'claude', label: 'Claude Code', bin: 'claude', icon: 'claude' }] };
+      }
+      return origGet(url);
+    });
+    f.win.Api.post.mockClear();
+    const pAgent = session.options.onAction('add-pane', { paneId: '%1', interactive: true });
+    await vi.waitFor(() => {
+      expect(doc.querySelector('[data-picker-agent="claude"]')).not.toBeNull();
+    });
+    doc.querySelector('.wb-pane-picker-label').value = '修复鉴权';
+    doc.querySelector('[data-picker-agent="claude"]').click();
+    await pAgent;
+    expect(f.win.Api.post).toHaveBeenLastCalledWith('/n/dev/api/workspace/windows/%401/panes', {
+      paneId: '%1',
+      direction: 'horizontal',
+      label: '修复鉴权',
+      agent: 'claude',
+    });
+
+    // 8. agentLaunchStatus='failed' keeps created pane without retrying creation and notifies user
+    f.win.Api.post.mockClear();
+    f.win.Api.post.mockResolvedValueOnce({
+      id: '%77',
+      agent: 'claude',
+      agentLaunchStatus: 'failed',
+      agentLaunchError: 'send-keys timeout',
+    });
+    const pAgentFail = session.options.onAction('add-pane', { paneId: '%1', interactive: true });
+    await vi.waitFor(() => {
+      expect(doc.querySelector('[data-picker-agent="claude"]')).not.toBeNull();
+    });
+    doc.querySelector('[data-picker-agent="claude"]').click();
+    await expect(pAgentFail).resolves.toMatchObject({ id: '%77', agentLaunchStatus: 'failed' });
+    expect(f.win.Api.post).toHaveBeenCalledTimes(1);
+    expect(f.host.querySelector('.wb-notice')?.hidden).toBe(false);
+    expect(f.host.querySelector('.wb-notice')?.textContent).toContain('启动 claude 失败');
+
+    // 9. Switching server via render() while picker is open closes stale picker and sends ZERO writes to new server
+    const prodView = await f.api.create({ serverId: 'prod', instanceId: '99:999', sessionId: '$1', windowId: '@1', paneId: '%1' });
+    f.win.Api.post.mockClear();
+    f.win.Api.patch = vi.fn(async () => ({ ok: true }));
+    const pStale = session.options.onAction('add-pane', { paneId: '%1', interactive: true });
+    await vi.waitFor(() => {
+      expect(doc.querySelector('.wb-pane-picker-popover')).not.toBeNull();
+    });
+    await f.api.render('prod', prodView.id, { container: f.host });
+    await expect(pStale).resolves.toBeNull();
+    expect(doc.querySelector('.wb-pane-picker-popover')).toBeNull();
+    expect(f.win.Api.post).not.toHaveBeenCalled();
+    expect(f.win.Api.patch).not.toHaveBeenCalled();
+
     f.close();
   });
 

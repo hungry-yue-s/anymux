@@ -1,11 +1,12 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { execFile } from 'node:child_process';
-import { mkdtempSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
 import { WorkspaceService } from '../../lib/workspace/service.js';
+import { clearInstalledAgentsCache } from '../../lib/agent-launch/catalog.js';
 import { TMUX_ACTIONS, TmuxProvider } from '../../lib/workspace/tmux-provider.js';
 import { createTmuxApi } from '../../lib/tmux.js';
 import { ErrorCode } from '../../lib/servers/errors.js';
@@ -766,6 +767,112 @@ describe('WorkspaceService.movePane', () => {
           primaryError,
         });
       }
+    }
+  });
+
+  it('launches allowlisted agents inside interactive split & standalone panes via sendKeys without bypassing shell or exposing raw paths', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ws-agent-launch-'));
+    const binDir = join(dir, 'bin');
+    mkdirSync(binDir, { recursive: true });
+    const claudeBin = join(binDir, 'claude');
+    writeFileSync(claudeBin, '#!/bin/sh\nexit 0\n', 'utf8');
+    chmodSync(claudeBin, 0o755);
+
+    const origPath = process.env.PATH;
+    process.env.PATH = binDir;
+    clearInstalledAgentsCache();
+
+    try {
+      const calls = [];
+      const mockTmux = {
+        getServerInstance: async () => '1:1',
+        listSessions: async () => [],
+        listWindows: async () => [],
+        listPanesByWindowId: async () => [{ id: '%12', active: true, command: 'zsh', cwd: '/repo', width: 120, height: 36, index: 0 }],
+        readTree: async () => [{
+          id: '$1',
+          name: 'Work',
+          attached: true,
+          windows: 1,
+          windowList: [{
+            id: '@5',
+            index: 0,
+            name: 'main',
+            active: true,
+            width: 120,
+            height: 36,
+            panes: [{ id: '%12', index: 0, active: true, command: 'zsh', cwd: '/repo', width: 120, height: 36 }],
+          }],
+        }],
+        splitPaneReturningId: vi.fn(async (...args) => { calls.push(['split', ...args]); return '%33'; }),
+        createParkedPane: vi.fn(async (opts) => { calls.push(['parked', opts]); return { paneId: '%44', windowId: '@99' }; }),
+        swapStagePane: vi.fn(async (opts) => { calls.push(['swap', opts]); }),
+        setPaneLabel: vi.fn(async (...args) => { calls.push(['label', ...args]); }),
+        sendKeys: vi.fn(async (...args) => { calls.push(['sendKeys', ...args]); }),
+        armHostWindowProtection: vi.fn(async () => {}),
+      };
+      const wsChanges = [];
+      const ws = new WorkspaceService({ tmux: mockTmux, onChange: (rev) => wsChanges.push(rev) });
+
+      // 1. Standard split pane with agent + label
+      const splitRes = await ws.splitPane('@5', { paneId: '%12', direction: 'horizontal', label: '修鉴权', agent: 'claude' });
+      expect(splitRes).toEqual({ id: '%33', agent: 'claude', agentLaunchStatus: 'sent' });
+      expect(mockTmux.splitPaneReturningId).toHaveBeenCalledWith('%12', 'horizontal');
+      expect(calls).toEqual([
+        ['split', '%12', 'horizontal'],
+        ['label', '%33', '修鉴权'],
+        ['sendKeys', '%33', 'claude'],
+      ]);
+
+      // 2. Standalone parked mode launches agent AFTER swapStagePane so TUI starts at full size
+      calls.length = 0;
+      const standaloneRes = await ws.splitPane('@5', { paneId: '%12', mode: 'standalone', direction: 'horizontal', label: 'Agent', agent: 'claude' });
+      expect(standaloneRes).toMatchObject({ id: '%44', parked: false, physicalWindowId: '@5', agent: 'claude', agentLaunchStatus: 'sent' });
+      expect(calls[0][1]).not.toHaveProperty('command');
+      expect(calls.map((c) => c[0])).toEqual(['parked', 'swap', 'sendKeys']);
+      expect(calls[2]).toEqual(['sendKeys', '%44', 'claude']);
+
+      // 3. sendKeys failure AFTER pane creation preserves created id, bumps revision, and emits change
+      const revBeforeFail = ws.revision;
+      mockTmux.sendKeys.mockRejectedValueOnce(new Error('tmux send-keys failed'));
+      const partialFail = await ws.splitPane('@5', { paneId: '%12', direction: 'horizontal', agent: 'claude' });
+      expect(partialFail).toEqual({
+        id: '%33',
+        agent: 'claude',
+        agentLaunchStatus: 'failed',
+        agentLaunchError: 'tmux send-keys failed',
+      });
+      expect(ws.revision).toBe(revBeforeFail + 1);
+      expect(wsChanges.at(-1)).toBe(ws.revision);
+
+      // 4. Rejects unknown agent, non-terminal kind, explicit command mixing, missing sendKeys, and uninjected provider
+      await expect(ws.splitPane('@5', { direction: 'horizontal', agent: 'evil-bin' }))
+        .rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR });
+      await expect(ws.splitPane('@5', { direction: 'horizontal', kind: 'browser', agent: 'claude' }))
+        .rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR });
+      await expect(ws.splitPane('@5', { direction: 'horizontal', command: 'zsh', agent: 'claude' }))
+        .rejects.toMatchObject({ code: ErrorCode.VALIDATION_ERROR });
+
+      mockTmux.splitPaneReturningId.mockClear();
+      mockTmux.sendKeys.mockClear();
+      const noKeysProvider = new TmuxProvider({
+        tmux: { ...mockTmux, sendKeys: undefined },
+        resolveAgent: async () => ({ id: 'claude', launchCommand: 'claude' }),
+      });
+      await expect(noKeysProvider.splitPane('@5', { paneId: '%12', direction: 'horizontal', agent: 'claude' }))
+        .rejects.toMatchObject({ code: ErrorCode.UNSUPPORTED });
+      expect(mockTmux.splitPaneReturningId).not.toHaveBeenCalled();
+
+      // BasicHost reuses TmuxProvider without resolveAgent -> must refuse agent without touching Hub catalog or split
+      const basicTmuxProvider = new TmuxProvider({ tmux: mockTmux });
+      await expect(basicTmuxProvider.splitPane('@5', { paneId: '%12', direction: 'horizontal', agent: 'claude' }))
+        .rejects.toMatchObject({ code: ErrorCode.UNSUPPORTED });
+      expect(mockTmux.splitPaneReturningId).not.toHaveBeenCalled();
+      expect(mockTmux.sendKeys).not.toHaveBeenCalled();
+    } finally {
+      process.env.PATH = origPath;
+      clearInstalledAgentsCache();
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 });

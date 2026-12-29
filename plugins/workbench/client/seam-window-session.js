@@ -1170,6 +1170,15 @@ export class SeamWindowSession {
       this._requestAddPane(detail.options || {});
     });
 
+    this._listen(this.container, 'click', (event) => {
+      const anchor = event.target?.closest?.('[data-stage-action="add-pane"], [data-pane-action], button') || null;
+      this._lastClickedAnchor = anchor;
+      if (anchor) {
+        Promise.resolve().then(() => {
+          if (this._lastClickedAnchor === anchor) this._lastClickedAnchor = null;
+        });
+      }
+    }, true);
     this._bindStageMenus();
 
     const handleViewportResize = () => {
@@ -1521,6 +1530,14 @@ export class SeamWindowSession {
     });
   }
 
+  _observeNativeBodyChildSize(node) {
+    if (!this.nativeResizeObserver || !node || node.nodeType !== 1) return;
+    if (!this._nativeObservedSizeNodes) this._nativeObservedSizeNodes = new WeakSet();
+    if (this._nativeObservedSizeNodes.has(node)) return;
+    this._nativeObservedSizeNodes.add(node);
+    this.nativeResizeObserver.observe(node);
+  }
+
   _handleNativeGeometryMutations(mutations) {
     if (!this.nativeTerminal || this.parked || !this.visible || this.disposed) return;
     const body = this.global.document?.body;
@@ -1537,6 +1554,7 @@ export class SeamWindowSession {
         if (isBody) {
           if (this._isIgnoredNativeBodyChild(node)) continue;
           this._observeNativeNode(node, { childList: false });
+          this._observeNativeBodyChildSize(node);
           relevant = true;
         } else {
           if (node.matches?.(NATIVE_GEOMETRY_ANCESTOR_OVERLAY_SELECTOR)) {
@@ -1547,7 +1565,11 @@ export class SeamWindowSession {
       }
       for (const node of mutation.removedNodes || []) {
         if (node?.nodeType !== 1) continue;
-        if (isBody && this._isIgnoredNativeBodyChild(node)) continue;
+        if (isBody) {
+          if (this._isIgnoredNativeBodyChild(node)) continue;
+          this.nativeResizeObserver?.unobserve?.(node);
+          this._nativeObservedSizeNodes?.delete?.(node);
+        }
         relevant = true;
       }
     }
@@ -1558,6 +1580,7 @@ export class SeamWindowSession {
     this.nativeGeometryObserver?.disconnect();
     this.nativeResizeObserver?.disconnect();
     this._nativeObservedNodes = new WeakSet();
+    this._nativeObservedSizeNodes = new WeakSet();
     if (!this.nativeTerminal || this.parked || !this.visible || this.disposed) return;
     const doc = this.global.document;
     const body = doc?.body;
@@ -1579,6 +1602,7 @@ export class SeamWindowSession {
       for (const child of body.children || []) {
         if (!this._isIgnoredNativeBodyChild(child)) {
           this._observeNativeNode(child, { childList: false });
+          this._observeNativeBodyChildSize(child);
         }
       }
     }
@@ -3119,12 +3143,21 @@ export class SeamWindowSession {
     return { term, fitAddon };
   }
 
-  _emitUiAction(action, detail) {
+  _emitUiAction(action, detail, anchorEl = null) {
+    const token = {};
+    this._interactiveActionToken = token;
     this._interactiveAction = action;
+    this._interactiveAnchorEl = anchorEl || this._lastClickedAnchor || null;
+    this._lastClickedAnchor = null;
     try {
       return this.onAction(action, detail);
     } finally {
-      if (this._interactiveAction === action) this._interactiveAction = null;
+      this._lastClickedAnchor = null;
+      if (this._interactiveActionToken === token) {
+        this._interactiveAction = null;
+        this._interactiveAnchorEl = null;
+        this._interactiveActionToken = null;
+      }
     }
   }
 
@@ -3132,6 +3165,12 @@ export class SeamWindowSession {
     if (this._interactiveAction !== action) return false;
     this._interactiveAction = null;
     return true;
+  }
+
+  consumeInteractiveAnchor() {
+    const anchor = this._interactiveAnchorEl || null;
+    this._interactiveAnchorEl = null;
+    return anchor;
   }
 
   _clearRichPayloadTimer(entry) {
@@ -3509,8 +3548,8 @@ export class SeamWindowSession {
         return;
       }
       const action = btn.dataset.paneAction;
-      if (action === 'split-h') this._emitUiAction('split', { paneId, direction: 'horizontal' });
-      else if (action === 'split-v') this._emitUiAction('split', { paneId, direction: 'vertical' });
+      if (action === 'split-h') this._emitUiAction('split', { paneId, direction: 'horizontal' }, btn);
+      else if (action === 'split-v') this._emitUiAction('split', { paneId, direction: 'vertical' }, btn);
       else if (action === 'menu') this._openPaneRailMenu(paneId, { anchor: btn });
     });
 
@@ -3631,8 +3670,8 @@ export class SeamWindowSession {
       }
       event.stopPropagation();
       const action = btn.dataset.paneAction;
-      if (action === 'split-h') this._emitUiAction('split', { paneId, direction: 'horizontal' });
-      else if (action === 'split-v') this._emitUiAction('split', { paneId, direction: 'vertical' });
+      if (action === 'split-h') this._emitUiAction('split', { paneId, direction: 'horizontal' }, btn);
+      else if (action === 'split-v') this._emitUiAction('split', { paneId, direction: 'vertical' }, btn);
       else if (action === 'reclaim-dock') this.onAction('reclaim-dock', { paneId });
       else if (action === 'unstage') this.unstagePane(paneId);
       else if (action === 'zoom') this._togglePaneZoom(paneId);
@@ -5040,7 +5079,7 @@ export class SeamWindowSession {
     return true;
   }
 
-  _requestAddPane({ mode = 'standalone', pos = null, kind, paneId = null, interactive } = {}) {
+  _requestAddPane({ mode = 'standalone', pos = null, kind, paneId = null, interactive, anchorEl = null } = {}) {
     const resolvedKind = kind || 'terminal';
     const isInteractive = interactive !== undefined ? Boolean(interactive) : kind === undefined;
     this._pendingStageSplit = null;
@@ -5053,7 +5092,7 @@ export class SeamWindowSession {
       ...(pos ? { pos } : {}),
     };
     const request = isInteractive
-      ? this._emitUiAction('add-pane', payload)
+      ? this._emitUiAction('add-pane', payload, anchorEl)
       : this.onAction('add-pane', payload);
     if (request?.then) {
       // The REST response and the window layout can arrive in either order.
@@ -7784,9 +7823,9 @@ export class SeamWindowSession {
       addBtn.addEventListener('click', () => {
         this._closeMobilePaneDrawer();
         if (this._parkedStageSupported) {
-          this._requestAddPane({ mode: 'standalone', paneId: activeEntry.paneId, interactive: true });
+          this._requestAddPane({ mode: 'standalone', paneId: activeEntry.paneId, interactive: true, anchorEl: addBtn });
         } else {
-          this._emitUiAction('split', { direction: 'horizontal', paneId: activeEntry.paneId });
+          this._emitUiAction('split', { direction: 'horizontal', paneId: activeEntry.paneId }, addBtn);
         }
       });
 
@@ -9056,17 +9095,17 @@ export class SeamWindowSession {
       ...(pos.anchor ? { anchor: pos.anchor } : {}),
       label: '窗格操作',
       items: [
-        { id: 'split-picker', label: '新建 / 分窗…', action: () => this._emitUiAction('split', { paneId, direction: 'horizontal', allowStandalone: Boolean(this._parkedStageSupported) }) },
-        { id: 'split-h', label: '左右分窗', action: () => this._emitUiAction('split', { paneId, direction: 'horizontal' }) },
-        { id: 'split-v', label: '上下分窗', action: () => this._emitUiAction('split', { paneId, direction: 'vertical' }) },
+        { id: 'split-picker', label: '新建 / 分窗…', action: () => this._emitUiAction('split', { paneId, direction: 'horizontal', allowStandalone: Boolean(this._parkedStageSupported) }, pos.anchor) },
+        { id: 'split-h', label: '左右分窗', action: () => this._emitUiAction('split', { paneId, direction: 'horizontal' }, pos.anchor) },
+        { id: 'split-v', label: '上下分窗', action: () => this._emitUiAction('split', { paneId, direction: 'vertical' }, pos.anchor) },
         {
           id: 'switch-kind',
           label: '切换窗格类型…',
-          action: () => this.onAction('switch-pane-kind', {
+          action: () => this._emitUiAction('switch-pane-kind', {
             paneId,
             currentKind: entry?.renderedKind || 'terminal',
             defaultPayload: entry?.isRich ? parseTilePayload(entry.renderedPayload) : null,
-          }),
+          }, pos.anchor),
         },
         { id: 'split-rich-browser', label: '拆分富窗格: 网页', action: () => this.onAction('split-rich', { paneId, direction: 'horizontal', kind: 'browser' }) },
         { id: 'split-rich-doc', label: '拆分富窗格: 文档', action: () => this.onAction('split-rich', { paneId, direction: 'horizontal', kind: 'doc' }) },

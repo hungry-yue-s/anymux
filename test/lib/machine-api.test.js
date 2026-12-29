@@ -139,6 +139,30 @@ describe('machine API (node)', () => {
       expect(res.body.error.code).toBe(ErrorCode.INTERNAL);
       expect(JSON.stringify(res.body)).not.toContain('id_ed25519');
     });
+
+    it('lists installed agents via GET /api/workspace/agents and rejects POST agent splits when provider lacks agent support', async () => {
+      const fallbackRes = await request(port, 'GET', '/api/workspace/agents');
+      expect(fallbackRes.status).toBe(200);
+      expect(fallbackRes.body.data).toEqual({ agents: [] });
+
+      // BasicHost / nodes without listInstalledAgents MUST refuse POST { agent } upfront
+      const rejectRes = await request(port, 'POST', '/api/workspace/windows/%405/panes', {
+        direction: 'horizontal',
+        agent: 'codex',
+      });
+      expect(rejectRes.status).toBe(501);
+      expect(rejectRes.body.error.code).toBe(ErrorCode.UNSUPPORTED);
+      expect(workspaceService.splitPane).not.toHaveBeenCalled();
+
+      workspaceService.listInstalledAgents = vi.fn(async ({ refresh }) => ({
+        agents: [{ id: 'claude', label: 'Claude Code', bin: 'claude', icon: 'claude', refreshed: refresh }],
+      }));
+      const res = await request(port, 'GET', '/api/workspace/agents?refresh=1');
+      expect(res.status).toBe(200);
+      expect(workspaceService.listInstalledAgents).toHaveBeenCalledWith({ refresh: true });
+      expect(res.body.data.agents).toHaveLength(1);
+      expect(res.body.data.agents[0]).toMatchObject({ id: 'claude', label: 'Claude Code' });
+    });
   });
 
   describe('metrics', () => {

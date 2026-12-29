@@ -1,19 +1,26 @@
 /**
- * Unified pane-type picker modal / bottom sheet for creating or switching panes.
+ * Unified pane-type & agent picker:
+ * - Desktop: lightweight anchored popover with mimicked pane-title header + native icons (Scheme 1)
+ * - Mobile: bottom-sheet modal integrated with AnymuxBackStack
  */
 
 export const PANE_PICKER_KINDS = Object.freeze([
-  { kind: 'terminal', label: '终端', desc: '新建 Shell 窗格', paramType: null },
-  { kind: 'browser', label: '网页预览', desc: '内嵌网页与本地开发服务', paramType: 'url', placeholder: 'https://localhost:3000 或端口号' },
-  { kind: 'doc', label: '文档 / 目录', desc: '浏览目录树、源码与 Markdown', paramType: 'path', placeholder: '文件路径或目录（默认 .）' },
-  { kind: 'diff', label: 'Git 变更', desc: '差异、提交历史与工作区状态', paramType: 'git', placeholder: '仓库路径（默认当前目录）' },
-  { kind: 'ports', label: '端口服务', desc: '扫描监听端口并一键网页分窗', paramType: null },
-  { kind: 'worktrees', label: '工作树', desc: '管理多分支 Worktree 并打开终端/Git', paramType: null },
-  { kind: 'sessions', label: '会话归档', desc: '搜索与恢复历史 AI/终端会话', paramType: null },
-  { kind: 'automations', label: '自动化任务', desc: '查看并立即触发定时任务', paramType: null },
+  { kind: 'terminal', label: '终端', shortLabel: '终端', desc: '新建 Shell 窗格', paramType: null },
+  { kind: 'browser', label: '网页预览', shortLabel: '网页', desc: '内嵌网页与本地开发服务', paramType: 'url', placeholder: 'https://localhost:3000 或端口号' },
+  { kind: 'doc', label: '文档 / 目录', shortLabel: '文档', desc: '浏览目录树、源码与 Markdown', paramType: 'path', placeholder: '文件路径或目录（默认 .）' },
+  { kind: 'diff', label: 'Git 变更', shortLabel: 'Git', desc: '差异、提交历史与工作区状态', paramType: 'git', placeholder: '仓库路径（默认当前目录）' },
+  { kind: 'ports', label: '端口服务', shortLabel: '端口服务', desc: '扫描监听端口并一键网页分窗', paramType: null },
+  { kind: 'worktrees', label: '工作树', shortLabel: '工作树', desc: '管理多分支 Worktree 并打开终端/Git', paramType: null },
+  { kind: 'sessions', label: '会话归档', shortLabel: '会话归档', desc: '搜索与恢复历史 AI/终端会话', paramType: null },
+  { kind: 'automations', label: '自动化任务', shortLabel: '自动化', desc: '查看并立即触发定时任务', paramType: null },
 ]);
 
 export const MOBILE_PANE_PICKER_KINDS = Object.freeze(['terminal', 'doc', 'diff', 'browser']);
+
+const DESKTOP_PRIMARY_KINDS = Object.freeze(['terminal', 'browser', 'doc', 'diff']);
+const DESKTOP_MORE_KINDS = Object.freeze(['ports', 'worktrees', 'sessions', 'automations']);
+const DEFAULT_ENGINE_STORAGE_KEY = 'anymux:pane-picker:default-engine';
+const AGENT_CACHE_TTL_MS = 30_000;
 
 const KIND_ICONS = Object.freeze({
   terminal: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 8 4 4-4 4M13 16h5"/></svg>',
@@ -24,26 +31,20 @@ const KIND_ICONS = Object.freeze({
   worktrees: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3v12M18 9v12M6 9a4 4 0 0 0 4 4h4a4 4 0 0 1 4 4"/><circle cx="6" cy="18" r="2.5"/><circle cx="18" cy="6" r="2.5"/></svg>',
   sessions: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>',
   automations: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7l1-8z"/></svg>',
+  ellipsis: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>',
+  bot: '<svg viewBox="0 0 24 24" aria-hidden="true"><rect width="16" height="12" x="4" y="8" rx="2"/><path d="M12 8V4H8M2 14h2M20 14h2M15 13v2M9 13v2"/></svg>',
 });
 
 const KIND_ANYMUX_ICON = Object.freeze({
   terminal: 'terminal',
   browser: 'globe',
   doc: 'file-text',
-  diff: 'git-branch',
+  diff: 'file-diff',
+  ports: 'server',
   worktrees: 'git-branch',
   sessions: 'clock',
   automations: 'activity',
 });
-
-function kindIconSvg(global, kind) {
-  const mapped = KIND_ANYMUX_ICON[kind];
-  if (mapped && global?.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function'
-    && (!global.AnymuxIcons.has || global.AnymuxIcons.has(mapped))) {
-    return global.AnymuxIcons.svg(mapped, { size: 18 });
-  }
-  return KIND_ICONS[kind] || KIND_ICONS.terminal;
-}
 
 const DOCK_KIND_BADGES = Object.freeze({
   doc: '文档',
@@ -52,15 +53,122 @@ const DOCK_KIND_BADGES = Object.freeze({
 });
 
 const activeClosers = new WeakMap();
+const agentListCache = new Map();
+const agentFetchInflight = new Map();
+let agentCacheEpoch = 0;
 
-function nodeUrl(serverId, path) {
+export function clearInstalledAgentsCache() {
+  agentCacheEpoch += 1;
+  agentListCache.clear();
+  agentFetchInflight.clear();
+}
+
+export function closeActivePanePicker(doc, { restoreFocus = false } = {}) {
+  const prevClose = doc ? activeClosers.get(doc) : null;
+  if (typeof prevClose === 'function') prevClose(null, { restoreFocus });
+}
+
+function uiIconSvg(global, name, fallbackKey, size = 16) {
+  if (name && global?.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function'
+    && (!global.AnymuxIcons.has || global.AnymuxIcons.has(name))) {
+    return global.AnymuxIcons.svg(name, { size });
+  }
+  return KIND_ICONS[fallbackKey] || KIND_ICONS.terminal;
+}
+
+function kindIconSvg(global, kind, size = 16) {
+  return uiIconSvg(global, KIND_ANYMUX_ICON[kind], kind, size);
+}
+
+function agentIconHtml(global, agent) {
+  const key = agent?.icon || agent?.id || 'bot';
+  if (typeof global?.AgentIcons?.appIcon === 'function') {
+    return global.AgentIcons.appIcon(key, 'wbpp-' + String(agent?.id || key));
+  }
+  if (global?.AnymuxIcons && typeof global.AnymuxIcons.svg === 'function'
+    && (!global.AnymuxIcons.has || global.AnymuxIcons.has('bot'))) {
+    return global.AnymuxIcons.svg('bot', { size: 15 });
+  }
+  return KIND_ICONS.bot;
+}
+
+function nodeUrl(global, serverId, path) {
+  if (typeof global?.Api?.nodeUrl === 'function') {
+    return global.Api.nodeUrl(serverId || 'local', path);
+  }
   if (!serverId || serverId === 'local') return path;
-  return '/api/nodes/' + encodeURIComponent(serverId) + path;
+  return '/n/' + encodeURIComponent(serverId) + path;
 }
 
 function isMobileViewport(global) {
   if (global?.MobileUI?.isMobile?.()) return true;
   return Number(global?.innerWidth || 1280) < 768;
+}
+
+function isComposingEvent(event) {
+  return Boolean(event?.isComposing || event?.keyCode === 229);
+}
+
+function engineStorageKey(serverId) {
+  return DEFAULT_ENGINE_STORAGE_KEY + ':' + encodeURIComponent(serverId || 'local');
+}
+
+function readRememberedEngine(global, serverId) {
+  try {
+    const value = global?.localStorage?.getItem(engineStorageKey(serverId));
+    return typeof value === 'string' && value.trim() ? value.trim() : 'terminal';
+  } catch {
+    return 'terminal';
+  }
+}
+
+function writeRememberedEngine(global, serverId, engine) {
+  try {
+    global?.localStorage?.setItem(engineStorageKey(serverId), engine || 'terminal');
+  } catch {
+    /* ignore restricted storage */
+  }
+}
+
+function readFreshCachedAgents(global, serverId) {
+  const entry = agentListCache.get(serverId);
+  if (!entry) return null;
+  if (entry.apiGet !== global?.Api?.get) return null;
+  if (Date.now() - entry.at >= AGENT_CACHE_TTL_MS) return null;
+  return entry.agents;
+}
+
+async function fetchInstalledAgents(global, serverId) {
+  const cached = readFreshCachedAgents(global, serverId);
+  if (cached) return cached;
+  const apiGet = global?.Api?.get;
+  if (typeof apiGet !== 'function') return [];
+
+  const cacheKey = serverId;
+  const existing = agentFetchInflight.get(cacheKey);
+  if (existing && existing.apiGet === apiGet) return existing.promise;
+
+  const epoch = agentCacheEpoch;
+  const promise = Promise.resolve()
+    .then(() => apiGet(nodeUrl(global, serverId, '/api/workspace/agents')))
+    .then((data) => {
+      const list = Array.isArray(data?.agents)
+        ? data.agents.filter((a) => a && typeof a.id === 'string' && a.id)
+        : [];
+      const cur = agentFetchInflight.get(cacheKey);
+      if (epoch === agentCacheEpoch && (!cur || cur.promise === promise)) {
+        agentListCache.set(cacheKey, { at: Date.now(), apiGet, agents: list });
+      }
+      return list;
+    })
+    .catch(() => [])
+    .finally(() => {
+      const cur = agentFetchInflight.get(cacheKey);
+      if (cur && cur.promise === promise) agentFetchInflight.delete(cacheKey);
+    });
+
+  agentFetchInflight.set(cacheKey, { apiGet, promise });
+  return promise;
 }
 
 function normalizeBrowserPayload(raw) {
@@ -117,23 +225,962 @@ function collectKnownPorts(global, serverId, apiData) {
     .slice(0, 8);
 }
 
+async function populateSuggestions({ global, serverId, paneId, defaultCwd, paramInput, suggestions, spec, isClosedOrStale }) {
+  suggestions.replaceChildren();
+  if (!spec?.paramType) {
+    suggestions.hidden = true;
+    return;
+  }
+
+  const addChip = (text, value) => {
+    const chip = global.document.createElement('button');
+    chip.type = 'button';
+    chip.className = 'wb-pane-picker-chip';
+    chip.textContent = text;
+    chip.title = value;
+    chip.addEventListener('click', () => {
+      paramInput.value = value;
+      paramInput.focus();
+    });
+    suggestions.append(chip);
+  };
+
+  if (spec.paramType === 'url') {
+    for (const item of collectKnownPorts(global, serverId, null)) {
+      addChip(item.label ? `:${item.port} · ${item.label}` : `:${item.port}`, `http://localhost:${item.port}`);
+    }
+    suggestions.hidden = suggestions.childElementCount === 0;
+    if (typeof global.Api?.get === 'function') {
+      try {
+        const data = await global.Api.get(nodeUrl(global, serverId, '/api/ports'));
+        if (isClosedOrStale()) return;
+        suggestions.replaceChildren();
+        for (const item of collectKnownPorts(global, serverId, data)) {
+          addChip(item.label ? `:${item.port} · ${item.label}` : `:${item.port}`, `http://localhost:${item.port}`);
+        }
+        suggestions.hidden = suggestions.childElementCount === 0;
+      } catch { /* best effort */ }
+    }
+    return;
+  }
+
+  if (spec.paramType === 'path') {
+    if (defaultCwd) addChip('当前目录: ' + defaultCwd, defaultCwd);
+    addChip('工作区根目录 (.)', '.');
+    suggestions.hidden = false;
+    if (typeof global.Api?.get === 'function') {
+      try {
+        const qs = '?path=.' + (paneId ? '&paneId=' + encodeURIComponent(paneId) : '');
+        const data = await global.Api.get(nodeUrl(global, serverId, '/api/files/index' + qs));
+        if (isClosedOrStale()) return;
+        const root = typeof data?.root === 'string' ? data.root.replace(/\/$/, '') : '';
+        const files = Array.isArray(data?.files) ? data.files : [];
+        const docsFirst = [
+          ...files.filter((f) => /\.(md|mdx|txt)$/i.test(f)),
+          ...files.filter((f) => !/\.(md|mdx|txt)$/i.test(f)),
+        ].slice(0, 6);
+        for (const rel of docsFirst) {
+          addChip(rel, root ? `${root}/${rel}` : rel);
+        }
+        suggestions.hidden = suggestions.childElementCount === 0;
+      } catch { /* best effort */ }
+    }
+    return;
+  }
+
+  if (spec.paramType === 'git') {
+    if (defaultCwd) addChip(defaultCwd, defaultCwd);
+    suggestions.hidden = suggestions.childElementCount === 0;
+    if (typeof global.Api?.get === 'function') {
+      try {
+        const qs = '?path=.' + (paneId ? '&paneId=' + encodeURIComponent(paneId) : '');
+        const status = await global.Api.get(nodeUrl(global, serverId, '/api/git/status' + qs));
+        if (isClosedOrStale()) return;
+        if (status?.root) {
+          suggestions.replaceChildren();
+          addChip('Git 仓库: ' + status.root, status.root);
+          if (!paramInput.value.trim()) paramInput.value = status.root;
+        }
+        suggestions.hidden = suggestions.childElementCount === 0;
+      } catch { /* best effort */ }
+    }
+  }
+}
+
+function positionPopover(global, box, anchorEl) {
+  const winW = Number(global?.innerWidth || 1280);
+  const winH = Number(global?.innerHeight || 800);
+  const margin = 8;
+  const popW = Math.min(284, Math.max(240, winW - margin * 2));
+  const rect = anchorEl?.isConnected && typeof anchorEl.getBoundingClientRect === 'function'
+    ? anchorEl.getBoundingClientRect()
+    : null;
+  const hasRect = Boolean(rect && (rect.width > 0 || rect.height > 0));
+
+  box.style.position = 'fixed';
+  if (!hasRect) {
+    box.style.top = Math.min(84, Math.max(margin, Math.round(winH * 0.14))) + 'px';
+    box.style.left = Math.round(winW / 2) + 'px';
+    box.style.transform = 'translateX(-50%)';
+    box.style.maxHeight = Math.max(220, winH - margin * 2 - 72) + 'px';
+    return;
+  }
+
+  box.style.transform = '';
+  const measuredH = Math.min(box.offsetHeight || 300, winH - margin * 2);
+  let left = rect.right - popW;
+  if (left < margin) left = rect.left;
+  left = Math.max(margin, Math.min(left, winW - popW - margin));
+
+  const spaceBelow = winH - rect.bottom - margin;
+  const spaceAbove = rect.top - margin;
+  let top;
+  if (spaceBelow >= measuredH || spaceBelow >= spaceAbove) {
+    top = rect.bottom + 6;
+    if (top + measuredH > winH - margin) {
+      top = Math.max(margin, winH - measuredH - margin);
+    }
+  } else {
+    top = Math.max(margin, rect.top - measuredH - 6);
+  }
+  box.style.left = Math.round(left) + 'px';
+  box.style.top = Math.round(top) + 'px';
+  box.style.maxHeight = Math.max(220, winH - top - margin) + 'px';
+}
+
+function clampPopoverBottom(global, box) {
+  const winH = Number(global?.innerHeight || 800);
+  const margin = 8;
+  const curTop = parseFloat(box.style.top);
+  if (!Number.isFinite(curTop)) return;
+  const h = box.offsetHeight || 0;
+  if (h > 0 && curTop + h > winH - margin) {
+    const nextTop = Math.max(margin, winH - h - margin);
+    box.style.top = Math.round(nextTop) + 'px';
+    box.style.maxHeight = Math.max(220, winH - nextTop - margin) + 'px';
+  }
+}
+
+function renderMobileSheet({
+  global, doc, resolve, prevFocus, options, currentDirection, maxLabelLen, serverId, paneId, defaultCwd, defaultPayload,
+}) {
+  const isSwitchMode = Boolean(options.mode === 'switch' || options.hideAgents);
+  const visibleKinds = MOBILE_PANE_PICKER_KINDS
+    .map((k) => PANE_PICKER_KINDS.find((item) => item.kind === k))
+    .filter(Boolean);
+  const titleText = options.title || '新建 / 打开';
+  let currentKind = visibleKinds.some((item) => item.kind === options.defaultKind) ? options.defaultKind : 'terminal';
+  let closed = false;
+  let suggestionToken = 0;
+
+  const overlay = doc.createElement('div');
+  overlay.className = 'modal-overlay wb-pane-picker-overlay is-mobile-sheet';
+
+  const box = doc.createElement('div');
+  box.className = 'modal-box wb-pane-picker-box';
+  box.setAttribute('role', 'dialog');
+  box.setAttribute('aria-modal', 'true');
+  const titleId = 'wb-pane-picker-title-' + Date.now();
+  box.setAttribute('aria-labelledby', titleId);
+
+  const head = doc.createElement('div');
+  head.className = 'wb-pane-picker-head';
+  const titleEl = doc.createElement('h2');
+  titleEl.id = titleId;
+  titleEl.className = 'wb-pane-picker-title';
+  titleEl.textContent = titleText;
+  head.append(titleEl);
+  box.append(head);
+
+  const grid = doc.createElement('div');
+  grid.className = 'wb-pane-picker-grid';
+  grid.setAttribute('role', 'listbox');
+  grid.setAttribute('aria-label', '窗格类型');
+
+  const cardEls = [];
+  for (const spec of visibleKinds) {
+    const card = doc.createElement('button');
+    card.type = 'button';
+    card.className = 'wb-pane-picker-card';
+    card.dataset.pickerKind = spec.kind;
+    card.setAttribute('role', 'option');
+
+    const iconWrap = doc.createElement('span');
+    iconWrap.className = 'wb-pane-picker-card-icon';
+    iconWrap.innerHTML = kindIconSvg(global, spec.kind, 18);
+
+    const body = doc.createElement('span');
+    body.className = 'wb-pane-picker-card-body';
+    const labelEl = doc.createElement('span');
+    labelEl.className = 'wb-pane-picker-card-label';
+    labelEl.textContent = spec.label;
+    const descEl = doc.createElement('span');
+    descEl.className = 'wb-pane-picker-card-desc';
+    descEl.textContent = spec.desc;
+    body.append(labelEl, descEl);
+
+    card.append(iconWrap, body);
+    card.addEventListener('click', () => {
+      selectKind(spec.kind);
+    });
+    cardEls.push(card);
+    grid.append(card);
+  }
+  box.append(grid);
+
+  const config = doc.createElement('div');
+  config.className = 'wb-pane-picker-config';
+
+  const paramRow = doc.createElement('div');
+  paramRow.className = 'wb-pane-picker-param-row';
+  const paramInput = doc.createElement('input');
+  paramInput.type = 'text';
+  paramInput.className = 'modal-input wb-pane-picker-param';
+  const suggestions = doc.createElement('div');
+  suggestions.className = 'wb-pane-picker-suggestions';
+  paramRow.append(paramInput, suggestions);
+
+  const labelInput = doc.createElement('input');
+  labelInput.type = 'text';
+  labelInput.className = 'modal-input wb-pane-picker-label';
+  labelInput.maxLength = maxLabelLen;
+  labelInput.value = typeof options.defaultLabel === 'string' ? options.defaultLabel.slice(0, maxLabelLen) : '';
+
+  config.append(paramRow, labelInput);
+  box.append(config);
+
+  const agentDivider = doc.createElement('div');
+  agentDivider.className = 'wb-pane-picker-divider';
+  agentDivider.hidden = true;
+  const agentsWrap = doc.createElement('div');
+  agentsWrap.className = 'wb-pane-picker-agents is-mobile';
+  agentsWrap.setAttribute('role', 'listbox');
+  agentsWrap.setAttribute('aria-label', 'Agent');
+  agentsWrap.hidden = true;
+  box.append(agentDivider, agentsWrap);
+
+  const actions = doc.createElement('div');
+  actions.className = 'modal-actions';
+  const cancelBtn = doc.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.className = 'modal-btn wb-pane-picker-cancel';
+  cancelBtn.textContent = '取消';
+  cancelBtn.addEventListener('click', () => close(null));
+  const confirmBtn = doc.createElement('button');
+  confirmBtn.type = 'button';
+  confirmBtn.className = 'modal-btn modal-btn-primary wb-pane-picker-confirm';
+  confirmBtn.textContent = '创建终端';
+  confirmBtn.addEventListener('click', () => submit());
+  actions.append(cancelBtn, confirmBtn);
+  box.append(actions);
+
+  overlay.append(box);
+
+  let agentPreviewEls = [];
+  function syncAgentPreviews() {
+    const text = labelInput.value.trim();
+    const preview = text ? ('→ ' + text) : '';
+    for (const el of agentPreviewEls) el.textContent = preview;
+  }
+  labelInput.addEventListener('input', syncAgentPreviews);
+
+  function renderAgentRows(agents) {
+    agentsWrap.replaceChildren();
+    agentPreviewEls = [];
+    if (!agents.length) {
+      agentDivider.hidden = true;
+      agentsWrap.hidden = true;
+      return;
+    }
+    const labelText = labelInput.value.trim();
+    const previewText = labelText ? ('→ ' + labelText) : '';
+    for (const agent of agents) {
+      const row = doc.createElement('button');
+      row.type = 'button';
+      row.className = 'wb-pane-picker-agent-row';
+      row.dataset.pickerAgent = agent.id;
+      row.setAttribute('role', 'option');
+
+      const iconWrap = doc.createElement('span');
+      iconWrap.className = 'wb-pane-picker-agent-icon';
+      iconWrap.innerHTML = agentIconHtml(global, agent);
+
+      const nameEl = doc.createElement('span');
+      nameEl.className = 'wb-pane-picker-agent-name';
+      nameEl.textContent = agent.label;
+
+      const previewEl = doc.createElement('span');
+      previewEl.className = 'wb-pane-picker-agent-preview';
+      previewEl.textContent = previewText;
+      agentPreviewEls.push(previewEl);
+
+      row.append(iconWrap, nameEl, previewEl);
+      row.addEventListener('click', () => {
+        const label = labelInput.value.trim().slice(0, maxLabelLen);
+        writeRememberedEngine(global, serverId, agent.id);
+        close({
+          kind: 'terminal',
+          agent: agent.id,
+          direction: currentDirection,
+          label,
+          payload: '',
+        });
+      });
+      agentsWrap.append(row);
+    }
+    agentDivider.hidden = false;
+    agentsWrap.hidden = false;
+  }
+
+  function selectKind(kind) {
+    const spec = visibleKinds.find((item) => item.kind === kind) || visibleKinds[0];
+    currentKind = spec.kind;
+    for (const card of cardEls) {
+      const selected = card.dataset.pickerKind === currentKind;
+      card.classList.toggle('is-selected', selected);
+      card.setAttribute('aria-selected', String(selected));
+    }
+    if (spec.paramType) {
+      paramRow.hidden = false;
+      paramInput.placeholder = spec.placeholder || '';
+      paramInput.setAttribute('aria-label', spec.label);
+      if (spec.paramType === 'url') {
+        paramInput.value = typeof defaultPayload.url === 'string' ? defaultPayload.url : '';
+      } else {
+        paramInput.value = typeof defaultPayload.path === 'string' ? defaultPayload.path : defaultCwd;
+      }
+      labelInput.placeholder = '名称（可选）';
+    } else {
+      paramRow.hidden = true;
+      paramInput.value = '';
+      suggestions.replaceChildren();
+      suggestions.hidden = true;
+      labelInput.placeholder = spec.kind === 'terminal'
+        ? '名称（可留空，回车立即创建终端）'
+        : '窗格名称（可选）';
+    }
+    confirmBtn.textContent = spec.kind === 'terminal' ? '创建终端' : '打开';
+    suggestionToken += 1;
+    const token = suggestionToken;
+    void populateSuggestions({
+      global,
+      serverId,
+      paneId,
+      defaultCwd,
+      paramInput,
+      suggestions,
+      spec,
+      isClosedOrStale: () => closed || token !== suggestionToken,
+    });
+  }
+
+  function submit() {
+    const spec = visibleKinds.find((item) => item.kind === currentKind) || visibleKinds[0];
+    const label = labelInput.value.trim().slice(0, maxLabelLen);
+    const rawParam = paramInput.value.trim();
+    const payload = !spec.paramType
+      ? ''
+      : (spec.paramType === 'url' ? normalizeBrowserPayload(rawParam) : { path: rawParam || defaultCwd || '.' });
+    close({
+      kind: spec.kind,
+      direction: currentDirection,
+      label,
+      payload,
+    });
+  }
+
+  const PICKER_BACK_ID = 'wb-pane-picker';
+  function close(result, closeOpts) {
+    if (closed) return;
+    closed = true;
+    if (activeClosers.get(doc) === close) activeClosers.delete(doc);
+    if (global?.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
+      global.AnymuxBackStack.remove(PICKER_BACK_ID, { fromPopstate: Boolean(closeOpts && closeOpts.fromPopstate) });
+    }
+    overlay.remove();
+    void prevFocus;
+    resolve(result);
+  }
+
+  activeClosers.set(doc, close);
+  if (global?.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
+    global.AnymuxBackStack.push({
+      id: PICKER_BACK_ID,
+      level: 3,
+      label: titleText,
+      onBack: (ctx) => close(null, { fromPopstate: Boolean(ctx && ctx.source === 'popstate') }),
+    });
+  }
+
+  overlay.addEventListener('pointerdown', (event) => {
+    if (event.target === overlay) close(null);
+  });
+  box.addEventListener('keydown', (event) => {
+    if (isComposingEvent(event)) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      close(null);
+      return;
+    }
+    if (event.key === 'Enter' && (event.target === paramInput || event.target === labelInput)) {
+      event.preventDefault();
+      submit();
+      return;
+    }
+    if (event.key === 'Tab') {
+      const focusable = getFocusableElements(box);
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && (doc.activeElement === first || !box.contains(doc.activeElement))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && doc.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+  });
+
+  selectKind(currentKind);
+  if (!isSwitchMode) {
+    const cached = readFreshCachedAgents(global, serverId);
+    if (cached) renderAgentRows(cached);
+    else {
+      void fetchInstalledAgents(global, serverId).then((agents) => {
+        if (!closed) renderAgentRows(agents);
+      });
+    }
+  }
+  doc.body.append(overlay);
+}
+
+function renderDesktopPopover({
+  global, doc, resolve, prevFocus, options, currentDirection, maxLabelLen, serverId, paneId, defaultCwd, dockTabs, defaultPayload,
+}) {
+  const isSwitchMode = Boolean(options.mode === 'switch' || options.hideAgents || options.hidePlacement);
+  let currentKind = PANE_PICKER_KINDS.some((item) => item.kind === options.defaultKind) ? options.defaultKind : 'terminal';
+  const explicitKind = Boolean(options.defaultKind && options.defaultKind !== 'terminal');
+  let defaultAgent = null;
+  let agentRowEntries = [];
+  let kbdIndex = -1;
+  let closed = false;
+  let suggestionToken = 0;
+
+  const box = doc.createElement('div');
+  box.className = 'wb-pane-picker-popover wb-pane-picker-box';
+  box.setAttribute('role', 'dialog');
+  const titleId = 'wb-pane-picker-title-' + Date.now();
+  box.setAttribute('aria-labelledby', titleId);
+
+  const a11yTitle = doc.createElement('span');
+  a11yTitle.id = titleId;
+  a11yTitle.className = 'wb-pane-picker-sr-title';
+  a11yTitle.textContent = options.title || (isSwitchMode ? '切换窗格类型' : '新建 / 分窗');
+  box.append(a11yTitle);
+
+  // Scheme 1: mimicked pane title header
+  const titleHead = doc.createElement('div');
+  titleHead.className = 'wb-pane-picker-titlehead';
+
+  const titleIcon = doc.createElement('span');
+  titleIcon.className = 'wb-pane-picker-titlehead-icon';
+  titleIcon.setAttribute('aria-hidden', 'true');
+
+  const labelInput = doc.createElement('input');
+  labelInput.type = 'text';
+  labelInput.className = 'modal-input wb-pane-picker-label';
+  labelInput.maxLength = maxLabelLen;
+  labelInput.value = typeof options.defaultLabel === 'string' ? options.defaultLabel.slice(0, maxLabelLen) : '';
+  labelInput.placeholder = isSwitchMode ? '窗格名称（可选）' : '窗格名称（留空默认）';
+  labelInput.setAttribute('aria-label', '窗格名称');
+
+  const confirmBtn = doc.createElement('button');
+  confirmBtn.type = 'button';
+  confirmBtn.className = 'wb-pane-picker-confirm';
+  confirmBtn.textContent = isSwitchMode ? '切换类型' : '↵';
+  confirmBtn.title = isSwitchMode ? '切换窗格类型' : '创建';
+  confirmBtn.setAttribute('aria-label', isSwitchMode ? '切换窗格类型' : '创建');
+  if (isSwitchMode) confirmBtn.classList.add('is-text-confirm');
+
+  titleHead.append(titleIcon, labelInput, confirmBtn);
+  box.append(titleHead);
+
+  // Expandable inline parameter row for rich kinds needing input (browser/doc, and diff in switch mode)
+  const paramRow = doc.createElement('div');
+  paramRow.className = 'wb-pane-picker-param-row';
+  paramRow.hidden = true;
+  const paramLine = doc.createElement('div');
+  paramLine.className = 'wb-pane-picker-param-line';
+  const paramInput = doc.createElement('input');
+  paramInput.type = 'text';
+  paramInput.className = 'modal-input wb-pane-picker-param';
+  const paramCloseBtn = doc.createElement('button');
+  paramCloseBtn.type = 'button';
+  paramCloseBtn.className = 'wb-pane-picker-param-close';
+  paramCloseBtn.textContent = '×';
+  paramCloseBtn.title = '收起参数';
+  paramCloseBtn.setAttribute('aria-label', '收起参数');
+  paramCloseBtn.hidden = isSwitchMode;
+  paramLine.append(paramInput, paramCloseBtn);
+  const suggestions = doc.createElement('div');
+  suggestions.className = 'wb-pane-picker-suggestions';
+  suggestions.hidden = true;
+  paramRow.append(paramLine, suggestions);
+  box.append(paramRow);
+
+  // Compact icon strip + expandable low-frequency tool grid
+  const toolsSection = doc.createElement('div');
+  toolsSection.className = 'wb-pane-picker-tools';
+
+  const iconBar = doc.createElement('div');
+  iconBar.className = 'wb-pane-picker-iconbar';
+  iconBar.setAttribute('role', 'listbox');
+  iconBar.setAttribute('aria-label', '窗格类型');
+
+  const moreGrid = doc.createElement('div');
+  moreGrid.className = 'wb-pane-picker-more-grid';
+  moreGrid.hidden = true;
+
+  const toolButtons = new Map();
+  function makeToolButton(spec, { compact = false } = {}) {
+    const btn = doc.createElement('button');
+    btn.type = 'button';
+    btn.className = compact ? 'wb-pane-picker-iconbtn is-more-item' : 'wb-pane-picker-iconbtn';
+    btn.dataset.pickerKind = spec.kind;
+    btn.setAttribute('role', 'option');
+    btn.title = spec.label;
+
+    const iconSpan = doc.createElement('span');
+    iconSpan.className = 'wb-pane-picker-iconbtn-svg';
+    iconSpan.innerHTML = kindIconSvg(global, spec.kind, 16);
+
+    const textSpan = doc.createElement('span');
+    textSpan.className = 'wb-pane-picker-iconbtn-label';
+    textSpan.textContent = spec.shortLabel || spec.label;
+
+    btn.append(iconSpan, textSpan);
+    btn.addEventListener('click', () => handleKindClick(spec));
+    btn.addEventListener('dblclick', () => {
+      if (isSwitchMode) {
+        currentKind = spec.kind;
+        submit();
+      }
+    });
+    toolButtons.set(spec.kind, btn);
+    return btn;
+  }
+
+  for (const kind of DESKTOP_PRIMARY_KINDS) {
+    const spec = PANE_PICKER_KINDS.find((k) => k.kind === kind);
+    if (spec) iconBar.append(makeToolButton(spec));
+  }
+
+  const moreBtn = doc.createElement('button');
+  moreBtn.type = 'button';
+  moreBtn.className = 'wb-pane-picker-iconbtn wb-pane-picker-more-btn';
+  moreBtn.title = '更多工具';
+  moreBtn.setAttribute('aria-expanded', 'false');
+  const moreSvg = doc.createElement('span');
+  moreSvg.className = 'wb-pane-picker-iconbtn-svg';
+  moreSvg.innerHTML = uiIconSvg(global, 'ellipsis', 'ellipsis', 16);
+  const moreLbl = doc.createElement('span');
+  moreLbl.className = 'wb-pane-picker-iconbtn-label';
+  moreLbl.textContent = '更多';
+  moreBtn.append(moreSvg, moreLbl);
+  moreBtn.addEventListener('click', () => {
+    const nextOpen = moreGrid.hidden;
+    moreGrid.hidden = !nextOpen;
+    moreBtn.classList.toggle('is-open', nextOpen);
+    moreBtn.setAttribute('aria-expanded', String(nextOpen));
+    clampPopoverBottom(global, box);
+  });
+  iconBar.append(moreBtn);
+
+  for (const kind of DESKTOP_MORE_KINDS) {
+    const spec = PANE_PICKER_KINDS.find((k) => k.kind === kind);
+    if (spec) moreGrid.append(makeToolButton(spec, { compact: true }));
+  }
+
+  toolsSection.append(iconBar, moreGrid);
+  box.append(toolsSection);
+
+  // Optional right-dock tab promotion chips (desktop create mode only)
+  if (!isSwitchMode && dockTabs.length > 0) {
+    const dockSection = doc.createElement('div');
+    dockSection.className = 'wb-pane-picker-dock';
+    const dockTitle = doc.createElement('div');
+    dockTitle.className = 'wb-pane-picker-section-title';
+    dockTitle.textContent = '从右侧栏移入';
+    const dockList = doc.createElement('div');
+    dockList.className = 'wb-pane-picker-dock-list';
+    for (const tab of dockTabs) {
+      const chip = doc.createElement('button');
+      chip.type = 'button';
+      chip.className = 'wb-pane-picker-chip is-dock-tab';
+      if (tab.tabId != null) chip.dataset.dockTabId = String(tab.tabId);
+      if (tab.kind) chip.dataset.dockKind = tab.kind;
+      const badge = doc.createElement('span');
+      badge.className = 'wb-pane-picker-chip-badge';
+      badge.textContent = DOCK_KIND_BADGES[tab.kind] || tab.kind || '标签';
+      const text = doc.createElement('span');
+      text.className = 'wb-pane-picker-chip-text';
+      text.textContent = tab.label || tab.payload?.path || tab.payload?.url || tab.kind;
+      chip.append(badge, text);
+      chip.addEventListener('click', () => {
+        close({ action: 'promote-dock', dockTab: tab, direction: currentDirection });
+      });
+      dockList.append(chip);
+    }
+    dockSection.append(dockTitle, dockList);
+    box.append(dockSection);
+  }
+
+  // Hairline divider + installed agents list (hidden in switch mode or when none detected)
+  const agentDivider = doc.createElement('div');
+  agentDivider.className = 'wb-pane-picker-divider';
+  agentDivider.hidden = true;
+  const agentsWrap = doc.createElement('div');
+  agentsWrap.className = 'wb-pane-picker-agents';
+  agentsWrap.setAttribute('role', 'listbox');
+  agentsWrap.setAttribute('aria-label', 'Agent');
+  agentsWrap.hidden = true;
+  box.append(agentDivider, agentsWrap);
+
+  function syncTitleHeadIcon() {
+    if (currentKind !== 'terminal') {
+      titleIcon.innerHTML = kindIconSvg(global, currentKind, 15);
+      return;
+    }
+    if (!isSwitchMode && kbdIndex >= 0 && agentRowEntries[kbdIndex]) {
+      titleIcon.innerHTML = agentIconHtml(global, agentRowEntries[kbdIndex].agent);
+      return;
+    }
+    if (!isSwitchMode && defaultAgent) {
+      titleIcon.innerHTML = agentIconHtml(global, defaultAgent);
+      return;
+    }
+    titleIcon.innerHTML = kindIconSvg(global, 'terminal', 15);
+  }
+
+  function syncToolButtons() {
+    for (const [kind, btn] of toolButtons.entries()) {
+      const selected = kind === currentKind && (isSwitchMode || !paramRow.hidden);
+      btn.classList.toggle('is-selected', selected);
+      btn.setAttribute('aria-selected', String(selected));
+    }
+  }
+
+  function syncAgentPreviews() {
+    const trimmed = labelInput.value.trim();
+    const preview = trimmed ? ('→ ' + trimmed) : '';
+    for (const entry of agentRowEntries) {
+      entry.previewEl.textContent = preview;
+    }
+  }
+  labelInput.addEventListener('input', syncAgentPreviews);
+
+  function setKbdIndex(nextIdx) {
+    kbdIndex = nextIdx;
+    agentRowEntries.forEach((entry, i) => {
+      const active = i === kbdIndex;
+      entry.row.classList.toggle('is-kbd-active', active);
+      entry.row.setAttribute('aria-selected', String(active));
+    });
+    if (kbdIndex >= 0) {
+      agentRowEntries[kbdIndex]?.row?.scrollIntoView?.({ block: 'nearest' });
+    }
+    syncTitleHeadIcon();
+  }
+
+  function renderAgentRows(agents) {
+    agentsWrap.replaceChildren();
+    agentRowEntries = [];
+
+    if (!isSwitchMode && !explicitKind && (!options.defaultKind || options.defaultKind === 'terminal')) {
+      const remembered = readRememberedEngine(global, serverId);
+      defaultAgent = remembered && remembered !== 'terminal'
+        ? (agents.find((a) => a.id === remembered) || null)
+        : null;
+    } else {
+      defaultAgent = null;
+    }
+
+    syncTitleHeadIcon();
+
+    if (isSwitchMode || !agents.length) {
+      agentDivider.hidden = true;
+      agentsWrap.hidden = true;
+      return;
+    }
+
+    const trimmed = labelInput.value.trim();
+    const preview = trimmed ? ('→ ' + trimmed) : '';
+
+    for (const agent of agents) {
+      const row = doc.createElement('button');
+      row.type = 'button';
+      row.className = 'wb-pane-picker-agent-row';
+      if (defaultAgent && defaultAgent.id === agent.id) row.classList.add('is-default');
+      row.dataset.pickerAgent = agent.id;
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', 'false');
+
+      const iconWrap = doc.createElement('span');
+      iconWrap.className = 'wb-pane-picker-agent-icon';
+      iconWrap.innerHTML = agentIconHtml(global, agent);
+
+      const nameEl = doc.createElement('span');
+      nameEl.className = 'wb-pane-picker-agent-name';
+      nameEl.textContent = agent.label;
+
+      const previewEl = doc.createElement('span');
+      previewEl.className = 'wb-pane-picker-agent-preview';
+      previewEl.textContent = preview;
+
+      row.append(iconWrap, nameEl, previewEl);
+      row.addEventListener('click', () => launchAgent(agent.id));
+      agentsWrap.append(row);
+      agentRowEntries.push({ agent, row, previewEl });
+    }
+    agentDivider.hidden = false;
+    agentsWrap.hidden = false;
+    clampPopoverBottom(global, box);
+  }
+
+  function needsInlineParam(kind) {
+    if (kind === 'browser' || kind === 'doc') return true;
+    return isSwitchMode && kind === 'diff';
+  }
+
+  function collapseParamRow({ focusLabel = false } = {}) {
+    currentKind = 'terminal';
+    paramRow.hidden = true;
+    paramInput.value = '';
+    suggestions.replaceChildren();
+    suggestions.hidden = true;
+    syncToolButtons();
+    syncTitleHeadIcon();
+    if (focusLabel) labelInput.focus({ preventScroll: true });
+  }
+
+  function selectKind(kind, { focusInput = false } = {}) {
+    const spec = PANE_PICKER_KINDS.find((item) => item.kind === kind) || PANE_PICKER_KINDS[0];
+    currentKind = spec.kind;
+    if (DESKTOP_MORE_KINDS.includes(spec.kind) && moreGrid.hidden) {
+      moreGrid.hidden = false;
+      moreBtn.classList.add('is-open');
+      moreBtn.setAttribute('aria-expanded', 'true');
+    }
+    const showParam = needsInlineParam(spec.kind);
+    paramRow.hidden = !showParam;
+    setKbdIndex(-1);
+    syncToolButtons();
+    syncTitleHeadIcon();
+
+    if (showParam) {
+      paramInput.placeholder = spec.placeholder || '';
+      paramInput.setAttribute('aria-label', spec.label);
+      if (spec.paramType === 'url') {
+        paramInput.value = typeof defaultPayload.url === 'string' ? defaultPayload.url : '';
+      } else {
+        paramInput.value = typeof defaultPayload.path === 'string' ? defaultPayload.path : defaultCwd;
+      }
+      suggestionToken += 1;
+      const token = suggestionToken;
+      void populateSuggestions({
+        global,
+        serverId,
+        paneId,
+        defaultCwd,
+        paramInput,
+        suggestions,
+        spec,
+        isClosedOrStale: () => closed || token !== suggestionToken,
+      }).then(() => {
+        if (!closed) clampPopoverBottom(global, box);
+      });
+      clampPopoverBottom(global, box);
+      if (focusInput) paramInput.focus({ preventScroll: true });
+    } else {
+      paramInput.value = '';
+      suggestions.replaceChildren();
+      suggestions.hidden = true;
+      if (focusInput) labelInput.focus({ preventScroll: true });
+    }
+  }
+
+  function handleKindClick(spec) {
+    if (isSwitchMode) {
+      selectKind(spec.kind, { focusInput: true });
+      return;
+    }
+    if (needsInlineParam(spec.kind)) {
+      if (currentKind === spec.kind && !paramRow.hidden) {
+        collapseParamRow({ focusLabel: true });
+      } else {
+        selectKind(spec.kind, { focusInput: true });
+      }
+      return;
+    }
+    const label = labelInput.value.trim().slice(0, maxLabelLen);
+    if (spec.kind === 'terminal') {
+      writeRememberedEngine(global, serverId, 'terminal');
+      close({
+        kind: 'terminal',
+        direction: currentDirection,
+        label,
+        payload: '',
+      });
+      return;
+    }
+    close({
+      kind: spec.kind,
+      direction: currentDirection,
+      label,
+      payload: '',
+    });
+  }
+
+  function launchAgent(agentId) {
+    const label = labelInput.value.trim().slice(0, maxLabelLen);
+    writeRememberedEngine(global, serverId, agentId);
+    close({
+      kind: 'terminal',
+      agent: agentId,
+      direction: currentDirection,
+      label,
+      payload: '',
+    });
+  }
+
+  function submit() {
+    if (!isSwitchMode && paramRow.hidden && kbdIndex >= 0 && agentRowEntries[kbdIndex]) {
+      launchAgent(agentRowEntries[kbdIndex].agent.id);
+      return;
+    }
+    if (!isSwitchMode && paramRow.hidden && currentKind === 'terminal' && defaultAgent) {
+      launchAgent(defaultAgent.id);
+      return;
+    }
+    const spec = PANE_PICKER_KINDS.find((item) => item.kind === currentKind) || PANE_PICKER_KINDS[0];
+    const label = labelInput.value.trim().slice(0, maxLabelLen);
+    const rawParam = paramInput.value.trim();
+    const payload = !spec.paramType
+      ? ''
+      : (spec.paramType === 'url' ? normalizeBrowserPayload(rawParam) : { path: rawParam || defaultCwd || '.' });
+    close({
+      kind: spec.kind,
+      direction: currentDirection,
+      label,
+      payload,
+    });
+  }
+
+  function onOutsidePointerDown(event) {
+    if (closed) return;
+    if (!box.contains(event.target)) close(null);
+  }
+
+  function close(result, closeOpts = {}) {
+    if (closed) return;
+    closed = true;
+    if (activeClosers.get(doc) === close) activeClosers.delete(doc);
+    doc.removeEventListener('pointerdown', onOutsidePointerDown, true);
+    box.remove();
+    const shouldRestoreFocus = closeOpts.restoreFocus !== false;
+    if (shouldRestoreFocus && prevFocus && prevFocus.isConnected !== false && typeof prevFocus.focus === 'function') {
+      try { prevFocus.focus({ preventScroll: true }); } catch { /* ignore */ }
+    }
+    resolve(result);
+  }
+
+  activeClosers.set(doc, close);
+
+  paramCloseBtn.addEventListener('click', () => collapseParamRow({ focusLabel: true }));
+  confirmBtn.addEventListener('click', () => submit());
+
+  box.addEventListener('keydown', (event) => {
+    if (isComposingEvent(event)) return;
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      event.stopPropagation();
+      if (!isSwitchMode && !paramRow.hidden && !explicitKind) {
+        collapseParamRow({ focusLabel: true });
+      } else {
+        close(null);
+      }
+      return;
+    }
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      if (event.target === labelInput && paramRow.hidden && !isSwitchMode && agentRowEntries.length > 0) {
+        event.preventDefault();
+        const total = agentRowEntries.length + 1; // index 0 maps to -1 (default header engine)
+        const curSlot = kbdIndex + 1;
+        const delta = event.key === 'ArrowDown' ? 1 : -1;
+        const nextSlot = (curSlot + delta + total) % total;
+        setKbdIndex(nextSlot - 1);
+        return;
+      }
+    }
+    if (event.key === 'Enter' && (event.target === labelInput || event.target === paramInput)) {
+      event.preventDefault();
+      submit();
+      return;
+    }
+    if (event.key === 'Tab') {
+      const focusable = getFocusableElements(box);
+      if (!focusable.length) return;
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (event.shiftKey && (doc.activeElement === first || !box.contains(doc.activeElement))) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && doc.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    }
+  });
+
+  if (isSwitchMode || explicitKind) {
+    selectKind(currentKind, { focusInput: false });
+  } else {
+    syncToolButtons();
+    syncTitleHeadIcon();
+  }
+
+  if (!isSwitchMode) {
+    const cached = readFreshCachedAgents(global, serverId);
+    if (cached) {
+      renderAgentRows(cached);
+    } else {
+      void fetchInstalledAgents(global, serverId).then((agents) => {
+        if (!closed) renderAgentRows(agents);
+      });
+    }
+  }
+
+  doc.body.append(box);
+  positionPopover(global, box, options.anchorEl);
+  doc.addEventListener('pointerdown', onOutsidePointerDown, true);
+
+  const initialFocus = !paramRow.hidden && explicitKind ? paramInput : labelInput;
+  initialFocus.focus({ preventScroll: true });
+}
+
 export function openPanePicker(global = globalThis, options = {}) {
   const doc = global?.document;
   if (!doc?.body) return Promise.resolve(null);
 
   const prevClose = activeClosers.get(doc);
-  if (typeof prevClose === 'function') prevClose(null);
+  if (typeof prevClose === 'function') prevClose(null, { restoreFocus: false });
 
   const mobileSheet = isMobileViewport(global);
-  const visibleKinds = mobileSheet
-    ? MOBILE_PANE_PICKER_KINDS.map((k) => PANE_PICKER_KINDS.find((item) => item.kind === k)).filter(Boolean)
-    : PANE_PICKER_KINDS;
-  const titleText = options.title || (mobileSheet ? '新建 / 打开' : '新建 / 分窗');
-  const hidePlacement = Boolean(options.hidePlacement || mobileSheet);
   const allowStandalone = Boolean(options.allowStandalone);
   const validDirections = allowStandalone ? ['horizontal', 'vertical', 'standalone'] : ['horizontal', 'vertical'];
-  let currentDirection = validDirections.includes(options.defaultDirection) ? options.defaultDirection : 'horizontal';
-  let currentKind = visibleKinds.some((item) => item.kind === options.defaultKind) ? options.defaultKind : 'terminal';
+  const currentDirection = validDirections.includes(options.defaultDirection) ? options.defaultDirection : 'horizontal';
   const maxLabelLen = Number.isInteger(options.maxLabelLen) && options.maxLabelLen > 0 ? options.maxLabelLen : 64;
   const serverId = options.serverId || 'local';
   const paneId = options.paneId || null;
@@ -142,390 +1189,22 @@ export function openPanePicker(global = globalThis, options = {}) {
   const defaultPayload = options.defaultPayload && typeof options.defaultPayload === 'object' ? options.defaultPayload : {};
 
   return new Promise((resolve) => {
-    let closed = false;
-    let suggestionToken = 0;
     const prevFocus = doc.activeElement && typeof doc.activeElement.focus === 'function' ? doc.activeElement : null;
-
-    const overlay = doc.createElement('div');
-    overlay.className = 'modal-overlay wb-pane-picker-overlay' + (mobileSheet ? ' is-mobile-sheet' : '');
-
-    const box = doc.createElement('div');
-    box.className = 'modal-box wb-pane-picker-box';
-    box.setAttribute('role', 'dialog');
-    box.setAttribute('aria-modal', 'true');
-    const titleId = 'wb-pane-picker-title-' + Date.now();
-    box.setAttribute('aria-labelledby', titleId);
-
-    const head = doc.createElement('div');
-    head.className = 'wb-pane-picker-head';
-    const titleEl = doc.createElement('h2');
-    titleEl.id = titleId;
-    titleEl.className = 'wb-pane-picker-title';
-    titleEl.textContent = titleText;
-    head.append(titleEl);
-
-    const placementBtns = new Map();
-    if (!hidePlacement) {
-      const placements = doc.createElement('div');
-      placements.className = 'wb-pane-picker-placements';
-      placements.setAttribute('role', 'group');
-      placements.setAttribute('aria-label', '分窗方向');
-      const items = [
-        ['horizontal', '左右分窗'],
-        ['vertical', '上下分窗'],
-        ...(allowStandalone ? [['standalone', '独立窗格']] : []),
-      ];
-      for (const [dir, label] of items) {
-        const btn = doc.createElement('button');
-        btn.type = 'button';
-        btn.className = 'wb-pane-picker-placement';
-        btn.dataset.placement = dir;
-        btn.textContent = label;
-        btn.addEventListener('click', () => {
-          currentDirection = dir;
-          syncPlacementUI();
-        });
-        placementBtns.set(dir, btn);
-        placements.append(btn);
-      }
-      head.append(placements);
-    }
-    box.append(head);
-
-    if (dockTabs.length > 0) {
-      const dockSection = doc.createElement('div');
-      dockSection.className = 'wb-pane-picker-dock';
-      const dockTitle = doc.createElement('div');
-      dockTitle.className = 'wb-pane-picker-section-title';
-      dockTitle.textContent = '从右侧栏移入';
-      const dockList = doc.createElement('div');
-      dockList.className = 'wb-pane-picker-dock-list';
-      for (const tab of dockTabs) {
-        const chip = doc.createElement('button');
-        chip.type = 'button';
-        chip.className = 'wb-pane-picker-chip is-dock-tab';
-        if (tab.tabId != null) chip.dataset.dockTabId = String(tab.tabId);
-        if (tab.kind) chip.dataset.dockKind = tab.kind;
-        const badge = doc.createElement('span');
-        badge.className = 'wb-pane-picker-chip-badge';
-        badge.textContent = DOCK_KIND_BADGES[tab.kind] || tab.kind || '标签';
-        const text = doc.createElement('span');
-        text.className = 'wb-pane-picker-chip-text';
-        text.textContent = tab.label || tab.payload?.path || tab.payload?.url || tab.kind;
-        chip.append(badge, text);
-        chip.addEventListener('click', () => {
-          close({ action: 'promote-dock', dockTab: tab, direction: currentDirection });
-        });
-        dockList.append(chip);
-      }
-      dockSection.append(dockTitle, dockList);
-      box.append(dockSection);
-    }
-
-    const grid = doc.createElement('div');
-    grid.className = 'wb-pane-picker-grid';
-    grid.setAttribute('role', 'listbox');
-    grid.setAttribute('aria-label', '窗格类型');
-
-    const cardEls = [];
-    for (const spec of visibleKinds) {
-      const card = doc.createElement('button');
-      card.type = 'button';
-      card.className = 'wb-pane-picker-card';
-      card.dataset.pickerKind = spec.kind;
-      card.setAttribute('role', 'option');
-
-      const iconWrap = doc.createElement('span');
-      iconWrap.className = 'wb-pane-picker-card-icon';
-      iconWrap.innerHTML = kindIconSvg(global, spec.kind);
-
-      const body = doc.createElement('span');
-      body.className = 'wb-pane-picker-card-body';
-      const labelEl = doc.createElement('span');
-      labelEl.className = 'wb-pane-picker-card-label';
-      labelEl.textContent = spec.label;
-      const descEl = doc.createElement('span');
-      descEl.className = 'wb-pane-picker-card-desc';
-      descEl.textContent = spec.desc;
-      body.append(labelEl, descEl);
-
-      card.append(iconWrap, body);
-      card.addEventListener('click', () => {
-        selectKind(spec.kind, { focusInput: !mobileSheet });
-      });
-      card.addEventListener('dblclick', () => {
-        currentKind = spec.kind;
-        submit();
-      });
-      cardEls.push(card);
-      grid.append(card);
-    }
-    grid.addEventListener('keydown', (event) => {
-      const keys = ['ArrowRight', 'ArrowLeft', 'ArrowDown', 'ArrowUp'];
-      if (!keys.includes(event.key)) return;
-      const idx = cardEls.indexOf(doc.activeElement);
-      if (idx < 0) return;
-      event.preventDefault();
-      const step = event.key === 'ArrowRight' ? 1
-        : event.key === 'ArrowLeft' ? -1
-        : event.key === 'ArrowDown' ? 2
-        : -2;
-      const nextIdx = (idx + step + cardEls.length) % cardEls.length;
-      const nextCard = cardEls[nextIdx];
-      selectKind(nextCard.dataset.pickerKind, { focusInput: false });
-      nextCard.focus();
-    });
-    box.append(grid);
-
-    const config = doc.createElement('div');
-    config.className = 'wb-pane-picker-config';
-
-    const paramRow = doc.createElement('div');
-    paramRow.className = 'wb-pane-picker-param-row';
-    const paramInput = doc.createElement('input');
-    paramInput.type = 'text';
-    paramInput.className = 'modal-input wb-pane-picker-param';
-    const suggestions = doc.createElement('div');
-    suggestions.className = 'wb-pane-picker-suggestions';
-    paramRow.append(paramInput, suggestions);
-
-    const labelInput = doc.createElement('input');
-    labelInput.type = 'text';
-    labelInput.className = 'modal-input wb-pane-picker-label';
-    labelInput.maxLength = maxLabelLen;
-    labelInput.value = typeof options.defaultLabel === 'string' ? options.defaultLabel.slice(0, maxLabelLen) : '';
-
-    config.append(paramRow, labelInput);
-    box.append(config);
-
-    const actions = doc.createElement('div');
-    actions.className = 'modal-actions';
-    const cancelBtn = doc.createElement('button');
-    cancelBtn.type = 'button';
-    cancelBtn.className = 'modal-btn wb-pane-picker-cancel';
-    cancelBtn.textContent = '取消';
-    cancelBtn.addEventListener('click', () => close(null));
-    const confirmBtn = doc.createElement('button');
-    confirmBtn.type = 'button';
-    confirmBtn.className = 'modal-btn modal-btn-primary wb-pane-picker-confirm';
-    confirmBtn.textContent = hidePlacement ? '切换类型' : '创建窗格';
-    confirmBtn.addEventListener('click', () => submit());
-    actions.append(cancelBtn, confirmBtn);
-    box.append(actions);
-
-    overlay.append(box);
-
-    function syncPlacementUI() {
-      for (const [dir, btn] of placementBtns.entries()) {
-        const active = dir === currentDirection;
-        btn.classList.toggle('is-active', active);
-        btn.setAttribute('aria-pressed', String(active));
-      }
-    }
-
-    function addSuggestionChip(text, value) {
-      const chip = doc.createElement('button');
-      chip.type = 'button';
-      chip.className = 'wb-pane-picker-chip';
-      chip.textContent = text;
-      chip.title = value;
-      chip.addEventListener('click', () => {
-        paramInput.value = value;
-        paramInput.focus();
-      });
-      suggestions.append(chip);
-    }
-
-    async function loadSuggestions(spec, token) {
-      suggestions.replaceChildren();
-      if (!spec?.paramType) {
-        suggestions.hidden = true;
-        return;
-      }
-      if (spec.paramType === 'url') {
-        const localPorts = collectKnownPorts(global, serverId, null);
-        for (const item of localPorts) {
-          const url = `http://localhost:${item.port}`;
-          addSuggestionChip(item.label ? `:${item.port} · ${item.label}` : `:${item.port}`, url);
-        }
-        suggestions.hidden = suggestions.childElementCount === 0;
-        if (typeof global.Api?.get === 'function') {
-          try {
-            const data = await global.Api.get(nodeUrl(serverId, '/api/ports'));
-            if (closed || token !== suggestionToken) return;
-            suggestions.replaceChildren();
-            for (const item of collectKnownPorts(global, serverId, data)) {
-              const url = `http://localhost:${item.port}`;
-              addSuggestionChip(item.label ? `:${item.port} · ${item.label}` : `:${item.port}`, url);
-            }
-            suggestions.hidden = suggestions.childElementCount === 0;
-          } catch { /* best effort */ }
-        }
-        return;
-      }
-
-      if (spec.paramType === 'path') {
-        if (defaultCwd) addSuggestionChip('当前目录: ' + defaultCwd, defaultCwd);
-        addSuggestionChip('工作区根目录 (.)', '.');
-        suggestions.hidden = false;
-        if (typeof global.Api?.get === 'function') {
-          try {
-            const qs = '?path=.' + (paneId ? '&paneId=' + encodeURIComponent(paneId) : '');
-            const data = await global.Api.get(nodeUrl(serverId, '/api/files/index' + qs));
-            if (closed || token !== suggestionToken) return;
-            const root = typeof data?.root === 'string' ? data.root.replace(/\/$/, '') : '';
-            const files = Array.isArray(data?.files) ? data.files : [];
-            const docsFirst = [
-              ...files.filter((f) => /\.(md|mdx|txt)$/i.test(f)),
-              ...files.filter((f) => !/\.(md|mdx|txt)$/i.test(f)),
-            ].slice(0, 6);
-            for (const rel of docsFirst) {
-              const full = root ? `${root}/${rel}` : rel;
-              addSuggestionChip(rel, full);
-            }
-            suggestions.hidden = suggestions.childElementCount === 0;
-          } catch { /* best effort */ }
-        }
-        return;
-      }
-
-      if (spec.paramType === 'git') {
-        if (defaultCwd) addSuggestionChip(defaultCwd, defaultCwd);
-        suggestions.hidden = suggestions.childElementCount === 0;
-        if (typeof global.Api?.get === 'function') {
-          try {
-            const qs = '?path=.' + (paneId ? '&paneId=' + encodeURIComponent(paneId) : '');
-            const status = await global.Api.get(nodeUrl(serverId, '/api/git/status' + qs));
-            if (closed || token !== suggestionToken) return;
-            if (status?.root) {
-              suggestions.replaceChildren();
-              addSuggestionChip('Git 仓库: ' + status.root, status.root);
-              if (!paramInput.value.trim()) paramInput.value = status.root;
-            }
-            suggestions.hidden = suggestions.childElementCount === 0;
-          } catch { /* best effort */ }
-        }
-      }
-    }
-
-    function selectKind(kind, { focusInput = false } = {}) {
-      const spec = visibleKinds.find((item) => item.kind === kind) || visibleKinds[0];
-      currentKind = spec.kind;
-      for (const card of cardEls) {
-        const selected = card.dataset.pickerKind === currentKind;
-        card.classList.toggle('is-selected', selected);
-        card.setAttribute('aria-selected', String(selected));
-      }
-      if (spec.paramType) {
-        paramRow.hidden = false;
-        paramInput.placeholder = spec.placeholder || '';
-        paramInput.setAttribute('aria-label', spec.label);
-        if (spec.paramType === 'url') {
-          paramInput.value = typeof defaultPayload.url === 'string' ? defaultPayload.url : '';
-        } else {
-          paramInput.value = typeof defaultPayload.path === 'string' ? defaultPayload.path : defaultCwd;
-        }
-        labelInput.placeholder = mobileSheet ? '名称（可选）' : '窗格名称（可选）';
-      } else {
-        paramRow.hidden = true;
-        paramInput.value = '';
-        suggestions.replaceChildren();
-        suggestions.hidden = true;
-        labelInput.placeholder = spec.kind === 'terminal'
-          ? '名称（可留空，回车立即创建终端）'
-          : '窗格名称（可选）';
-      }
-      confirmBtn.textContent = hidePlacement
-        ? (spec.kind === 'terminal' ? '创建终端' : (mobileSheet ? '打开' : '切换类型'))
-        : '创建窗格';
-      suggestionToken += 1;
-      void loadSuggestions(spec, suggestionToken);
-      if (focusInput) {
-        const target = spec.paramType ? paramInput : labelInput;
-        target.focus();
-      }
-    }
-
-    function buildPayload(spec) {
-      const rawParam = paramInput.value.trim();
-      if (!spec.paramType) return '';
-      if (spec.paramType === 'url') return normalizeBrowserPayload(rawParam);
-      return { path: rawParam || defaultCwd || '.' };
-    }
-
-    function submit() {
-      const spec = visibleKinds.find((item) => item.kind === currentKind) || visibleKinds[0];
-      const label = labelInput.value.trim().slice(0, maxLabelLen);
-      const payload = buildPayload(spec);
-      close({
-        kind: spec.kind,
-        direction: currentDirection,
-        label,
-        payload,
-      });
-    }
-
-    const PICKER_BACK_ID = 'wb-pane-picker';
-    function close(result, closeOpts) {
-      if (closed) return;
-      closed = true;
-      if (activeClosers.get(doc) === close) activeClosers.delete(doc);
-      if (mobileSheet && global?.AnymuxBackStack && typeof global.AnymuxBackStack.remove === 'function') {
-        global.AnymuxBackStack.remove(PICKER_BACK_ID, { fromPopstate: Boolean(closeOpts && closeOpts.fromPopstate) });
-      }
-      overlay.remove();
-      if (!mobileSheet && prevFocus && prevFocus.isConnected !== false && typeof prevFocus.focus === 'function') {
-        try { prevFocus.focus({ preventScroll: true }); } catch { /* ignore */ }
-      }
-      resolve(result);
-    }
-
-    activeClosers.set(doc, close);
-    if (mobileSheet && global?.AnymuxBackStack && typeof global.AnymuxBackStack.push === 'function') {
-      global.AnymuxBackStack.push({
-        id: PICKER_BACK_ID,
-        level: 3,
-        label: titleText,
-        onBack: (ctx) => close(null, { fromPopstate: Boolean(ctx && ctx.source === 'popstate') }),
-      });
-    }
-
-    overlay.addEventListener('pointerdown', (event) => {
-      if (event.target === overlay) close(null);
-    });
-    box.addEventListener('keydown', (event) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        event.stopPropagation();
-        close(null);
-        return;
-      }
-      if (event.key === 'Tab') {
-        const focusables = getFocusableElements(box);
-        if (!focusables.length) return;
-        const first = focusables[0];
-        const last = focusables[focusables.length - 1];
-        if (event.shiftKey && (doc.activeElement === first || !box.contains(doc.activeElement))) {
-          event.preventDefault();
-          last.focus();
-        } else if (!event.shiftKey && (doc.activeElement === last || !box.contains(doc.activeElement))) {
-          event.preventDefault();
-          first.focus();
-        }
-        return;
-      }
-      if (event.key === 'Enter' && !event.isComposing && !event.target?.closest?.('button')) {
-        event.preventDefault();
-        submit();
-      }
-    });
-
-    syncPlacementUI();
-    selectKind(currentKind, { focusInput: false });
-    doc.body.append(overlay);
-    if (!mobileSheet) {
-      const initialFocus = !paramRow.hidden ? paramInput : labelInput;
-      initialFocus.focus();
-    }
+    const shared = {
+      global,
+      doc,
+      resolve,
+      prevFocus,
+      options,
+      currentDirection,
+      maxLabelLen,
+      serverId,
+      paneId,
+      defaultCwd,
+      dockTabs,
+      defaultPayload,
+    };
+    if (mobileSheet) renderMobileSheet(shared);
+    else renderDesktopPopover(shared);
   });
 }
