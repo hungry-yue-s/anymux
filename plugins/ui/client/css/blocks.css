@@ -471,7 +471,7 @@ html[data-color-scheme="light"] .blk-menu { background: color-mix(in srgb, var(-
 .git-history-resizer:focus-visible { outline: 1px solid var(--b-accent); outline-offset: -1px; }
 .git-history.is-resizing { cursor: col-resize; user-select: none; }
 .git-log-pane { position: relative; min-width: 0; min-height: 0; display: flex; flex-direction: column; }
-.git-log { position: relative; flex: 1; min-height: 0; overflow: auto; min-width: 0; padding: 4px 0 12px; container: git-log / inline-size; }
+.git-log { position: relative; flex: 1; min-height: 0; overflow: auto; min-width: 0; padding: 0 0 12px; container: git-log / inline-size; }
 .git-head-jump {
   position: absolute; left: 50%; z-index: 4; transform: translateX(-50%);
   display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px;
@@ -487,8 +487,8 @@ html[data-color-scheme="light"] .blk-menu { background: color-mix(in srgb, var(-
 .git-head-jump.is-detached:hover { background: var(--b-yellow); border-color: var(--b-yellow); color: var(--ui-on-yellow, var(--ui-on-accent, var(--workspace-bg, var(--bg-primary)))); }
 .git-head-jump-icon { display: inline-flex; align-items: center; }
 .git-head-jump-icon .blk-svg { width: 12px; height: 12px; }
-.git-log-anchor { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; margin: -4px 0 4px; border-bottom: 1px solid var(--b-line); background: var(--b-panel); color: var(--b-muted); font-size: 12px; }
-.git-history-sticky-head { position: sticky; top: 0; z-index: 3; margin: -4px 0 4px; background: var(--workspace-panel, var(--bg-card, var(--b-panel))); }
+.git-log-anchor { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 10px; margin: 0 0 4px; border-bottom: 1px solid var(--b-line); background: var(--b-panel); color: var(--b-muted); font-size: 12px; }
+.git-history-sticky-head { position: sticky; top: 0; z-index: 3; margin: 0 0 4px; background: var(--workspace-panel, var(--bg-card, var(--b-panel))); }
 .git-history-sticky-head > .git-log-anchor { margin: 0; background: transparent; }
 .git-log-anchor-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .git-log:focus-visible { outline: 1px solid var(--b-accent); outline-offset: -1px; }
@@ -1450,10 +1450,8 @@ html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-acti
 }
 html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-active]) .git-block.is-mobile-master-detail.is-mobile-detail-open .git-mobile-detail-bar,
 html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-active]) .git-history-sticky-head {
-  background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 95%, transparent);
+  background: var(--workspace-panel, var(--bg-card));
   box-shadow: inset 0 1px 0 var(--g-edge);
-  -webkit-backdrop-filter: blur(var(--glass-chrome-blur, 16px)) saturate(var(--glass-chrome-sat, 165%));
-  backdrop-filter: blur(var(--glass-chrome-blur, 16px)) saturate(var(--glass-chrome-sat, 165%));
 }
 html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-active]) .git-commit-card .git-commit-body.git-commit-md.fp-md-wrap :is(.fp-md-code-block, :not(pre) > code, .fp-md-table-wrap) {
   background: color-mix(in srgb, var(--b-bg) 42%, transparent);

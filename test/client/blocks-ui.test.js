@@ -673,13 +673,14 @@ describe('BlockHost & inline diff review note regressions', () => {
 
   it('measures --fp-drawer-footer-h when mobile note bar opens inside mobile dock drawer and enforces Wave 3 CSS visual contracts (W3-CODEX-V1/V4/V5/V6/V7/V8/V11/V12/V15, W3-VIS-1/2/3/4)', () => {
     const css = fs.readFileSync('plugins/ui/client/css/blocks.css', 'utf8');
-    // W3-CODEX-V1 & W3-VIS-1: opaque/95% frosted mobile detail bar & default icon color
-    expect(css).toMatch(/html:is\(\[data-backdrop-active\], \[data-native-transparency\], \[data-wallpaper-active\]\) \.git-block\.is-mobile-master-detail\.is-mobile-detail-open \.git-mobile-detail-bar[\s\S]*?95%/);
+    // W3-CODEX-V1 & W3-VIS-1: solid opaque mobile detail bar & sticky history bar (zero bleed-through) + default icon color
+    expect(css).toMatch(/html:is\(\[data-backdrop-active\], \[data-native-transparency\], \[data-wallpaper-active\]\) \.git-block\.is-mobile-master-detail\.is-mobile-detail-open \.git-mobile-detail-bar,\s*html:is\(\[data-backdrop-active\], \[data-native-transparency\], \[data-wallpaper-active\]\) \.git-history-sticky-head\s*\{\s*background:\s*var\(--workspace-panel,\s*var\(--bg-card\)\);/);
     expect(css).toMatch(/\.git-mobile-file-more-btn\s*\{[^}]*color:\s*var\(--b-text\);/);
     // W3-CODEX-V2: hide commit card & file list behind mobile single-file view
     expect(css).toMatch(/\.git-block\.is-mobile-master-detail\.is-mobile-file-open \.git-commit-card,\s*\.git-block\.is-mobile-master-detail\.is-mobile-file-open \.git-commit-files,\s*\.git-block\.is-mobile-master-detail\.is-mobile-file-open \.git-commit-file-bar\s*\{\s*display:\s*none;/);
-    // W3-CODEX-V3 & V14 & W3-VIS-3: sticky history wrapper
-    expect(css).toMatch(/\.git-history-sticky-head\s*\{[^}]*position:\s*sticky;[^}]*top:\s*0;/);
+    // W3-CODEX-V3 & V14 & W3-VIS-3: sticky history wrapper without 4px top-padding slit
+    expect(css).toMatch(/\.git-log\s*\{[^}]*padding:\s*0 0 12px;/);
+    expect(css).toMatch(/\.git-history-sticky-head\s*\{[^}]*position:\s*sticky;[^}]*top:\s*0;[^}]*margin:\s*0 0 4px;/);
     // W3-CODEX-V4 & V5 & V15 & W3-VIS-4
     expect(css).toMatch(/\.git-block\.is-mobile-master-detail\.is-mobile-detail-open \.blk-diff-filehead\s*\{\s*top:\s*var\(--git-detail-bar-h,\s*48px\);/);
     expect(css).toMatch(/\.git-block \.blk-hunk\s*\{\s*overflow:\s*clip;\s*\}/);
