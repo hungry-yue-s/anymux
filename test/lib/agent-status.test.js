@@ -2127,4 +2127,549 @@ describe('agent-status core detection and fusion', () => {
       heldByChildWork: false,
     });
   });
+
+  it('sanitizes foreign residue from prevStatus via metadataResetAt, rejected foreign hook, and foreign OSC isolation while preserving valid fallbacks', () => {
+    const now = 15_000_000;
+
+    // 1. %94 repro: self-healed hook with metadataResetAt clears old prompt/label/model/progress/interactivePrompt/interactiveKind
+    const pane94Prev = {
+      agentType: 'antigravity',
+      status: 'working',
+      model: 'gpt-6.3-astra',
+      prompt: 'Review the code changes and report findings',
+      label: 'Review the code changes and report findings',
+      progress: 65,
+      interactivePrompt: 'Approve codex edit?',
+      interactiveKind: 'approval',
+      updatedAt: now - 50,
+    };
+    const pane94Result = fusePaneAgentStatus({
+      pane: { id: '%94', command: 'agy', title: '', path: '/repo', windowId: '@12' },
+      processMatch: { agentType: 'antigravity', pid: 9410, command: 'agy' },
+      hookState: {
+        origin: 'hook',
+        agentType: 'antigravity',
+        status: 'working',
+        mainStatus: 'done',
+        heldByChildWork: true,
+        model: 'gemini-4-neon-xhigh',
+        prompt: '',
+        subagents: [{ id: 'w-verifier', name: 'verifier', state: 'working', status: 'working' }],
+        metadataResetAt: now - 100,
+        updatedAt: now - 100,
+      },
+      prevStatus: pane94Prev,
+      now,
+    });
+    expect(pane94Result).toMatchObject({
+      agentType: 'antigravity',
+      status: 'working',
+      model: 'gemini-4-neon-xhigh',
+      shortModel: 'gemini-4',
+      prompt: '',
+      label: 'agy',
+      progress: null,
+      interactivePrompt: '',
+      interactiveKind: '',
+      subagentCount: 1,
+      metadataResetAt: now - 100,
+    });
+
+    // Truncated ellipsis label matching prevStatus.prompt is also cleared on metadataResetAt; unrelated custom label is preserved
+    const pane94TruncLabel = fusePaneAgentStatus({
+      pane: { id: '%94', command: 'agy', title: '', path: '/repo', windowId: '@12' },
+      processMatch: { agentType: 'antigravity', pid: 9410, command: 'agy' },
+      hookState: {
+        origin: 'hook',
+        agentType: 'antigravity',
+        status: 'working',
+        model: 'gemini-4-neon-xhigh',
+        prompt: '',
+        metadataResetAt: now - 100,
+        updatedAt: now - 100,
+      },
+      prevStatus: {
+        ...pane94Prev,
+        label: 'Review the code changes…',
+      },
+      now,
+    });
+    expect(pane94TruncLabel).toMatchObject({ prompt: '', label: 'agy', progress: null });
+
+    const pane94DistinctLabel = fusePaneAgentStatus({
+      pane: { id: '%94', command: 'agy', title: '', path: '/repo', windowId: '@12' },
+      processMatch: { agentType: 'antigravity', pid: 9410, command: 'agy' },
+      hookState: {
+        origin: 'hook',
+        agentType: 'antigravity',
+        status: 'working',
+        model: 'gemini-4-neon-xhigh',
+        prompt: '',
+        metadataResetAt: now - 100,
+        updatedAt: now - 100,
+      },
+      prevStatus: {
+        ...pane94Prev,
+        label: 'Archify',
+      },
+      now,
+    });
+    expect(pane94DistinctLabel).toMatchObject({ prompt: '', label: 'Archify', progress: null });
+
+    // 2. %89/%52 repro: rejected foreign codex hook strips matching residue (including progress/interactivePrompt/interactiveKind) while keeping uncontaminated fields
+    const rejectedCodexHook = {
+      origin: 'hook',
+      agentType: 'codex',
+      source: 'codex',
+      status: 'done',
+      mainStatus: 'done',
+      model: 'gpt-6.3-astra',
+      prompt: 'Review the current code changes in full detail',
+      lastMessage: 'Codex review complete',
+      toolName: 'exec_command',
+      toolDetail: 'git diff HEAD',
+      reason: 'codex stopped',
+      progress: 40,
+      interactivePrompt: 'Allow codex command execution?',
+      interactiveKind: 'approval',
+      updatedAt: now - 200,
+    };
+    const pane89Prev = {
+      agentType: 'antigravity',
+      status: 'done',
+      unread: true,
+      model: 'gpt-6.3-astra',
+      prompt: 'Review the current code changes...',
+      label: 'Review the current code changes…',
+      lastMessage: 'Codex review complete',
+      toolName: 'exec_command',
+      toolDetail: 'stale tool detail',
+      reason: 'codex stopped',
+      progress: 40,
+      interactivePrompt: 'Allow codex command execution?',
+      interactiveKind: 'approval',
+      contextPct: 58,
+      updatedAt: now - 500,
+    };
+    const pane89Result = fusePaneAgentStatus({
+      pane: { id: '%89', command: 'agy', title: '', path: '/repo', windowId: '@9' },
+      processMatch: { agentType: 'antigravity', pid: 8901, command: 'agy' },
+      hookState: rejectedCodexHook,
+      prevStatus: pane89Prev,
+      now,
+    });
+    expect(pane89Result).toMatchObject({
+      agentType: 'antigravity',
+      status: 'done',
+      model: '',
+      shortModel: '',
+      prompt: '',
+      label: 'agy',
+      lastMessage: '',
+      toolName: '',
+      toolDetail: '',
+      reason: '',
+      progress: null,
+      interactivePrompt: '',
+      interactiveKind: '',
+      contextPct: 58,
+    });
+    expect(pane89Result).not.toHaveProperty('metadataResetAt');
+    // Caller's prevStatus must not be mutated
+    expect(pane89Prev.model).toBe('gpt-6.3-astra');
+    expect(pane89Prev.prompt).toBe('Review the current code changes...');
+
+    // %52 partial contamination: contaminated prompt is cleared while uncontaminated same-origin model/label/lastMessage survive
+    const pane52Result = fusePaneAgentStatus({
+      pane: { id: '%52', command: 'agy', title: '', path: '/repo', windowId: '@5' },
+      processMatch: { agentType: 'antigravity', pid: 5201, command: 'agy' },
+      hookState: rejectedCodexHook,
+      prevStatus: {
+        agentType: 'antigravity',
+        status: 'done',
+        unread: true,
+        model: 'Gemini 4 Neon',
+        prompt: 'Review the current code changes...',
+        label: 'Agent 余量',
+        lastMessage: 'Antigravity quota summary',
+        reason: 'antigravity done',
+        updatedAt: now - 500,
+      },
+      now,
+    });
+    expect(pane52Result).toMatchObject({
+      agentType: 'antigravity',
+      status: 'done',
+      model: 'Gemini 4 Neon',
+      shortModel: 'gemini-4',
+      prompt: '',
+      label: 'Agent 余量',
+      lastMessage: 'Antigravity quota summary',
+      reason: 'antigravity done',
+    });
+
+    // Clearing matching foreign toolName (when toolDetail matches or is empty) also clears stale toolDetail and matching progress
+    const pane52WorkingCleaned = fusePaneAgentStatus({
+      pane: { id: '%52b', command: 'agy', title: '', path: '/repo', windowId: '@5' },
+      processMatch: { agentType: 'antigravity', pid: 5202, command: 'agy' },
+      hookState: {
+        origin: 'hook',
+        agentType: 'codex',
+        status: 'working',
+        toolName: 'exec_command',
+        toolDetail: 'git diff HEAD',
+        progress: 40,
+        updatedAt: now - 100,
+      },
+      screenMatch: { status: 'working', source: 'screen', model: '' },
+      prevStatus: {
+        agentType: 'antigravity',
+        status: 'working',
+        toolName: 'exec_command',
+        toolDetail: 'git diff HEAD',
+        progress: 40,
+        updatedAt: now - 500,
+      },
+      now,
+    });
+    expect(pane52WorkingCleaned).toMatchObject({
+      status: 'working',
+      toolName: '',
+      toolDetail: '',
+      progress: null,
+    });
+
+    // P2-2: coincidental same toolName with DIFFERENT non-empty toolDetail & coincidental same progress (no text residue) are preserved
+    const pane52CoincidentalPreserved = fusePaneAgentStatus({
+      pane: { id: '%52e', command: 'agy', title: '', path: '/repo', windowId: '@5' },
+      processMatch: { agentType: 'antigravity', pid: 5205, command: 'agy' },
+      hookState: {
+        origin: 'hook',
+        agentType: 'codex',
+        status: 'working',
+        toolName: 'exec_command',
+        toolDetail: 'codex review --base main',
+        progress: 40,
+        updatedAt: now - 100,
+      },
+      screenMatch: { status: 'working', source: 'screen', model: '' },
+      prevStatus: {
+        agentType: 'antigravity',
+        status: 'working',
+        toolName: 'exec_command',
+        toolDetail: 'npm test',
+        progress: 40,
+        updatedAt: now - 500,
+      },
+      now,
+    });
+    expect(pane52CoincidentalPreserved).toMatchObject({
+      status: 'working',
+      toolName: 'exec_command',
+      toolDetail: 'npm test',
+      progress: 40,
+    });
+
+    const pane52PermCleaned = fusePaneAgentStatus({
+      pane: { id: '%52c', command: 'agy', title: '', path: '/repo', windowId: '@5' },
+      processMatch: { agentType: 'antigravity', pid: 5203, command: 'agy' },
+      hookState: {
+        origin: 'hook',
+        agentType: 'codex',
+        status: 'permission',
+        interactivePrompt: 'Approve codex write to disk?',
+        interactiveKind: '',
+        updatedAt: now - 100,
+      },
+      screenMatch: { status: 'permission', source: 'screen', model: '' },
+      prevStatus: {
+        agentType: 'antigravity',
+        status: 'permission',
+        interactivePrompt: 'Approve codex write to disk?',
+        interactiveKind: 'approval',
+        updatedAt: now - 500,
+      },
+      now,
+    });
+    expect(pane52PermCleaned).toMatchObject({
+      status: 'permission',
+      interactivePrompt: '',
+      interactiveKind: '',
+    });
+
+    // P2-1: non-truncated prefix pairs must NOT falsely clear same-origin cached values
+    const nonTruncatedPreserved = fusePaneAgentStatus({
+      pane: { id: '%52d', command: 'agy', title: '', path: '/repo', windowId: '@5' },
+      processMatch: { agentType: 'antigravity', pid: 5204, command: 'agy' },
+      hookState: {
+        origin: 'hook',
+        agentType: 'codex',
+        status: 'working',
+        model: 'Gemini 4',
+        prompt: 'Deploy API to staging...',
+        lastMessage: 'Deploy API',
+        updatedAt: now - 100,
+      },
+      screenMatch: { status: 'done', source: 'screen', model: '' },
+      prevStatus: {
+        agentType: 'antigravity',
+        status: 'done',
+        unread: true,
+        model: 'Gemini 4 Neon',
+        prompt: 'Deploy API',
+        label: 'Deploy API',
+        lastMessage: 'Deploy API to staging',
+        updatedAt: now - 500,
+      },
+      now,
+    });
+    expect(nonTruncatedPreserved).toMatchObject({
+      model: 'Gemini 4 Neon',
+      prompt: 'Deploy API',
+      label: 'Deploy API',
+      lastMessage: 'Deploy API to staging',
+    });
+
+    // 3. P1-2: same-millisecond race (prevStatus.updatedAt === hookMetadataResetAt) still cleans via consumed metadataResetAt watermark
+    const resetHook = {
+      origin: 'hook',
+      agentType: 'antigravity',
+      status: 'working',
+      mainStatus: 'done',
+      heldByChildWork: true,
+      model: '',
+      prompt: '',
+      subagents: [{ id: 'w-1', name: 'worker', state: 'working', status: 'working' }],
+      metadataResetAt: now,
+      updatedAt: now,
+    };
+    const resetRound1 = fusePaneAgentStatus({
+      pane: { id: '%94r', command: 'agy', title: '', path: '/repo', windowId: '@12' },
+      processMatch: { agentType: 'antigravity', pid: 9420, command: 'agy' },
+      hookState: resetHook,
+      prevStatus: {
+        agentType: 'antigravity',
+        status: 'working',
+        model: 'gpt-6.3-astra',
+        prompt: 'Review the code changes...',
+        label: 'Review the code changes...',
+        lastMessage: 'Old codex reply',
+        toolName: 'exec_command',
+        toolDetail: 'git diff',
+        reason: 'old codex reason',
+        progress: 72,
+        interactivePrompt: 'Old codex question?',
+        interactiveKind: 'question',
+        updatedAt: now,
+      },
+      now,
+    });
+    expect(resetRound1).toMatchObject({
+      agentType: 'antigravity',
+      status: 'working',
+      model: '',
+      shortModel: '',
+      prompt: '',
+      label: 'agy',
+      lastMessage: '',
+      toolName: '',
+      toolDetail: '',
+      reason: '',
+      progress: null,
+      interactivePrompt: '',
+      interactiveKind: '',
+      metadataResetAt: now,
+    });
+
+    const resetRound2 = fusePaneAgentStatus({
+      pane: { id: '%94r', command: 'agy', title: '', path: '/repo', windowId: '@12' },
+      processMatch: { agentType: 'antigravity', pid: 9420, command: 'agy' },
+      hookState: resetHook,
+      screenMatch: { status: 'working', source: 'screen', model: 'Gemini 4 Neon', heldByChildWork: true, subagentCount: 1 },
+      prevStatus: resetRound1,
+      now: now + 1_000,
+    });
+    expect(resetRound2).toMatchObject({
+      agentType: 'antigravity',
+      status: 'working',
+      model: 'Gemini 4 Neon',
+      shortModel: 'gemini-4',
+      metadataResetAt: now,
+    });
+
+    // Once metadataResetAt watermark is consumed, freshly observed screen model survives when screen omits model
+    const resetRound3 = fusePaneAgentStatus({
+      pane: { id: '%94r', command: 'agy', title: '', path: '/repo', windowId: '@12' },
+      processMatch: { agentType: 'antigravity', pid: 9420, command: 'agy' },
+      hookState: resetHook,
+      screenMatch: null,
+      prevStatus: resetRound2,
+      now: now + 2_000,
+    });
+    expect(resetRound3).toMatchObject({
+      model: 'Gemini 4 Neon',
+      shortModel: 'gemini-4',
+      metadataResetAt: now,
+    });
+
+    // 4. P1-2 & P1-3 & P2-1: foreign OSC 9999 titles (including camelCase key=value agentType/subagentCount and stale pane.command) are parsed & isolated on live Antigravity panes
+    expect(detectAgentFromTitle(
+      '9999;agentType=codex;state=working;model=gpt-6.3-astra;subagentCount=3;prompt=Codex review diff',
+      'antigravity',
+    )).toMatchObject({
+      agentType: 'codex',
+      status: 'working',
+      model: 'gpt-6.3-astra',
+      subagentCount: 3,
+      prompt: 'Codex review diff',
+    });
+
+    const foreignOscIsolated = fusePaneAgentStatus({
+      pane: {
+        id: '%94o',
+        command: 'agy',
+        title: '9999;agentType=codex;state=working;model=gpt-6.3-astra;subagentCount=3;prompt=Codex review diff;title=Codex Review',
+        path: '/repo',
+        windowId: '@12',
+      },
+      processMatch: { agentType: 'antigravity', pid: 9430, command: 'agy' },
+      screenMatch: { status: 'idle', source: 'screen', model: 'Gemini 4 Neon' },
+      now,
+    });
+    expect(foreignOscIsolated).toMatchObject({
+      agentType: 'antigravity',
+      status: 'idle',
+      model: 'Gemini 4 Neon',
+      prompt: '',
+      label: 'agy',
+      subagentCount: 0,
+    });
+
+    // Live processMatch family takes precedence over stale pane.command when blocking foreign OSC titles
+    const foreignOscOverridesStaleCmd = fusePaneAgentStatus({
+      pane: {
+        id: '%94d',
+        command: 'codex',
+        title: '9999;agent=codex;state=working;model=gpt-6.3-astra;prompt=Stale codex cmd',
+        path: '/repo',
+        windowId: '@12',
+      },
+      processMatch: { agentType: 'antigravity', pid: 9435, command: 'agy' },
+      screenMatch: { status: 'idle', source: 'screen', model: 'Gemini 4 Neon' },
+      now,
+    });
+    expect(foreignOscOverridesStaleCmd).toMatchObject({
+      agentType: 'antigravity',
+      status: 'idle',
+      model: 'Gemini 4 Neon',
+      prompt: '',
+    });
+
+    const sameFamilyOscAllowed = fusePaneAgentStatus({
+      pane: {
+        id: '%94t',
+        command: 'node',
+        title: '9999;agent=claude;state=working;model=claude-opus-4-5;prompt=Team plan;title=Team Plan',
+        path: '/repo',
+        windowId: '@12',
+      },
+      processMatch: { agentType: 'claude-agent-teams', pid: 9431, command: 'node' },
+      now,
+    });
+    expect(sameFamilyOscAllowed).toMatchObject({
+      agentType: 'claude-agent-teams',
+      status: 'working',
+      model: 'claude-opus-4-5',
+      prompt: 'Team plan',
+      label: 'Team Plan',
+    });
+
+    // 5. P2-2: normal PreToolUse hook with prompt: '' (no reset signal) preserves legitimate OSC-cached prompt/label
+    const oscSeed = fusePaneAgentStatus({
+      pane: {
+        id: '%94p',
+        command: 'agy',
+        title: '9999;agent=antigravity;state=working;prompt=Investigate memory leak;title=Investigate memory leak',
+        path: '/repo',
+        windowId: '@12',
+      },
+      processMatch: { agentType: 'antigravity', pid: 9440, command: 'agy' },
+      now,
+    });
+    expect(oscSeed).toMatchObject({
+      prompt: 'Investigate memory leak',
+      label: 'Investigate memory leak',
+    });
+
+    const preToolEmptyPromptPreserved = fusePaneAgentStatus({
+      pane: { id: '%94p', command: 'agy', title: '', path: '/repo', windowId: '@12' },
+      processMatch: { agentType: 'antigravity', pid: 9440, command: 'agy' },
+      hookState: {
+        origin: 'hook',
+        agentType: 'antigravity',
+        status: 'working',
+        toolName: 'read_file',
+        prompt: '',
+        metadataResetAt: 0,
+        updatedAt: now + 500,
+      },
+      prevStatus: oscSeed,
+      now: now + 500,
+    });
+    expect(preToolEmptyPromptPreserved).toMatchObject({
+      status: 'working',
+      toolName: 'read_file',
+      prompt: 'Investigate memory leak',
+      label: 'Investigate memory leak',
+    });
+    expect(preToolEmptyPromptPreserved).not.toHaveProperty('metadataResetAt');
+
+    // Compatibility regressions: omitted prompt (undefined) and origin === 'screen' keep prevStatus.prompt fallback
+    const omittedPromptFallback = fusePaneAgentStatus({
+      pane: { id: '%94c', command: 'agy', title: '', path: '/repo', windowId: '@12' },
+      processMatch: { agentType: 'antigravity', pid: 9421, command: 'agy' },
+      hookState: {
+        origin: 'hook',
+        agentType: 'antigravity',
+        status: 'working',
+        updatedAt: now - 100,
+      },
+      prevStatus: {
+        agentType: 'antigravity',
+        status: 'working',
+        prompt: 'Preserve fixture prompt',
+        label: 'Preserve fixture prompt',
+        updatedAt: now - 500,
+      },
+      now,
+    });
+    expect(omittedPromptFallback).toMatchObject({
+      prompt: 'Preserve fixture prompt',
+      label: 'Preserve fixture prompt',
+    });
+
+    const screenOriginFallback = fusePaneAgentStatus({
+      pane: { id: '%94s', command: 'agy', title: '', path: '/repo', windowId: '@12' },
+      processMatch: { agentType: 'antigravity', pid: 9422, command: 'agy' },
+      hookState: {
+        origin: 'screen',
+        agentType: 'antigravity',
+        status: 'working',
+        prompt: '',
+        updatedAt: now - 100,
+      },
+      prevStatus: {
+        agentType: 'antigravity',
+        status: 'working',
+        prompt: 'Preserve screen prompt',
+        label: 'Preserve screen prompt',
+        updatedAt: now - 500,
+      },
+      now,
+    });
+    expect(screenOriginFallback).toMatchObject({
+      prompt: 'Preserve screen prompt',
+      label: 'Preserve screen prompt',
+    });
+  });
 });

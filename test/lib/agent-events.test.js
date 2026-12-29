@@ -3682,4 +3682,297 @@ describe('agent events API', () => {
       subagentCount: 1,
     });
   });
+
+  it('sets and persists metadataResetAt across foreign-host self-heal and agent-family switch snapshots', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'anymux-metadata-reset-'));
+    const filePath = join(dir, 'agent-states.json');
+    try {
+      let now = 800_000;
+      const store = makeStore();
+      const service = new AgentEventService({ notificationStore: store, now: () => now, filePath });
+
+      // 1. Foreign-host self-heal (wasForeign) clears foreign subagents/oscChildren/owedSubagentWakeups/sessionId/interrupted/progress/blockKind/interactivePrompt/interactiveKind, sets metadataResetAt = now, and persists across reload
+      service.ingest({
+        agent: 'codex',
+        event: 'UserPromptSubmit',
+        paneId: '%94m',
+        session_id: 'codex-poison-94m',
+        model: 'gpt-6.3-astra',
+        prompt: 'Review the code changes...',
+        progress: 45,
+      });
+      service.ingest({
+        agent: 'codex',
+        event: 'SubagentStart',
+        paneId: '%94m',
+        session_id: 'codex-poison-94m',
+        agent_id: 'codex-sub-94m',
+      });
+      service.ingest({
+        agent: 'codex',
+        event: 'PermissionRequest',
+        paneId: '%94m',
+        session_id: 'codex-poison-94m',
+        interactivePrompt: 'Approve codex write?',
+        interactiveKind: 'approval',
+        blockKind: 'auth',
+        progress: 45,
+      });
+      const raw94m = service._paneStates.get('%94m');
+      raw94m.oscChildren.set('osc-codex-1', { state: 'working', startedAt: now, updatedAt: now });
+      raw94m.owedSubagentWakeups.set('claude-owed-1', now + 60_000);
+      raw94m.swarmWaitParkedChildren.add('foreign-parked');
+      raw94m.interrupted = true;
+      expect(service.getPaneState('%94m')).toMatchObject({
+        agentType: 'codex',
+        progress: 45,
+        interactivePrompt: 'Approve codex write?',
+        interactiveKind: 'approval',
+        blockKind: 'auth',
+        sessionId: 'codex-poison-94m',
+        interrupted: true,
+        subagentCount: 2,
+        metadataResetAt: 0,
+      });
+
+      now += 2_000;
+      const selfHealAt = now;
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%94m',
+        conversationId: 'agy-child-94m',
+        rootConversationId: 'agy-root-94m',
+        agent_name: 'verifier',
+        trustedPaneAgentMatch: true,
+        toolCall: { name: 'swarm_wait', args: { since: 1 } },
+      });
+      expect(service.getPaneState('%94m')).toMatchObject({
+        agentType: 'antigravity',
+        status: 'working',
+        mainStatus: 'done',
+        model: '',
+        prompt: '',
+        progress: null,
+        blockKind: '',
+        interactivePrompt: '',
+        interactiveKind: '',
+        sessionId: '',
+        interrupted: false,
+        subagentCount: 1,
+        metadataResetAt: selfHealAt,
+      });
+      expect(service.getPaneState('%94m').subagents.map((s) => s.id)).toEqual(['agy-child-94m']);
+      expect(raw94m.oscChildren.size).toBe(0);
+      expect(raw94m.owedSubagentWakeups.size).toBe(0);
+      expect([...raw94m.swarmWaitParkedChildren]).toEqual(['agy-child-94m']);
+      expect(service.getPaneStates()['%94m']?.metadataResetAt).toBe(selfHealAt);
+
+      // 1b. isChildTerminal foreign-host self-heal clears foreign main fields, oscChildren, background tasks, and advances metadataResetAt
+      now += 1_000;
+      const terminalHealAt = now;
+      service.ingest({
+        agent: 'codex',
+        event: 'UserPromptSubmit',
+        paneId: '%94t',
+        session_id: 'codex-term-94t',
+        model: 'gpt-6.3-astra',
+        prompt: 'Codex terminal leak',
+        progress: 55,
+      });
+      service.ingest({
+        agent: 'codex',
+        event: 'SessionEnd',
+        paneId: '%94t',
+        session_id: 'codex-term-94t',
+      });
+      const raw94t = service._paneStates.get('%94t');
+      raw94t.sessionId = 'codex-term-94t';
+      raw94t.lastMessage = 'Codex stale reply';
+      raw94t.reason = 'codex reason';
+      raw94t.progress = 55;
+      raw94t.blockKind = 'auth';
+      raw94t.toolName = 'exec_command';
+      raw94t.toolDetail = 'git diff';
+      raw94t.interactivePrompt = 'Allow codex?';
+      raw94t.interactiveKind = 'approval';
+      raw94t.interrupted = true;
+      raw94t.asyncAttention = true;
+      raw94t.asyncAttentionAt = now - 500;
+      raw94t.oscChildren.set('osc-foreign', { state: 'working', startedAt: now, updatedAt: now });
+      raw94t.owedSubagentWakeups.set('owed-foreign', now + 60_000);
+      raw94t.backgroundTasks.add('bg-foreign');
+      raw94t.daemonBackgroundTasks.set('daemon-foreign', 'codex daemon');
+      raw94t.backgroundCommands = ['codex bg'];
+      raw94t.openFeedbackTools.set('fb-1', { toolName: 'ask_permission', toolDetail: '', stepIdx: 1, interactivePrompt: 'Allow?', interactiveKind: 'approval', reason: '' });
+      raw94t.subagents.set('agy-child-done', { state: 'working', startedAt: now, updatedAt: now });
+      raw94t.subagents.set('agy-child-live', { state: 'working', startedAt: now, updatedAt: now });
+
+      service.ingest({
+        agent: 'antigravity',
+        event: 'Stop',
+        paneId: '%94t',
+        conversationId: 'agy-child-done',
+        rootConversationId: 'agy-root-94t',
+      });
+      expect(service.getPaneState('%94t')).toMatchObject({
+        agentType: 'antigravity',
+        status: 'working',
+        mainStatus: 'done',
+        model: '',
+        prompt: '',
+        lastMessage: '',
+        reason: '',
+        progress: null,
+        blockKind: '',
+        toolName: '',
+        toolDetail: '',
+        interactivePrompt: '',
+        interactiveKind: '',
+        sessionId: '',
+        interrupted: false,
+        asyncAttention: false,
+        asyncAttentionAt: 0,
+        backgroundCommands: [],
+        daemonBackgroundCount: 0,
+        subagentCount: 1,
+        metadataResetAt: terminalHealAt,
+      });
+      expect(service.getPaneState('%94t').subagents.map((s) => s.id)).toEqual(['agy-child-live']);
+      expect(raw94t.oscChildren.size).toBe(0);
+      expect(raw94t.owedSubagentWakeups.size).toBe(0);
+      expect(raw94t.openFeedbackTools.size).toBe(0);
+
+      // 2. Agent-family switch (isAgentFamilySwitch) sets metadataResetAt and stays strictly monotonic within the same millisecond
+      now += 3_000;
+      service.ingest({
+        agent: 'codex',
+        event: 'UserPromptSubmit',
+        paneId: '%95m',
+        session_id: 'codex-old-95m',
+        model: 'gpt-6.3-astra',
+        prompt: 'Old codex task',
+      });
+      service.ingest({
+        agent: 'codex',
+        event: 'SessionEnd',
+        paneId: '%95m',
+        session_id: 'codex-old-95m',
+      });
+      expect(service.getPaneState('%95m')?.metadataResetAt).toBe(0);
+
+      now += 1_500;
+      const familySwitchAt = now;
+      service.ingest({
+        agent: 'antigravity',
+        event: 'SessionStart',
+        paneId: '%95m',
+        conversationId: 'agy-fresh-95m',
+      });
+      expect(service.getPaneState('%95m')).toMatchObject({
+        agentType: 'antigravity',
+        status: 'idle',
+        model: '',
+        prompt: '',
+        metadataResetAt: familySwitchAt,
+      });
+
+      // Second cross-family reset on the exact same millisecond MUST strictly increment metadataResetAt
+      service.ingest({
+        agent: 'claude',
+        event: 'SessionStart',
+        paneId: '%95m',
+        session_id: 'claude-same-ms-95m',
+      });
+      const secondSwitchAt = service.getPaneState('%95m')?.metadataResetAt;
+      expect(secondSwitchAt).toBe(familySwitchAt + 1);
+
+      // Switch back to antigravity on the same millisecond to verify persisted value after reload
+      service.ingest({
+        agent: 'antigravity',
+        event: 'SessionStart',
+        paneId: '%95m',
+        conversationId: 'agy-third-95m',
+      });
+      const thirdSwitchAt = service.getPaneState('%95m')?.metadataResetAt;
+      expect(thirdSwitchAt).toBe(familySwitchAt + 2);
+
+      // 3. Same-family Antigravity self-heal keeps metadataResetAt at 0 and preserves valid model
+      now += 1_000;
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreInvocation',
+        paneId: '%96m',
+        conversationId: 'agy-root-96m',
+        model: 'Gemini 4 Neon',
+        lastUserInput: 'Normal task',
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'SessionEnd',
+        paneId: '%96m',
+        conversationId: 'agy-root-96m',
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%96m',
+        conversationId: 'agy-child-96m',
+        parentConversationId: 'agy-root-96m',
+        toolCall: { name: 'read_file', args: { Path: '/repo/a.js' } },
+      });
+      expect(service.getPaneState('%96m')).toMatchObject({
+        agentType: 'antigravity',
+        model: 'Gemini 4 Neon',
+        metadataResetAt: 0,
+      });
+
+      // 4. Persist to disk and reload into fresh service instance
+      expect(service.flush()).toBe(true);
+      const reloaded = new AgentEventService({ notificationStore: store, now: () => now + 1_000, filePath });
+      expect(reloaded.getPaneState('%94m')).toMatchObject({
+        agentType: 'antigravity',
+        model: '',
+        prompt: '',
+        metadataResetAt: selfHealAt,
+      });
+      expect(reloaded.getPaneState('%95m')).toMatchObject({
+        agentType: 'antigravity',
+        model: '',
+        prompt: '',
+        metadataResetAt: thirdSwitchAt,
+      });
+      expect(reloaded.getPaneState('%96m')).toMatchObject({
+        agentType: 'antigravity',
+        model: 'Gemini 4 Neon',
+        metadataResetAt: 0,
+      });
+
+      // 5. End-to-end fusion with reloaded metadataResetAt blocks stale prevStatus.model resurrection
+      const fusedAfterReload = fusePaneAgentStatus({
+        pane: { id: '%94m', command: 'agy', title: '', path: '/repo', windowId: '@12' },
+        processMatch: { agentType: 'antigravity', pid: 9499, command: 'agy' },
+        hookState: reloaded.getPaneState('%94m'),
+        prevStatus: {
+          agentType: 'antigravity',
+          status: 'working',
+          model: 'gpt-6.3-astra',
+          prompt: 'Review the code changes...',
+          label: 'Review the code changes...',
+          updatedAt: selfHealAt - 500,
+        },
+        now: selfHealAt + 1_000,
+      });
+      expect(fusedAfterReload).toMatchObject({
+        agentType: 'antigravity',
+        status: 'working',
+        model: '',
+        shortModel: '',
+        prompt: '',
+        label: 'agy',
+      });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

@@ -958,6 +958,89 @@ describe('StatusMonitor', () => {
       m.stop();
     });
 
+    it('ignores foreign OSC permission titles when clearing stale asyncAttention on a live Antigravity pane', async () => {
+      let nowMs = 1_700_000_150_000;
+      vi.setSystemTime(nowMs);
+      const eventsSvc = new AgentEventService({ now: () => nowMs });
+      const notificationStore = {
+        add: vi.fn((entry) => ({ id: 'n_1', ...entry })),
+        markReadByPane: vi.fn(),
+        invalidateForServer: vi.fn(),
+      };
+      eventsSvc.notificationStore = notificationStore;
+
+      const currentScreen = [
+        'Done.',
+        '>',
+        '● READY [AUTO] ╱ Gemini 4 Neon (XHigh) ╱ anymux  │  ctx 42.0%',
+      ].join('\n');
+      const foreignOscTitle = '9999;agentType=codex;state=permission;prompt=Approve codex command?';
+
+      const m = new StatusMonitor({
+        agentEvents: eventsSvc,
+        notificationStore,
+        scanProcesses: async () => new Map([
+          [601, { pid: 601, ppid: 600, stat: 'S+', foreground: true, command: 'agy', basename: 'agy' }],
+        ]),
+        capturePaneTails: async () => new Map([['%119', currentScreen]]),
+        snapshotServerState: async () => ({
+          serverInstance: '100:1700000000',
+          sessions: [{
+            id: '$0',
+            name: 'Dev',
+            windows: 1,
+            attached: true,
+            lastActivity: '1',
+          }],
+          windowsBySession: new Map([['$0', [{
+            id: '@39',
+            index: 4,
+            name: 'agy-pane',
+            active: true,
+            width: 200,
+            height: 60,
+            bell: false,
+            activity: 1,
+          }]]]),
+          paneCommandsBySession: new Map([['$0', [{
+            windowIndex: 4,
+            paneId: '%119',
+            command: 'agy',
+            title: foreignOscTitle,
+            path: '/repo',
+            pid: 600,
+          }]]]),
+        }),
+      });
+
+      eventsSvc.ingest({
+        agent: 'antigravity',
+        event: 'PermissionRequest',
+        paneId: '%119',
+        windowId: '@39',
+        asyncAttention: true,
+        interactiveKind: 'question',
+        interactivePrompt: 'Confirm action?',
+      });
+      expect(eventsSvc.getPaneState('%119')).toMatchObject({
+        agentType: 'antigravity',
+        status: 'permission',
+        asyncAttention: true,
+      });
+
+      nowMs += 6_000;
+      vi.setSystemTime(nowMs);
+      await m.poll();
+
+      expect(eventsSvc.getPaneState('%119').asyncAttention).toBe(false);
+      expect(m.getAgentStatus().panes['%119']).toMatchObject({
+        agentType: 'antigravity',
+        status: 'idle',
+      });
+      expect(notificationStore.markReadByPane).toHaveBeenCalledWith('%119');
+      m.stop();
+    });
+
     it('recovers stale Sign in required permission on agy pane when READY footer is visible', async () => {
       let nowMs = 1_700_000_200_000;
       vi.setSystemTime(nowMs);
