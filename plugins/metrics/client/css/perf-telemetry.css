@@ -437,6 +437,13 @@ body.fp-side-open .topbar-perf-chip.is-off .perf-ico,
   white-space: nowrap;
 }
 
+.rail-radar-rows .rail-radar-row > span.agent-ico-unit {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  overflow: visible;
+}
+
 .rail-radar-row > span.rail-radar-perf[data-perf-pane] {
   flex: 0 0 auto;
   margin-left: auto;

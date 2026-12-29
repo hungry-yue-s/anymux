@@ -14,6 +14,7 @@ import {
   playFlip,
   refreshDeckBackCards,
   refreshWingContainer,
+  refreshWorkplaneStatus,
   renderCockpitView,
   renderDeckView,
   renderRibbonView,
@@ -138,6 +139,27 @@ import {
 const FONT_FAMILY = "'Anymux Mono', 'Maple Mono NF CN', 'JetBrains Mono', 'Fira Code', 'Cascadia Code', 'Symbols Nerd Font Mono', ui-monospace, 'SFMono-Regular', 'Menlo', monospace";
 const MAX_WEBGL_PANES = 2;
 const DEFAULT_PANE_SCROLLBACK = 2000;
+
+function normalizeWorkbenchAgentStatus(agentIcons, rawStatus, interactiveKind = '') {
+  if (typeof agentIcons?.normalizeStatusKey === 'function') {
+    return agentIcons.normalizeStatusKey(rawStatus, { interactiveKind });
+  }
+  const s = String(rawStatus || '').trim().toLowerCase();
+  const iKind = String(interactiveKind || '').trim().toLowerCase();
+  const isQ = iKind === 'question' || iKind === 'plan';
+  if (!s || s === 'idle' || s === 'session_ended') return 'idle';
+  if (s === 'question' || s === 'plan') return 'question';
+  if (s === 'needs_you' || s === 'needs-you' || s === 'permission' || s === 'waiting' || s === 'waiting_attention' || s === 'attention' || s === 'approval') {
+    return isQ ? 'question' : 'permission';
+  }
+  if (s === 'failed' || s === 'error') return 'failed';
+  if (s === 'working' || s === 'running' || s === 'busy' || s === 'agent_running' || s === 'starting') return 'working';
+  if (s === 'monitoring') return 'monitoring';
+  if (s === 'unconfirmed') return 'unconfirmed';
+  if (s === 'interrupted' || s === 'cancelled' || s === 'canceled' || s === 'aborted') return 'interrupted';
+  if (s === 'done' || s === 'completed' || s === 'agent_stopped') return 'done';
+  return 'idle';
+}
 const EXPANDED_PANE_SCROLLBACK = 10_000;
 const MOBILE_RESIZE_SETTLE_MS = 200;
 const MIN_TILE_PANE_COLS = 30;
@@ -4444,29 +4466,45 @@ export class SeamWindowSession {
         entry.ico.innerHTML = agentIcons.appIcon(kind);
       }
       const st = agentInfo?.status;
-      if (st && st !== 'idle' && st !== 'session_ended' && typeof agentIcons.statusIcon === 'function') {
-        const isWorkingPane = st === 'working';
+      const normSt = normalizeWorkbenchAgentStatus(agentIcons, st, agentInfo?.interactiveKind);
+      if (normSt !== 'idle' && typeof agentIcons.statusIcon === 'function') {
+        const isWorkingPane = normSt === 'working';
         const stateHtml = agentIcons.statusIcon(st, agentInfo.unread, {
           surface: 'pane-header',
           updatedAt: agentInfo.updatedAt,
           interactiveKind: agentInfo.interactiveKind,
           aura: isWorkingPane,
+          badge: !isWorkingPane,
         });
-        const stateKey = st + ':' + (agentInfo.interactiveKind || '') + ':' + Boolean(agentInfo.unread) + ':' + Boolean(stateHtml);
+        const stateKey = normSt + ':' + (agentInfo.interactiveKind || '') + ':' + Boolean(agentInfo.unread) + ':' + Boolean(stateHtml);
+        let stateContentChanged = false;
         if (entry._agentStateKey !== stateKey) {
           entry._agentStateKey = stateKey;
           entry.agentStateEl.innerHTML = stateHtml;
+          stateContentChanged = true;
         }
-        const nextHidden = !stateHtml;
-        if (entry.agentStateEl.hidden !== nextHidden) entry.agentStateEl.hidden = nextHidden;
-        entry.icoStack?.classList.toggle('is-working-aura', isWorkingPane && Boolean(stateHtml));
+        const hasState = Boolean(stateHtml);
+        if (entry.agentStateEl.hidden !== !hasState) entry.agentStateEl.hidden = !hasState;
+        entry.icoStack?.classList.toggle('is-working-aura', isWorkingPane && hasState);
+        entry.icoStack?.classList.toggle('has-status-badge', !isWorkingPane && hasState);
+        if (entry.icoStack) {
+          if (!isWorkingPane && hasState) {
+            entry.icoStack.dataset.status = normSt;
+          } else {
+            delete entry.icoStack.dataset.status;
+          }
+        }
+        if (stateContentChanged && isWorkingPane && hasState && entry.icoStack) {
+          agentIcons.syncSpinnerPhases?.(entry.icoStack);
+        }
       } else {
         if (entry._agentStateKey) {
           entry._agentStateKey = '';
           entry.agentStateEl.innerHTML = '';
         }
         if (!entry.agentStateEl.hidden) entry.agentStateEl.hidden = true;
-        entry.icoStack?.classList.remove('is-working-aura');
+        entry.icoStack?.classList.remove('is-working-aura', 'has-status-badge');
+        if (entry.icoStack) delete entry.icoStack.dataset.status;
       }
     } else {
       const icoKey = isRich ? (PANE_ICONS[kind] ? kind : 'rich') : (PANE_ICONS[kind] ? kind : 'shell');
@@ -4479,7 +4517,8 @@ export class SeamWindowSession {
         entry.agentStateEl.innerHTML = '';
       }
       if (!entry.agentStateEl.hidden) entry.agentStateEl.hidden = true;
-      entry.icoStack?.classList.remove('is-working-aura');
+      entry.icoStack?.classList.remove('is-working-aura', 'has-status-badge');
+      if (entry.icoStack) delete entry.icoStack.dataset.status;
     }
 
     const parsedPayload = isRich ? parseTilePayload(entry.meta.payload) : null;
@@ -4545,6 +4584,9 @@ export class SeamWindowSession {
     this._renderMobilePaneBar();
     if (this.stageMode === 'ribbon') {
       focusRibbonPane(this.treeHost, this.activePaneId, { smooth: false });
+    }
+    if (this.stageMode === 'workplane' && !this._isMobile()) {
+      this._refreshWorkplaneStatus();
     }
     if (!this._wingHoverFrozen) {
       this._refreshSpatialCards({ deferDuringFlip: true });
@@ -5436,27 +5478,9 @@ export class SeamWindowSession {
     return true;
   }
 
-  _buildSpatialRenderOpts({ targetEntry, getStatus, immediateOrder = false }) {
-    const stageGroup = this.stageGroup && [...collectStagePaneIds(this.stageGroup)].some((id) => this.panes.has(id))
-      ? this.stageGroup
-      : createStageGroup(targetEntry.paneId);
-    const stageIds = [...collectStagePaneIds(stageGroup)].filter((id) => this.panes.has(id));
-    const stageIdSet = new Set(stageIds);
+  _buildPaneCardModels(getStatus, { workersByPaneId = new Map(), now = Date.now() } = {}) {
     const entriesByPaneId = new Map();
     const cardModels = new Map();
-    const now = Date.now();
-    const { workers: activeWorkers, gates: activeGates, dock } = this._getActiveTeamSnapshot();
-    const workersByParent = new Map();
-    const workersByPaneId = new Map();
-    for (const w of activeWorkers) {
-      if (w.parent_pane_id) {
-        const list = workersByParent.get(w.parent_pane_id) || [];
-        list.push(w);
-        workersByParent.set(w.parent_pane_id, list);
-      }
-      if (w.pane_id && this.panes.has(w.pane_id)) workersByPaneId.set(w.pane_id, w);
-    }
-
     const cwdNames = [...this.panes.values()].map((entry) => basenameOf(entry.meta?.cwd || '')).filter(Boolean);
     const branchNames = [...this.panes.values()].map((entry) => {
       const info = this.global?.Blocks?._paneGit?.get?.(entry.paneId) || null;
@@ -5486,6 +5510,52 @@ export class SeamWindowSession {
       });
       cardModels.set(entry.paneId, model);
     }
+    return { entriesByPaneId, cardModels, windowContext, ports };
+  }
+
+  _refreshWorkplaneStatus() {
+    if (this.disposed || this._isMobile() || this.stageMode !== 'workplane') return false;
+    const getStatus = (entry) => resolvePaneStatus(this.global, this.target.serverId, entry.paneId, entry.meta);
+    const { workers: activeWorkers, gates: activeGates, dock } = this._getActiveTeamSnapshot();
+    const workersByPaneId = new Map();
+    for (const w of activeWorkers) {
+      if (w.pane_id && this.panes.has(w.pane_id)) workersByPaneId.set(w.pane_id, w);
+    }
+    const { cardModels, ports } = this._buildPaneCardModels(getStatus, { workersByPaneId });
+    return refreshWorkplaneStatus(this.treeHost, {
+      entries: [...this.panes.values()],
+      activePaneId: this.activePaneId,
+      getStatus: (entry) => cardModels.get(entry.paneId)?.status || getStatus(entry),
+      getCardModel: (entry) => cardModels.get(entry.paneId),
+      gitInfo: (paneId) => this.global?.Blocks?._paneGit?.get?.(paneId) || null,
+      ports,
+      onZoomPane: (paneId) => { this.selectPane(paneId); this.setStageMode('cockpit'); },
+      teamWorkers: activeWorkers,
+      pendingGates: activeGates,
+      onTeamAction: (action, payload) => dock?.performAction?.(action, payload),
+    });
+  }
+
+  _buildSpatialRenderOpts({ targetEntry, getStatus, immediateOrder = false }) {
+    const stageGroup = this.stageGroup && [...collectStagePaneIds(this.stageGroup)].some((id) => this.panes.has(id))
+      ? this.stageGroup
+      : createStageGroup(targetEntry.paneId);
+    const stageIds = [...collectStagePaneIds(stageGroup)].filter((id) => this.panes.has(id));
+    const stageIdSet = new Set(stageIds);
+    const now = Date.now();
+    const { workers: activeWorkers, gates: activeGates, dock } = this._getActiveTeamSnapshot();
+    const workersByParent = new Map();
+    const workersByPaneId = new Map();
+    for (const w of activeWorkers) {
+      if (w.parent_pane_id) {
+        const list = workersByParent.get(w.parent_pane_id) || [];
+        list.push(w);
+        workersByParent.set(w.parent_pane_id, list);
+      }
+      if (w.pane_id && this.panes.has(w.pane_id)) workersByPaneId.set(w.pane_id, w);
+    }
+
+    const { entriesByPaneId, cardModels, windowContext, ports } = this._buildPaneCardModels(getStatus, { workersByPaneId, now });
 
     const teamInfo = this._resolveStageTeam(stageIds);
     const activeWorkerPaneIds = new Set((teamInfo?.teamWorkers || []).map((w) => w?.pane_id).filter(Boolean));
@@ -7302,31 +7372,52 @@ export class SeamWindowSession {
     };
 
     const formatNum = (entry) => String(Number.isInteger(entry.meta?.index) ? entry.meta.index + 1 : (Number(entry.paneId.slice(1)) || 1));
-    const buildIconSpec = (entry) => {
+    const buildIconSpec = (entry, uidPrefix = 'mob') => {
       const { isRich, agentInfo, resolvedKind } = this._resolvePaneAgentVisual(entry);
       if (isRich) {
         const { iconName, markup } = renderPreviewIconSvg(resolvedKind);
         return {
           className: 'seam-mobile-pane-ico is-rich',
           previewIcon: iconName,
+          isWorking: false,
           html: markup,
         };
       }
       if (agentIcons?.appIcon) {
         const st = agentInfo?.status;
-        const isWorking = st === 'working';
-        const stHtml = (st && st !== 'idle' && st !== 'session_ended' && typeof agentIcons.statusIcon === 'function')
+        const normSt = normalizeWorkbenchAgentStatus(agentIcons, st, agentInfo?.interactiveKind);
+        const isWorking = normSt === 'working';
+        const stHtml = (normSt !== 'idle' && typeof agentIcons.statusIcon === 'function')
           ? agentIcons.statusIcon(st, agentInfo.unread, {
               surface: 'pane-header',
               updatedAt: agentInfo.updatedAt,
               interactiveKind: agentInfo.interactiveKind,
               aura: isWorking,
+              badge: !isWorking,
             })
           : '';
+        const appHtml = agentIcons.appIcon(resolvedKind, uidPrefix + '-' + entry.paneId);
+        if (isWorking) {
+          return {
+            className: 'seam-mobile-pane-ico is-working-aura',
+            previewIcon: null,
+            isWorking: true,
+            html: stHtml + appHtml,
+          };
+        }
+        if (stHtml) {
+          return {
+            className: 'seam-mobile-pane-ico has-status-badge is-status-' + normSt,
+            previewIcon: null,
+            isWorking: false,
+            html: appHtml + stHtml,
+          };
+        }
         return {
-          className: 'seam-mobile-pane-ico' + (isWorking ? ' is-working-aura' : ''),
+          className: 'seam-mobile-pane-ico',
           previewIcon: null,
-          html: stHtml + agentIcons.appIcon(resolvedKind, 'mob-' + entry.paneId),
+          isWorking: false,
+          html: appHtml,
         };
       }
       return null;
@@ -7394,7 +7485,7 @@ export class SeamWindowSession {
       if (btn.getAttribute('aria-expanded') !== ariaExpanded) btn.setAttribute('aria-expanded', ariaExpanded);
       btn.classList.toggle('has-attention', Boolean(compact && otherAttention));
 
-      const iconSpec = buildIconSpec(activeEntry);
+      const iconSpec = buildIconSpec(activeEntry, 'mob-header');
       if (!iconSpec) {
         if (parts.icoEl) {
           parts.icoEl.remove();
@@ -7420,6 +7511,7 @@ export class SeamWindowSession {
         if (parts.icoHtml !== iconSpec.html) {
           parts.icoEl.innerHTML = iconSpec.html;
           parts.icoHtml = iconSpec.html;
+          if (iconSpec.isWorking) agentIcons?.syncSpinnerPhases?.(parts.icoEl);
         }
       }
 
@@ -7435,7 +7527,7 @@ export class SeamWindowSession {
     };
 
     const buildIconNode = (entry) => {
-      const spec = buildIconSpec(entry);
+      const spec = buildIconSpec(entry, 'mob-node');
       if (!spec) return { icoWrap: null };
       const icoWrap = doc.createElement('span');
       icoWrap.className = spec.className;
@@ -7571,7 +7663,7 @@ export class SeamWindowSession {
         const nameText = entry.titleEl?.textContent || entry.meta?.command || ('窗格 ' + numText);
         if (refs.name.textContent !== nameText) refs.name.textContent = nameText;
 
-        const iconSpec = buildIconSpec(entry);
+        const iconSpec = buildIconSpec(entry, 'mob-drawer');
         if (!iconSpec) {
           if (!refs.icoWrap.hidden) refs.icoWrap.hidden = true;
         } else {
@@ -7588,6 +7680,7 @@ export class SeamWindowSession {
           if (refs.icoHtml !== iconSpec.html) {
             refs.icoWrap.innerHTML = iconSpec.html;
             refs.icoHtml = iconSpec.html;
+            if (iconSpec.isWorking) agentIcons?.syncSpinnerPhases?.(refs.icoWrap);
           }
         }
         const needsYou = entry.el.classList.contains('is-needs-you');
@@ -8321,6 +8414,7 @@ export class SeamWindowSession {
           interactiveKind: info?.interactiveKind || '',
           unread: Boolean(info?.unread),
           staleDone,
+          updatedAt: info?.updatedAt || 0,
         };
       };
 
@@ -8451,9 +8545,17 @@ export class SeamWindowSession {
       if (isSpatialCapable && this.stageMode === 'ribbon') {
         this._clearJunctions();
         const entries = [...this.panes.values()];
+        const getRibbonCardModel = (entry) => {
+          const { isRich, agentInfo, resolvedKind } = this._resolvePaneAgentVisual(entry);
+          const iconSvg = (!isRich && this.global?.AgentIcons?.appIcon)
+            ? (this.global.AgentIcons.appIcon(resolvedKind, 'stage-' + entry.paneId) || '')
+            : '';
+          return { iconSvg, updatedAt: agentInfo?.updatedAt || 0 };
+        };
         renderRibbonView({
           doc, host, entries, activePaneId: this.activePaneId, ribbonWidthPct: this.ribbonWidthPct,
-          nativeMode: this.nativeTerminal, getStatus, getStatusMeta, onSelect: (paneId) => this.selectPane(paneId),
+          nativeMode: this.nativeTerminal, getStatus, getStatusMeta, getCardModel: getRibbonCardModel,
+          onSelect: (paneId) => this.selectPane(paneId),
           onAddPane: (opts) => this._requestAddPane(opts),
         });
         entries.forEach((e) => {

@@ -81,6 +81,8 @@ const STATUS_RANK = {
 const TIMED_STAGE_STATUSES = new Set(['working', 'needs_you', 'failed', 'monitoring', 'unconfirmed', 'interrupted', 'done']);
 const ACTIVE_CHILD_STAGE_STATUSES = new Set(['working', 'monitoring', 'needs_you']);
 const STAGE_SPINNER_PERIOD_MS = 850;
+const STAGE_AURA_PERIOD_MS = 2200;
+const STAGE_DONE_FRESH_MS = 30 * 60 * 1000;
 const STAGE_SAFE_MENU_KEY_RE = /^(?:\x1b\[[AB])*\r$/;
 const STAGE_RECOMMENDED_RE = /\s*(?:\(\s*recommended\s*\)|（\s*推荐\s*）|\[\s*recommended\s*\]|\[\s*推荐\s*\])\s*$/i;
 const STAGE_TIMER_SVG = '<svg class="seam-wing-child-svg" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="8.5" r="5"/><path d="M8 5.8v2.9l2 1.2M6.2 2h3.6"/></svg>';
@@ -1543,121 +1545,245 @@ function isQuestionInteractiveKind(kind) {
   return kind === 'question' || kind === 'plan';
 }
 
-function stageStatusGlyphSpec(status, { interactiveKind = '', unread = false, staleDone = false } = {}) {
-  const isQuestion = status === 'needs_you' && isQuestionInteractiveKind(interactiveKind);
+function stageBadgeTitle(norm, { interactiveKind = '', unread = false } = {}) {
+  const isQuestion = norm === 'needs_you' && isQuestionInteractiveKind(interactiveKind);
+  if (isQuestion) return interactiveKind === 'plan' ? '等待审批方案' : '等待回答';
+  if (norm === 'needs_you') return '等待确认';
+  if (norm === 'failed') return '异常失败';
+  if (norm === 'working') return '正在执行';
+  if (norm === 'monitoring') return '后台监控';
+  if (norm === 'unconfirmed') return '待确认状态';
+  if (norm === 'interrupted') return '已中断';
+  if (norm === 'done') return unread ? '已完成（未读）' : '已完成';
+  return '';
+}
+
+function stageStatusBadgeSpec(norm, { interactiveKind = '', unread = false, staleDone = false, updatedAt = 0 } = {}) {
+  const isQuestion = norm === 'needs_you' && isQuestionInteractiveKind(interactiveKind);
   if (isQuestion) {
+    const qTitle = interactiveKind === 'plan' ? '等待审批方案' : '等待回答';
     return {
-      title: interactiveKind === 'plan' ? '等待审批方案' : '等待回答',
-      html: '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">'
-        + '<circle cx="8" cy="8" r="6" fill="currentColor" fill-opacity="0.22"/>'
-        + '<path d="M6.45 6.25a1.65 1.65 0 1 1 2.42 1.45c-.62.35-.87.68-.87 1.3v.25M8 11.45h.01" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/></svg>',
+      key: 'question',
+      title: qTitle,
+      html: `<span class="agent-state-ico is-question is-badge" aria-hidden="true" title="${qTitle}">`
+        + '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false">'
+        + '<circle cx="6" cy="6" r="5.5" fill="currentColor"/>'
+        + '<path d="M4.65 4.45a1.38 1.38 0 1 1 2.02 1.2c-.5.28-.67.55-.67 1.05v.18M6 8.95h.01" stroke="var(--agent-badge-ink, #0b1018)" stroke-width="1.45" stroke-linecap="round"/></svg>'
+        + '</span>',
     };
   }
-  if (status === 'needs_you') {
+  if (norm === 'needs_you') {
     return {
+      key: 'permission',
       title: '等待确认',
-      html: '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">'
-        + '<circle cx="8" cy="8" r="6" fill="currentColor" fill-opacity="0.22"/>'
-        + '<path d="M8 4.4v4M8 10.9h.01" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>',
+      html: '<span class="agent-state-ico is-permission is-badge" aria-hidden="true" title="等待确认">'
+        + '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false">'
+        + '<circle cx="6" cy="6" r="5.5" fill="currentColor"/>'
+        + '<path d="M6 3.05v3.4M6 8.75h.01" stroke="var(--agent-badge-ink, #0b1018)" stroke-width="1.65" stroke-linecap="round"/></svg>'
+        + '</span>',
     };
   }
-  if (status === 'failed') {
+  if (norm === 'failed') {
     return {
+      key: 'failed',
       title: '异常失败',
-      html: '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">'
-        + '<circle cx="8" cy="8" r="6" fill="currentColor" fill-opacity="0.22"/>'
-        + '<path d="M5.7 5.7 10.3 10.3M10.3 5.7 5.7 10.3" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>',
+      html: '<span class="agent-state-ico is-failed is-badge" aria-hidden="true" title="异常失败">'
+        + '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false">'
+        + '<circle cx="6" cy="6" r="5.5" fill="currentColor"/>'
+        + '<path d="M3.9 3.9 8.1 8.1M8.1 3.9 3.9 8.1" stroke="var(--agent-badge-ink, #0b1018)" stroke-width="1.55" stroke-linecap="round"/></svg>'
+        + '</span>',
     };
   }
-  if (status === 'working') {
+  if (norm === 'monitoring') {
     return {
-      title: '正在执行',
-      spinner: true,
-      html: '<span class="seam-stage-spinner"><svg viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">'
-        + '<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-opacity="0.22" stroke-width="1.8"/>'
-        + '<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="14 22"/></svg></span>',
-    };
-  }
-  if (status === 'monitoring') {
-    return {
+      key: 'monitoring',
       title: '后台监控',
-      html: '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">'
-        + '<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-opacity="0.34" stroke-width="1.35"/>'
-        + '<circle cx="8" cy="8" r="2.7" fill="currentColor"/></svg>',
+      html: '<span class="agent-state-ico is-monitoring is-badge" aria-hidden="true" title="后台监控">'
+        + '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false">'
+        + '<circle cx="6" cy="6" r="4.85" fill="var(--agent-badge-cutout, var(--workspace-panel, #161822))" stroke="currentColor" stroke-width="1.3"/>'
+        + '<circle cx="6" cy="6" r="2.2" fill="currentColor"/></svg>'
+        + '</span>',
     };
   }
-  if (status === 'unconfirmed') {
+  if (norm === 'unconfirmed') {
     return {
+      key: 'unconfirmed',
       title: '待确认状态',
-      html: '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">'
-        + '<circle cx="8" cy="8" r="5.3" stroke="currentColor" stroke-width="1.5" stroke-dasharray="2.8 2.2"/></svg>',
+      html: '<span class="agent-state-ico is-unconfirmed is-badge" aria-hidden="true" title="待确认状态">'
+        + '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false">'
+        + '<circle cx="6" cy="6" r="4.85" fill="var(--agent-badge-cutout, var(--workspace-panel, #161822))" stroke="currentColor" stroke-width="1.35" stroke-dasharray="2.4 1.8"/></svg>'
+        + '</span>',
     };
   }
-  if (status === 'interrupted') {
+  if (norm === 'interrupted') {
     return {
+      key: 'interrupted',
       title: '已中断',
-      html: '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">'
-        + '<circle cx="8" cy="8" r="5.5" stroke="currentColor" stroke-width="1.4"/>'
-        + '<rect x="5.8" y="5.8" width="4.4" height="4.4" rx="0.8" fill="currentColor"/></svg>',
+      html: `<span class="agent-state-ico is-interrupted${unread ? ' is-unread' : ''} is-badge" aria-hidden="true" title="已中断">`
+        + '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false">'
+        + '<circle cx="6" cy="6" r="4.85" fill="var(--agent-badge-cutout, var(--workspace-panel, #161822))" stroke="currentColor" stroke-width="1.25"/>'
+        + '<rect x="4.15" y="4.15" width="3.7" height="3.7" rx="0.65" fill="currentColor"/></svg>'
+        + '</span>',
     };
   }
-  if (status === 'done' && !staleDone) {
+  if (norm === 'done' && !staleDone) {
+    if (unread) {
+      return {
+        key: 'done',
+        title: '已完成（未读）',
+        html: '<span class="agent-state-ico is-done is-unread is-badge" aria-hidden="true" title="已完成（未读）">'
+          + '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false">'
+          + '<circle cx="6" cy="6" r="5.5" fill="currentColor"/>'
+          + '<path d="m3.55 6.1 1.55 1.55 3.35-3.4" stroke="var(--agent-badge-ink, #0b1018)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+          + '</span>',
+      };
+    }
+    const ts = Number(updatedAt || 0);
+    if (ts > 0 && Date.now() - ts >= STAGE_DONE_FRESH_MS) return null;
+    const expiresAt = ts > 0 ? ts + STAGE_DONE_FRESH_MS : 0;
+    const expAttr = expiresAt > 0 ? ` data-done-expires-at="${expiresAt}"` : '';
     return {
-      title: unread ? '已完成（未读）' : '已完成',
-      html: unread
-        ? '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">'
-          + '<circle cx="8" cy="8" r="5.5" fill="currentColor" fill-opacity="0.24" stroke="currentColor" stroke-width="1.35"/>'
-          + '<path d="m5.5 8.1 1.7 1.7 3.4-3.6" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg>'
-        : '<svg viewBox="0 0 16 16" fill="none" aria-hidden="true" focusable="false">'
-          + '<circle cx="8" cy="8" r="5.5" fill="none" stroke="currentColor" stroke-width="1.25"/>'
-          + '<path d="m5.5 8.1 1.7 1.7 3.4-3.6" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+      key: 'done',
+      title: '已完成',
+      html: `<span class="agent-state-ico is-done is-read is-badge"${expAttr} aria-hidden="true" title="已完成">`
+        + '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false">'
+        + '<circle cx="6" cy="6" r="4.85" fill="var(--agent-badge-cutout, var(--workspace-panel, #161822))" stroke="currentColor" stroke-width="1.3"/>'
+        + '<path d="m3.85 6.1 1.35 1.35 2.95-3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+        + '</span>',
     };
   }
   return null;
 }
 
-function updateStatusDot(dot, status, { interactiveKind = '', unread = false, staleDone = false } = {}) {
+function resolveEntryIconSvg(win, entry) {
+  const icons = win?.AgentIcons ?? globalThis.AgentIcons;
+  if (!icons) return '';
+  const meta = entry?.meta || {};
+  const paneId = entry?.paneId || meta.id || '';
+  const info = meta.agentInfo
+    || (paneId ? win?.AgentStatus?.getPane?.(meta.serverId || '', paneId) : null)
+    || icons.detectFromPane?.(meta);
+  const isRich = Boolean(entry?.isRich || (meta.kind && meta.kind !== 'terminal'));
+  const command = String(meta.command || info?.command || '').trim();
+  const kind = isRich
+    ? (meta.kind || entry?.kind || 'shell')
+    : (info?.appKind || info?.agentType || meta.agentType || icons.resolveKind?.(command) || 'shell');
+  return icons.appIcon?.(kind, `stage-${paneId || 'pane'}`) || icons.get?.(kind) || '';
+}
+
+function updateStagePaneIcon(container, { status, interactiveKind = '', unread = false, staleDone = false, updatedAt = 0, iconSvg = '', size = 'md' } = {}) {
+  const doc = container.ownerDocument;
+  const win = doc?.defaultView;
   const norm = normalizeStageStatus(status);
   const isQuestion = norm === 'needs_you' && isQuestionInteractiveKind(interactiveKind);
-  const glyph = stageStatusGlyphSpec(norm, { interactiveKind, unread, staleDone });
-  dot.className = 'seam-stage-dot ' + norm
-    + (isQuestion ? ' is-question' : '')
-    + (glyph ? ' has-glyph' : '')
-    + (norm === 'done' ? (unread ? ' is-unread' : (staleDone ? ' is-stale' : ' is-read')) : '')
-    + (norm === 'interrupted' && unread ? ' is-unread' : '');
-  dot.setAttribute('aria-hidden', 'true');
-  if (glyph) {
-    dot.title = glyph.title;
-    const glyphKey = `${norm}:${isQuestion ? 1 : 0}:${unread ? 1 : 0}:${staleDone ? 1 : 0}`;
-    if (dot.dataset.glyphKey !== glyphKey) {
-      dot.dataset.glyphKey = glyphKey;
-      dot.innerHTML = glyph.html;
-      if (glyph.spinner) {
-        const win = dot.ownerDocument?.defaultView;
-        const now = typeof win?.performance?.now === 'function' ? win.performance.now() : Date.now();
-        const spinner = dot.querySelector('.seam-stage-spinner');
-        if (spinner) spinner.style.animationDelay = '-' + Math.round(now % STAGE_SPINNER_PERIOD_MS) + 'ms';
+  const isSm = size === 'sm';
+  const ts = Number(updatedAt || 0);
+  const effectiveStaleDone = Boolean(!unread && (staleDone || (norm === 'done' && ts > 0 && Date.now() - ts >= STAGE_DONE_FRESH_MS)));
+  const resolvedSvg = iconSvg || STAGE_ACTION_ICONS.defaultPane;
+
+  let icoWrap = container.querySelector(':scope > .seam-wing-ico');
+  if (!icoWrap) {
+    icoWrap = doc.createElement('span');
+    icoWrap.className = 'seam-wing-ico';
+    icoWrap.setAttribute('aria-hidden', 'true');
+    container.append(icoWrap);
+  }
+  if (container.dataset.iconSvgKey !== resolvedSvg) {
+    container.dataset.iconSvgKey = resolvedSvg;
+    icoWrap.innerHTML = resolvedSvg;
+  }
+
+  let badgeSpec = null;
+  if (norm !== 'working' && norm !== 'idle') {
+    if (typeof win?.AgentIcons?.appStatusIcon === 'function' && typeof win?.AgentIcons?.statusIcon === 'function') {
+      const mappedStatus = norm === 'needs_you' ? 'permission' : norm;
+      const badgeHtml = win.AgentIcons.statusIcon(mappedStatus, Boolean(unread), {
+        surface: 'pane',
+        badge: true,
+        interactiveKind,
+        updatedAt: ts,
+        staleDone: effectiveStaleDone,
+        allowUndatedDone: true,
+      });
+      if (badgeHtml) {
+        badgeSpec = {
+          key: isQuestion ? 'question' : mappedStatus,
+          title: stageBadgeTitle(norm, { interactiveKind, unread }),
+          html: badgeHtml,
+        };
       }
-    }
-  } else {
-    dot.removeAttribute('title');
-    if (dot.dataset.glyphKey) {
-      delete dot.dataset.glyphKey;
-      dot.innerHTML = '';
+    } else {
+      badgeSpec = stageStatusBadgeSpec(norm, {
+        interactiveKind,
+        unread,
+        staleDone: effectiveStaleDone,
+        updatedAt: ts,
+      });
     }
   }
-  return dot;
+
+  const iKindKey = isQuestion ? String(interactiveKind || '').trim().toLowerCase() : '';
+  const stateKey = `${norm}:${iKindKey}:${unread ? 1 : 0}:${effectiveStaleDone ? 1 : 0}:${norm === 'done' && !unread && !effectiveStaleDone ? ts : 0}:${isSm ? 1 : 0}:${badgeSpec ? 1 : 0}`;
+  if (norm === 'working') {
+    container.className = 'seam-stage-ico agent-ico-unit agent-ico-aura is-working-aura is-status-working' + (isSm ? ' is-sm' : '');
+    container.dataset.status = 'working';
+    container.title = '正在执行';
+    container.setAttribute('aria-hidden', 'true');
+    if (container.dataset.iconStateKey !== stateKey) {
+      container.dataset.iconStateKey = stateKey;
+      container.querySelectorAll(':scope > .agent-state-ico:not(.is-working.is-aura)').forEach((n) => n.remove());
+      let aura = container.querySelector(':scope > .agent-state-ico.is-working.is-aura');
+      if (!aura) {
+        const tmp = doc.createElement('div');
+        tmp.innerHTML = '<span class="agent-state-ico is-working is-aura" aria-hidden="true" title="Agent 正在执行"><span class="agent-aura-glow"></span><span class="agent-aura-wave"></span></span>';
+        aura = tmp.firstElementChild;
+        container.insertBefore(aura, icoWrap);
+      }
+      const now = typeof win?.performance?.now === 'function' ? win.performance.now() : Date.now();
+      const auraDelay = '-' + Math.round(now % STAGE_AURA_PERIOD_MS) + 'ms';
+      aura.querySelectorAll('.agent-aura-glow, .agent-aura-wave').forEach((n) => {
+        if (!n.style.animationDelay) n.style.animationDelay = auraDelay;
+      });
+    }
+    return container;
+  }
+
+  if (badgeSpec) {
+    const statusKey = badgeSpec.key;
+    container.className = 'seam-stage-ico agent-ico-unit has-status-badge is-status-' + statusKey
+      + (isQuestion ? ' is-question' : '')
+      + (norm === 'done' ? (unread ? ' is-unread' : ' is-read') : '')
+      + (norm === 'interrupted' && unread ? ' is-unread' : '')
+      + (isSm ? ' is-sm' : '');
+    container.dataset.status = statusKey;
+    container.title = badgeSpec.title;
+    container.setAttribute('aria-hidden', 'true');
+    if (container.dataset.iconStateKey !== stateKey) {
+      container.dataset.iconStateKey = stateKey;
+      container.querySelectorAll(':scope > .agent-state-ico').forEach((n) => n.remove());
+      const tmp = doc.createElement('div');
+      tmp.innerHTML = badgeSpec.html;
+      const badgeEl = tmp.firstElementChild;
+      if (badgeEl) container.append(badgeEl);
+    }
+    return container;
+  }
+
+  container.className = 'seam-stage-ico agent-ico-unit is-status-idle'
+    + (norm === 'done' && effectiveStaleDone ? ' is-stale-done' : '')
+    + (isSm ? ' is-sm' : '');
+  container.dataset.status = 'idle';
+  container.removeAttribute('title');
+  container.setAttribute('aria-hidden', 'true');
+  if (container.dataset.iconStateKey !== stateKey) {
+    container.dataset.iconStateKey = stateKey;
+    container.querySelectorAll(':scope > .agent-state-ico').forEach((n) => n.remove());
+  }
+  return container;
 }
 
-function createStatusDot(doc, status, opts = {}) {
-  return updateStatusDot(doc.createElement('span'), status, opts);
-}
-
-function createPaneIcon(doc, iconSvg) {
-  const icon = doc.createElement('span');
-  icon.className = 'seam-wing-ico';
-  icon.innerHTML = iconSvg || STAGE_ACTION_ICONS.defaultPane;
-  return icon;
+function createStagePaneIcon(doc, opts = {}) {
+  return updateStagePaneIcon(doc.createElement('span'), opts);
 }
 
 function createStageAction(doc, action, label, icon, onClick, className = '') {
@@ -2124,8 +2250,14 @@ export function createWingCard(doc, entry, { status, cardModel, onSelect, onSpli
   title.className = 'seam-wing-title';
   title.textContent = model.title;
   head.append(
-    createStatusDot(doc, status, { interactiveKind, unread: model.unread, staleDone: model.staleDone }),
-    createPaneIcon(doc, model.iconSvg),
+    createStagePaneIcon(doc, {
+      status,
+      interactiveKind,
+      unread: model.unread,
+      staleDone: model.staleDone,
+      updatedAt: model.updatedAt,
+      iconSvg: model.iconSvg,
+    }),
     idx,
     title,
   );
@@ -2455,8 +2587,13 @@ function createTeamWingCard(doc, worker, { gates = [], onTeamAction, targetPaneI
   wt.title = [worker.worktree_path, worker.branch].filter(Boolean).join(' · ');
 
   head.append(
-    createStatusDot(doc, effectiveStatus, { interactiveKind, unread: Boolean(worker?.agentStatus?.unread) }),
-    createPaneIcon(doc, iconSvg),
+    createStagePaneIcon(doc, {
+      status: effectiveStatus,
+      interactiveKind,
+      unread: Boolean(worker?.agentStatus?.unread),
+      updatedAt: metaModel.updatedAt,
+      iconSvg,
+    }),
     title,
     wt,
     createTeamSplitActions(doc, worker, targetPaneId, onTeamAction),
@@ -2814,10 +2951,14 @@ export function createGroupWingCard(doc, groupModel, {
     excerptEl.className = 'seam-member-excerpt';
     excerptEl.textContent = member.excerpt || '';
     row.append(
-      createStatusDot(doc, member.status, {
+      createStagePaneIcon(doc, {
+        status: member.status,
         interactiveKind: member.interactiveKind,
         unread: member.unread,
         staleDone: member.staleDone,
+        updatedAt: member.updatedAt,
+        iconSvg: member.iconSvg,
+        size: 'sm',
       }),
       nameEl,
       excerptEl,
@@ -3005,6 +3146,7 @@ function buildWingCardSignature(entry, { model, status, isActive, enableDrag, ha
     model.compact ? 1 : 0,
     model.unread ? 1 : 0,
     model.staleDone ? 1 : 0,
+    (normStatus === 'done' && !model.unread && !model.staleDone) ? (model.updatedAt || 0) : 0,
     model.index ?? 0,
     model.title || '',
     model.iconSvg || '',
@@ -3919,12 +4061,14 @@ export function refreshDeckBackCards(host, opts = {}) {
     tail.className = 'seam-deck-tail';
     tail.textContent = snippet;
     row.append(
-      createStatusDot(doc, effectiveStatus, {
+      createStagePaneIcon(doc, {
+        status: effectiveStatus,
         interactiveKind,
         unread: worker ? Boolean(worker?.agentStatus?.unread) : Boolean(model?.unread),
         staleDone: Boolean(!worker && model?.staleDone),
+        updatedAt: worker ? workerMeta.metaModel.updatedAt : (model?.updatedAt || 0),
+        iconSvg: worker ? (workerMeta.iconSvg || model?.iconSvg) : model?.iconSvg,
       }),
-      createPaneIcon(doc, worker ? (workerMeta.iconSvg || model?.iconSvg) : model?.iconSvg),
       title,
       tail,
     );
@@ -4012,7 +4156,16 @@ export function focusRibbonPane(host, activePaneId, { smooth = true } = {}) {
     const entry = entryMap.get(paneId);
     if (entry && typeof options.getStatus === 'function') {
       const meta = options.getStatusMeta?.(entry) || {};
-      updateStatusDot(dot, options.getStatus(entry), meta);
+      const model = options.getCardModel?.(entry) || null;
+      updateStagePaneIcon(dot, {
+        status: options.getStatus(entry),
+        interactiveKind: meta.interactiveKind || '',
+        unread: Boolean(meta.unread),
+        staleDone: Boolean(meta.staleDone),
+        updatedAt: meta.updatedAt ?? model?.updatedAt ?? 0,
+        iconSvg: model?.iconSvg || resolveEntryIconSvg(track.ownerDocument?.defaultView, entry),
+        size: 'sm',
+      });
     }
   });
   const reducedMotion = Boolean(track.ownerDocument?.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
@@ -4048,7 +4201,7 @@ export function focusWorkplanePane(host, activePaneId) {
   return true;
 }
 
-export function renderRibbonView({ doc, host, entries, activePaneId, ribbonWidthPct, nativeMode, getStatus, getStatusMeta = null, onSelect, onAddPane }) {
+export function renderRibbonView({ doc, host, entries, activePaneId, ribbonWidthPct, nativeMode, getStatus, getStatusMeta = null, getCardModel = null, onSelect, onAddPane }) {
   cancelWorkplaneDrag(host);
   const paneKey = entries.map((e) => e.paneId).join(',');
   const hasAdd = Boolean(onAddPane);
@@ -4056,7 +4209,7 @@ export function renderRibbonView({ doc, host, entries, activePaneId, ribbonWidth
   if (existing && existing.wrap.parentNode === host && existing.paneKey === paneKey
     && existing.ribbonWidthPct === ribbonWidthPct && existing.hasAdd === hasAdd
     && entries.every((e, i) => existing.cols[i]?.contains(e.el))) {
-    existing.options = { doc, host, entries, activePaneId, ribbonWidthPct, nativeMode, getStatus, getStatusMeta, onSelect, onAddPane };
+    existing.options = { doc, host, entries, activePaneId, ribbonWidthPct, nativeMode, getStatus, getStatusMeta, getCardModel, onSelect, onAddPane };
     focusRibbonPane(host, activePaneId, { smooth: true });
     doc.defaultView?.PerfTelemetry?.schedulePatch?.(host);
     return;
@@ -4095,7 +4248,17 @@ export function renderRibbonView({ doc, host, entries, activePaneId, ribbonWidth
     item.type = 'button';
     item.className = 'seam-ribbon-mini-item' + (entry.paneId === activePaneId ? ' is-active' : '');
     item.dataset.paneId = entry.paneId;
-    const dot = createStatusDot(doc, getStatus(entry), getStatusMeta?.(entry) || {});
+    const meta = getStatusMeta?.(entry) || {};
+    const cardModel = getCardModel?.(entry) || null;
+    const dot = createStagePaneIcon(doc, {
+      status: getStatus(entry),
+      interactiveKind: meta.interactiveKind || '',
+      unread: Boolean(meta.unread),
+      staleDone: Boolean(meta.staleDone),
+      updatedAt: meta.updatedAt ?? cardModel?.updatedAt ?? 0,
+      iconSvg: cardModel?.iconSvg || resolveEntryIconSvg(doc.defaultView, entry),
+      size: 'sm',
+    });
     const label = doc.createElement('span');
     label.textContent = '#' + ((entry.meta?.index ?? 0) + 1) + ' ' + paneDisplayLabel(entry);
     const perf = doc.createElement('span');
@@ -4195,7 +4358,7 @@ export function renderRibbonView({ doc, host, entries, activePaneId, ribbonWidth
     ribbonWidthPct,
     hasAdd,
     updatePerspective,
-    options: { doc, host, entries, activePaneId, ribbonWidthPct, nativeMode, getStatus, getStatusMeta, onSelect, onAddPane },
+    options: { doc, host, entries, activePaneId, ribbonWidthPct, nativeMode, getStatus, getStatusMeta, getCardModel, onSelect, onAddPane },
   });
   focusRibbonPane(host, activePaneId, { smooth: false });
   doc.defaultView?.PerfTelemetry?.schedulePatch?.(host);
@@ -4225,6 +4388,237 @@ export function computeWorkplaneCenterPos(viewport, state) {
     pos.y += 28;
   }
   return pos;
+}
+
+function workplanePaneTailSig(model, status, interactiveKind) {
+  return JSON.stringify([
+    status,
+    interactiveKind || '',
+    model.actionVerb || '',
+    model.actionTarget || '',
+    model.waitingChildWork ? 1 : 0,
+    model.primaryText || '',
+    model.interactivePrompt || '',
+    model.unread ? 1 : 0,
+    model.staleDone ? 1 : 0,
+    model.updatedAt || 0,
+    model.stateStartedAt || 0,
+    model.metaItems || [],
+    model.contextLevel || '',
+    model.contextLevel ? Math.round(model.contextPct) : null,
+    Array.isArray(model.subagents) ? model.subagents : [],
+    Array.isArray(model.backgroundCommands) ? model.backgroundCommands : [],
+  ]);
+}
+
+function syncWorkplanePaneSheetBody(doc, win, sheet, tail, { entry, model, status, interactiveKind, onZoomPane }) {
+  const sig = workplanePaneTailSig(model, status, interactiveKind);
+  if (tail.dataset.tailSig === sig) return false;
+  if (doc.activeElement && tail.contains(doc.activeElement)) return false;
+  tail.dataset.tailSig = sig;
+  tail.textContent = '';
+  appendStageActionBadge(doc, tail, {
+    verb: model.actionVerb,
+    target: model.actionTarget,
+    waitingChildWork: Boolean(model.waitingChildWork),
+  });
+  if (model.primaryText) {
+    const text = doc.createElement('span');
+    text.className = 'seam-wing-tail-text';
+    text.textContent = model.primaryText;
+    tail.append(text);
+  }
+  if (ACTIVE_CHILD_STAGE_STATUSES.has(status)) {
+    const childStrip = createStageChildStrip(doc, win, model, 2, { anchorCard: sheet });
+    if (childStrip) tail.append(childStrip);
+  }
+  if (status === 'needs_you' && entry.paneId) {
+    appendPaneInteractiveActions(doc, tail, {
+      paneId: entry.paneId,
+      serverId: model.serverId || '',
+      interactivePrompt: model.interactivePrompt || '',
+      interactiveKind,
+      agentType: model.agentType || '',
+      toolName: model.toolName || '',
+      reason: model.primaryText || '',
+      asyncAttention: Boolean(model.asyncAttention),
+      updatedAt: model.updatedAt || 0,
+      stateStartedAt: model.stateStartedAt || 0,
+      anchorCard: sheet,
+      onJump: onZoomPane ? () => onZoomPane(entry.paneId) : null,
+    });
+  }
+  const { meta } = createCardMetaRow(doc, { model, status, paneId: entry.paneId });
+  tail.append(meta);
+  return true;
+}
+
+function workplaneWorkerTailSig(worker, matchedGate, st, workerMeta) {
+  return JSON.stringify([
+    st,
+    workerMeta.effectiveStatus,
+    workerMeta.interactiveKind || '',
+    workerMeta.actionVerb || '',
+    workerMeta.actionTarget || '',
+    workerMeta.waitingChildWork ? 1 : 0,
+    workerMeta.summary || '',
+    matchedGate?.id || '',
+    matchedGate?.status || '',
+    worker?.agentStatus?.interactivePrompt || '',
+    worker?.agentStatus?.updatedAt || worker?.updated_at || 0,
+    workerMeta.metaModel?.metaItems || [],
+    workerMeta.metaModel?.contextLevel || '',
+    workerMeta.metaModel?.contextLevel ? Math.round(workerMeta.metaModel.contextPct) : null,
+    workerMeta.metaModel?.subagents || [],
+    workerMeta.metaModel?.backgroundCommands || [],
+  ]);
+}
+
+function syncWorkplaneWorkerSheetBody(doc, win, wSheet, wTail, { worker, matchedGate, st, workerMeta, teamActionHandler }) {
+  const sig = workplaneWorkerTailSig(worker, matchedGate, st, workerMeta);
+  if (wTail.dataset.tailSig === sig) return false;
+  if (doc.activeElement && wTail.contains(doc.activeElement)) return false;
+  wTail.dataset.tailSig = sig;
+  wTail.textContent = '';
+  appendStageActionBadge(doc, wTail, {
+    verb: workerMeta.actionVerb,
+    target: workerMeta.actionTarget,
+    waitingChildWork: workerMeta.waitingChildWork,
+  });
+  if (workerMeta.summary) {
+    const text = doc.createElement('span');
+    text.className = 'seam-wing-tail-text';
+    text.textContent = workerMeta.summary;
+    wTail.append(text);
+  }
+  if (ACTIVE_CHILD_STAGE_STATUSES.has(workerMeta.effectiveStatus)) {
+    const childStrip = createStageChildStrip(doc, win, workerMeta.metaModel, 2, { anchorCard: wSheet });
+    if (childStrip) wTail.append(childStrip);
+  }
+  appendWorkerActions(doc, wTail, worker, matchedGate, st, teamActionHandler, { anchorCard: wSheet });
+  const { meta: wMeta, hasMetaOther: wHasMetaOther } = createCardMetaRow(doc, {
+    model: workerMeta.metaModel,
+    status: workerMeta.effectiveStatus,
+    paneId: worker.pane_id || '',
+  });
+  if (worker.pane_id || wHasMetaOther) {
+    wTail.append(wMeta);
+  }
+  return true;
+}
+
+function applyWorkplanePaneSheetClasses(sheet, { status, isActive, isQuestion, model }) {
+  sheet.className = 'seam-wp-sheet'
+    + (isActive ? ' is-active' : '')
+    + (status === 'needs_you' ? ' is-needs-you' : '')
+    + (isQuestion ? ' is-question' : '')
+    + ((status === 'done' || status === 'interrupted') ? (model.unread ? ' is-unread' : ' is-read') : '')
+    + (model.staleDone ? ' is-stale-done' : '');
+  sheet.dataset.status = status;
+  if (interactiveKindVal(interactiveKindFor(status, model))) {
+    sheet.dataset.interactiveKind = model.interactiveKind;
+  } else {
+    delete sheet.dataset.interactiveKind;
+  }
+}
+
+function interactiveKindFor(status, model) {
+  return status === 'needs_you' ? (model?.interactiveKind || '') : '';
+}
+
+function interactiveKindVal(kind) {
+  return kind ? String(kind) : '';
+}
+
+export function refreshWorkplaneStatus(host, {
+  entries = [],
+  activePaneId = null,
+  getStatus,
+  getCardModel = null,
+  gitInfo = null,
+  ports = null,
+  onZoomPane = null,
+  teamWorkers = null,
+  pendingGates = null,
+  onTeamAction = null,
+} = {}) {
+  const wp = host?.querySelector?.('.seam-workplane-viewport');
+  if (!wp) return false;
+  const doc = wp.ownerDocument;
+  const win = doc.defaultView;
+  const entryMap = new Map(entries.map((e) => [e.paneId, e]));
+  let patched = false;
+
+  wp.querySelectorAll('.seam-wp-sheet[data-pane-id]:not(.is-team-worker)').forEach((sheet) => {
+    const pid = sheet.dataset.paneId;
+    const entry = entryMap.get(pid);
+    if (!entry) return;
+    const status = normalizeStageStatus(getStatus ? getStatus(entry) : undefined);
+    const paneGitInfo = typeof gitInfo === 'function' ? gitInfo(entry.paneId) : gitInfo;
+    const model = getCardModel?.(entry) || buildPaneCardModel(entry, { status, gitInfo: paneGitInfo, ports });
+    const interactiveKind = status === 'needs_you' ? (model.interactiveKind || '') : '';
+    const isQuestion = status === 'needs_you' && isQuestionInteractiveKind(interactiveKind);
+    const isActive = activePaneId !== null ? (entry.paneId === activePaneId) : sheet.classList.contains('is-active');
+    applyWorkplanePaneSheetClasses(sheet, { status, isActive, isQuestion, model });
+    const ico = sheet.querySelector('.seam-wp-head > .seam-stage-ico');
+    if (ico) {
+      updateStagePaneIcon(ico, {
+        status,
+        interactiveKind,
+        unread: model.unread,
+        staleDone: model.staleDone,
+        updatedAt: model.updatedAt,
+        iconSvg: model.iconSvg,
+      });
+    }
+    const tail = sheet.querySelector(':scope > .seam-wp-tail');
+    if (tail && syncWorkplanePaneSheetBody(doc, win, sheet, tail, { entry, model, status, interactiveKind, onZoomPane })) {
+      patched = true;
+    }
+  });
+
+  const dockSnap = win?.AnymuxTeamDock?.getSnapshot?.();
+  const entryPaneIds = new Set(entries.map((e) => e.paneId));
+  const resolvedWorkers = (Array.isArray(teamWorkers) ? teamWorkers : (dockSnap?.workers || []))
+    .filter((w) => w && !w.settled_at && w.state !== 'stopped' && w.parent_pane_id && entryPaneIds.has(w.parent_pane_id));
+  const resolvedGates = Array.isArray(pendingGates) ? pendingGates : (dockSnap?.gates || []);
+  const workerMap = new Map(resolvedWorkers.map((w) => [String(w.id), w]));
+  const teamActionHandler = onTeamAction || ((action, payload) => win?.AnymuxTeamDock?.performAction?.(action, payload));
+
+  wp.querySelectorAll('.seam-wp-sheet.is-team-worker[data-worker-id]').forEach((wSheet) => {
+    const w = workerMap.get(String(wSheet.dataset.workerId || ''));
+    if (!w) return;
+    const st = teamWorkerStatus(doc, w);
+    const matchedGate = findWorkerGate(w, resolvedGates);
+    const workerMeta = resolveWorkerVisualMeta(win, w, matchedGate, st);
+    wSheet.className = 'seam-wp-sheet is-team-worker'
+      + (workerMeta.needsAttention ? ' is-needs-you' : '')
+      + (workerMeta.isQuestion ? ' is-question' : '');
+    wSheet.dataset.status = workerMeta.effectiveStatus;
+    if (workerMeta.interactiveKind) wSheet.dataset.interactiveKind = workerMeta.interactiveKind;
+    else delete wSheet.dataset.interactiveKind;
+    const wIco = wSheet.querySelector('.seam-wp-head > .seam-stage-ico');
+    if (wIco) {
+      updateStagePaneIcon(wIco, {
+        status: workerMeta.effectiveStatus,
+        interactiveKind: workerMeta.interactiveKind,
+        unread: Boolean(w?.agentStatus?.unread),
+        updatedAt: workerMeta.metaModel.updatedAt,
+        iconSvg: workerMeta.iconSvg,
+      });
+    }
+    const wTail = wSheet.querySelector(':scope > .seam-wp-tail');
+    if (wTail && syncWorkplaneWorkerSheetBody(doc, win, wSheet, wTail, { worker: w, matchedGate, st, workerMeta, teamActionHandler })) {
+      patched = true;
+    }
+    const edge = wp.querySelector(`.seam-wp-edge[data-worker-id="${w.id}"]`);
+    if (edge) {
+      edge.setAttribute('class', 'seam-wp-edge ' + (workerMeta.needsAttention ? 'is-attention' : 'is-lineage'));
+    }
+  });
+
+  if (patched) win?.PerfTelemetry?.schedulePatch?.(host);
+  return true;
 }
 
 export function renderWorkplaneView({ doc, host, entries, activePaneId, workplaneState, getStatus, getCardModel = null, gitInfo = null, ports = null, onZoomPane, onZoomChange, onReset, teamWorkers = null, pendingGates = null, onTeamAction = null, onAddPane = null, onClosePane = null }) {
@@ -4363,7 +4757,14 @@ export function renderWorkplaneView({ doc, host, entries, activePaneId, workplan
 
     const head = doc.createElement('div');
     head.className = 'seam-wp-head';
-    const dot = createStatusDot(doc, status, { interactiveKind, unread: model.unread, staleDone: model.staleDone });
+    const dot = createStagePaneIcon(doc, {
+      status,
+      interactiveKind,
+      unread: model.unread,
+      staleDone: model.staleDone,
+      updatedAt: model.updatedAt,
+      iconSvg: model.iconSvg,
+    });
     const title = doc.createElement('strong');
     title.textContent = '#' + ((entry.meta?.index ?? i) + 1) + ' ' + paneDisplayLabel(entry);
     const focusBtn = doc.createElement('button');
@@ -4388,39 +4789,7 @@ export function renderWorkplaneView({ doc, host, entries, activePaneId, workplan
 
     const tail = doc.createElement('div');
     tail.className = 'seam-wp-tail';
-    appendStageActionBadge(doc, tail, {
-      verb: model.actionVerb,
-      target: model.actionTarget,
-      waitingChildWork: Boolean(model.waitingChildWork),
-    });
-    if (model.primaryText) {
-      const text = doc.createElement('span');
-      text.className = 'seam-wing-tail-text';
-      text.textContent = model.primaryText;
-      tail.append(text);
-    }
-    if (ACTIVE_CHILD_STAGE_STATUSES.has(status)) {
-      const childStrip = createStageChildStrip(doc, win, model, 2, { anchorCard: sheet });
-      if (childStrip) tail.append(childStrip);
-    }
-    if (status === 'needs_you' && entry.paneId) {
-      appendPaneInteractiveActions(doc, tail, {
-        paneId: entry.paneId,
-        serverId: model.serverId || '',
-        interactivePrompt: model.interactivePrompt || '',
-        interactiveKind,
-        agentType: model.agentType || '',
-        toolName: model.toolName || '',
-        reason: model.primaryText || '',
-        asyncAttention: Boolean(model.asyncAttention),
-        updatedAt: model.updatedAt || 0,
-        stateStartedAt: model.stateStartedAt || 0,
-        anchorCard: sheet,
-        onJump: onZoomPane ? () => onZoomPane(entry.paneId) : null,
-      });
-    }
-    const { meta } = createCardMetaRow(doc, { model, status, paneId: entry.paneId });
-    tail.append(meta);
+    syncWorkplanePaneSheetBody(doc, win, sheet, tail, { entry, model, status, interactiveKind, onZoomPane });
 
     sheet.append(head, tail);
     sheet.addEventListener('keydown', (e) => {
@@ -4480,18 +4849,15 @@ export function renderWorkplaneView({ doc, host, entries, activePaneId, workplan
 
           const st = teamWorkerStatus(doc, w);
           const matchedGate = findWorkerGate(w, resolvedGates);
+          const workerMeta = resolveWorkerVisualMeta(win, w, matchedGate, st);
           const {
             needsAttention,
             effectiveStatus,
             interactiveKind: workerInteractiveKind,
             isQuestion: workerIsQuestion,
-            actionVerb: workerVerb,
-            actionTarget: workerTarget,
-            waitingChildWork: workerWaitingChild,
-            summary: workerSummaryText,
             iconSvg: workerIconSvg,
             metaModel: workerMetaModel,
-          } = resolveWorkerVisualMeta(win, w, matchedGate, st);
+          } = workerMeta;
 
           const wSheet = doc.createElement('div');
           wSheet.className = 'seam-wp-sheet is-team-worker'
@@ -4509,40 +4875,20 @@ export function renderWorkplaneView({ doc, host, entries, activePaneId, workplan
 
           const wHead = doc.createElement('div');
           wHead.className = 'seam-wp-head';
-          const wDot = createStatusDot(doc, effectiveStatus, {
+          const wDot = createStagePaneIcon(doc, {
+            status: effectiveStatus,
             interactiveKind: workerInteractiveKind,
             unread: Boolean(w?.agentStatus?.unread),
+            updatedAt: workerMetaModel.updatedAt,
+            iconSvg: workerIconSvg,
           });
           const wTitle = doc.createElement('strong');
           wTitle.textContent = (w.name || w.id) + ' · ' + shortWorktreeBadge(w.worktree_path);
-          wHead.append(wDot, createPaneIcon(doc, workerIconSvg), wTitle);
+          wHead.append(wDot, wTitle);
 
           const wTail = doc.createElement('div');
           wTail.className = 'seam-wp-tail';
-          appendStageActionBadge(doc, wTail, {
-            verb: workerVerb,
-            target: workerTarget,
-            waitingChildWork: workerWaitingChild,
-          });
-          if (workerSummaryText) {
-            const text = doc.createElement('span');
-            text.className = 'seam-wing-tail-text';
-            text.textContent = workerSummaryText;
-            wTail.append(text);
-          }
-          if (ACTIVE_CHILD_STAGE_STATUSES.has(effectiveStatus)) {
-            const childStrip = createStageChildStrip(doc, win, workerMetaModel, 2, { anchorCard: wSheet });
-            if (childStrip) wTail.append(childStrip);
-          }
-          appendWorkerActions(doc, wTail, w, matchedGate, st, teamActionHandler, { anchorCard: wSheet });
-          const { meta: wMeta, hasMetaOther: wHasMetaOther } = createCardMetaRow(doc, {
-            model: workerMetaModel,
-            status: effectiveStatus,
-            paneId: w.pane_id || '',
-          });
-          if (w.pane_id || wHasMetaOther) {
-            wTail.append(wMeta);
-          }
+          syncWorkplaneWorkerSheetBody(doc, win, wSheet, wTail, { worker: w, matchedGate, st, workerMeta, teamActionHandler });
 
           wSheet.append(wHead, wTail);
 

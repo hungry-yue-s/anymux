@@ -99,6 +99,71 @@ function renderPaneLayout(container, panes, activePaneId, onPaneClick) {
 
 // Mobile-friendly pane pill switcher.
 // Three compact mobile previews, with slightly more room for the active label.
+function _resolvePanePillIconSpec(pane) {
+  if (!pane || !window.AgentIcons || typeof window.AgentIcons.appIcon !== 'function') return null;
+  var sid = (window.Api && typeof window.Api.activeServerId === 'function' && window.Api.activeServerId()) || 'local';
+  var liveInfo = window.AgentStatus && typeof window.AgentStatus.getPane === 'function'
+    ? window.AgentStatus.getPane(sid, pane.id)
+    : null;
+  var kind = (liveInfo && (liveInfo.appKind || liveInfo.agentType))
+    || window.AgentIcons.resolveKind(pane.command || pane.name, pane.agentType);
+  var rawSt = (liveInfo && liveInfo.status) ? String(liveInfo.status) : 'idle';
+  var iKind = (liveInfo && liveInfo.interactiveKind)
+    || (typeof window.AgentIcons.inferInteractiveKind === 'function' ? window.AgentIcons.inferInteractiveKind(liveInfo) : '')
+    || '';
+  var normSt = typeof window.AgentIcons.normalizeStatusKey === 'function'
+    ? window.AgentIcons.normalizeStatusKey(rawSt, { interactiveKind: iKind })
+    : rawSt;
+  var unread = Boolean(liveInfo && liveInfo.unread);
+  var updatedAt = Number((liveInfo && liveInfo.updatedAt) || 0);
+  var doneExpired = normSt === 'done' && !unread && updatedAt > 0 && (Date.now() - updatedAt >= 30 * 60 * 1000);
+  var key = [kind || '', normSt, unread ? 1 : 0, iKind || '', doneExpired ? 1 : 0].join(':');
+  var html = typeof window.AgentIcons.appStatusIcon === 'function'
+    ? window.AgentIcons.appStatusIcon(kind, rawSt, {
+        uidKey: 'pill-' + pane.id,
+        unread: unread,
+        updatedAt: updatedAt,
+        interactiveKind: iKind,
+        surface: 'pane-header',
+        size: 'sm',
+      })
+    : window.AgentIcons.appIcon(kind);
+  return { key: key, html: html, isWorking: normSt === 'working' };
+}
+
+function _syncPanePillIcon(iconWrap, pane) {
+  if (!iconWrap || !pane) return;
+  var spec = _resolvePanePillIconSpec(pane);
+  if (!spec) return;
+  if (iconWrap.dataset.iconKey === spec.key) return;
+  iconWrap.dataset.iconKey = spec.key;
+  iconWrap.innerHTML = spec.html;
+  if (spec.isWorking && window.AgentIcons && typeof window.AgentIcons.syncSpinnerPhases === 'function') {
+    window.AgentIcons.syncSpinnerPhases(iconWrap);
+  }
+}
+
+function _syncAllMountedPanePills() {
+  if (typeof document === 'undefined' || typeof document.querySelectorAll !== 'function') return;
+  var rows = document.querySelectorAll('.pane-pills');
+  for (var i = 0; i < rows.length; i += 1) {
+    var row = rows[i];
+    if (!row._panesById) continue;
+    var pills = row.children;
+    for (var j = 0; j < pills.length; j += 1) {
+      var pill = pills[j];
+      var pane = row._panesById[pill.dataset.paneId];
+      if (!pane) continue;
+      _syncPanePillIcon(pill.querySelector('.pane-pill-icon'), pane);
+    }
+  }
+}
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function' && !window.__anymuxPanePillsStatusBound) {
+  window.__anymuxPanePillsStatusBound = true;
+  window.addEventListener('agent-status-changed', _syncAllMountedPanePills);
+}
+
 function renderPanePills(container, panes, activePaneId, onPaneClick) {
   container.innerHTML = '';
 
@@ -107,8 +172,10 @@ function renderPanePills(container, panes, activePaneId, onPaneClick) {
   var row = document.createElement('div');
   row.className = 'pane-pills';
   row.dataset.count = Math.min(3, panes.length);
+  var panesById = Object.create(null);
 
   panes.forEach(function (p, position) {
+    panesById[String(p.id)] = p;
     var paneIndex = p.index == null ? position : p.index;
     var pill = document.createElement('button');
     pill.className = 'pane-pill' + (p.id === activePaneId ? ' active' : '');
@@ -120,15 +187,9 @@ function renderPanePills(container, panes, activePaneId, onPaneClick) {
     label.className = 'pane-pill-label';
     label.textContent = p.label || p.command || '窗格';
     if (window.AgentIcons && typeof window.AgentIcons.appIcon === 'function') {
-      var sid = (window.Api && typeof window.Api.activeServerId === 'function' && window.Api.activeServerId()) || 'local';
-      var liveInfo = window.AgentStatus && typeof window.AgentStatus.getPane === 'function'
-        ? window.AgentStatus.getPane(sid, p.id)
-        : null;
-      var kind = (liveInfo && (liveInfo.appKind || liveInfo.agentType))
-        || window.AgentIcons.resolveKind(p.command || p.name, p.agentType);
       var iconWrap = document.createElement('span');
       iconWrap.className = 'pane-pill-icon';
-      iconWrap.innerHTML = window.AgentIcons.appIcon(kind);
+      _syncPanePillIcon(iconWrap, p);
       pill.append(index, iconWrap, label);
     } else {
       pill.append(index, label);
@@ -157,6 +218,7 @@ function renderPanePills(container, panes, activePaneId, onPaneClick) {
     row.appendChild(pill);
   });
 
+  row._panesById = panesById;
   container.appendChild(row);
   updatePanePills(row, activePaneId, false);
   if (window.PerfTelemetry && typeof window.PerfTelemetry.schedulePatch === 'function') {
@@ -172,6 +234,9 @@ function updatePanePills(row, activePaneId, animate) {
   pills.forEach(function (pill, index) {
     pill.classList.toggle('active', index === activeIndex);
     pill.setAttribute('aria-pressed', String(index === activeIndex));
+    if (row._panesById && row._panesById[pill.dataset.paneId]) {
+      _syncPanePillIcon(pill.querySelector('.pane-pill-icon'), row._panesById[pill.dataset.paneId]);
+    }
   });
   if (window.innerWidth >= 768 || activeIndex < 0) return;
   var first = pills[Math.max(0, Math.min(activeIndex - 1, pills.length - 3))];

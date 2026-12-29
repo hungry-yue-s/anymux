@@ -1055,4 +1055,303 @@ describe('AgentIcons & AgentStatus UI integration', () => {
     expect(onChanged).toHaveBeenCalledTimes(5);
     expect(renderSpy).toHaveBeenCalledTimes(5);
   });
+
+  it('unifies appStatusIcon across all states and integrates badge icons into Live Strip, agent/pane rows, radar popover, and hover card', () => {
+    const w = bootSidebarDom();
+    const now = Date.now();
+    const parseHtml = (html) => {
+      const host = w.document.createElement('div');
+      host.innerHTML = html;
+      return host;
+    };
+
+    // 1. working -> breathing aura wrapper, no corner badge
+    const workingEl = parseHtml(w.AgentIcons.appStatusIcon('claude', 'working', { uidKey: 't-w' })).firstElementChild;
+    expect(workingEl.classList.contains('agent-ico-unit')).toBe(true);
+    expect(workingEl.classList.contains('is-working-aura')).toBe(true);
+    expect(workingEl.querySelector('.agent-state-ico.is-working.is-aura .agent-aura-glow')).not.toBeNull();
+    expect(workingEl.querySelector('.agent-app-icon.is-kind-claude')).not.toBeNull();
+    expect(workingEl.querySelector('.agent-state-ico.is-badge')).toBeNull();
+
+    // 2. permission / question / plan / failed / monitoring / unconfirmed / interrupted -> corner badge
+    for (const [st, opts, expectedClass, expectedTitle] of [
+      ['permission', {}, 'is-permission', '等待确认'],
+      ['needs_you', { interactiveKind: 'question' }, 'is-question', '等待回答'],
+      ['needs_you', { interactiveKind: 'plan' }, 'is-question', '等待审批方案'],
+      ['failed', {}, 'is-failed', '异常失败'],
+      ['monitoring', {}, 'is-monitoring', '后台监控'],
+      ['unconfirmed', {}, 'is-unconfirmed', '待确认状态'],
+      ['interrupted', { unread: true }, 'is-interrupted', '已中断'],
+    ]) {
+      const el = parseHtml(w.AgentIcons.appStatusIcon('codex', st, { uidKey: `t-${st}`, ...opts })).firstElementChild;
+      expect(el.classList.contains('agent-ico-unit')).toBe(true);
+      expect(el.classList.contains('has-status-badge')).toBe(true);
+      expect(el.querySelectorAll('.agent-app-icon')).toHaveLength(1);
+      const badge = el.querySelector(`.agent-state-ico.${expectedClass}.is-badge`);
+      expect(badge).not.toBeNull();
+      expect(badge.getAttribute('title')).toBe(expectedTitle);
+      expect(badge.querySelector('svg')?.getAttribute('viewBox')).toBe('0 0 12 12');
+    }
+
+    // 3. done: unread solid check, fresh read hollow check with expiry, stale/idle zero badge & zero dot
+    const doneUnread = parseHtml(w.AgentIcons.appStatusIcon('claude', 'done', { unread: true, updatedAt: now - 5_000, now })).firstElementChild;
+    expect(doneUnread.classList.contains('has-status-badge')).toBe(true);
+    expect(doneUnread.querySelector('.agent-state-ico.is-done.is-unread.is-badge')).not.toBeNull();
+
+    const freshTs = now - 5 * 60_000;
+    const doneRead = parseHtml(w.AgentIcons.appStatusIcon('claude', 'done', { unread: false, updatedAt: freshTs, now })).firstElementChild;
+    expect(doneRead.classList.contains('has-status-badge')).toBe(true);
+    const readBadge = doneRead.querySelector('.agent-state-ico.is-done.is-read.is-badge');
+    expect(readBadge).not.toBeNull();
+    expect(Number(readBadge.getAttribute('data-done-expires-at'))).toBe(freshTs + w.AgentIcons.DONE_FRESH_MS);
+
+    const staleDone = parseHtml(w.AgentIcons.appStatusIcon('claude', 'done', { unread: false, updatedAt: now - 40 * 60_000, now })).firstElementChild;
+    expect(staleDone.classList.contains('is-status-idle')).toBe(true);
+    expect(staleDone.querySelector('.agent-state-ico')).toBeNull();
+
+    const idleEl = parseHtml(w.AgentIcons.appStatusIcon('shell', 'idle', { uidKey: 't-idle' })).firstElementChild;
+    expect(idleEl.classList.contains('is-status-idle')).toBe(true);
+    expect(idleEl.querySelector('.agent-state-ico')).toBeNull();
+    expect(idleEl.querySelector('.agent-app-icon.is-kind-shell')).not.toBeNull();
+
+    // 4. Live Strip, Agent rows, Pane rows, Radar popover & Hover card use single fused unit without side-by-side icons
+    w.Store.setServers([{ id: 'local', name: 'local', kind: 'local' }]);
+    w.Store.setWorkspace('local', {
+      provider: 'tmux',
+      instanceId: '1:1',
+      actions: {},
+      sessions: [{
+        id: '$1',
+        name: 'work',
+        windows: [{
+          id: '@1',
+          index: 0,
+          name: 'dev',
+          panes: [
+            { id: '%1', index: 0, command: 'claude', active: true },
+            { id: '%2', index: 1, command: 'codex', active: false },
+            { id: '%3', index: 2, command: 'zsh', active: false },
+          ],
+        }],
+      }],
+    });
+    w.AgentStatus.setSnapshot('local', {
+      hasAgents: true,
+      serverInstance: '1:1',
+      updatedAt: now,
+      panes: {
+        '%1': {
+          paneId: '%1', agentType: 'claude', appKind: 'claude', status: 'permission',
+          interactiveKind: 'question', prompt: '选择方案', updatedAt: now - 10_000,
+        },
+        '%2': {
+          paneId: '%2', agentType: 'codex', appKind: 'codex', status: 'done',
+          unread: true, prompt: '修复完成', updatedAt: now - 15_000,
+        },
+        '%3': {
+          paneId: '%3', agentType: 'shell', appKind: 'shell', status: 'idle',
+          updatedAt: now - 20_000,
+        },
+      },
+      windows: {},
+      sessions: {},
+    });
+
+    const tree = w.document.getElementById('tree');
+    tree.innerHTML = w.AppShell._renderTree('local', { name: 'terminal', params: { serverId: 'local', sessionId: '$1', windowId: '@1' } });
+    const liveQ = tree.querySelector('.sb-live-item[data-pane="%1"] .agent-ico-unit.has-status-badge');
+    expect(liveQ).not.toBeNull();
+    expect(liveQ.querySelector('.agent-app-icon.is-kind-claude')).not.toBeNull();
+    expect(liveQ.querySelector('.agent-state-ico.is-question.is-badge')).not.toBeNull();
+    expect(tree.querySelectorAll('.sb-live-item[data-pane="%1"] > .agent-state-ico')).toHaveLength(0);
+
+    const liveDone = tree.querySelector('.sb-live-item[data-pane="%2"] .agent-ico-unit.has-status-badge');
+    expect(liveDone.querySelector('.agent-state-ico.is-done.is-unread.is-badge')).not.toBeNull();
+
+    const winObj = w.Store.getState().entities.workspaceByServerId.local.sessions[0].windows[0];
+    tree.innerHTML = w.AppShell._renderAgentRows('local', { id: '$1' }, winObj, {});
+    expect(tree.querySelector('.tree-agent-row[data-pane="%1"] .tree-agent-btn > .agent-ico-unit.has-status-badge .agent-state-ico.is-question.is-badge')).not.toBeNull();
+    expect(tree.querySelector('.tree-agent-row[data-pane="%1"] .tree-agent-btn > .agent-state-ico')).toBeNull();
+    expect(tree.querySelector('.tree-agent-row[data-pane="%3"] .tree-agent-btn > .agent-ico-unit.is-status-idle .agent-state-ico')).toBeNull();
+
+    tree.innerHTML = w.AppShell._renderPaneRows('local', { id: '$1' }, winObj, {});
+    expect(tree.querySelectorAll('.tree-pane-row')).toHaveLength(3);
+    expect(tree.querySelector('.tree-pane-row[data-pane="%2"] > .agent-ico-unit.has-status-badge .agent-state-ico.is-done.is-unread.is-badge')).not.toBeNull();
+    expect(tree.querySelector('.tree-pane-row[data-pane="%3"] > .agent-ico-unit.is-status-idle .agent-state-ico')).toBeNull();
+
+    // Radar popover rows use compact .agent-ico-unit.is-sm
+    const radarAnchor = w.document.createElement('button');
+    radarAnchor.getBoundingClientRect = () => ({ left: 0, top: 20, right: 40, bottom: 50, width: 40, height: 30 });
+    w.document.body.appendChild(radarAnchor);
+    let radarPop = w.document.getElementById('ms-rail-radar-popover');
+    if (!radarPop) {
+      radarPop = w.document.createElement('div');
+      radarPop.id = 'ms-rail-radar-popover';
+      w.document.body.appendChild(radarPop);
+    }
+    w.AppShell.showRailRadarPopover(radarAnchor, 'local', '$1', '@1');
+    const radarRow1 = radarPop.querySelector('.rail-radar-row .agent-ico-unit.is-sm.has-status-badge');
+    expect(radarRow1).not.toBeNull();
+    expect(radarRow1.querySelector('.agent-state-ico.is-question.is-badge')).not.toBeNull();
+    expect(radarPop.querySelector('.rail-radar-row > .agent-state-ico')).toBeNull();
+
+    // Hover detail card head uses fused unit
+    let hoverCard = w.document.getElementById('ms-agent-hover-card');
+    if (!hoverCard) {
+      hoverCard = w.document.createElement('div');
+      hoverCard.id = 'ms-agent-hover-card';
+      w.document.body.appendChild(hoverCard);
+    }
+    w.AppShell.showAgentHoverCard(radarAnchor, { serverId: 'local', sessionId: '$1', windowId: '@1', paneId: '%1' });
+    expect(hoverCard.querySelector('.ahc-head-main .agent-ico-unit.has-status-badge .agent-state-ico.is-question.is-badge')).not.toBeNull();
+  });
+
+  it('clears hidden hover/radar popovers, skips hidden expired badges, infers interactiveKind consistently, handles legacy AgentIcons fallback, and syncs panes.js pills live', () => {
+    const w = bootSidebarDom({ extraScripts: ['plugins/terminal/client/js/panes.js'] });
+    let currentNow = 1_798_500_000_000;
+    const nowSpy = vi.spyOn(w.Date, 'now').mockImplementation(() => currentNow);
+    try {
+      const baseNow = currentNow;
+      const freshTs = baseNow - 29 * 60_000;
+      w.Store.setServers([{ id: 'local', name: 'local', kind: 'local' }]);
+      w.Store.setWorkspace('local', {
+        provider: 'tmux',
+        instanceId: '1:1',
+        actions: {},
+        sessions: [{
+          id: '$1',
+          name: 'work',
+          windows: [{
+            id: '@1',
+            index: 0,
+            name: 'dev',
+            panes: [
+              { id: '%1', index: 0, command: 'claude', active: true },
+              { id: '%2', index: 1, command: 'codex', active: false },
+            ],
+          }],
+        }],
+      });
+      w.AgentStatus.setSnapshot('local', {
+        hasAgents: true,
+        serverInstance: '1:1',
+        updatedAt: baseNow,
+        panes: {
+          '%1': {
+            paneId: '%1', agentType: 'claude', appKind: 'claude', status: 'done',
+            unread: false, updatedAt: freshTs,
+          },
+          '%2': {
+            paneId: '%2', agentType: 'codex', appKind: 'codex', status: 'permission',
+            toolName: 'ExitPlanMode', interactiveKind: '', updatedAt: baseNow - 5_000,
+          },
+        },
+        windows: {},
+        sessions: {},
+      });
+
+      // 1. Open and hide radar popover & hover card -> hidden DOM clears & crossing 30m never spams refresh notifications
+      const anchor = w.document.createElement('button');
+      anchor.getBoundingClientRect = () => ({ left: 0, top: 20, right: 40, bottom: 50, width: 40, height: 30 });
+      w.document.body.appendChild(anchor);
+      const radarPop = w.document.createElement('div');
+      radarPop.id = 'ms-rail-radar-popover';
+      radarPop.hidden = true;
+      w.document.body.appendChild(radarPop);
+      const hoverCard = w.document.createElement('div');
+      hoverCard.id = 'ms-agent-hover-card';
+      hoverCard.hidden = true;
+      w.document.body.appendChild(hoverCard);
+
+      w.AppShell.showRailRadarPopover(anchor, 'local', '$1', '@1');
+      expect(radarPop.querySelector('[data-done-expires-at]')).not.toBeNull();
+      w.AppShell.showAgentHoverCard(anchor, { serverId: 'local', sessionId: '$1', windowId: '@1', paneId: '%1' });
+      expect(hoverCard.querySelector('[data-done-expires-at]')).not.toBeNull();
+
+      w.AppShell.hideRailRadarPopover();
+      w.AppShell.hideAgentHoverCard();
+      expect(radarPop.textContent).toBe('');
+      expect(hoverCard.textContent).toBe('');
+
+      // Even if a separate [hidden] container holds an expired done badge, refreshRelativeTimes ignores it
+      const hiddenEl = w.document.createElement('div');
+      hiddenEl.hidden = true;
+      hiddenEl.innerHTML = `<span class="agent-state-ico is-done is-read is-badge" data-done-expires-at="${baseNow + 10_000}"></span>`;
+      w.document.body.appendChild(hiddenEl);
+
+      let statusNotifications = 0;
+      w.addEventListener('agent-status-changed', () => { statusNotifications += 1; });
+      currentNow = baseNow + 90_000;
+      w.AgentStatus.refreshRelativeTimes();
+      w.AgentStatus.refreshRelativeTimes();
+      expect(statusNotifications).toBe(0);
+
+      // 2. Missing interactiveKind with toolName='ExitPlanMode' infers 'plan' across Live Strip, Agent rows, Pane rows, Radar, Hover
+      const tree = w.document.getElementById('tree');
+      tree.innerHTML = w.AppShell._renderTree('local', { name: 'terminal', params: { serverId: 'local', sessionId: '$1', windowId: '@1' } });
+      expect(tree.querySelector('.sb-live-item[data-pane="%2"] .sb-live-cue')?.textContent).toBe('待审方案');
+      expect(tree.querySelector('.sb-live-item[data-pane="%2"] .agent-state-ico.is-question.is-badge')?.title).toBe('等待审批方案');
+
+      const winObj = w.Store.getState().entities.workspaceByServerId.local.sessions[0].windows[0];
+      tree.innerHTML = w.AppShell._renderAgentRows('local', { id: '$1' }, winObj, {});
+      expect(tree.querySelector('.tree-agent-row[data-pane="%2"] .agent-state-ico.is-question.is-badge')?.title).toBe('等待审批方案');
+
+      tree.innerHTML = w.AppShell._renderPaneRows('local', { id: '$1' }, winObj, {});
+      expect(tree.querySelector('.tree-pane-row[data-pane="%2"] .tree-pane-cue')?.textContent).toBe('待审方案');
+      expect(tree.querySelector('.tree-pane-row[data-pane="%2"] .agent-state-ico.is-question.is-badge')?.title).toBe('等待审批方案');
+
+      w.AppShell.showRailRadarPopover(anchor, 'local', '$1', '@1');
+      expect(radarPop.querySelector('.rail-radar-row .agent-state-ico.is-question.is-badge')?.title).toBe('等待审批方案');
+      w.AppShell.hideRailRadarPopover();
+
+      w.AppShell.showAgentHoverCard(anchor, { serverId: 'local', sessionId: '$1', windowId: '@1', paneId: '%2' });
+      expect(hoverCard.querySelector('.ahc-head-main .agent-state-ico.is-question.is-badge')?.title).toBe('等待审批方案');
+      w.AppShell.hideAgentHoverCard();
+
+      // 3. panes.js renderPanePills / updatePanePills / agent-status-changed syncs pill icons in place
+      const pillsHost = w.document.createElement('div');
+      w.document.body.appendChild(pillsHost);
+      const panesList = [
+        { id: '%1', index: 0, command: 'claude' },
+        { id: '%2', index: 1, command: 'codex' },
+      ];
+      w.renderPanePills(pillsHost, panesList, '%1', vi.fn());
+      const pillRow = pillsHost.querySelector('.pane-pills');
+      const pill2Ico = pillRow.querySelector('.pane-pill[data-pane-id="%2"] .pane-pill-icon');
+      expect(pill2Ico.querySelector('.agent-ico-unit.is-sm.has-status-badge .agent-state-ico.is-question.is-badge')).not.toBeNull();
+
+      w.AgentStatus.setSnapshot('local', {
+        hasAgents: true,
+        serverInstance: '1:1',
+        updatedAt: baseNow + 95_000,
+        panes: {
+          '%1': { paneId: '%1', agentType: 'claude', appKind: 'claude', status: 'idle' },
+          '%2': { paneId: '%2', agentType: 'codex', appKind: 'codex', status: 'working', updatedAt: baseNow + 95_000 },
+        },
+        windows: {},
+        sessions: {},
+      });
+      const workingGlow = pill2Ico.querySelector('.agent-ico-unit.is-working-aura .agent-aura-glow');
+      expect(workingGlow).not.toBeNull();
+      w.updatePanePills(pillRow, '%2', false);
+      expect(pill2Ico.querySelector('.agent-ico-unit.is-working-aura .agent-aura-glow')).toBe(workingGlow);
+
+      // 4. Legacy AgentIcons fallback without appStatusIcon: drops .is-idle gray dot & keeps fused badge CSS positioning
+      const origIcons = w.AgentIcons;
+      w.AgentIcons = {
+        appIcon: origIcons.appIcon,
+        statusIcon: () => '<span class="agent-state-ico is-idle"></span>',
+      };
+      const staleFallbackHtml = w.AppShell._renderAppStatusIcon('claude', 'done', {
+        uidKey: 'fb-1', unread: false, updatedAt: baseNow - 40 * 60_000,
+      });
+      const fbHost = w.document.createElement('div');
+      fbHost.innerHTML = staleFallbackHtml;
+      expect(fbHost.querySelector('.agent-ico-unit.is-status-idle')).not.toBeNull();
+      expect(fbHost.querySelector('.agent-state-ico')).toBeNull();
+      w.AgentIcons = origIcons;
+    } finally {
+      nowSpy.mockRestore();
+    }
+  });
 });

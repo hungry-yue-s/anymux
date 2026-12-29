@@ -1943,6 +1943,38 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     f.win.AgentStatus.acknowledge('dev', { windowId: '@1', paneId: '%1' });
     expect(pane1.querySelector('.pane-agent-state').hidden).toBe(true);
     expect(pane1.querySelector('.pane-agent-state').innerHTML).toBe('');
+    expect(pane1.querySelector('.pane-ico-stack').classList.contains('has-status-badge')).toBe(false);
+
+    // Permission / question / failed switch .pane-ico-stack to .has-status-badge with corner .is-badge
+    for (const [st, iKind, expectedBadgeCls, expectedStatusAttr] of [
+      ['permission', 'approval', 'is-permission', 'permission'],
+      ['permission', 'question', 'is-question', 'question'],
+      ['failed', '', 'is-failed', 'failed'],
+    ]) {
+      f.win.AgentStatus.setSnapshot('dev', {
+        hasAgents: true,
+        panes: {
+          '%1': { paneId: '%1', agentType: 'dsh', appKind: 'dsh', status: st, interactiveKind: iKind, unread: true, updatedAt: Date.now() },
+        },
+        windows: {},
+        sessions: {},
+      });
+      const stack = pane1.querySelector('.pane-ico-stack');
+      expect(stack.classList.contains('has-status-badge')).toBe(true);
+      expect(stack.classList.contains('is-working-aura')).toBe(false);
+      expect(stack.dataset.status).toBe(expectedStatusAttr);
+      expect(pane1.querySelector(`.pane-agent-state .agent-state-ico.${expectedBadgeCls}.is-badge`)).not.toBeNull();
+    }
+
+    // Returning to idle clears .has-status-badge and data-status
+    f.win.AgentStatus.setSnapshot('dev', {
+      hasAgents: true,
+      panes: { '%1': { paneId: '%1', agentType: 'dsh', appKind: 'dsh', status: 'idle', unread: false } },
+      windows: {},
+      sessions: {},
+    });
+    expect(pane1.querySelector('.pane-ico-stack').classList.contains('has-status-badge')).toBe(false);
+    expect(pane1.querySelector('.pane-ico-stack').dataset.status).toBeUndefined();
 
     session.dispose();
     f.close();
@@ -6419,6 +6451,32 @@ describe('SeamWindowSession multi-pane workbench session', () => {
       expect(icoBefore.querySelector('.agent-state-ico')).toBe(stateNodeBefore);
       expect(btnBefore.classList.contains('has-attention')).toBe(true);
 
+      // Transition %1 to question -> switches .seam-mobile-pane-ico to .has-status-badge (non-working fused badge)
+      panesStatus = {
+        '%1': { agentType: 'claude', status: 'permission', interactiveKind: 'question', unread: true, updatedAt: Date.now() + 6000 },
+        '%2': { agentType: 'codex', status: 'done', unread: true, updatedAt: Date.now() + 6000 },
+      };
+      f.win.dispatchEvent(new f.win.CustomEvent('agent-status-changed'));
+      expect(icoBefore.classList.contains('is-working-aura')).toBe(false);
+      expect(icoBefore.classList.contains('has-status-badge')).toBe(true);
+      expect(icoBefore.classList.contains('is-status-question')).toBe(true);
+      expect(icoBefore.querySelector('[data-app="claude"]')).not.toBeNull();
+      expect(icoBefore.querySelector('.agent-state-ico')).not.toBeNull();
+      const drawerTab2Ico = f.host.querySelector('.seam-mobile-pane-tab[data-pane-id="%2"] .seam-mobile-pane-ico');
+      expect(drawerTab2Ico?.classList.contains('has-status-badge')).toBe(true);
+      expect(drawerTab2Ico?.classList.contains('is-status-done')).toBe(true);
+
+      // Transition %1 to idle -> clears both aura and status badge classes cleanly
+      panesStatus = {
+        '%1': { agentType: 'claude', status: 'idle', unread: false },
+        '%2': { agentType: 'codex', status: 'idle', unread: false },
+      };
+      f.win.dispatchEvent(new f.win.CustomEvent('agent-status-changed'));
+      expect(icoBefore.classList.contains('is-working-aura')).toBe(false);
+      expect(icoBefore.classList.contains('has-status-badge')).toBe(false);
+      expect(icoBefore.querySelector('.agent-state-ico')).toBeNull();
+      expect(icoBefore.querySelector('[data-app="claude"]')).not.toBeNull();
+
       session.dispose();
     } finally {
       f.close();
@@ -6709,6 +6767,76 @@ describe('SeamWindowSession multi-pane workbench session', () => {
       entry1.searchController.dispose();
       expect(session.viewport.classList.contains('is-pane-search-open')).toBe(false);
       expect(session.viewport.style.getPropertyValue('--wb-search-offset')).toBe('');
+
+      session.dispose();
+    } finally {
+      f.close();
+    }
+  });
+
+  it('normalizes working aliases (running/busy/agent_running) to breathing aura with synced phase and avoids mobile header/drawer SVG UID collisions', async () => {
+    const f = fixture();
+    try {
+      const doc = f.win.document;
+      const header = doc.createElement('header');
+      header.className = 'mobile-header';
+      const wsTrigger = doc.createElement('button');
+      wsTrigger.className = 'mobile-workspace-trigger';
+      header.append(wsTrigger);
+      doc.body.prepend(header);
+
+      f.win.MobileUI = { isMobile: () => true };
+      const panesStatus = {
+        '%1': { agentType: 'omp', appKind: 'omp', status: 'running', unread: false },
+        '%2': { agentType: 'claude', appKind: 'claude', status: 'agent_running', unread: false },
+      };
+      f.win.AgentStatus = {
+        getPane: (_sid, pid) => panesStatus[pid] || null,
+      };
+      const syncCalls = [];
+      f.win.AgentIcons = {
+        appIcon: (kind, uid) => `<svg data-app="${kind}"><defs><linearGradient id="grad-${kind}-${uid || 'x'}"></linearGradient></defs></svg>`,
+        normalizeStatusKey: (st) => (['running', 'busy', 'agent_running', 'starting'].includes(st) ? 'working' : (st || 'idle')),
+        statusIcon: (st, _u, opts) => (opts?.aura ? '<span class="agent-state-ico is-working is-aura"><span class="agent-aura-glow"></span><span class="agent-aura-wave"></span></span>' : `<span class="agent-state-ico is-${st}"></span>`),
+        syncSpinnerPhases: (root) => { syncCalls.push(root); },
+      };
+
+      const session = new SeamWindowSession(f.win, { container: f.host, target });
+      await session.ready;
+      const socket = f.sockets[0];
+      socket.readyState = 1;
+      socket.onopen?.();
+      socket.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 48, windowRows: 30, sizeLease: 'owner', inputAllowed: true,
+      }) });
+      sendLayout(socket, {
+        windowCols: 48, windowRows: 30, activePaneId: '%1',
+        panes: [
+          { id: '%1', index: 0, active: true, width: 48, height: 30, command: 'omp' },
+          { id: '%2', index: 1, active: false, width: 48, height: 30, command: 'claude' },
+        ],
+      });
+
+      // Desktop pane header stack uses .is-working-aura (not .has-status-badge) for 'running' and syncs phase
+      const entry1Stack = session.panes.get('%1').icoStack;
+      expect(entry1Stack.classList.contains('is-working-aura')).toBe(true);
+      expect(entry1Stack.classList.contains('has-status-badge')).toBe(false);
+
+      // Mobile switcher & drawer also keep .is-working-aura for 'running'/'agent_running' and use distinct gradient IDs
+      const headerIco = header.querySelector('.seam-mobile-pane-current .seam-mobile-pane-ico');
+      const drawerIco = f.host.querySelector('.seam-mobile-pane-tab[data-pane-id="%1"] .seam-mobile-pane-ico');
+      expect(headerIco.classList.contains('is-working-aura')).toBe(true);
+      expect(headerIco.classList.contains('has-status-badge')).toBe(false);
+      expect(drawerIco.classList.contains('is-working-aura')).toBe(true);
+      expect(syncCalls.some((node) => node === entry1Stack)).toBe(true);
+      expect(syncCalls.some((node) => node === headerIco)).toBe(true);
+      expect(syncCalls.some((node) => node === drawerIco)).toBe(true);
+
+      const gradIds = [...doc.querySelectorAll('linearGradient')].map((g) => g.getAttribute('id'));
+      expect(gradIds).toContain('grad-omp-mob-header-%1');
+      expect(gradIds).toContain('grad-omp-mob-drawer-%1');
+      expect(new Set(gradIds).size).toBe(gradIds.length);
 
       session.dispose();
     } finally {

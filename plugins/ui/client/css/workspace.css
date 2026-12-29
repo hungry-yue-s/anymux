@@ -1180,6 +1180,8 @@ button { touch-action:manipulation; }
   --agent-failed: #f87171;
   --agent-done: #34d399;
   --agent-monitoring: #38bdf8;
+  --agent-badge-ink: #0b1018;
+  --agent-badge-cutout: var(--workspace-panel, #161822);
 }
 html[data-color-scheme="light"] {
   --agent-claude: #b44c2b;
@@ -1196,6 +1198,14 @@ html[data-color-scheme="light"] {
   --agent-failed: #b91c1c;
   --agent-done: #15803d;
   --agent-monitoring: #0e7490;
+  --agent-badge-ink: #ffffff;
+  --agent-badge-cutout: var(--workspace-panel, #ffffff);
+}
+html[data-backdrop-active] {
+  --agent-badge-cutout: rgba(12, 16, 24, 0.82);
+}
+html[data-backdrop-active][data-color-scheme="light"] {
+  --agent-badge-cutout: rgba(255, 255, 255, 0.92);
 }
 
 @keyframes agent-spin {
@@ -1311,6 +1321,7 @@ html[data-color-scheme="light"] .agent-state-ico.is-working.is-aura .agent-aura-
   line-height: 1;
 }
 .agent-app-icon.is-letter::after { content: attr(data-letter); }
+.agent-ico-unit,
 .agent-ico-aura {
   position: relative;
   display: inline-flex;
@@ -1320,6 +1331,33 @@ html[data-color-scheme="light"] .agent-state-ico.is-working.is-aura .agent-aura-
   width: 20px;
   height: 20px;
 }
+.agent-ico-unit.is-sm {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+}
+.agent-ico-unit > .agent-app-icon,
+.agent-ico-aura > .agent-app-icon {
+  position: relative;
+  z-index: 1;
+  flex: 0 0 15px;
+  width: 15px;
+  height: 15px;
+}
+.agent-ico-unit.is-sm > .agent-app-icon {
+  flex: 0 0 13px;
+  width: 13px;
+  height: 13px;
+}
+.agent-ico-unit.is-sm > .agent-app-icon > svg,
+.agent-ico-unit.is-sm > .agent-app-icon > img.agent-app-img {
+  width: 12.5px;
+  height: 12.5px;
+}
+.agent-ico-unit.is-sm > .agent-app-icon.is-letter {
+  font-size: 8px;
+}
+.agent-ico-unit > .agent-state-ico.is-working.is-aura,
 .agent-ico-aura > .agent-state-ico.is-working.is-aura {
   position: absolute;
   inset: 0;
@@ -1329,12 +1367,63 @@ html[data-color-scheme="light"] .agent-state-ico.is-working.is-aura .agent-aura-
   pointer-events: none;
   z-index: 0;
 }
-.agent-ico-aura > .agent-app-icon {
-  position: relative;
-  z-index: 1;
-  flex: 0 0 15px;
-  width: 15px;
-  height: 15px;
+.agent-ico-unit.has-status-badge:is(.is-status-permission, .is-status-question, .is-status-failed)::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  border-radius: 999px;
+  z-index: 0;
+  pointer-events: none;
+  background: radial-gradient(circle, color-mix(in srgb, var(--agent-unit-halo, transparent) 24%, transparent) 0%, color-mix(in srgb, var(--agent-unit-halo, transparent) 8%, transparent) 62%, transparent 78%);
+}
+.agent-ico-unit.has-status-badge.is-status-permission { --agent-unit-halo: var(--agent-permission); }
+.agent-ico-unit.has-status-badge.is-status-question { --agent-unit-halo: var(--agent-question); }
+.agent-ico-unit.has-status-badge.is-status-failed { --agent-unit-halo: var(--agent-failed); }
+html[data-color-scheme="light"] .agent-ico-unit.has-status-badge:is(.is-status-permission, .is-status-question, .is-status-failed)::before {
+  background: radial-gradient(circle, color-mix(in srgb, var(--agent-unit-halo, transparent) 28%, transparent) 0%, color-mix(in srgb, var(--agent-unit-halo, transparent) 10%, transparent) 64%, transparent 80%);
+}
+.agent-ico-unit.has-status-badge > .agent-state-ico,
+.agent-state-ico.is-badge {
+  position: absolute;
+  right: -2px;
+  bottom: -2px;
+  z-index: 2;
+  width: 10px;
+  height: 10px;
+  flex: none;
+  border-radius: 999px;
+  background: var(--agent-badge-cutout);
+  pointer-events: none;
+  box-shadow: 0 0 0 1.5px var(--agent-badge-cutout);
+}
+.agent-ico-unit.is-sm.has-status-badge > .agent-state-ico,
+.agent-ico-unit.is-sm > .agent-state-ico.is-badge {
+  width: 9px;
+  height: 9px;
+  right: -1.5px;
+  bottom: -1.5px;
+  box-shadow: 0 0 0 1.25px var(--agent-badge-cutout);
+}
+.agent-ico-unit.has-status-badge > .agent-state-ico > svg,
+.agent-state-ico.is-badge > svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.agent-state-ico.is-done.is-unread.is-badge {
+  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--agent-done) 42%, transparent));
+}
+.agent-state-ico.is-done.is-read.is-badge {
+  opacity: 0.78;
+  filter: none;
+}
+.agent-state-ico.is-interrupted.is-unread.is-badge {
+  color: color-mix(in srgb, var(--agent-failed) 52%, var(--workspace-text));
+  opacity: 0.95;
+}
+.agent-state-ico.is-interrupted:not(.is-unread).is-badge {
+  color: var(--workspace-muted);
+  opacity: 0.85;
 }
 
 .ms-app .tree-session-row .tree-item { display: flex; align-items: center; }

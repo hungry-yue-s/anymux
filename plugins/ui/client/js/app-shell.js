@@ -718,6 +718,15 @@
       return Boolean(base && FALLBACK_SHELLS.has(base));
     },
 
+    _resolvedInteractiveKind: function (info) {
+      if (!info) return '';
+      if (info.interactiveKind) return String(info.interactiveKind);
+      if (global.AgentIcons && typeof global.AgentIcons.inferInteractiveKind === 'function') {
+        return String(global.AgentIcons.inferInteractiveKind(info) || '');
+      }
+      return '';
+    },
+
     _isQuestionStatus: function (info) {
       if (!info) return false;
       if (info.interactiveKind === 'question' || info.interactiveKind === 'plan') return true;
@@ -804,6 +813,71 @@
           + '<span>' + counts.doneUnread + '</span></span>';
       }
       return pills ? '<span class="sb-win-pills">' + pills + '</span>' : '';
+    },
+
+    _renderAppStatusIcon: function (appKind, status, opts) {
+      var icons = global.AgentIcons;
+      if (!icons) return '';
+      var o = opts && typeof opts === 'object' ? opts : {};
+      var kind = appKind || 'shell';
+      if (typeof icons.appStatusIcon === 'function') {
+        return icons.appStatusIcon(kind, status, o);
+      }
+      var appIconHtml = typeof icons.appIcon === 'function'
+        ? icons.appIcon(kind, o.uidKey)
+        : '';
+      var rawSt = status ? String(status).trim().toLowerCase() : '';
+      var iKind = String(o.interactiveKind || '').trim().toLowerCase();
+      var isQ = iKind === 'question' || iKind === 'plan';
+      var normSt = 'idle';
+      if (!rawSt || rawSt === 'idle' || rawSt === 'session_ended') normSt = 'idle';
+      else if (rawSt === 'question' || rawSt === 'plan') normSt = 'question';
+      else if (rawSt === 'needs_you' || rawSt === 'needs-you' || rawSt === 'permission' || rawSt === 'waiting' || rawSt === 'waiting_attention' || rawSt === 'attention' || rawSt === 'approval') normSt = isQ ? 'question' : 'permission';
+      else if (rawSt === 'failed' || rawSt === 'error') normSt = 'failed';
+      else if (rawSt === 'working' || rawSt === 'running' || rawSt === 'busy' || rawSt === 'agent_running' || rawSt === 'starting') normSt = 'working';
+      else if (rawSt === 'monitoring') normSt = 'monitoring';
+      else if (rawSt === 'unconfirmed') normSt = 'unconfirmed';
+      else if (rawSt === 'interrupted' || rawSt === 'cancelled' || rawSt === 'canceled' || rawSt === 'aborted') normSt = 'interrupted';
+      else if (rawSt === 'done' || rawSt === 'completed' || rawSt === 'agent_stopped') normSt = 'done';
+      var sizeCls = o.size === 'sm' ? ' is-sm' : '';
+      if (normSt === 'working') {
+        var auraHtml = typeof icons.statusIcon === 'function'
+          ? icons.statusIcon('working', Boolean(o.unread), {
+              surface: o.surface || 'pane',
+              updatedAt: o.updatedAt,
+              interactiveKind: o.interactiveKind,
+              aura: true,
+            })
+          : '';
+        if (auraHtml && appIconHtml) {
+          return '<span class="agent-ico-unit agent-ico-aura is-working-aura is-status-working' + sizeCls + '" data-status="working">' + auraHtml + appIconHtml + '</span>';
+        }
+        return auraHtml || appIconHtml;
+      }
+      var unread = Boolean(o.unread);
+      var updatedAt = Number(o.updatedAt || 0);
+      var freshDone = normSt === 'done' && (unread || (!o.staleDone && updatedAt > 0 && Math.max(0, Date.now() - updatedAt) < 30 * 60 * 1000));
+      var allowBadge = normSt !== 'idle' && (normSt !== 'done' || freshDone);
+      if (allowBadge && typeof icons.statusIcon === 'function') {
+        var rawStatusArg = normSt === 'question' ? 'permission' : normSt;
+        var badgeHtml = icons.statusIcon(rawStatusArg, unread, {
+          surface: o.surface || 'pane',
+          updatedAt: o.updatedAt,
+          interactiveKind: o.interactiveKind,
+          staleDone: Boolean(o.staleDone),
+          badge: true,
+        });
+        if (badgeHtml && !/\bis-idle\b/.test(badgeHtml)) {
+          if (appIconHtml) {
+            return '<span class="agent-ico-unit has-status-badge is-status-' + esc(normSt) + sizeCls + '" data-status="' + esc(normSt) + '">' + appIconHtml + badgeHtml + '</span>';
+          }
+          return badgeHtml;
+        }
+      }
+      var staleCls = (normSt === 'done' && !unread) ? ' is-stale-done' : '';
+      return appIconHtml
+        ? '<span class="agent-ico-unit is-status-idle' + staleCls + sizeCls + '" data-status="idle">' + appIconHtml + '</span>'
+        : '';
     },
 
     _renderCrossWindowActivityStrip: function (serverId, sessions, params) {
@@ -916,8 +990,9 @@
         if (!item) return '';
         var pane = item.pane;
         var info = item.info;
+        var resolvedIKind = selfLive._resolvedInteractiveKind(info);
         var isQuestion = item.status === 'permission' && selfLive._isQuestionStatus(info);
-        var kind = isQuestion ? (info.interactiveKind || 'question') : (info.interactiveKind || '');
+        var kind = resolvedIKind || (isQuestion ? 'question' : '');
         var cue = isQuestion ? (kind === 'plan' ? '待审方案' : '待回答')
           : item.status === 'permission' ? '需确认'
             : item.status === 'failed' ? '失败'
@@ -975,14 +1050,14 @@
             + ' data-pane-count="' + esc(String((item.win.panes || []).length)) + '"'
           : '';
         var appKind = info.appKind || info.agentType || global.AgentIcons.resolveKind(pane.command || pane.name, pane.agentType);
-        var iconHtml = global.AgentIcons.appIcon(appKind || 'shell', 'live-' + pane.id);
         var isWorkingItem = item.status === 'working';
-        var statusHtml = global.AgentIcons.statusIcon(item.status, info.unread, {
-          surface: 'pane', updatedAt: info.updatedAt, interactiveKind: kind, aura: isWorkingItem,
+        var leadIconHtml = selfLive._renderAppStatusIcon(appKind || 'shell', item.status, {
+          uidKey: 'live-' + pane.id,
+          unread: info.unread,
+          updatedAt: info.updatedAt,
+          interactiveKind: kind,
+          surface: 'pane',
         });
-        var leadIconHtml = isWorkingItem
-          ? '<span class="agent-ico-aura is-working-aura">' + statusHtml + iconHtml + '</span>'
-          : iconHtml;
         var tsBucket = info.updatedAt ? Math.floor(Number(info.updatedAt) / 15000) * 15000 : 0;
         var relTime = tsBucket ? global.AgentIcons.formatRelativeTime(tsBucket) : '';
         var titleHtml = paneTitle && paneTitle !== item.win.name
@@ -1184,10 +1259,20 @@
             + ' data-session="' + esc(session.id) + '" data-window="' + esc(win.id) + '"'
             + (pane.id ? ' data-pane="' + esc(pane.id) + '"' : '')
           : ' data-route="' + esc(global.Router.serialize(target)) + '"';
+        var radarAppKind = (info && (info.appKind || info.agentType))
+          || (global.AgentIcons && typeof global.AgentIcons.resolveKind === 'function'
+            ? global.AgentIcons.resolveKind(pane.command || pane.name, pane.agentType)
+            : 'shell');
+        var radarIconHtml = self._renderAppStatusIcon(radarAppKind || 'shell', status, {
+          uidKey: 'radar-' + (pane.id || idx),
+          unread: info.unread,
+          updatedAt: info.updatedAt,
+          interactiveKind: self._resolvedInteractiveKind(info),
+          surface: 'pane',
+          size: 'sm',
+        });
         return '<button type="button" class="crumb-option rail-radar-row"' + navAttrs + ' data-locate="1">'
-          + (global.AgentIcons ? global.AgentIcons.statusIcon(status, info.unread, {
-            surface: 'pane', updatedAt: info.updatedAt, interactiveKind: info.interactiveKind,
-          }) : '')
+          + radarIconHtml
           + '<span>' + esc(title) + '</span>'
           + (pane.id ? '<span class="rail-radar-perf" data-perf-pane="' + esc(pane.id) + '" data-perf-server="' + esc(serverId) + '" data-perf-variant="inline" data-perf-single="1" hidden></span>' : '')
           + '</button>';
@@ -1197,9 +1282,13 @@
         : '';
       popover.innerHTML = '<strong>' + esc(win.name || win.id) + '</strong><small>' + esc(session.sshGroup || session.name) + '</small>'
         + (rows ? '<div class="rail-radar-rows">' + rows + moreHtml + '</div>' : '');
+      if (global.AgentIcons && typeof global.AgentIcons.syncSpinnerPhases === 'function') {
+        global.AgentIcons.syncSpinnerPhases(popover);
+      }
       if (global.PerfTelemetry && typeof global.PerfTelemetry.schedulePatch === 'function') {
         global.PerfTelemetry.schedulePatch(popover);
       }
+      this._radarPopoverTarget = { anchor: anchor, serverId: serverId, sessionId: sessionId, windowId: win.id };
       popover.setAttribute('role', 'region');
       popover.setAttribute('aria-label', (win.name || win.id) + ' 窗格');
       popover.hidden = false;
@@ -1213,8 +1302,12 @@
     },
 
     hideRailRadarPopover: function () {
+      this._radarPopoverTarget = null;
       var popover = el('ms-rail-radar-popover');
-      if (popover) popover.hidden = true;
+      if (popover) {
+        popover.hidden = true;
+        popover.textContent = '';
+      }
     },
 
     _loadWorktreePrefs: function () {
@@ -1421,16 +1514,13 @@
             + '</span>'
           : '';
 
-        var agentStatusHtml = global.AgentIcons.statusIcon(info.status, info.unread, {
-              surface: 'pane',
-              updatedAt: info.updatedAt,
-              interactiveKind: info.interactiveKind,
-              aura: info.status === 'working',
-            });
-        var agentAppHtml = global.AgentIcons.appIcon(info.appKind || info.agentType || 'shell', 'pane-' + pane.id);
-        var agentLeadHtml = (info.status === 'working' && agentStatusHtml)
-          ? '<span class="agent-ico-aura is-working-aura">' + agentStatusHtml + agentAppHtml + '</span>'
-          : (agentStatusHtml + agentAppHtml);
+        var agentLeadHtml = selfAgentRows._renderAppStatusIcon(info.appKind || info.agentType || 'shell', info.status, {
+          uidKey: 'pane-' + pane.id,
+          unread: info.unread,
+          updatedAt: info.updatedAt,
+          interactiveKind: selfAgentRows._resolvedInteractiveKind(info),
+          surface: 'pane',
+        });
 
         return '<div class="tree-agent-row' + stateClass + (childrenHtml ? ' has-children' : '') + '" data-pane="' + esc(pane.id) + '" data-session="' + esc(session.id) + '" data-window="' + esc(win.id) + '" data-server-id="' + esc(serverId) + '">'
           + '<button type="button" class="tree-agent-btn ' + (isPaneActive ? 'active' : '') + '"'
@@ -1526,24 +1616,19 @@
           || (hasIcons && typeof global.AgentIcons.resolveKind === 'function'
             ? global.AgentIcons.resolveKind((pane && (pane.command || pane.name)) || '', pane && pane.agentType)
             : '');
-        var appIconHtml = (hasIcons && appKind)
-          ? global.AgentIcons.appIcon(appKind, 'pane-' + pane.id)
-          : '';
-        var isWorkingPane = status === 'working';
-        var statusHtml = (hasIcons && status)
-          ? global.AgentIcons.statusIcon(status, Boolean(info && info.unread), {
-              surface: 'pane',
+        var resolvedPaneIKind = selfPaneRows._resolvedInteractiveKind(info);
+        var paneLeadHtml = (hasIcons && (appKind || status))
+          ? selfPaneRows._renderAppStatusIcon(appKind || 'shell', status, {
+              uidKey: 'pane-' + pane.id,
+              unread: Boolean(info && info.unread),
               updatedAt: info && info.updatedAt,
-              interactiveKind: info && info.interactiveKind,
-              aura: Boolean(isWorkingPane && appIconHtml),
+              interactiveKind: resolvedPaneIKind,
+              surface: 'pane',
             })
           : '';
-        var paneLeadHtml = (isWorkingPane && statusHtml && appIconHtml)
-          ? '<span class="agent-ico-aura is-working-aura">' + statusHtml + appIconHtml + '</span>'
-          : (statusHtml + appIconHtml);
 
         var cue = isQuestion
-          ? (info && info.interactiveKind === 'plan' ? '待审方案' : '待回答')
+          ? (resolvedPaneIKind === 'plan' ? '待审方案' : '待回答')
           : status === 'permission' ? '需确认'
             : status === 'failed' ? '失败'
               : status === 'monitoring' ? '监控'
@@ -4507,7 +4592,13 @@
       head.className = 'ahc-head';
       var headLeft = doc.createElement('div');
       headLeft.className = 'ahc-head-main';
-      headLeft.innerHTML = global.AgentIcons.appIcon(appKind || 'shell', 'ahc-' + (ctx.paneId || 'p'));
+      headLeft.innerHTML = this._renderAppStatusIcon(appKind || 'shell', info.status, {
+        uidKey: 'ahc-' + (ctx.paneId || 'p'),
+        unread: info.unread,
+        updatedAt: info.updatedAt,
+        interactiveKind: this._resolvedInteractiveKind(info),
+        surface: 'pane',
+      });
       var titleEl = doc.createElement('span');
       titleEl.className = 'ahc-title';
       titleEl.textContent = displayName;
@@ -4622,6 +4713,9 @@
         paneId: ctx.paneId,
       };
       card.hidden = false;
+      if (global.AgentIcons && typeof global.AgentIcons.syncSpinnerPhases === 'function') {
+        global.AgentIcons.syncSpinnerPhases(card);
+      }
       this._positionAgentHoverCard(card, anchor);
       return true;
     },
@@ -4632,7 +4726,10 @@
       this._hoverCardTarget = null;
       this._hoverCardPinnedInput = false;
       var card = el('ms-agent-hover-card');
-      if (card) card.hidden = true;
+      if (card) {
+        card.hidden = true;
+        card.textContent = '';
+      }
     },
 
     _resolveHoverAnchor: function (elNode) {
@@ -4966,6 +5063,15 @@
   });
 
   global.addEventListener('agent-status-changed', function () {
+    var radarPop = el('ms-rail-radar-popover');
+    if (radarPop && !radarPop.hidden && AppShell._radarPopoverTarget) {
+      var rt = AppShell._radarPopoverTarget;
+      if (rt.anchor && rt.anchor.isConnected) {
+        AppShell.showRailRadarPopover(rt.anchor, rt.serverId, rt.sessionId, rt.windowId);
+      } else {
+        AppShell.hideRailRadarPopover();
+      }
+    }
     var card = el('ms-agent-hover-card');
     if (!card || card.hidden || !AppShell._hoverCardTarget || AppShell._hoverCardPinnedInput) return;
     var t = AppShell._hoverCardTarget;

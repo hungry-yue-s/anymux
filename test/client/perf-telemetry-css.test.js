@@ -396,6 +396,11 @@ describe('perf-telemetry.css JSDOM computed style verification', () => {
             <span id="radar-title">agent</span>
             <span class="rail-radar-perf" data-perf-pane="%1">12%</span>
           </button>
+          <button class="rail-radar-row">
+            <span class="agent-ico-unit is-sm has-status-badge" id="radar-ico-unit"></span>
+            <span id="radar-unit-title">agent-2</span>
+            <span class="rail-radar-perf" data-perf-pane="%2">20%</span>
+          </button>
         </div>
       </div>
       <span class="sb-win-right"><span class="sb-win-pill is-perf">480M</span><span class="sb-win-pill is-perf" id="sb-hidden" hidden></span></span>
@@ -420,6 +425,14 @@ describe('perf-telemetry.css JSDOM computed style verification', () => {
     const radarPerf = w.getComputedStyle(doc.querySelector('.rail-radar-perf'));
     expect(radarPerf.flex).toMatch(/^0\b/);
     expect(radarPerf.fontSize).toBe('10px');
+
+    const radarIcoUnit = w.getComputedStyle(doc.getElementById('radar-ico-unit'));
+    expect(radarIcoUnit.flex).toMatch(/^0\s+0\s+18px/);
+    expect(radarIcoUnit.width).toBe('18px');
+    expect(radarIcoUnit.height).toBe('18px');
+    expect(radarIcoUnit.overflow).toBe('visible');
+    const radarUnitTitle = w.getComputedStyle(doc.getElementById('radar-unit-title'));
+    expect(radarUnitTitle.flex).toMatch(/^1\b/);
 
     const sbPerf = w.getComputedStyle(doc.querySelector('.sb-win-pill.is-perf'));
     expect(sbPerf.fontWeight).toBe('500');

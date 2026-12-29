@@ -382,8 +382,122 @@
     return '<span class="agent-app-icon is-letter' + agentCls + '" data-letter="' + escAttr(letter) + '" aria-hidden="true"></span>';
   }
 
+  function normalizeBadgeState(status, opts) {
+    var o = opts && typeof opts === 'object' ? opts : {};
+    var s = String(status || '').trim().toLowerCase();
+    var interactiveKind = String(o.interactiveKind || '').trim().toLowerCase();
+    var isQ = interactiveKind === 'question' || interactiveKind === 'plan';
+    if (!s || s === 'idle' || s === 'session_ended') return 'idle';
+    if (s === 'question' || s === 'plan') return 'question';
+    if (s === 'needs_you' || s === 'needs-you' || s === 'permission' || s === 'waiting' || s === 'waiting_attention' || s === 'attention' || s === 'approval') {
+      return isQ ? 'question' : 'permission';
+    }
+    if (s === 'failed' || s === 'error') return 'failed';
+    if (s === 'working' || s === 'running' || s === 'busy' || s === 'agent_running' || s === 'starting') return 'working';
+    if (s === 'monitoring') return 'monitoring';
+    if (s === 'unconfirmed') return 'unconfirmed';
+    if (s === 'interrupted' || s === 'cancelled' || s === 'canceled' || s === 'aborted') return 'interrupted';
+    if (s === 'done' || s === 'completed' || s === 'agent_stopped') return 'done';
+    return 'idle';
+  }
+
+  function badgeTitleOf(normStatus, unread, opts) {
+    var o = opts && typeof opts === 'object' ? opts : {};
+    if (normStatus === 'working') return 'Agent 正在执行';
+    if (normStatus === 'question') return o.interactiveKind === 'plan' ? '等待审批方案' : '等待回答';
+    if (normStatus === 'permission') return '等待确认';
+    if (normStatus === 'failed') return '异常失败';
+    if (normStatus === 'monitoring') return '后台监控';
+    if (normStatus === 'unconfirmed') return '待确认状态';
+    if (normStatus === 'interrupted') return '已中断';
+    if (normStatus === 'done') return unread ? '已完成（未读）' : '已完成';
+    return '';
+  }
+
+  function statusBadgeHtml(normStatus, unread, opts) {
+    var o = opts && typeof opts === 'object' ? opts : {};
+    var surface = o.surface || 'pane';
+    var now = Number.isFinite(o.now) ? o.now : Date.now();
+    var updatedAt = Number(o.updatedAt || 0);
+    if (!normStatus || normStatus === 'idle' || normStatus === 'working') return '';
+    var title = badgeTitleOf(normStatus, unread, o);
+    if (normStatus === 'question') {
+      return '<span class="agent-state-ico is-question is-badge" aria-hidden="true" title="' + escAttr(title) + '">'
+        + '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false">'
+        + '<circle cx="6" cy="6" r="5.5" fill="currentColor"/>'
+        + '<path d="M4.65 4.45a1.38 1.38 0 1 1 2.02 1.2c-.5.28-.67.55-.67 1.05v.18M6 8.95h.01" stroke="var(--agent-badge-ink, #0b1018)" stroke-width="1.45" stroke-linecap="round"/></svg>'
+        + '</span>';
+    }
+    if (normStatus === 'permission') {
+      return '<span class="agent-state-ico is-permission is-badge" aria-hidden="true" title="' + escAttr(title) + '">'
+        + '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false">'
+        + '<circle cx="6" cy="6" r="5.5" fill="currentColor"/>'
+        + '<path d="M6 3.05v3.4M6 8.75h.01" stroke="var(--agent-badge-ink, #0b1018)" stroke-width="1.65" stroke-linecap="round"/></svg>'
+        + '</span>';
+    }
+    if (normStatus === 'failed') {
+      return '<span class="agent-state-ico is-failed is-badge" aria-hidden="true" title="' + escAttr(title) + '">'
+        + '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false">'
+        + '<circle cx="6" cy="6" r="5.5" fill="currentColor"/>'
+        + '<path d="M3.9 3.9 8.1 8.1M8.1 3.9 3.9 8.1" stroke="var(--agent-badge-ink, #0b1018)" stroke-width="1.55" stroke-linecap="round"/></svg>'
+        + '</span>';
+    }
+    if (normStatus === 'monitoring') {
+      return '<span class="agent-state-ico is-monitoring is-badge" aria-hidden="true" title="' + escAttr(title) + '">'
+        + '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false">'
+        + '<circle cx="6" cy="6" r="4.85" fill="var(--agent-badge-cutout, var(--workspace-panel, #161822))" stroke="currentColor" stroke-width="1.3"/>'
+        + '<circle cx="6" cy="6" r="2.2" fill="currentColor"/></svg>'
+        + '</span>';
+    }
+    if (normStatus === 'unconfirmed') {
+      return '<span class="agent-state-ico is-unconfirmed is-badge" aria-hidden="true" title="' + escAttr(title) + '">'
+        + '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false">'
+        + '<circle cx="6" cy="6" r="4.85" fill="var(--agent-badge-cutout, var(--workspace-panel, #161822))" stroke="currentColor" stroke-width="1.35" stroke-dasharray="2.4 1.8"/></svg>'
+        + '</span>';
+    }
+    if (normStatus === 'interrupted') {
+      var intCls = 'agent-state-ico is-interrupted' + (unread ? ' is-unread' : '') + ' is-badge';
+      return '<span class="' + intCls + '" aria-hidden="true" title="' + escAttr(title) + '">'
+        + '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false">'
+        + '<circle cx="6" cy="6" r="4.85" fill="var(--agent-badge-cutout, var(--workspace-panel, #161822))" stroke="currentColor" stroke-width="1.25"/>'
+        + '<rect x="4.15" y="4.15" width="3.7" height="3.7" rx="0.65" fill="currentColor"/></svg>'
+        + '</span>';
+    }
+    if (normStatus === 'done') {
+      if (surface === 'pane-header' && !unread) return '';
+      if (unread) {
+        return '<span class="agent-state-ico is-done is-unread is-badge" aria-hidden="true" title="' + escAttr(title) + '">'
+          + '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false">'
+          + '<circle cx="6" cy="6" r="5.5" fill="currentColor"/>'
+          + '<path d="m3.55 6.1 1.55 1.55 3.35-3.4" stroke="var(--agent-badge-ink, #0b1018)" stroke-width="1.55" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+          + '</span>';
+      }
+      if (!o.staleDone && (isDoneFresh(updatedAt, now) || (updatedAt <= 0 && o.allowUndatedDone))) {
+        var expiresAt = updatedAt > 0 ? (updatedAt + DONE_FRESH_MS) : 0;
+        var expAttr = expiresAt > 0 ? ' data-done-expires-at="' + escAttr(String(expiresAt)) + '"' : '';
+        return '<span class="agent-state-ico is-done is-read is-badge"' + expAttr + ' aria-hidden="true" title="' + escAttr(title) + '">'
+          + '<svg viewBox="0 0 12 12" fill="none" aria-hidden="true" focusable="false">'
+          + '<circle cx="6" cy="6" r="4.85" fill="var(--agent-badge-cutout, var(--workspace-panel, #161822))" stroke="currentColor" stroke-width="1.3"/>'
+          + '<path d="m3.85 6.1 1.35 1.35 2.95-3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+          + '</span>';
+      }
+      return '';
+    }
+    return '';
+  }
+
   function statusIcon(status, unread, options) {
     var opts = options && typeof options === 'object' ? options : {};
+    if (opts.badge) {
+      var badgeStatus = normalizeBadgeState(status, opts);
+      if (badgeStatus === 'working') {
+        return '<span class="agent-state-ico is-working is-aura" aria-hidden="true" title="Agent 正在执行">'
+          + '<span class="agent-aura-glow"></span>'
+          + '<span class="agent-aura-wave"></span>'
+          + '</span>';
+      }
+      return statusBadgeHtml(badgeStatus, Boolean(unread), opts);
+    }
     var surface = opts.surface || 'pane';
     var now = Number.isFinite(opts.now) ? opts.now : Date.now();
     var updatedAt = Number(opts.updatedAt || 0);
@@ -465,6 +579,32 @@
       return idleDotHtml();
     }
     return '';
+  }
+
+  function appStatusIcon(kind, status, options) {
+    var opts = options && typeof options === 'object' ? options : {};
+    var unread = Boolean(opts.unread);
+    var norm = normalizeBadgeState(status, opts);
+    var sizeCls = opts.size === 'sm' ? ' is-sm' : '';
+    var resolvedIconHtml = (typeof opts.iconHtml === 'string' && opts.iconHtml)
+      ? opts.iconHtml
+      : appIcon(kind || 'shell', opts.uidKey);
+    if (norm === 'working') {
+      var auraHtml = statusIcon('working', unread, { surface: opts.surface || 'pane', aura: true });
+      return '<span class="agent-ico-unit agent-ico-aura is-working-aura is-status-working' + sizeCls + '" data-status="working" title="Agent 正在执行">'
+        + auraHtml + resolvedIconHtml + '</span>';
+    }
+    var badgeHtml = statusBadgeHtml(norm, unread, opts);
+    if (badgeHtml) {
+      var title = badgeTitleOf(norm, unread, opts);
+      var stateModifiers = (norm === 'done' ? (unread ? ' is-unread' : ' is-read') : (norm === 'interrupted' && unread ? ' is-unread' : ''))
+        + (norm === 'question' ? ' is-question' : '');
+      return '<span class="agent-ico-unit has-status-badge is-status-' + escAttr(norm) + stateModifiers + sizeCls + '" data-status="' + escAttr(norm) + '"'
+        + (title ? ' title="' + escAttr(title) + '"' : '')
+        + '>' + resolvedIconHtml + badgeHtml + '</span>';
+    }
+    var staleCls = (norm === 'done' && (opts.staleDone || !unread)) ? ' is-stale-done' : '';
+    return '<span class="agent-ico-unit is-status-idle' + staleCls + sizeCls + '" data-status="idle">' + resolvedIconHtml + '</span>';
   }
 
   function syncSpinnerPhases(root) {
@@ -1804,6 +1944,7 @@
       }
       var doneNodes = global.document.querySelectorAll('.agent-state-ico.is-done.is-read[data-done-expires-at]');
       for (var j = 0; j < doneNodes.length; j += 1) {
+        if (doneNodes[j].closest && doneNodes[j].closest('[hidden]')) continue;
         var exp = Number(doneNodes[j].getAttribute('data-done-expires-at') || 0);
         if (exp > 0 && now >= exp) {
           _notifyUi(true);
@@ -2260,6 +2401,8 @@
     isShellCommand: isShellCommand,
     appIcon: appIcon,
     statusIcon: statusIcon,
+    appStatusIcon: appStatusIcon,
+    normalizeStatusKey: normalizeBadgeState,
     syncSpinnerPhases: syncSpinnerPhases,
     labelOf: labelOf,
     stripTitle: stripTitle,

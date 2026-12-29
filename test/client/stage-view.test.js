@@ -5998,30 +5998,40 @@ describe('active cockpit wing card & group highlighting + FLIP role isolation', 
       expect(qCard.dataset.interactiveKind).toBe('question');
       expect(qCard.classList.contains('is-needs-you')).toBe(true);
       expect(qCard.classList.contains('is-question')).toBe(true);
-      expect(qCard.querySelector('.seam-stage-dot.needs_you.is-question.has-glyph')?.title).toBe('等待回答');
+      const qIco = qCard.querySelector('.seam-wing-head .seam-stage-ico.agent-ico-unit.has-status-badge.is-status-question');
+      expect(qIco?.title).toBe('等待回答');
+      expect(qIco?.querySelector('.seam-wing-ico svg.mock-app')).not.toBeNull();
+      expect(qIco?.querySelector('.agent-state-ico.is-question.is-badge')?.title).toBe('等待回答');
+      expect(qCard.querySelector('.seam-wing-head > .seam-stage-dot')).toBeNull();
       expect(qCard.querySelector('.seam-wing-verb')?.textContent).toBe('待回答');
       expect(qCard.querySelector('.seam-wing-summary')?.classList.contains('is-question')).toBe(true);
       expect(qCard.querySelector('.seam-wing-tail-text')?.textContent).toBe('目前是在哪个移动端环境测试的？');
       expect(qCard.querySelector('.seam-wing-time')).not.toBeNull();
 
       expect(cards[1].dataset.status).toBe('failed');
-      expect(cards[1].querySelector('.seam-stage-dot.failed.has-glyph')?.title).toBe('异常失败');
+      const failedIco = cards[1].querySelector('.seam-stage-ico.agent-ico-unit.has-status-badge.is-status-failed');
+      expect(failedIco?.title).toBe('异常失败');
+      expect(failedIco?.querySelector('.agent-state-ico.is-failed.is-badge')).not.toBeNull();
       expect(cards[1].querySelector('.seam-wing-time')).not.toBeNull();
 
       expect(cards[2].dataset.status).toBe('working');
-      expect(cards[2].querySelector('.seam-stage-dot.working.has-glyph .seam-stage-spinner')).not.toBeNull();
+      const workingIco = cards[2].querySelector('.seam-stage-ico.agent-ico-unit.is-working-aura.is-status-working');
+      expect(workingIco?.querySelector('.agent-state-ico.is-working.is-aura .agent-aura-glow')).not.toBeNull();
+      expect(workingIco?.querySelector('.seam-wing-ico svg.mock-app')).not.toBeNull();
 
       expect(cards[3].dataset.status).toBe('monitoring');
-      expect(cards[3].querySelector('.seam-stage-dot.monitoring.has-glyph')?.title).toBe('后台监控');
+      expect(cards[3].querySelector('.seam-stage-ico.has-status-badge.is-status-monitoring')?.title).toBe('后台监控');
       expect(cards[3].querySelector('.seam-wing-time')).not.toBeNull();
 
       expect(cards[4].dataset.status).toBe('unconfirmed');
-      expect(cards[4].querySelector('.seam-stage-dot.unconfirmed.has-glyph')?.title).toBe('待确认状态');
+      expect(cards[4].querySelector('.seam-stage-ico.has-status-badge.is-status-unconfirmed')?.title).toBe('待确认状态');
       expect(cards[4].querySelector('.seam-wing-time')).not.toBeNull();
 
       expect(cards[5].dataset.status).toBe('interrupted');
       expect(cards[5].classList.contains('is-unread')).toBe(true);
-      expect(cards[5].querySelector('.seam-stage-dot.interrupted.is-unread.has-glyph')?.title).toBe('已中断');
+      const intIco = cards[5].querySelector('.seam-stage-ico.has-status-badge.is-status-interrupted.is-unread');
+      expect(intIco?.title).toBe('已中断');
+      expect(intIco?.querySelector('.agent-state-ico.is-interrupted.is-unread.is-badge')).not.toBeNull();
       expect(cards[5].querySelector('.seam-wing-time')).not.toBeNull();
 
       // Pane header statusIcon received interactiveKind='question' for %2
@@ -6039,7 +6049,7 @@ describe('active cockpit wing card & group highlighting + FLIP role isolation', 
       expect(approvalCard.classList.contains('is-needs-you')).toBe(true);
       expect(approvalCard.classList.contains('is-question')).toBe(false);
       expect(approvalCard.dataset.interactiveKind).toBe('approval');
-      expect(approvalCard.querySelector('.seam-stage-dot.needs_you.has-glyph')?.title).toBe('等待确认');
+      expect(approvalCard.querySelector('.seam-stage-ico.has-status-badge.is-status-permission')?.title).toBe('等待确认');
       expect(approvalCard.querySelector('.seam-wing-verb')?.textContent).toBe('待确认');
 
       // Switch back to question and verify edge, deck, workplane, and ribbon parity
@@ -6062,16 +6072,20 @@ describe('active cockpit wing card & group highlighting + FLIP role isolation', 
       session.setStageMode('deck');
       const qDeck = f.host.querySelector('.seam-deck-back[data-pane-id="%2"]');
       expect(qDeck?.classList.contains('is-question')).toBe(true);
-      expect(qDeck?.querySelector('.seam-stage-dot.needs_you.is-question.has-glyph')).not.toBeNull();
+      expect(qDeck?.querySelector('.seam-deck-spine .seam-stage-ico.has-status-badge.is-status-question')).not.toBeNull();
+      expect(qDeck?.querySelector('.seam-deck-spine > .seam-wing-ico')).toBeNull();
 
       session.setStageMode('workplane');
       const qSheet = f.host.querySelector('.seam-wp-sheet[data-pane-id="%2"]');
       expect(qSheet?.classList.contains('is-question')).toBe(true);
-      expect(qSheet?.querySelector('.seam-stage-dot.needs_you.is-question.has-glyph')).not.toBeNull();
+      const qSheetIco = qSheet?.querySelector('.seam-wp-head .seam-stage-ico.has-status-badge.is-status-question');
+      expect(qSheetIco).not.toBeNull();
+      expect(qSheetIco?.querySelector('.seam-wing-ico svg.mock-app')).not.toBeNull();
 
       session.setStageMode('ribbon');
-      const qMini = f.host.querySelector('.seam-ribbon-mini-item[data-pane-id="%2"] .seam-stage-dot.needs_you.is-question.has-glyph');
+      const qMini = f.host.querySelector('.seam-ribbon-mini-item[data-pane-id="%2"] .seam-stage-ico.is-sm.has-status-badge.is-status-question');
       expect(qMini).not.toBeNull();
+      expect(qMini?.querySelector('.seam-wing-ico svg.mock-app')).not.toBeNull();
     } finally {
       session.dispose();
       f.close();
@@ -7126,6 +7140,308 @@ describe('Stage cards full parity (team wing, group dedup & children, compact, h
     expect(wingHoverRule).not.toContain('transform');
 
     dom.window.close();
+  });
+
+  it('fuses app icon and status style into single .seam-stage-ico across wing, team worker, group member, deck, workplane, and ribbon without idle dots', () => {
+    const dom = new JSDOM('<div id="host"></div>', { url: 'https://panel.test' });
+    const win = dom.window;
+    const doc = win.document;
+    const host = doc.getElementById('host');
+    const now = Date.now();
+    win.AgentIcons = {
+      appIcon: (kind, id) => `<svg class="mock-app-ico" data-kind="${kind}" data-id="${id || ''}"></svg>`,
+    };
+
+    const eActive = makeMockEntry(doc, '%1', 0, 'Main', 'claude');
+    const eWorking = makeMockEntry(doc, '%2', 1, 'WorkerPane', 'codex');
+    const eDoneUnread = makeMockEntry(doc, '%3', 2, 'DoneUnread', 'claude');
+    const eDoneStale = makeMockEntry(doc, '%4', 3, 'DoneStale', 'gemini');
+    const eIdle = makeMockEntry(doc, '%5', 4, 'ShellIdle', 'zsh');
+
+    const statusById = {
+      '%1': 'idle',
+      '%2': 'working',
+      '%3': 'done',
+      '%4': 'done',
+      '%5': 'idle',
+    };
+    const modelById = {
+      '%2': {
+        paneId: '%2', index: 1, title: 'WorkerPane', status: 'working', compact: false,
+        unread: false, staleDone: false, iconSvg: win.AgentIcons.appIcon('codex', 'm2'),
+        primaryText: '正在编译', spineSnippet: '正在编译', updatedAt: now - 10_000, metaItems: [],
+      },
+      '%3': {
+        paneId: '%3', index: 2, title: 'DoneUnread', status: 'done', compact: false,
+        unread: true, staleDone: false, iconSvg: win.AgentIcons.appIcon('claude', 'm3'),
+        primaryText: '已完成任务', spineSnippet: '已完成任务', updatedAt: now - 15_000, metaItems: [],
+      },
+      '%4': {
+        paneId: '%4', index: 3, title: 'DoneStale', status: 'done', compact: true,
+        unread: false, staleDone: true, iconSvg: win.AgentIcons.appIcon('gemini', 'm4'),
+        primaryText: '', spineSnippet: '', updatedAt: now - 45 * 60_000, metaItems: [],
+      },
+      '%5': {
+        paneId: '%5', index: 4, title: 'ShellIdle', status: 'idle', compact: true,
+        unread: false, staleDone: false, iconSvg: win.AgentIcons.appIcon('shell', 'm5'),
+        primaryText: '', spineSnippet: '', updatedAt: 0, metaItems: [],
+      },
+    };
+
+    const teamWorker = {
+      id: 'tw-fuse',
+      name: 'fuse-worker',
+      parent_pane_id: '%1',
+      worktree_path: '/wt/fuse',
+      state: 'running',
+      agentStatus: {
+        appKind: 'codex',
+        status: 'working',
+        lastMessage: '处理中',
+        updatedAt: now - 5_000,
+      },
+    };
+
+    // 1. Cockpit wing + Team worker + Wing card cache invalidation (unread -> read -> stale)
+    renderCockpitView({
+      doc,
+      host,
+      activeEntry: eActive,
+      bgEntries: [eWorking, eDoneUnread, eDoneStale, eIdle],
+      cockpitLayout: 'right',
+      getStatus: (e) => statusById[e.paneId] || 'idle',
+      getCardModel: (e) => modelById[e.paneId],
+      teamWorkers: [teamWorker],
+      pendingGates: [],
+      onSelect: vi.fn(),
+    });
+
+    const w2 = host.querySelector('.seam-wing-card[data-pane-id="%2"]');
+    expect(w2.querySelectorAll('.seam-wing-head > .seam-stage-dot')).toHaveLength(0);
+    expect(w2.querySelectorAll('.seam-wing-head > .seam-wing-ico')).toHaveLength(0);
+    expect(w2.querySelector('.seam-wing-head > .seam-stage-ico.is-working-aura .agent-state-ico.is-working.is-aura .agent-aura-glow')).not.toBeNull();
+    expect(w2.querySelector('.seam-wing-head > .seam-stage-ico.is-working-aura .seam-wing-ico svg[data-kind="codex"]')).not.toBeNull();
+
+    const w3 = host.querySelector('.seam-wing-card[data-pane-id="%3"]');
+    expect(w3.querySelector('.seam-wing-head > .seam-stage-ico.has-status-badge .agent-state-ico.is-done.is-unread.is-badge')).not.toBeNull();
+    expect(w3.querySelector('.seam-wing-head > .seam-stage-ico .seam-wing-ico svg[data-kind="claude"]')).not.toBeNull();
+
+    const w4 = host.querySelector('.seam-wing-card[data-pane-id="%4"]');
+    expect(w4.querySelector('.seam-wing-head > .seam-stage-ico.is-status-idle.is-stale-done')).not.toBeNull();
+    expect(w4.querySelector('.seam-stage-ico .agent-state-ico')).toBeNull();
+
+    const w5 = host.querySelector('.seam-wing-card[data-pane-id="%5"]');
+    expect(w5.querySelector('.seam-wing-head > .seam-stage-ico.is-status-idle')).not.toBeNull();
+    expect(w5.querySelector('.seam-stage-ico .agent-state-ico')).toBeNull();
+
+    const twCard = host.querySelector('.seam-wing-card.is-team[data-worker-id="tw-fuse"]');
+    expect(twCard.querySelector('.seam-wing-head > .seam-stage-ico.is-working-aura .seam-wing-ico svg[data-kind="codex"]')).not.toBeNull();
+    expect(twCard.querySelector('.seam-wing-head > .seam-stage-dot')).toBeNull();
+
+    // Update %3 from unread done -> fresh read done -> cache must refresh badge
+    modelById['%3'] = { ...modelById['%3'], unread: false, updatedAt: now - 60_000 };
+    renderCockpitView({
+      doc,
+      host,
+      activeEntry: eActive,
+      bgEntries: [eWorking, eDoneUnread, eDoneStale, eIdle],
+      cockpitLayout: 'right',
+      getStatus: (e) => statusById[e.paneId] || 'idle',
+      getCardModel: (e) => modelById[e.paneId],
+      teamWorkers: [],
+      pendingGates: [],
+      onSelect: vi.fn(),
+    });
+    const w3Read = host.querySelector('.seam-wing-card[data-pane-id="%3"]');
+    const w3ReadBadge = w3Read.querySelector('.seam-stage-ico.has-status-badge .agent-state-ico.is-done.is-read.is-badge');
+    expect(w3ReadBadge).not.toBeNull();
+    expect(Number(w3ReadBadge.getAttribute('data-done-expires-at'))).toBeGreaterThan(now);
+
+    // 2. Group wing card member rows use .seam-stage-ico.is-sm
+    const grpHost = doc.createElement('div');
+    const grpCard = createGroupWingCard(doc, {
+      groupId: 'g-fuse',
+      title: '测试组',
+      status: 'working',
+      memberCount: 2,
+      visibleMembers: [
+        {
+          key: 'pane:%2', kind: 'pane', paneId: '%2', title: '#2 WorkerPane',
+          status: 'working', iconSvg: win.AgentIcons.appIcon('codex', 'g2'), excerpt: '运行中',
+        },
+        {
+          key: 'pane:%5', kind: 'pane', paneId: '%5', title: '#5 ShellIdle',
+          status: 'idle', iconSvg: win.AgentIcons.appIcon('shell', 'g5'), excerpt: '',
+        },
+      ],
+    }, { onSelect: vi.fn() });
+    grpHost.append(grpCard);
+    expect(grpHost.querySelector('.seam-group-member-row[data-pane-id="%2"] > .seam-stage-ico.is-sm.is-working-aura .seam-wing-ico svg[data-kind="codex"]')).not.toBeNull();
+    expect(grpHost.querySelector('.seam-group-member-row[data-pane-id="%5"] > .seam-stage-ico.is-sm.is-status-idle .agent-state-ico')).toBeNull();
+    expect(grpHost.querySelector('.seam-group-member-row .seam-stage-dot')).toBeNull();
+
+    // 3. Deck back cards & Workplane sheets + worker sheets fuse icon & status
+    const deckHost = doc.createElement('div');
+    renderDeckView({
+      doc, host: deckHost, activeEntry: eActive, bgEntries: [eWorking, eDoneUnread], viewportWidth: 900,
+      getStatus: (e) => statusById[e.paneId] || 'idle',
+      getCardModel: (e) => modelById[e.paneId],
+      teamWorkers: [teamWorker], pendingGates: [], onSelect: vi.fn(),
+    });
+    expect(deckHost.querySelector('.seam-deck-back[data-pane-id="%2"] .seam-deck-spine > .seam-stage-ico.is-working-aura')).not.toBeNull();
+    expect(deckHost.querySelector('.seam-deck-back[data-worker-id="tw-fuse"] .seam-deck-spine > .seam-stage-ico.is-working-aura')).not.toBeNull();
+    expect(deckHost.querySelector('.seam-deck-spine > .seam-stage-dot')).toBeNull();
+
+    const wpHost = doc.createElement('div');
+    renderWorkplaneView({
+      doc, host: wpHost, entries: [eActive, eWorking, eIdle], activePaneId: '%1',
+      workplaneState: { panX: 0, panY: 0, zoom: 1, positions: new Map() },
+      getStatus: (e) => statusById[e.paneId] || 'idle',
+      getCardModel: (e) => modelById[e.paneId],
+      teamWorkers: [teamWorker], pendingGates: [],
+      onZoomPane: vi.fn(), onZoomChange: vi.fn(), onReset: vi.fn(),
+    });
+    expect(wpHost.querySelector('.seam-wp-sheet[data-pane-id="%2"] .seam-wp-head > .seam-stage-ico.is-working-aura .seam-wing-ico svg[data-kind="codex"]')).not.toBeNull();
+    expect(wpHost.querySelector('.seam-wp-sheet[data-pane-id="%5"] .seam-wp-head > .seam-stage-ico.is-status-idle .agent-state-ico')).toBeNull();
+    expect(wpHost.querySelector('.seam-wp-sheet.is-team-worker[data-worker-id="tw-fuse"] .seam-wp-head > .seam-stage-ico.is-working-aura')).not.toBeNull();
+    expect(wpHost.querySelector('.seam-wp-head > .seam-stage-dot')).toBeNull();
+
+    // 4. Ribbon minimap items create and update .seam-stage-ico.is-sm in place via focusRibbonPane
+    const ribbonHost = doc.createElement('div');
+    renderRibbonView({
+      doc, host: ribbonHost, entries: [eActive, eWorking], activePaneId: '%1', ribbonWidthPct: 72,
+      nativeMode: false,
+      getStatus: (e) => statusById[e.paneId] || 'idle',
+      getStatusMeta: (e) => ({ unread: Boolean(modelById[e.paneId]?.unread), staleDone: Boolean(modelById[e.paneId]?.staleDone), updatedAt: modelById[e.paneId]?.updatedAt || 0 }),
+      getCardModel: (e) => modelById[e.paneId],
+      onSelect: vi.fn(),
+    });
+    const mini2IcoBefore = ribbonHost.querySelector('.seam-ribbon-mini-item[data-pane-id="%2"] .seam-stage-ico.is-sm.is-working-aura');
+    expect(mini2IcoBefore).not.toBeNull();
+    const mini2AuraBefore = mini2IcoBefore.querySelector('.agent-state-ico.is-working.is-aura');
+    focusRibbonPane(ribbonHost, '%2', { smooth: false });
+    expect(ribbonHost.querySelector('.seam-ribbon-mini-item[data-pane-id="%2"] .seam-stage-ico')).toBe(mini2IcoBefore);
+    expect(mini2IcoBefore.querySelector('.agent-state-ico.is-working.is-aura')).toBe(mini2AuraBefore);
+
+    // Transitioning %2 to done-unread updates mini item in place to badge
+    statusById['%2'] = 'done';
+    modelById['%2'] = { ...modelById['%2'], status: 'done', unread: true };
+    focusRibbonPane(ribbonHost, '%2', { smooth: false });
+    expect(ribbonHost.querySelector('.seam-ribbon-mini-item[data-pane-id="%2"] .seam-stage-ico')).toBe(mini2IcoBefore);
+    expect(mini2IcoBefore.classList.contains('has-status-badge')).toBe(true);
+    expect(mini2IcoBefore.querySelector('.agent-state-ico.is-done.is-unread.is-badge')).not.toBeNull();
+
+    // Ribbon question -> plan transition updates inner badge title
+    statusById['%2'] = 'needs_you';
+    focusRibbonPane(ribbonHost, '%2', { smooth: false });
+    statusById['%2'] = 'needs_you';
+    const qMeta = { interactiveKind: 'question', unread: true, staleDone: false, updatedAt: now };
+    let currentMeta = qMeta;
+    renderRibbonView({
+      doc, host: ribbonHost, entries: [eActive, eWorking], activePaneId: '%1', ribbonWidthPct: 72,
+      nativeMode: false,
+      getStatus: (e) => statusById[e.paneId] || 'idle',
+      getStatusMeta: () => currentMeta,
+      getCardModel: (e) => modelById[e.paneId],
+      onSelect: vi.fn(),
+    });
+    expect(ribbonHost.querySelector('.seam-ribbon-mini-item[data-pane-id="%2"] .agent-state-ico.is-question.is-badge')?.title).toBe('等待回答');
+    currentMeta = { interactiveKind: 'plan', unread: true, staleDone: false, updatedAt: now };
+    focusRibbonPane(ribbonHost, '%2', { smooth: false });
+    expect(ribbonHost.querySelector('.seam-ribbon-mini-item[data-pane-id="%2"] .agent-state-ico.is-question.is-badge')?.title).toBe('等待审批方案');
+
+    // unread: true overrides staleDone: true in cockpit wing
+    modelById['%4'] = { ...modelById['%4'], status: 'done', unread: true, staleDone: true };
+    renderCockpitView({
+      doc, host, activeEntry: eActive, bgEntries: [eDoneStale], cockpitLayout: 'right',
+      getStatus: () => 'done', getCardModel: (e) => modelById[e.paneId], onSelect: vi.fn(),
+    });
+    expect(host.querySelector('.seam-wing-card[data-pane-id="%4"] .agent-state-ico.is-done.is-unread.is-badge')).not.toBeNull();
+
+    dom.window.close();
+  });
+
+  it('refreshes Workplane cards in place across status changes and 30m done expiry without resetting canvas pan/zoom', async () => {
+    vi.useFakeTimers();
+    const f = createSessionFixture();
+    const baseNow = 1_798_500_000_000;
+    vi.setSystemTime(baseNow);
+    const doneTs = baseNow - 29 * 60_000;
+    const statusMap = {
+      '%1': { paneId: '%1', agentType: 'claude', appKind: 'claude', status: 'idle' },
+      '%2': { paneId: '%2', agentType: 'codex', appKind: 'codex', status: 'permission', interactiveKind: 'approval', prompt: '确认命令', updatedAt: baseNow - 5_000 },
+      '%3': { paneId: '%3', agentType: 'claude', appKind: 'claude', status: 'done', unread: false, updatedAt: doneTs },
+    };
+    f.win.AgentStatus = {
+      getPane: (_srv, pid) => statusMap[pid] || null,
+      refreshRelativeTimes() {
+        const now = Date.now();
+        for (const n of f.win.document.querySelectorAll('.agent-state-ico.is-done.is-read[data-done-expires-at]')) {
+          if (n.closest?.('[hidden]')) continue;
+          const exp = Number(n.getAttribute('data-done-expires-at') || 0);
+          if (exp > 0 && now >= exp) {
+            f.win.dispatchEvent(new f.win.CustomEvent('agent-status-changed'));
+            break;
+          }
+        }
+      },
+    };
+    f.win.AgentIcons = {
+      appIcon: (kind, id) => `<svg class="mock-app" data-kind="${kind}" data-id="${id || ''}"></svg>`,
+      statusIcon: (st, unread, opts) => {
+        if (opts?.badge) {
+          if (st === 'done' && !unread && opts?.updatedAt && Date.now() - opts.updatedAt >= 30 * 60_000) return '';
+          const expAttr = (st === 'done' && !unread && opts?.updatedAt) ? ` data-done-expires-at="${opts.updatedAt + 30 * 60_000}"` : '';
+          return `<span class="agent-state-ico is-${st}${unread ? ' is-unread' : ' is-read'} is-badge"${expAttr}></span>`;
+        }
+        return `<span class="agent-state-ico is-${st}"></span>`;
+      },
+      appStatusIcon: () => '<span class="agent-ico-unit"></span>',
+      normalizeStatusKey: (s) => (s === 'needs_you' ? 'permission' : s),
+    };
+
+    const session = new SeamWindowSession(f.win, { container: f.host, target, stageMode: 'workplane' });
+    try {
+      await session.ready;
+      hydrateThreePanes(f.sockets[0], { zoomed: false, activePaneId: '%1' });
+      const canvas = f.host.querySelector('.seam-workplane-canvas');
+      expect(canvas).not.toBeNull();
+      session.workplaneState.panX = 48;
+      canvas.style.transform = 'translate(48px, 0px) scale(1)';
+
+      const sheet2 = f.host.querySelector('.seam-wp-sheet[data-pane-id="%2"]');
+      const sheet3 = f.host.querySelector('.seam-wp-sheet[data-pane-id="%3"]');
+      expect(sheet2.dataset.status).toBe('needs_you');
+      expect(sheet2.querySelector('.seam-stage-ico.has-status-badge.is-status-permission')).not.toBeNull();
+      expect(sheet3.querySelector('.agent-state-ico.is-done.is-read[data-done-expires-at]')).not.toBeNull();
+
+      // Transition %2 permission -> working -> failed in place without replacing canvas
+      statusMap['%2'] = { ...statusMap['%2'], status: 'working', toolName: 'edit_file', updatedAt: baseNow };
+      f.win.dispatchEvent(new f.win.CustomEvent('agent-status-changed'));
+      expect(f.host.querySelector('.seam-workplane-canvas')).toBe(canvas);
+      expect(canvas.style.transform).toBe('translate(48px, 0px) scale(1)');
+      expect(sheet2.dataset.status).toBe('working');
+      expect(sheet2.querySelector('.seam-stage-ico.is-working-aura .agent-state-ico.is-working.is-aura')).not.toBeNull();
+
+      statusMap['%2'] = { ...statusMap['%2'], status: 'failed', reason: 'build failed', updatedAt: baseNow + 1000 };
+      f.win.dispatchEvent(new f.win.CustomEvent('agent-status-changed'));
+      expect(sheet2.dataset.status).toBe('failed');
+      expect(sheet2.querySelector('.seam-stage-ico.has-status-badge.is-status-failed')).not.toBeNull();
+
+      // Cross 30m done expiry -> refreshRelativeTimes triggers one refresh, clears %3 badge, and stops triggering
+      let notifyCount = 0;
+      f.win.addEventListener('agent-status-changed', () => { notifyCount += 1; });
+      vi.setSystemTime(baseNow + 90_000);
+      f.win.AgentStatus.refreshRelativeTimes();
+      f.win.AgentStatus.refreshRelativeTimes();
+      expect(notifyCount).toBe(1);
+      expect(sheet3.querySelector('.agent-state-ico')).toBeNull();
+      expect(sheet3.querySelector('.seam-stage-ico.is-status-idle.is-stale-done')).not.toBeNull();
+    } finally {
+      vi.useRealTimers();
+      session.dispose();
+      f.close();
+    }
   });
 
   it('routes 5-zone dock-tab drops on spatial cockpit stage to promote-dock-tab', async () => {
