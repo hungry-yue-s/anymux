@@ -3457,12 +3457,14 @@ describe('mobile Git preview audit fixes & B-GIT-1 Option 1 step-by-step navigat
     await settled();
 
     const detail = frame.querySelector('.git-log-detail');
+    deferShowFile = true;
     const loadBtns = [...detail.querySelectorAll('.git-lazy-file button.git-lazy-note')];
     expect(loadBtns).toHaveLength(5);
     loadBtns.forEach((b) => b.click());
     await settled();
+    expect(deferredResolvers).toHaveLength(3);
 
-    // Scroll overview, enter small.txt, then switch to deferred showFile so 2 of 5 restored diffs queue in waiting[]
+    // Scroll overview and enter small.txt while huge0..2 are in flight and huge3..4 are waiting
     detail.scrollTop = 180;
     const smallRow = [...detail.querySelectorAll('.git-commit-file-list .git-file')].find((r) => r.textContent.includes('small.txt'));
     smallRow.click();
@@ -3482,16 +3484,26 @@ describe('mobile Git preview audit fixes & B-GIT-1 Option 1 step-by-step navigat
       return origRemove(type, fn, opts);
     };
 
-    deferShowFile = true;
     const detailBar = frame.querySelector('.git-mobile-detail-bar');
     detailBar.querySelector('.git-mobile-all-files-btn').click();
+    const restoreDone = detail.__restoreDone;
+    expect(restoreDone).toBeTruthy();
+    let restoreSettled = false;
+    restoreDone.then(() => { restoreSettled = true; });
+    await settled();
+    expect(restoreSettled).toBe(false);
+    expect(deferredResolvers).toHaveLength(3);
     expect(counts.wheelAdd).toBe(1);
     expect(counts.touchAdd).toBe(1);
 
-    // Cancel restore mid-flight by re-entering small.txt before queued diffs resolve
+    // Cancel restore mid-flight by re-entering small.txt BEFORE active/queued diffs resolve
     smallRow.click();
     expect(counts.wheelRem).toBe(1);
     expect(counts.touchRem).toBe(1);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(restoreSettled).toBe(true);
+    expect(deferredResolvers).toHaveLength(3);
     expect(detail.scrollTop).toBe(0);
 
     // Settling active deferred fetches after cancel MUST NOT overwrite detail.scrollTop

@@ -3894,8 +3894,10 @@
           markFile(null);
           stopLazyDiffs();
           disposePreviews(diffs);
+          detail.__restoreDone = null;
           if (res.diffOmitted) {
             var restoreDone = showAllLazily(targetLazyShown);
+            detail.__restoreDone = restoreDone || null;
             if (cancelRestoreScroll) cancelRestoreScroll();
             if (restoreOverviewTop != null) {
               detail.scrollTop = restoreOverviewTop;
@@ -3915,11 +3917,13 @@
                 detail.addEventListener('wheel', onRestoreScroll, { once: true, passive: true });
                 detail.addEventListener('touchstart', onRestoreScroll, { once: true, passive: true });
                 restoreDone.then(function () {
-                  detachRestoreListeners();
+                  if (!restoreCancelled) {
+                    detachRestoreListeners();
+                    cancelRestoreScroll = null;
+                  }
                   if (!disposed && !restoreCancelled && !userMoved && !currentFileState && detail.__commit === asked) {
                     detail.scrollTop = restoreOverviewTop;
                   }
-                  if (!restoreCancelled) cancelRestoreScroll = null;
                 });
               }
             }
