@@ -10013,6 +10013,10 @@ export class SeamWindowSession {
     entry._programmaticPaste = (entry._programmaticPaste || 0) + 1;
     entry._programmaticPasteSent = false;
     try {
+      const bypassesTermPaste = options.forceBracketedPaste || typeof entry.term?.paste !== 'function';
+      if (bypassesTermPaste && text.length > 0) {
+        entry.imeController?.interruptForPaste?.();
+      }
       const ok = pasteTerminalText(entry.term, text, {
         ...options,
         sendFallback: (payload) => {

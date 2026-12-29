@@ -228,7 +228,73 @@
       });
     }
 
+    function isNativeFormInput(el) {
+      var tag = el && typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
+      return tag === 'INPUT' || tag === 'TEXTAREA';
+    }
+
+    function isTerminalHelperTextarea(el) {
+      if (!el) return false;
+      if (el.classList && el.classList.contains('xterm-helper-textarea')) return true;
+      return Boolean(options.terminal && options.terminal.textarea && el === options.terminal.textarea);
+    }
+
+    function isIgnorePasteElement(el) {
+      return Boolean(
+        el
+        && el.nodeType === 1
+        && typeof el.hasAttribute === 'function'
+        && el.hasAttribute('data-anymux-ignore-paste')
+        && el.getAttribute('data-anymux-ignore-paste') !== 'false'
+      );
+    }
+
+    function hasIgnorePasteHost(node) {
+      if (!node || typeof node.closest !== 'function') return false;
+      var ignored = node.closest('[data-anymux-ignore-paste]:not([data-anymux-ignore-paste="false"])');
+      return Boolean(ignored && ignored !== element && !isTerminalHelperTextarea(ignored) && element.contains(ignored));
+    }
+
+    function isNodeNonTerminalEditable(target) {
+      if (!target) return false;
+      var node = target.nodeType === 3 ? target.parentElement : target;
+      if (!node || node === element || isTerminalHelperTextarea(node)) return false;
+      if (isIgnorePasteElement(node) || hasIgnorePasteHost(node)) return true;
+      if (isNativeFormInput(node)) return true;
+      var editable = typeof node.closest === 'function' ? node.closest('input, textarea, [contenteditable]') : null;
+      if (editable) {
+        if (editable === element || isTerminalHelperTextarea(editable)) return false;
+        if (isNativeFormInput(editable)) return true;
+        if (typeof editable.getAttribute === 'function' && editable.getAttribute('contenteditable') === 'false') return false;
+        return true;
+      }
+      if (typeof node.matches === 'function' && node.matches('[contenteditable]')) {
+        return !node.getAttribute || node.getAttribute('contenteditable') !== 'false';
+      }
+      return Boolean(node.isContentEditable);
+    }
+
+    function isNonTerminalEditableEvent(event) {
+      var path = event && typeof event.composedPath === 'function' ? event.composedPath() : null;
+      if (path && path.length) {
+        for (var i = 0; i < path.length; i++) {
+          var cur = path[i];
+          if (!cur || cur === element || isTerminalHelperTextarea(cur)) return false;
+          if (isIgnorePasteElement(cur)) return true;
+          if (cur.nodeType === 1 || cur.nodeType === 3) {
+            if (isNodeNonTerminalEditable(cur)) return true;
+            if (cur.nodeType === 1 && !isNativeFormInput(cur) && typeof cur.getAttribute === 'function' && cur.getAttribute('contenteditable') === 'false') {
+              return false;
+            }
+          }
+        }
+        return false;
+      }
+      return isNodeNonTerminalEditable(event && event.target);
+    }
+
     function onPaste(event) {
+      if (isNonTerminalEditableEvent(event)) return;
       var files = pastedImages(event.clipboardData);
       if (!files.length) return;
       // Before xterm turns it into an empty paste.

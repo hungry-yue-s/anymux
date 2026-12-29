@@ -405,6 +405,9 @@ function _createFabPanel(container) {
       term.paste(text);
       if (term._imeController) term._imeController.resetBuffer();
     } else {
+      if (term && term._imeController && typeof term._imeController.interruptForPaste === 'function') {
+        term._imeController.interruptForPaste();
+      }
       _sendTermData(text);
     }
     return true;
@@ -2497,15 +2500,85 @@ var _LEGACY_DRAFT_KEY = 'anymux:mobile-ime-drafts:v1';
 var _LEGACY_DRAFT_MAX_ENTRIES = 32;
 var _LEGACY_DRAFT_TTL_MS = 24 * 60 * 60 * 1000;
 var _LEGACY_DRAFT_MAX_CHARS = 2000;
-var _LEGACY_BOX_RULE_RE = /^\s*[╭┌┏╔╰└┗╚]?[─━═⎯▔▁╌╍┄┅┈┉\s]+[╮┐┓╗╯┘┛╝]?\s*$/u;
-var _LEGACY_PASSWORD_RE = /^\s*(?:\[sudo\]\s*)?(?:enter\s+)?(?:[\w.-]+\s+)*(?:password|passphrase|pin|otp|passcode|密码|口令)(?:\s+for\s+[^:：]+)?\s*[:：]\s*(?:[*•·\s]*)?$/i;
-var _LEGACY_PROMPT_RE = /^(?:(?:[^\s]{1,48}\s+){0,3}?[^\s]{0,48}?[❯›>$#%➜λ](?:\s+|$)|(?:⌸\s*)[❯›>$#%➜λ](?:\s+|$))/u;
+var _LEGACY_BOX_RULE_TRIMMED_RE = /^[╭┌┏╔╰└┗╚]?[─━═⎯▔▁╌╍┄┅┈┉]+(?:[ \t]+[─━═⎯▔▁╌╍┄┅┈┉]+)*[╮┐┓╗╯┘┛╝]?$/;
+var _LEGACY_STATUS_LINE_RE = /^\s*[●○◆✓✔✅✗✘❌⚠\u2801-\u28FF]/;
+var _LEGACY_TRAY_MORE_LINE_RE = /^\s*(?:[↓↑▸▾]\s*\d+\s+more\b|\+\d+\s+more\b)/i;
+var _LEGACY_FOOTER_LINE_RE = /(?:\?\s*for\s+shortcuts|\besc\s+(?:to\s+(?:cancel|interrupt)|中断|取消)|\bcontext\s+left\b|\bctx\s*[█▓░▒·\s]*\d+(?:\.\d+)?%|\bcontext:\s*\d+%|·\s*Orchestrator\s*·|\bPress\s+up\s+to\s+edit\s+queued\s+messages\b|\b(?:bypass\s+permissions|accept\s+edits|shift\+tab|ctrl\+c\s+to|f2\s+to\s+view)\b|\b\d+\s+task\(s\)\s*·\s*\/tasks\b)/i;
+var _LEGACY_PASSWORD_KEYWORD_RE = /(?:password|passphrase|pin|otp|passcode|密码|口令)/i;
+var _LEGACY_EN_WORD_RE = /^[\w.-]+$/;
+var _LEGACY_EN_CORE_WORD_RE = /^(?:password|passphrase|pin|otp|passcode)$/i;
+var _LEGACY_ZH_VERB_RE = /^(?:\[sudo\]\s*)?(?:请(?:您)?)?\s*(?:先|再|重新|再次|继续)?\s*(?:输入|填写|提供|确认|验证|键入)/;
+var _LEGACY_ZH_PLAIN_PREFIX_RE = /^(?:\[sudo\]\s*)?(?:(?:您的|当前|新的?|旧|管理员|用户|登录|系统|解锁|私钥|密钥|支付|交易|开机|锁屏|根|sudo|ssh|root)\s*){0,4}$/i;
+var _LEGACY_PROMPT_RE = /^(?:(?:[^\s]{1,48}\s+){0,3}?[^\s]{0,48}?[❯›>$#%➜λ](?:\s+|$)|(?:⌸\s*)[❯›>$#%➜λ](?:\s+|$))/;
+
+function _isLegacyBoxRuleLine(text) {
+  var s = String(text || '').trim();
+  return s.length > 0 && _LEGACY_BOX_RULE_TRIMMED_RE.test(s);
+}
+
+function _isLegacyPasswordPromptText(text) {
+  var s = String(text || '').trim();
+  if (!s) return false;
+  var colonIdx = s.search(/[:：]/);
+  if (colonIdx <= 0) return false;
+  var label = s.slice(0, colonIdx).trim();
+  if (!label || !_LEGACY_PASSWORD_KEYWORD_RE.test(label)) return false;
+
+  var enLabel = label.replace(/^\[sudo\]\s+/i, '');
+  var tokens = enLabel.split(/\s+/);
+  var kwIdx = -1;
+  for (var i = 0; i < tokens.length && i <= 8; i++) {
+    if (_LEGACY_EN_CORE_WORD_RE.test(tokens[i])) {
+      kwIdx = i;
+      break;
+    }
+  }
+  if (kwIdx >= 0) {
+    var prefixOk = true;
+    for (var j = 0; j < kwIdx; j++) {
+      if (!_LEGACY_EN_WORD_RE.test(tokens[j])) {
+        prefixOk = false;
+        break;
+      }
+    }
+    if (prefixOk && (kwIdx === tokens.length - 1 || (kwIdx + 1 < tokens.length && tokens[kwIdx + 1].toLowerCase() === 'for'))) {
+      return true;
+    }
+  }
+
+  if (/(?:密码|口令)$/.test(label)) {
+    var beforeKw = label.slice(0, -2).trim();
+    if (!beforeKw) return true;
+    if (_LEGACY_ZH_VERB_RE.test(beforeKw)) {
+      var afterVerb = beforeKw.replace(_LEGACY_ZH_VERB_RE, '').trim();
+      if (afterVerb.length <= 24 && /^[\u4e00-\u9fffA-Za-z0-9._\-\s]*$/.test(afterVerb)) {
+        return true;
+      }
+    }
+    if (beforeKw.length <= 16 && _LEGACY_ZH_PLAIN_PREFIX_RE.test(beforeKw)) {
+      return true;
+    }
+  }
+  return false;
+}
+var _LEGACY_DISTINCTIVE_PROMPT_RE = /^\s*(?:[│┃║▌▎]\s*)?(?:⌸\s*❯|❯|›)(?:\s|$)/;
+var _LEGACY_APPROVAL_OPTION_RE = /^\s*(?:[│┃║▌▎]\s*)?(?:❯|▸|›|>)\s*\d+\.\s*\S/;
+var _LEGACY_AGENT_PROMPT_RE = /^\s*(?:[│┃║▌▎]\s*)?(?:⌸\s*)?(?:❯|›|>)(?:\s|$)/;
+
+function _isLegacyFooterOrStatusLine(text) {
+  var s = String(text || '')
+    .replace(/^\s*[│┃║▌▎]\s?/, '')
+    .replace(/\s?[│┃║▌▎]\s*$/, '')
+    .trim();
+  if (!s) return false;
+  return _LEGACY_STATUS_LINE_RE.test(s) || _LEGACY_TRAY_MORE_LINE_RE.test(s) || _LEGACY_FOOTER_LINE_RE.test(s);
+}
 
 function _readLegacyRowVisible(line, cols, stopAtCol, preserveSpace) {
   if (!line) return '';
   if (typeof line.getCell !== 'function') {
     var raw = typeof line.translateToString === 'function' ? line.translateToString(true) : '';
-    return preserveSpace ? raw : raw.replace(/\s+$/u, '');
+    return preserveSpace ? raw : raw.replace(/\s+$/, '');
   }
   var limit = cols;
   if (typeof stopAtCol === 'number' && stopAtCol >= 0 && stopAtCol < cols) {
@@ -2535,7 +2608,28 @@ function _readLegacyRowVisible(line, cols, stopAtCol, preserveSpace) {
     var ch = typeof cell.getChars === 'function' ? cell.getChars() : '';
     out += ch === '' ? ' ' : ch;
   }
-  return preserveSpace ? out : out.replace(/\s+$/u, '');
+  return preserveSpace ? out : out.replace(/\s+$/, '');
+}
+
+function _findLegacyInverseCursorStopCol(line, cols) {
+  if (!line || typeof line.getCell !== 'function') return null;
+  var invCol = -1;
+  for (var c = 0; c < cols; c++) {
+    var cell = line.getCell(c);
+    if (!cell) break;
+    if (typeof cell.isInverse === 'function' && cell.isInverse()) {
+      invCol = c;
+    }
+  }
+  if (invCol < 0) return null;
+  for (var c2 = invCol + 1; c2 < cols; c2++) {
+    var cell2 = line.getCell(c2);
+    if (!cell2) break;
+    if (typeof cell2.isDim === 'function' && cell2.isDim()) continue;
+    var ch = typeof cell2.getChars === 'function' ? cell2.getChars() : '';
+    if (ch && ch.trim() && !/^[│┃║▌▎]$/.test(ch)) return null;
+  }
+  return invCol;
 }
 
 function _verifyLegacyDraftPresentInTerminal(term, draft) {
@@ -2553,52 +2647,204 @@ function _verifyLegacyDraftPresentInTerminal(term, draft) {
   var cursorHidden = Boolean(term._core && term._core.coreService && term._core.coreService.isCursorHidden);
   var cursorAbsRow = !cursorHidden && cursorY >= 0 && cursorY < rows ? baseY + cursorY : -1;
 
-  var startRow = baseY;
-  var endRow = baseY + rows - 1;
-  if (cursorAbsRow >= baseY && cursorAbsRow < baseY + rows) {
-    startRow = cursorAbsRow;
-    endRow = cursorAbsRow;
-    var climbed = 0;
-    while (startRow > baseY && climbed < 12) {
-      var cur = buf.getLine(startRow);
-      if (!cur || !cur.isWrapped) break;
-      startRow -= 1;
-      climbed += 1;
-    }
-  } else {
-    startRow = Math.max(baseY, baseY + rows - 6);
-  }
-
-  var rawRows = [];
-  for (var r = startRow; r <= endRow; r++) {
-    var line = buf.getLine(r);
-    if (!line) continue;
-    var trimmed = _readLegacyRowVisible(line, cols, null, false);
-    if (!trimmed || _LEGACY_BOX_RULE_RE.test(trimmed)) continue;
-    var isCursorRow = r === cursorAbsRow && cursorX >= 0;
-    var preserveSpace = isCursorRow && /[ \t]$/u.test(draft);
-    var txt = _readLegacyRowVisible(line, cols, isCursorRow ? cursorX : null, preserveSpace)
-      .replace(/^\s*[│┃║▌▎]\s?/u, '')
-      .replace(/\s?[│┃║▌▎]\s*$/u, '');
-    if (!preserveSpace) txt = txt.replace(/\s+$/u, '');
-    if (!txt.trim()) continue;
-    if (_LEGACY_PASSWORD_RE.test(txt)) return false;
-    rawRows.push({ text: txt, isWrapped: Boolean(line.isWrapped) });
-  }
-  if (!rawRows.length) return false;
-
-  var sliceFrom = 0;
-  for (var k = rawRows.length - 1; k >= 0; k--) {
-    if (!rawRows[k].isWrapped && _LEGACY_PROMPT_RE.test(rawRows[k].text)) {
-      sliceFrom = k;
+  var lastVisRow = -1;
+  for (var vr = baseY + rows - 1; vr >= baseY; vr--) {
+    if (_readLegacyRowVisible(buf.getLine(vr), cols, null, false)) {
+      lastVisRow = vr;
       break;
     }
   }
+  var anchorRow = cursorAbsRow >= baseY && cursorAbsRow < baseY + rows ? cursorAbsRow : lastVisRow;
+  if (anchorRow < baseY || cursorAbsRow > lastVisRow) return false;
+
+  var effectiveAnchor = anchorRow;
+  var skippedFooter = 0;
+  var sawFooter = false;
+  while (effectiveAnchor > baseY && skippedFooter < 6) {
+    var fVis = _readLegacyRowVisible(buf.getLine(effectiveAnchor), cols, null, false);
+    if (_isLegacyBoxRuleLine(fVis)) break;
+    if (fVis) {
+      if (!_isLegacyFooterOrStatusLine(fVis)) break;
+      if (_LEGACY_FOOTER_LINE_RE.test(fVis)) sawFooter = true;
+    } else if (skippedFooter === 0) {
+      break;
+    }
+    effectiveAnchor -= 1;
+    skippedFooter += 1;
+  }
+
+  var startRow = baseY;
+  var endRow = baseY + rows - 1;
+  var isBoxed = false;
+  var anchorVis = _readLegacyRowVisible(buf.getLine(effectiveAnchor), cols, null, false);
+  if (_isLegacyBoxRuleLine(anchorVis)) {
+    var minScan = Math.max(baseY, effectiveAnchor - 12);
+    var boxEnd = effectiveAnchor;
+    var skippedBottom = 0;
+    while (boxEnd > minScan && skippedBottom < 4) {
+      var bottomLine = buf.getLine(boxEnd);
+      if (!bottomLine || !bottomLine.isWrapped) break;
+      var bottomVis = _readLegacyRowVisible(bottomLine, cols, null, false);
+      if (!bottomVis || !_isLegacyBoxRuleLine(bottomVis)) break;
+      boxEnd -= 1;
+      skippedBottom += 1;
+    }
+    boxEnd -= 1;
+    var topRule = -1;
+    for (var b = boxEnd; b >= minScan; b--) {
+      var bVis = _readLegacyRowVisible(buf.getLine(b), cols, null, false);
+      if (bVis && _isLegacyBoxRuleLine(bVis)) {
+        topRule = b;
+        break;
+      }
+    }
+    if (topRule >= 0 && boxEnd > topRule) {
+      startRow = topRule + 1;
+      endRow = boxEnd;
+      isBoxed = true;
+    } else {
+      return false;
+    }
+  } else if (cursorAbsRow >= baseY && cursorAbsRow < baseY + rows) {
+    if (skippedFooter > 0) {
+      var minVisScan = Math.max(baseY, effectiveAnchor - 6);
+      var contiguousVisTop = effectiveAnchor;
+      for (var vr2 = effectiveAnchor; vr2 >= minVisScan; vr2--) {
+        var vVis2 = _readLegacyRowVisible(buf.getLine(vr2), cols, null, false);
+        if (!vVis2 || _isLegacyBoxRuleLine(vVis2) || _isLegacyFooterOrStatusLine(vVis2)) {
+          break;
+        }
+        contiguousVisTop = vr2;
+      }
+      startRow = contiguousVisTop;
+      endRow = effectiveAnchor;
+    } else {
+      startRow = effectiveAnchor;
+      endRow = effectiveAnchor;
+      var climbed = 0;
+      while (startRow > baseY && climbed < 12) {
+        var cur = buf.getLine(startRow);
+        if (!cur || !cur.isWrapped) break;
+        startRow -= 1;
+        climbed += 1;
+      }
+      var startVis = _readLegacyRowVisible(buf.getLine(startRow), cols, null, false);
+      if (!_LEGACY_AGENT_PROMPT_RE.test(startVis)) {
+        var minPromptRow = Math.max(baseY, effectiveAnchor - 8);
+        for (var pr = startRow - 1; pr >= minPromptRow; pr--) {
+          var pVis = _readLegacyRowVisible(buf.getLine(pr), cols, null, false);
+          if (!pVis || _isLegacyBoxRuleLine(pVis) || _isLegacyFooterOrStatusLine(pVis) || _LEGACY_APPROVAL_OPTION_RE.test(pVis)) {
+            break;
+          }
+          if (_LEGACY_AGENT_PROMPT_RE.test(pVis)) {
+            var pNearCursor = Math.abs(cursorAbsRow - pr) <= 2;
+            var pDistinctive = _LEGACY_DISTINCTIVE_PROMPT_RE.test(pVis) && (lastVisRow - pr) <= 6;
+            if (pNearCursor || pDistinctive) {
+              startRow = pr;
+            }
+            break;
+          }
+        }
+      }
+    }
+  } else {
+    var minHiddenScan = Math.max(baseY, effectiveAnchor - 12);
+    var contiguousHiddenTop = effectiveAnchor;
+    for (var hr = effectiveAnchor; hr >= minHiddenScan; hr--) {
+      var hVis = _readLegacyRowVisible(buf.getLine(hr), cols, null, false);
+      if (!hVis || _isLegacyBoxRuleLine(hVis) || _isLegacyFooterOrStatusLine(hVis)) {
+        break;
+      }
+      contiguousHiddenTop = hr;
+    }
+    startRow = contiguousHiddenTop;
+    endRow = effectiveAnchor;
+  }
+
+  var approvalCheckFrom = isBoxed ? startRow : Math.max(baseY, lastVisRow - 8);
+  for (var ar = approvalCheckFrom; ar <= lastVisRow; ar++) {
+    var aVis = _readLegacyRowVisible(buf.getLine(ar), cols, null, false);
+    if (aVis && _LEGACY_APPROVAL_OPTION_RE.test(aVis)) return false;
+  }
+
+  var rawRows = [];
+  var hasAgentPromptInBox = false;
+  for (var r = startRow; r <= endRow; r++) {
+    if (cursorAbsRow >= startRow && r > cursorAbsRow) break;
+    var line = buf.getLine(r);
+    if (!line) continue;
+    var trimmed = _readLegacyRowVisible(line, cols, null, false);
+    if (!trimmed || _isLegacyBoxRuleLine(trimmed)) continue;
+    var isCursorRow = r === cursorAbsRow && cursorX >= 0;
+    var invStopCol = !isCursorRow && cursorHidden ? _findLegacyInverseCursorStopCol(line, cols) : null;
+    var stopCol = isCursorRow ? cursorX : invStopCol;
+    var preserveSpace = stopCol !== null && /[ \t]$/.test(draft);
+    var txt = _readLegacyRowVisible(line, cols, stopCol, preserveSpace)
+      .replace(/^\s*[│┃║▌▎]\s?/, '')
+      .replace(/\s?[│┃║▌▎]\s*$/, '');
+    if (!preserveSpace) txt = txt.replace(/\s+$/, '');
+    if (!txt.trim()) continue;
+    if (_isLegacyFooterOrStatusLine(txt)) continue;
+    var strippedForPwd = txt.replace(_LEGACY_PROMPT_RE, '');
+    if (_isLegacyPasswordPromptText(txt) || _isLegacyPasswordPromptText(strippedForPwd)) {
+      return false;
+    }
+    if (!_LEGACY_APPROVAL_OPTION_RE.test(txt) && _LEGACY_AGENT_PROMPT_RE.test(txt)) {
+      hasAgentPromptInBox = true;
+    }
+    var nextLineWrapped = Boolean(r < endRow && buf.getLine(r + 1) && buf.getLine(r + 1).isWrapped);
+    var logicalTxt = nextLineWrapped
+      ? _readLegacyRowVisible(line, cols, stopCol, true)
+        .replace(/^\s*[│┃║▌▎]\s?/, '')
+        .replace(/\s?[│┃║▌▎]\s*$/, '')
+      : txt;
+    rawRows.push({ row: r, text: txt, logicalText: logicalTxt, isWrapped: Boolean(line.isWrapped) });
+  }
+  if (!rawRows.length) return false;
+  var logicalRows = [];
+  for (var li = 0; li < rawRows.length; li++) {
+    if (rawRows[li].isWrapped && logicalRows.length > 0) {
+      logicalRows[logicalRows.length - 1] += rawRows[li].logicalText;
+    } else {
+      logicalRows.push(rawRows[li].logicalText);
+    }
+  }
+  for (var lj = 0; lj < logicalRows.length; lj++) {
+    if (_isLegacyPasswordPromptText(logicalRows[lj]) || _isLegacyPasswordPromptText(logicalRows[lj].replace(_LEGACY_PROMPT_RE, ''))) {
+      return false;
+    }
+  }
+  if (isBoxed && cursorAbsRow < baseY && !sawFooter && !hasAgentPromptInBox) {
+    return false;
+  }
+
+  var promptRowIdx = -1;
+  var agentPromptRowIdx = -1;
+  for (var k = rawRows.length - 1; k >= 0; k--) {
+    if (!rawRows[k].isWrapped) {
+      if (promptRowIdx < 0 && _LEGACY_PROMPT_RE.test(rawRows[k].text)) {
+        promptRowIdx = k;
+      }
+      if (agentPromptRowIdx < 0 && !_LEGACY_APPROVAL_OPTION_RE.test(rawRows[k].text) && _LEGACY_AGENT_PROMPT_RE.test(rawRows[k].text)) {
+        agentPromptRowIdx = k;
+      }
+      if (promptRowIdx >= 0 && agentPromptRowIdx >= 0) break;
+    }
+  }
+  if (!isBoxed && (cursorAbsRow < baseY || skippedFooter > 0)) {
+    if (agentPromptRowIdx < 0) return false;
+    var promptLineText = rawRows[agentPromptRowIdx].text;
+    var nearCursor = cursorAbsRow >= baseY && Math.abs(cursorAbsRow - rawRows[agentPromptRowIdx].row) <= 2;
+    if (!nearCursor && !sawFooter && !_LEGACY_DISTINCTIVE_PROMPT_RE.test(promptLineText)) {
+      return false;
+    }
+  }
+  var sliceFrom = promptRowIdx >= 0 ? promptRowIdx : 0;
   var lines = [];
   for (var j = sliceFrom; j < rawRows.length; j++) lines.push(rawRows[j].text);
   lines[0] = lines[0].replace(_LEGACY_PROMPT_RE, '');
   var beforeDraft = lines[0].slice(0, Math.max(0, lines[0].length - draft.length));
-  if (_LEGACY_PASSWORD_RE.test(beforeDraft)) return false;
+  if (_isLegacyPasswordPromptText(beforeDraft)) return false;
 
   var candidates = [lines.join(''), lines.join(' '), lines.join('\n'), lines[lines.length - 1]];
   for (var m = 0; m < candidates.length; m++) {
@@ -2689,7 +2935,165 @@ function _installLegacyTerminalImeController(term, options) {
   var persistTimer = null;
   var directBackspaceInTask = false;
   var directBackspaceTimer = null;
+  var externalSelection = null;
+  var composingFromExternal = null;
+  var clearedByExternalEmpty = false;
+  var pendingCompositionCommit = '';
+  var pendingCompositionValue = '';
+  var lastCompositionUpdate = '';
+  var lastCommittedValue = '';
+  var compBaseStart = 0;
+  var compBaseEnd = 0;
+  var compBaseStr = '';
+  var pendingCompositionRaw = '';
+  var pendingCompositionCorrected = false;
+  var interruptedComposition = null;
+  var pendingInterruptedStale = null;
+  var explicitCompositionEnd = false;
+  var lastSettledComp = null;
+  var recentBeforeInsert = null;
   var disposed = false;
+
+  var hasXtermPasteHandler = Boolean(
+    core
+    && typeof core.paste === 'function'
+    && core.coreService
+    && typeof core.coreService.triggerDataEvent === 'function'
+    && core.optionsService
+  );
+  var termEl = (term && term.element) || null;
+  var hasTermEl = Boolean(
+    termEl
+    && termEl !== area
+    && typeof termEl.addEventListener === 'function'
+    && typeof termEl.removeEventListener === 'function'
+  );
+
+  function isModifierOrCopyKey(e) {
+    if (!e) return false;
+    var kc = e.keyCode;
+    var k = e.key;
+    if (kc === 16 || kc === 17 || kc === 18 || kc === 20 || kc === 91 || kc === 92 || kc === 93) return true;
+    if (k === 'Shift' || k === 'Control' || k === 'Alt' || k === 'Meta' || k === 'CapsLock' || k === 'AltGraph') return true;
+    var lowerKey = typeof k === 'string' ? k.toLowerCase() : '';
+    var isCopyChord = !e.altKey && (lowerKey === 'c' || e.code === 'KeyC') && (
+      (e.metaKey && !e.ctrlKey && !e.shiftKey)
+      || (e.ctrlKey && e.shiftKey && !e.metaKey)
+    );
+    var isCtrlInsert = e.ctrlKey && !e.altKey && !e.metaKey && !e.shiftKey && (k === 'Insert' || kc === 45);
+    return Boolean(isCopyChord || isCtrlInsert);
+  }
+
+  function isPasteShortcut(e) {
+    if (!e) return false;
+    var lower = typeof e.key === 'string' ? e.key.toLowerCase() : '';
+    var isModV = !e.altKey && (lower === 'v' || e.code === 'KeyV' || e.keyCode === 86)
+      && ((e.metaKey && !e.ctrlKey) || (e.ctrlKey && !e.metaKey));
+    var isShiftInsert = Boolean(e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key === 'Insert' || e.keyCode === 45));
+    return Boolean(isModV || isShiftInsert);
+  }
+
+  function extractExternalEditPayload(ext, currentValue, event) {
+    if (!ext) return '';
+    if (event && typeof event.inputType === 'string' && event.inputType.indexOf('delete') === 0) {
+      return '';
+    }
+    if (ext.value && event && typeof event.data === 'string' && event.data && currentValue === ext.value + event.data) {
+      return event.data;
+    }
+    var start = Math.max(0, Math.min(ext.start, ext.value.length));
+    var end = Math.max(start, Math.min(ext.end, ext.value.length));
+    var prefix = ext.value.slice(0, start);
+    var suffix = ext.value.slice(end);
+    if (
+      currentValue.length >= prefix.length + suffix.length
+      && currentValue.indexOf(prefix) === 0
+      && (suffix === '' || currentValue.slice(currentValue.length - suffix.length) === suffix)
+    ) {
+      var replaced = currentValue.slice(prefix.length, currentValue.length - suffix.length);
+      if (replaced) return replaced;
+    }
+    if (currentValue === ext.value) {
+      if (event && event.inputType === 'insertText' && typeof event.data === 'string') {
+        return event.data;
+      }
+      return '';
+    }
+    if (event && typeof event.data === 'string' && event.data) {
+      return event.data;
+    }
+    return currentValue;
+  }
+
+  function readClipboardPlainText(event) {
+    try {
+      return (event && event.clipboardData && typeof event.clipboardData.getData === 'function' && event.clipboardData.getData('text/plain')) || '';
+    } catch (_e) {
+      return '';
+    }
+  }
+
+  function isNativeFormInput(el) {
+    var tag = el && typeof el.tagName === 'string' ? el.tagName.toUpperCase() : '';
+    return tag === 'INPUT' || tag === 'TEXTAREA';
+  }
+
+  function isIgnorePasteElement(el) {
+    return Boolean(
+      el
+      && el.nodeType === 1
+      && typeof el.hasAttribute === 'function'
+      && el.hasAttribute('data-anymux-ignore-paste')
+      && el.getAttribute('data-anymux-ignore-paste') !== 'false'
+    );
+  }
+
+  function hasIgnorePasteHost(node) {
+    if (!node || typeof node.closest !== 'function') return false;
+    var ignored = node.closest('[data-anymux-ignore-paste]:not([data-anymux-ignore-paste="false"])');
+    return Boolean(ignored && ignored !== area && ignored !== termEl && (!hasTermEl || termEl.contains(ignored)));
+  }
+
+  function isEditableChildInsideTermEl(target) {
+    if (!target || target === area) return true;
+    var node = target.nodeType === 3 ? target.parentElement : target;
+    if (!node || node === area) return true;
+    if (!hasTermEl || node === termEl) return false;
+    if (isIgnorePasteElement(node) || hasIgnorePasteHost(node)) return true;
+    if (isNativeFormInput(node)) return true;
+    var editable = typeof node.closest === 'function' ? node.closest('input, textarea, [contenteditable]') : null;
+    if (editable) {
+      if (editable === area) return true;
+      if (editable === termEl) return false;
+      if (isNativeFormInput(editable)) return true;
+      if (typeof editable.getAttribute === 'function' && editable.getAttribute('contenteditable') === 'false') return false;
+      return true;
+    }
+    if (typeof node.matches === 'function' && node.matches('[contenteditable]')) {
+      return !node.getAttribute || node.getAttribute('contenteditable') !== 'false';
+    }
+    return Boolean(node.isContentEditable);
+  }
+
+  function isEditableChildEventInsideTermEl(event) {
+    var path = event && typeof event.composedPath === 'function' ? event.composedPath() : null;
+    if (path && path.length) {
+      for (var i = 0; i < path.length; i++) {
+        var cur = path[i];
+        if (!cur || cur === area) return true;
+        if (hasTermEl && cur === termEl) return false;
+        if (isIgnorePasteElement(cur)) return true;
+        if (cur.nodeType === 1 || cur.nodeType === 3) {
+          if (isEditableChildInsideTermEl(cur)) return true;
+          if (cur.nodeType === 1 && !isNativeFormInput(cur) && typeof cur.getAttribute === 'function' && cur.getAttribute('contenteditable') === 'false') {
+            return false;
+          }
+        }
+      }
+      return false;
+    }
+    return isEditableChildInsideTermEl(event && event.target);
+  }
 
   function isMobileNow() {
     return window.MobileUI ? window.MobileUI.isMobile() : window.innerWidth < 768;
@@ -2813,26 +3217,53 @@ function _installLegacyTerminalImeController(term, options) {
   }
 
   function sendCr() {
-    if (term._core && term._core.coreService) term._core.coreService.triggerDataEvent('\r', true);
-    else _sendTermData('\r');
+    if (term._core && term._core.coreService && typeof term._core.coreService.triggerDataEvent === 'function') {
+      term._core.coreService.triggerDataEvent('\r', true);
+    } else {
+      _sendTermData('\r');
+    }
   }
 
   function sendSeq(seq) {
-    if (term._core && term._core.coreService) term._core.coreService.triggerDataEvent(seq, true);
-    else _sendTermData(seq);
+    if (term._core && term._core.coreService && typeof term._core.coreService.triggerDataEvent === 'function') {
+      term._core.coreService.triggerDataEvent(seq, true);
+    } else {
+      _sendTermData(seq);
+    }
   }
 
   function resetBuffer(optsReset) {
     var force = optsReset && optsReset.force;
     var clearDom = !optsReset || optsReset.clearDom !== false;
     var clearDraft = !optsReset || optsReset.clearDraft !== false;
+    var preserveInterrupted = Boolean(optsReset && optsReset.preserveInterrupted);
+    var clearInterrupted = Boolean(optsReset && optsReset.clearInterrupted);
     if (!force && term._imeComposing) return;
+    externalSelection = null;
+    composingFromExternal = null;
+    if ((force || clearInterrupted) && !preserveInterrupted) interruptedComposition = null;
+    pendingInterruptedStale = null;
+    explicitCompositionEnd = false;
+    recentBeforeInsert = null;
+    if (force || clearDraft) lastSettledComp = null;
+    pendingCompositionCommit = '';
+    pendingCompositionValue = '';
+    pendingCompositionRaw = '';
+    pendingCompositionCorrected = false;
+    lastCompositionUpdate = '';
+    compBaseStr = '';
+    compBaseStart = 0;
+    compBaseEnd = 0;
     clearPendingFlush();
     clearMobileLineBreak();
-    clearPersistTimer();
     resetGen += 1;
     syncedValue = '';
+    if (clearDraft || force) {
+      clearedByExternalEmpty = false;
+      lastCommittedValue = '';
+    }
     if (clearDraft) {
+      clearPersistTimer();
       suspendedDraft = '';
       deletePersistedDraft();
     }
@@ -2868,26 +3299,266 @@ function _installLegacyTerminalImeController(term, options) {
     return true;
   }
 
-  function flushTextareaDiff(optsFlush) {
-    var fromComposition = Boolean(optsFlush && optsFlush.fromComposition);
-    if (disposed || term._imeComposing) return '';
-    var currentValue = area.value;
-    var delta = _diffTextareaValue(syncedValue, currentValue);
-    syncedValue = currentValue;
-    syncHelperPositions();
-    if (currentValue && currentValue.trim() && currentValue.length <= _LEGACY_DRAFT_MAX_CHARS) {
-      suspendedDraft = currentValue;
+  function persistDraftForValue(value) {
+    if (value && value.trim() && value.length <= _LEGACY_DRAFT_MAX_CHARS) {
+      suspendedDraft = value;
       schedulePersistDraft();
     } else {
       suspendedDraft = '';
       clearPersistTimer();
       deletePersistedDraft();
     }
+  }
+
+  function endsWithStr(str, suffix) {
+    if (!suffix) return true;
+    if (!str || str.length < suffix.length) return false;
+    return str.slice(str.length - suffix.length) === suffix;
+  }
+
+  function computeTextareaCommit(currentValue, optsCommit) {
+    var fromComp = Boolean(optsCommit && optsCommit.fromComposition);
+    var explicitCancel = Boolean(optsCommit && optsCommit.explicitCancel);
+    var compText = optsCommit && optsCommit.compositionText !== undefined ? optsCommit.compositionText : imeText;
+    var effectiveValue = currentValue;
+    var correctedDom = false;
+    var ext = composingFromExternal;
+    var eStart = ext ? Math.max(0, Math.min(ext.start, ext.value.length)) : 0;
+    var eEnd = ext ? Math.max(eStart, Math.min(ext.end, ext.value.length)) : 0;
+    var extPrefix = ext ? ext.value.slice(0, eStart) : '';
+    var extSuffix = ext ? ext.value.slice(eEnd) : '';
+    var extStalePreedit = (ext && lastCompositionUpdate) ? (extPrefix + lastCompositionUpdate + extSuffix) : '';
+    var bRawStart = (ext && ext.baseline) ? (typeof ext.baseStart === 'number' ? ext.baseStart : ext.baseline.length) : 0;
+    var bRawEnd = (ext && ext.baseline) ? (typeof ext.baseEnd === 'number' ? ext.baseEnd : ext.baseline.length) : 0;
+    var bStart = (ext && ext.baseline) ? Math.max(0, Math.min(bRawStart, ext.baseline.length)) : 0;
+    var bEnd = (ext && ext.baseline) ? Math.max(bStart, Math.min(bRawEnd, ext.baseline.length)) : 0;
+    var baselineStalePreedit = (ext && ext.baseline && lastCompositionUpdate)
+      ? (ext.baseline.slice(0, bStart) + lastCompositionUpdate + ext.baseline.slice(bEnd))
+      : '';
+
+    var untouchedCancel = (!fromComp || !compText) && (
+      ext
+        ? ((Boolean(ext.baseline) && currentValue === ext.baseline) || currentValue === ext.value)
+        : (currentValue === syncedValue)
+    );
+
+    if (!untouchedCancel && fromComp) {
+      if (ext && compText) {
+        var replacedExtValue = extPrefix + compText + extSuffix;
+        var appendedExtValue = ext.value ? (ext.value + compText) : '';
+        if (ext.baseline) {
+          var matchesExtCommit = (
+            currentValue === ext.value
+            || currentValue === ''
+            || currentValue === ext.baseline
+            || currentValue === replacedExtValue
+            || currentValue === compText
+            || (Boolean(appendedExtValue) && currentValue === appendedExtValue)
+            || (Boolean(extStalePreedit) && currentValue === extStalePreedit)
+            || (Boolean(baselineStalePreedit) && currentValue === baselineStalePreedit)
+          );
+          if (matchesExtCommit) {
+            effectiveValue = ext.baseline.slice(0, bStart) + compText + ext.baseline.slice(bEnd);
+            correctedDom = effectiveValue !== currentValue;
+          }
+        } else if (currentValue === '') {
+          effectiveValue = compText;
+          correctedDom = effectiveValue !== currentValue;
+        } else if (
+          currentValue === ext.value
+          || (Boolean(appendedExtValue) && currentValue === appendedExtValue)
+          || (Boolean(extStalePreedit) && currentValue === extStalePreedit)
+        ) {
+          effectiveValue = replacedExtValue;
+          correctedDom = effectiveValue !== currentValue;
+        }
+      } else if (lastCompositionUpdate) {
+        if (explicitCancel && ext && extStalePreedit && currentValue === extStalePreedit) {
+          effectiveValue = ext.baseline || ext.value;
+          correctedDom = effectiveValue !== currentValue;
+        } else {
+          var bStr = (ext && ext.baseline) ? ext.baseline : compBaseStr;
+          var sRawStart = ext && ext.baseline ? (typeof ext.baseStart === 'number' ? ext.baseStart : bStr.length) : compBaseStart;
+          var sRawEnd = ext && ext.baseline ? (typeof ext.baseEnd === 'number' ? ext.baseEnd : bStr.length) : compBaseEnd;
+          var sStart = Math.max(0, Math.min(sRawStart, bStr.length));
+          var sEnd = Math.max(sStart, Math.min(sRawEnd, bStr.length));
+          var basePrefix = bStr.slice(0, sStart);
+          var baseSuffix = bStr.slice(sEnd);
+          var stalePreeditValue = basePrefix + lastCompositionUpdate + baseSuffix;
+          if (currentValue === stalePreeditValue) {
+            if (explicitCancel) {
+              effectiveValue = bStr;
+              correctedDom = effectiveValue !== currentValue;
+            } else if (compText && compText !== lastCompositionUpdate) {
+              effectiveValue = basePrefix + compText + baseSuffix;
+              correctedDom = effectiveValue !== currentValue;
+            }
+          }
+        }
+      }
+    }
+
+    if (ext) {
+      if (!fromComp || !compText) {
+        if (ext.baseline && (effectiveValue === ext.baseline || effectiveValue === ext.value)) {
+          return {
+            delta: '',
+            nextValue: ext.baseline,
+            resetOnly: false,
+            correctedDom: correctedDom || effectiveValue !== ext.baseline,
+          };
+        }
+        if (effectiveValue === ext.value) {
+          return { delta: '', nextValue: '', resetOnly: true, correctedDom: correctedDom };
+        }
+        if (ext.value && !ext.baseline && effectiveValue.indexOf(ext.value) === 0 && effectiveValue.length > ext.value.length) {
+          return {
+            delta: effectiveValue.slice(ext.value.length),
+            nextValue: effectiveValue,
+            resetOnly: false,
+            correctedDom: correctedDom,
+          };
+        }
+      }
+      if (ext.baseline) {
+        return {
+          delta: _diffTextareaValue(ext.baseline, effectiveValue),
+          nextValue: effectiveValue,
+          resetOnly: false,
+          correctedDom: correctedDom,
+        };
+      }
+      return {
+        delta: extractExternalEditPayload(ext, effectiveValue, null),
+        nextValue: effectiveValue,
+        resetOnly: false,
+        correctedDom: correctedDom,
+      };
+    }
+    return {
+      delta: _diffTextareaValue(syncedValue, effectiveValue),
+      nextValue: effectiveValue,
+      resetOnly: false,
+      correctedDom: correctedDom,
+    };
+  }
+
+  function recordSettledComposition(info) {
+    lastSettledComp = {
+      kind: info.kind,
+      imeText: info.text || '',
+      settledValue: info.settledValue || '',
+      baseline: info.baseline || '',
+      preeditDom: info.preeditDom || '',
+      extDom: info.extDom || '',
+      hadExternal: Boolean(info.hadExternal),
+      extraStaleDoms: (Array.isArray(info.extraStaleDoms) && info.extraStaleDoms.length) ? info.extraStaleDoms : null,
+    };
+  }
+
+  function matchesSettledComposition(sc, val, event) {
+    if (!sc) return false;
+    return val === sc.settledValue
+      || (Boolean(sc.imeText) && val === sc.imeText)
+      || (Boolean(sc.preeditDom) && val === sc.preeditDom)
+      || (Boolean(sc.baseline) && val === sc.baseline && (sc.kind === 'cancel' || sc.hadExternal))
+      || (Boolean(sc.extDom) && val === sc.extDom && sc.hadExternal)
+      || (Array.isArray(sc.extraStaleDoms) && sc.extraStaleDoms.indexOf(val) !== -1)
+      || (event && event.inputType === 'deleteCompositionText' && (val === '' || (Boolean(sc.baseline) && val === sc.baseline)))
+      || (Boolean(sc.imeText) && event && event.data === sc.imeText && endsWithStr(val, sc.imeText));
+  }
+
+  function flushTextareaDiff(optsFlush) {
+    var fromComposition = Boolean(optsFlush && optsFlush.fromComposition);
+    if (disposed || term._imeComposing) return '';
+    clearedByExternalEmpty = false;
+    recentBeforeInsert = null;
+    pendingCompositionCommit = '';
+    var prevPendingVal = pendingCompositionValue;
+    var prevPendingRaw = pendingCompositionRaw;
+    var prevPendingCorrected = pendingCompositionCorrected;
+    pendingCompositionValue = '';
+    pendingCompositionRaw = '';
+    pendingCompositionCorrected = false;
+    var prevInterruptedStale = fromComposition ? pendingInterruptedStale : null;
+    pendingInterruptedStale = null;
+    var wasExplicitEnd = explicitCompositionEnd;
+    explicitCompositionEnd = false;
+    var prevExt = composingFromExternal;
+    var prevPreedit = lastCompositionUpdate;
+    var prevBase = (prevExt && prevExt.baseline) || compBaseStr || '';
+    var prevBaseStart = (prevExt && prevExt.baseline)
+      ? (typeof prevExt.baseStart === 'number' ? prevExt.baseStart : prevBase.length)
+      : compBaseStart;
+    var prevBaseEnd = (prevExt && prevExt.baseline)
+      ? (typeof prevExt.baseEnd === 'number' ? prevExt.baseEnd : prevBase.length)
+      : compBaseEnd;
+    var prevPreeditDom = '';
+    if (prevPreedit) {
+      var pStart = Math.max(0, Math.min(prevBaseStart, prevBase.length));
+      var pEnd = Math.max(pStart, Math.min(prevBaseEnd, prevBase.length));
+      prevPreeditDom = prevBase.slice(0, pStart) + prevPreedit + prevBase.slice(pEnd);
+    }
+    if (fromComposition && prevPendingCorrected && prevPendingVal && area.value === prevPendingRaw && area.value !== prevPendingVal) {
+      area.value = prevPendingVal;
+      moveCaretToEnd();
+    }
+    var currentValue = area.value;
+    var commit = computeTextareaCommit(currentValue, {
+      fromComposition: fromComposition,
+      explicitCancel: fromComposition && wasExplicitEnd && !imeText,
+    });
+    composingFromExternal = null;
+    lastCompositionUpdate = '';
+    compBaseStr = '';
+    compBaseStart = 0;
+    compBaseEnd = 0;
+    if (commit.resetOnly) {
+      lastCommittedValue = '';
+      resetBuffer({ clearDraft: false });
+      if (fromComposition) {
+        recordSettledComposition({
+          kind: 'cancel',
+          text: '',
+          settledValue: '',
+          baseline: prevBase,
+          preeditDom: prevPreeditDom,
+          extDom: (prevExt && prevExt.value) || '',
+          hadExternal: Boolean(prevExt),
+          extraStaleDoms: prevInterruptedStale,
+        });
+      }
+      return '';
+    }
+    if (commit.correctedDom && area.value !== commit.nextValue) {
+      area.value = commit.nextValue;
+      moveCaretToEnd();
+    }
+    var delta = commit.delta;
+    syncedValue = commit.nextValue;
+    syncHelperPositions();
+    persistDraftForValue(commit.nextValue);
+    lastCommittedValue = fromComposition && (delta || imeText) ? commit.nextValue : '';
+    if (fromComposition) {
+      recordSettledComposition({
+        kind: (delta || imeText) ? 'commit' : 'cancel',
+        text: imeText,
+        settledValue: commit.nextValue,
+        baseline: prevBase,
+        preeditDom: prevPreeditDom,
+        extDom: (prevExt && prevExt.value) || '',
+        hadExternal: Boolean(prevExt),
+        extraStaleDoms: prevInterruptedStale,
+      });
+    }
     if (!delta) return '';
     if (fromComposition && imeText) {
       imeSent = true;
     } else if (!fromComposition) {
       imeUntil = 0;
+      if (delta && !/^\x7f+$/.test(delta)) {
+        lastSettledComp = null;
+      }
     }
     inDiffEmit = true;
     try {
@@ -2942,6 +3613,201 @@ function _installLegacyTerminalImeController(term, options) {
     return payload;
   }
 
+  function matchesInterruptedComposition(ic, val) {
+    if (!ic) return false;
+    return val === ''
+      || (Boolean(ic.baseline) && val === ic.baseline)
+      || (Boolean(ic.domValue) && val === ic.domValue)
+      || (Boolean(ic.preeditDom) && val === ic.preeditDom);
+  }
+
+  function interruptCompositionForPaste() {
+    var prevDom = area.value || '';
+    var prevBase = (composingFromExternal && composingFromExternal.baseline) || syncedValue || compBaseStr || '';
+    var basePrefix = prevBase;
+    var baseSuffix = '';
+    var prevPreeditDom = '';
+    if (prevBase) {
+      var pRawStart = (composingFromExternal && composingFromExternal.baseline)
+        ? (typeof composingFromExternal.baseStart === 'number' ? composingFromExternal.baseStart : prevBase.length)
+        : compBaseStart;
+      var pRawEnd = (composingFromExternal && composingFromExternal.baseline)
+        ? (typeof composingFromExternal.baseEnd === 'number' ? composingFromExternal.baseEnd : prevBase.length)
+        : compBaseEnd;
+      var pStart = Math.max(0, Math.min(pRawStart, prevBase.length));
+      var pEnd = Math.max(pStart, Math.min(pRawEnd, prevBase.length));
+      basePrefix = prevBase.slice(0, pStart);
+      baseSuffix = prevBase.slice(pEnd);
+      if (lastCompositionUpdate) {
+        prevPreeditDom = basePrefix + lastCompositionUpdate + baseSuffix;
+      }
+    } else if (lastCompositionUpdate) {
+      prevPreeditDom = lastCompositionUpdate;
+    }
+    term._imeComposing = false;
+    if (helper) {
+      helper._isComposing = false;
+      if (helper._compositionView && helper._compositionView.classList) helper._compositionView.classList.remove('active');
+    }
+    resetBuffer({ force: true, clearDom: false, clearDraft: true });
+    if (prevDom || prevBase || prevPreeditDom) {
+      interruptedComposition = {
+        domValue: prevDom,
+        baseline: prevBase,
+        basePrefix: basePrefix,
+        baseSuffix: baseSuffix,
+        preeditDom: prevPreeditDom,
+      };
+    }
+  }
+
+  function prepareForFallbackPaste() {
+    if (disposed) return;
+    if (!term._imeComposing) {
+      flushPending();
+      resetBuffer({ preserveInterrupted: true });
+    } else {
+      interruptCompositionForPaste();
+      resetBuffer({ preserveInterrupted: true });
+    }
+    imeUntil = 0;
+    imeText = '';
+    imeSent = false;
+  }
+
+  function prepareBeforeXtermPaste(event) {
+    if (disposed || !hasXtermPasteHandler || !event || !event.clipboardData || event.defaultPrevented) {
+      return;
+    }
+    if (!term._imeComposing) {
+      flushPending();
+    } else if (readClipboardPlainText(event) !== '') {
+      interruptCompositionForPaste();
+    }
+    imeUntil = 0;
+    imeText = '';
+    imeSent = false;
+  }
+
+  function syncAfterPaste(event, optsSync) {
+    var allowPreventDefault = Boolean(optsSync && optsSync.allowPreventDefault);
+    if (allowPreventDefault && hasXtermPasteHandler && event && event.clipboardData && !event.defaultPrevented && typeof event.preventDefault === 'function') {
+      event.preventDefault();
+    }
+    if (disposed) return;
+    if (term._imeComposing) {
+      externalSelection = null;
+      composingFromExternal = null;
+      syncedValue = area.value || '';
+      syncHelperPositions();
+    } else {
+      resetBuffer({ preserveInterrupted: true });
+    }
+  }
+
+  function markExternalAreaState() {
+    if (disposed) return;
+    if (term._imeComposing) {
+      var prevBaseline = composingFromExternal ? composingFromExternal.baseline : syncedValue;
+      var prevBaseStart = composingFromExternal ? composingFromExternal.baseStart : compBaseStart;
+      var prevBaseEnd = composingFromExternal ? composingFromExternal.baseEnd : compBaseEnd;
+      if (area.value === '') {
+        composingFromExternal = {
+          value: '',
+          start: 0,
+          end: 0,
+          baseline: prevBaseline,
+          baseStart: prevBaseStart,
+          baseEnd: prevBaseEnd,
+        };
+        syncedValue = '';
+        syncHelperPositions();
+      } else {
+        var cLen = area.value.length;
+        var cStart = typeof area.selectionStart === 'number' ? Math.max(0, Math.min(area.selectionStart, cLen)) : 0;
+        var cEnd = typeof area.selectionEnd === 'number' ? Math.max(cStart, Math.min(area.selectionEnd, cLen)) : cLen;
+        composingFromExternal = {
+          value: area.value,
+          start: cStart,
+          end: cEnd,
+          baseline: prevBaseline,
+          baseStart: prevBaseStart,
+          baseEnd: prevBaseEnd,
+        };
+      }
+      return;
+    }
+    if ((pendingFromComposition || (helper && helper._isSendingComposition)) && pendingCompositionCommit) {
+      var committed = pendingCompositionCommit;
+      var committedDraft = pendingCompositionValue;
+      composingFromExternal = null;
+      pendingCompositionCommit = '';
+      pendingCompositionValue = '';
+      pendingCompositionRaw = '';
+      pendingCompositionCorrected = false;
+      pendingInterruptedStale = null;
+      explicitCompositionEnd = false;
+      lastCompositionUpdate = '';
+      compBaseStr = '';
+      compBaseStart = 0;
+      compBaseEnd = 0;
+      lastCommittedValue = committedDraft;
+      clearPendingFlush();
+      if (helper) helper._isSendingComposition = false;
+      syncedValue = committedDraft;
+      syncHelperPositions();
+      persistDraftForValue(committedDraft);
+      imeSent = true;
+      inDiffEmit = true;
+      try {
+        emitTerminalData(committed);
+      } finally {
+        inDiffEmit = false;
+      }
+    } else {
+      var preservedCancelledBaseline = Boolean(
+        composingFromExternal
+        && composingFromExternal.baseline
+        && !pendingCompositionCommit
+        && pendingCompositionValue === composingFromExternal.baseline
+      );
+      var baselineDraft = preservedCancelledBaseline ? composingFromExternal.baseline : '';
+      composingFromExternal = null;
+      pendingCompositionCommit = '';
+      pendingCompositionValue = '';
+      pendingCompositionRaw = '';
+      pendingCompositionCorrected = false;
+      pendingInterruptedStale = null;
+      explicitCompositionEnd = false;
+      lastCompositionUpdate = '';
+      compBaseStr = '';
+      compBaseStart = 0;
+      compBaseEnd = 0;
+      clearPendingFlush();
+      if (helper) helper._isSendingComposition = false;
+      if (preservedCancelledBaseline) {
+        lastCommittedValue = '';
+        syncedValue = baselineDraft;
+        syncHelperPositions();
+        persistDraftForValue(baselineDraft);
+      }
+    }
+    if (area.value === '') {
+      if (syncedValue && syncedValue.trim() && syncedValue.length <= _LEGACY_DRAFT_MAX_CHARS) {
+        suspendedDraft = syncedValue;
+        clearedByExternalEmpty = true;
+      }
+      if (syncedValue !== '' || externalSelection !== null) {
+        resetBuffer({ clearDom: false, clearDraft: false });
+      }
+    } else {
+      var len = area.value.length;
+      var start = typeof area.selectionStart === 'number' ? Math.max(0, Math.min(area.selectionStart, len)) : 0;
+      var end = typeof area.selectionEnd === 'number' ? Math.max(start, Math.min(area.selectionEnd, len)) : len;
+      externalSelection = { value: area.value, start: start, end: end };
+    }
+  }
+
   var patchedCleanups = [];
   if (helper) {
     var origCompositionStart = helper.compositionstart;
@@ -2952,14 +3818,59 @@ function _installLegacyTerminalImeController(term, options) {
     var origHelperKeydown = helper.keydown;
 
     helper.compositionstart = function () {
-      if (pendingFlushTimer !== null || this._isSendingComposition) {
+      interruptedComposition = null;
+      lastSettledComp = null;
+      recentBeforeInsert = null;
+      if (externalSelection && !term._imeComposing) {
+        pendingInterruptedStale = null;
+        explicitCompositionEnd = false;
+        pendingCompositionCommit = '';
+        pendingCompositionValue = '';
+        pendingCompositionRaw = '';
+        pendingCompositionCorrected = false;
+        composingFromExternal = {
+          value: externalSelection.value,
+          start: externalSelection.start,
+          end: externalSelection.end,
+          baseline: '',
+          baseStart: 0,
+          baseEnd: 0,
+        };
+        externalSelection = null;
+        clearPendingFlush();
+        this._isSendingComposition = false;
+        syncedValue = '';
+        syncHelperPositions();
+      } else if (pendingFlushTimer !== null || this._isSendingComposition) {
         var fromComp = pendingFromComposition || Boolean(this._isSendingComposition);
         clearPendingFlush();
         this._isSendingComposition = false;
         if (!term._imeComposing) flushTextareaDiff({ fromComposition: fromComp });
       }
+      pendingInterruptedStale = null;
+      explicitCompositionEnd = false;
+      pendingCompositionCommit = '';
+      pendingCompositionValue = '';
+      pendingCompositionRaw = '';
+      pendingCompositionCorrected = false;
       if (!term._imeComposing && area.value === '' && syncedValue !== '') {
         syncedValue = '';
+      }
+      lastCompositionUpdate = '';
+      lastCommittedValue = '';
+      if (composingFromExternal && !composingFromExternal.baseline) {
+        compBaseStr = '';
+        compBaseStart = 0;
+        compBaseEnd = 0;
+      } else {
+        compBaseStr = syncedValue;
+        var baseLen = syncedValue.length;
+        compBaseStart = typeof area.selectionStart === 'number'
+          ? Math.max(0, Math.min(area.selectionStart, baseLen))
+          : baseLen;
+        compBaseEnd = typeof area.selectionEnd === 'number'
+          ? Math.max(compBaseStart, Math.min(area.selectionEnd, baseLen))
+          : baseLen;
       }
       clearMobileLineBreak();
       imeSent = false;
@@ -2973,11 +3884,12 @@ function _installLegacyTerminalImeController(term, options) {
       }
       if (this._compositionView) {
         this._compositionView.textContent = '';
-        this._compositionView.classList.add('active');
+        if (this._compositionView.classList) this._compositionView.classList.add('active');
       }
     };
 
     helper.compositionupdate = function (e) {
+      lastCompositionUpdate = (e && e.data) || '';
       if (this._compositionView) this._compositionView.textContent = (e && e.data) || '';
       if (typeof this.updateCompositionElements === 'function') this.updateCompositionElements();
     };
@@ -2987,7 +3899,7 @@ function _installLegacyTerminalImeController(term, options) {
     };
 
     helper._finalizeComposition = function (waitForPropagation) {
-      if (this._compositionView) this._compositionView.classList.remove('active');
+      if (this._compositionView && this._compositionView.classList) this._compositionView.classList.remove('active');
       this._isComposing = false;
       term._imeComposing = false;
       if (waitForPropagation) {
@@ -3009,12 +3921,14 @@ function _installLegacyTerminalImeController(term, options) {
         if (e && (e.key === 'Enter' || e.keyCode === 13 || e.key === 'Backspace' || e.keyCode === 8)) {
           return false;
         }
-        if (e && (e.keyCode === 20 || e.keyCode === 229 || e.keyCode === 16 || e.keyCode === 17 || e.keyCode === 18)) {
+        if (e && (e.keyCode === 20 || e.keyCode === 229 || e.keyCode === 16 || e.keyCode === 17 || e.keyCode === 18
+          || e.keyCode === 91 || e.keyCode === 92 || e.keyCode === 93 || e.key === 'Meta' || isPasteShortcut(e))) {
           return false;
         }
         this._finalizeComposition(false);
       } else if (this._isSendingComposition) {
-        if (e && (e.keyCode === 20 || e.keyCode === 229 || e.keyCode === 16 || e.keyCode === 17 || e.keyCode === 18)) {
+        if (e && (e.keyCode === 20 || e.keyCode === 229 || e.keyCode === 16 || e.keyCode === 17 || e.keyCode === 18
+          || e.keyCode === 91 || e.keyCode === 92 || e.keyCode === 93 || e.key === 'Meta')) {
           return false;
         }
         this._finalizeComposition(false);
@@ -3046,10 +3960,212 @@ function _installLegacyTerminalImeController(term, options) {
         return false;
       }
       if (e && (e.inputType === 'insertFromPaste' || e.inputType === 'insertFromDrop')) {
+        resetBuffer({ preserveInterrupted: true });
+        return false;
+      }
+      var isCompInput = Boolean(e && (e.inputType === 'insertFromComposition' || e.inputType === 'deleteCompositionText'));
+      var beforeInsert = recentBeforeInsert;
+      recentBeforeInsert = null;
+      var hasMatchingBeforeInput = Boolean(
+        beforeInsert
+        && e
+        && e.inputType === 'insertText'
+        && beforeInsert.data === e.data
+        && (Date.now() - beforeInsert.at) <= 50
+      );
+      if (interruptedComposition && isCompInput && matchesInterruptedComposition(interruptedComposition, area.value)) {
+        clearPendingFlush();
+        if (helper) helper._isSendingComposition = false;
+        if (area.value !== syncedValue) {
+          area.value = syncedValue;
+          moveCaretToEnd();
+        }
+        syncHelperPositions();
         return false;
       }
       if (helper && helper._isSendingComposition) {
-        return false;
+        var isExplicitEdit = Boolean(
+          e
+          && e.inputType
+          && e.inputType !== 'insertFromComposition'
+          && e.inputType !== 'deleteCompositionText'
+        );
+        var isDuplicateInsertText = Boolean(
+          e
+          && e.inputType === 'insertText'
+          && !hasMatchingBeforeInput
+          && imeText
+          && e.data === imeText
+          && (
+            area.value === pendingCompositionValue
+            || area.value === imeText
+            || (Boolean(composingFromExternal) && area.value === composingFromExternal.value)
+          )
+        );
+        var isCompositionFollowup = (
+          isCompInput
+          || isDuplicateInsertText
+          || (!isExplicitEdit && (area.value === pendingCompositionValue || area.value === pendingCompositionRaw))
+        );
+        if (isCompositionFollowup) {
+          if (
+            e
+            && e.inputType === 'deleteCompositionText'
+            && pendingCompositionValue
+            && area.value !== pendingCompositionValue
+          ) {
+            area.value = pendingCompositionValue;
+            moveCaretToEnd();
+            pendingCompositionRaw = pendingCompositionValue;
+            pendingCompositionCorrected = false;
+          } else if (
+            pendingInterruptedStale
+            && pendingCompositionValue
+            && (area.value === '' || pendingInterruptedStale.indexOf(area.value) !== -1)
+          ) {
+            area.value = pendingCompositionValue;
+            moveCaretToEnd();
+            pendingCompositionRaw = pendingCompositionValue;
+            pendingCompositionCorrected = false;
+          } else if (isDuplicateInsertText && pendingCompositionValue && area.value !== pendingCompositionValue) {
+            area.value = pendingCompositionValue;
+            moveCaretToEnd();
+            pendingCompositionRaw = pendingCompositionValue;
+            pendingCompositionCorrected = false;
+          } else if (
+            e
+            && e.inputType === 'insertFromComposition'
+            && pendingCompositionValue
+            && imeText
+            && area.value === imeText
+            && pendingCompositionValue !== imeText
+            && endsWithStr(pendingCompositionValue, imeText)
+          ) {
+            pendingCompositionRaw = area.value;
+            pendingCompositionCorrected = true;
+          } else if (pendingCompositionCorrected && area.value === pendingCompositionValue) {
+            pendingCompositionRaw = pendingCompositionValue;
+            pendingCompositionCorrected = false;
+          } else if (pendingCompositionCorrected && ((e && e.inputType === 'insertFromComposition') || isDuplicateInsertText) && area.value !== pendingCompositionRaw) {
+            pendingCompositionRaw = area.value;
+          }
+          return false;
+        }
+        var rawBefore = pendingCompositionRaw;
+        var settledVal = pendingCompositionValue;
+        var settledDelta = pendingCompositionCommit;
+        var wasCorrected = pendingCompositionCorrected;
+        var preedit = lastCompositionUpdate;
+        var extBefore = composingFromExternal;
+        var prevInterruptedStale = pendingInterruptedStale;
+        pendingInterruptedStale = null;
+        explicitCompositionEnd = false;
+        var baseStr = (extBefore && extBefore.baseline) ? extBefore.baseline : compBaseStr;
+        var baseRawStart = extBefore && extBefore.baseline
+          ? (typeof extBefore.baseStart === 'number' ? extBefore.baseStart : baseStr.length)
+          : compBaseStart;
+        var baseRawEnd = extBefore && extBefore.baseline
+          ? (typeof extBefore.baseEnd === 'number' ? extBefore.baseEnd : baseStr.length)
+          : compBaseEnd;
+        var baseStart = Math.max(0, Math.min(baseRawStart, baseStr.length));
+        var baseEnd = Math.max(baseStart, Math.min(baseRawEnd, baseStr.length));
+        var rawPrefixWithPreedit = baseStr.slice(0, baseStart) + preedit;
+        var preeditDomFull = preedit ? (baseStr.slice(0, baseStart) + preedit + baseStr.slice(baseEnd)) : '';
+
+        composingFromExternal = null;
+        pendingCompositionCommit = '';
+        pendingCompositionValue = '';
+        pendingCompositionRaw = '';
+        pendingCompositionCorrected = false;
+        lastCompositionUpdate = '';
+        compBaseStr = '';
+        compBaseStart = 0;
+        compBaseEnd = 0;
+        clearPendingFlush();
+        helper._isSendingComposition = false;
+
+        var beforeWasUncorrected = Boolean(
+          hasMatchingBeforeInput
+          && wasCorrected
+          && beforeInsert.valueBefore === rawBefore
+          && beforeInsert.valueBefore !== settledVal
+        );
+        var isDirectInsertOntoSettled = Boolean(
+          !beforeWasUncorrected
+          && e
+          && e.inputType === 'insertText'
+          && typeof e.data === 'string'
+          && e.data
+          && area.value === (settledVal + e.data)
+        );
+        var alreadySettled = Boolean(
+          !beforeWasUncorrected
+          && (
+            isDirectInsertOntoSettled
+            || (
+              settledVal
+              && area.value.indexOf(settledVal) === 0
+              && !(rawBefore.length > settledVal.length && area.value.indexOf(rawBefore) === 0)
+            )
+          )
+        );
+        if (wasCorrected && settledVal !== rawBefore && !alreadySettled) {
+          if (rawBefore && area.value.indexOf(rawBefore) === 0 && area.value.length > rawBefore.length) {
+            area.value = settledVal + area.value.slice(rawBefore.length);
+            moveCaretToEnd();
+          } else if (extBefore) {
+            var extEdit = extractExternalEditPayload(extBefore, area.value, e);
+            if (extEdit) {
+              if (extBefore.baseline && typeof extBefore.baseEnd === 'number' && extBefore.baseEnd < extBefore.baseline.length) {
+                var extBaseStart = typeof extBefore.baseStart === 'number' ? extBefore.baseStart : 0;
+                var insPos = Math.max(0, Math.min(extBaseStart + (imeText ? imeText.length : 0), settledVal.length));
+                area.value = settledVal.slice(0, insPos) + extEdit + settledVal.slice(insPos);
+              } else {
+                area.value = settledVal + extEdit;
+              }
+              moveCaretToEnd();
+            } else if (e && typeof e.inputType === 'string' && e.inputType.indexOf('delete') === 0) {
+              area.value = e.inputType === 'deleteContentBackward' ? _popLastImeGrapheme(settledVal) : settledVal;
+              moveCaretToEnd();
+            }
+          } else if (preedit && area.value.indexOf(rawPrefixWithPreedit) === 0) {
+            var replacement = imeText || '';
+            area.value = baseStr.slice(0, baseStart) + replacement + area.value.slice(rawPrefixWithPreedit.length);
+            moveCaretToEnd();
+          }
+        } else if (!alreadySettled && prevInterruptedStale) {
+          for (var si = 0; si < prevInterruptedStale.length; si++) {
+            var staleItem = prevInterruptedStale[si];
+            if (staleItem && staleItem.length > settledVal.length && area.value.indexOf(staleItem) === 0 && area.value.length > staleItem.length) {
+              area.value = settledVal + area.value.slice(staleItem.length);
+              moveCaretToEnd();
+              break;
+            }
+          }
+        }
+        syncedValue = settledVal;
+        syncHelperPositions();
+        persistDraftForValue(settledVal);
+        lastCommittedValue = (settledDelta || imeText) ? settledVal : '';
+        recordSettledComposition({
+          kind: (settledDelta || imeText) ? 'commit' : 'cancel',
+          text: imeText,
+          settledValue: settledVal,
+          baseline: baseStr,
+          preeditDom: preeditDomFull,
+          extDom: (extBefore && extBefore.value) || '',
+          hadExternal: Boolean(extBefore),
+          extraStaleDoms: prevInterruptedStale,
+        });
+        if (settledDelta) {
+          if (imeText) imeSent = true;
+          inDiffEmit = true;
+          try {
+            emitTerminalData(settledDelta);
+          } finally {
+            inDiffEmit = false;
+          }
+        }
       }
       if (this._keyPressHandled) {
         if (area.value !== syncedValue) {
@@ -3059,6 +4175,90 @@ function _installLegacyTerminalImeController(term, options) {
         return false;
       }
       this._unprocessedDeadKey = false;
+      if (externalSelection) {
+        if (e && (e.inputType === 'insertFromComposition' || e.inputType === 'deleteCompositionText')) {
+          if (area.value !== externalSelection.value) {
+            resetBuffer();
+          }
+          return false;
+        }
+        var ext = externalSelection;
+        var currentValue = area.value;
+        clearPendingFlush();
+        if (helper) helper._isSendingComposition = false;
+        var payload = extractExternalEditPayload(ext, currentValue, e);
+        resetBuffer();
+        if (payload) {
+          imeUntil = 0;
+          imeText = '';
+          imeSent = false;
+          inDiffEmit = true;
+          try {
+            emitTerminalData(payload);
+          } finally {
+            inDiffEmit = false;
+          }
+          if (typeof this.cancel === 'function') this.cancel(e);
+          return true;
+        }
+        return false;
+      }
+      if (lastSettledComp) {
+        var isPostTimerDupInsertText = Boolean(
+          e
+          && e.inputType === 'insertText'
+          && !hasMatchingBeforeInput
+          && lastSettledComp.kind === 'commit'
+          && lastSettledComp.imeText
+          && e.data === lastSettledComp.imeText
+          && (syncedValue === lastSettledComp.settledValue || clearedByExternalEmpty)
+          && area.value !== (lastSettledComp.settledValue + e.data)
+          && (
+            area.value === lastSettledComp.settledValue
+            || area.value === lastSettledComp.imeText
+            || (
+              lastSettledComp.hadExternal
+              && (
+                area.value === lastSettledComp.extDom
+                || (lastSettledComp.extDom && area.value === (lastSettledComp.extDom + lastSettledComp.imeText))
+              )
+            )
+          )
+        );
+        if ((isCompInput && matchesSettledComposition(lastSettledComp, area.value, e)) || isPostTimerDupInsertText) {
+          var targetValue = clearedByExternalEmpty
+            ? (lastSettledComp.settledValue || '')
+            : syncedValue;
+          if (area.value !== targetValue) {
+            area.value = targetValue;
+            moveCaretToEnd();
+          }
+          syncedValue = area.value;
+          syncHelperPositions();
+          clearedByExternalEmpty = false;
+          return false;
+        }
+      }
+      if (
+        e
+        && e.inputType === 'insertFromComposition'
+        && imeSent
+        && imeUntil > Date.now()
+        && (
+          (imeText && area.value === imeText)
+          || (lastCommittedValue && area.value === lastCommittedValue)
+          || (imeText && e.data === imeText && endsWithStr(area.value, imeText))
+        )
+      ) {
+        if (lastCommittedValue && area.value !== lastCommittedValue) {
+          area.value = lastCommittedValue;
+          moveCaretToEnd();
+        }
+        syncedValue = area.value;
+        syncHelperPositions();
+        clearedByExternalEmpty = false;
+        return false;
+      }
       if (area.value !== syncedValue) {
         clearPendingFlush();
         if (helper) helper._isSendingComposition = false;
@@ -3081,7 +4281,14 @@ function _installLegacyTerminalImeController(term, options) {
   if (core && typeof core._keyDown === 'function') {
     var origKeyDown = core._keyDown;
     var patchedKeyDown = function (e) {
+      if (!isModifierOrCopyKey(e) && (!e || (e.keyCode !== 229 && e.key !== 'Process'))) {
+        recentBeforeInsert = null;
+      }
+      if (externalSelection && !term._imeComposing && !(helper && helper._isComposing) && !isModifierOrCopyKey(e)) {
+        resetBuffer();
+      }
       if (!term._imeComposing && !(helper && helper._isComposing) && (!e || (e.keyCode !== 229 && e.key !== 'Process'))) {
+        if (!isModifierOrCopyKey(e)) clearedByExternalEmpty = false;
         flushPending();
       }
       var result = origKeyDown.call(this, e);
@@ -3146,17 +4353,67 @@ function _installLegacyTerminalImeController(term, options) {
     });
   }
 
+  if (core && typeof core.paste === 'function') {
+    var origPaste = core.paste;
+    var patchedPaste = function (data) {
+      if (!disposed) {
+        if (!term._imeComposing) {
+          flushPending();
+        } else if (typeof data === 'string' && data !== '') {
+          interruptCompositionForPaste();
+        }
+        imeUntil = 0;
+        imeText = '';
+        imeSent = false;
+      }
+      var result = origPaste.call(this, data);
+      if (!disposed) {
+        if (term._imeComposing) {
+          externalSelection = null;
+          composingFromExternal = null;
+          syncedValue = area.value || '';
+          syncHelperPositions();
+        } else {
+          resetBuffer({ preserveInterrupted: true });
+        }
+      }
+      return result;
+    };
+    core.paste = patchedPaste;
+    patchedCleanups.push(function () {
+      if (core.paste === patchedPaste) core.paste = origPaste;
+    });
+  }
+
+  if (core && core._selectionService && typeof core._selectionService.onLinuxMouseSelection === 'function') {
+    var linuxSelDisp = core._selectionService.onLinuxMouseSelection(function () {
+      markExternalAreaState();
+    });
+    if (linuxSelDisp && typeof linuxSelDisp.dispose === 'function') {
+      patchedCleanups.push(function () { linuxSelDisp.dispose(); });
+    }
+  }
+
   function onBlur() {
+    if (!term._imeComposing && explicitCompositionEnd && (pendingFlushTimer !== null || pendingFromComposition || (helper && helper._isSendingComposition))) {
+      if (area.value === '' && pendingCompositionValue) {
+        area.value = pendingCompositionValue;
+      }
+      flushPending();
+    }
     term._imeComposing = false;
     if (helper) {
       helper._isComposing = false;
-      if (helper._compositionView) helper._compositionView.classList.remove('active');
+      if (helper._compositionView && helper._compositionView.classList) helper._compositionView.classList.remove('active');
     }
-    var snapshot = syncedValue || (area.value && area.value === syncedValue ? area.value : '');
+    var snapshot = syncedValue || (area.value && area.value === syncedValue ? area.value : '') || suspendedDraft;
     if (snapshot && snapshot.trim() && snapshot.length <= _LEGACY_DRAFT_MAX_CHARS) {
       suspendedDraft = snapshot;
       persistDraftNow(snapshot);
     }
+    imeUntil = 0;
+    imeText = '';
+    imeSent = false;
     resetBuffer({ force: true, clearDraft: false });
   }
 
@@ -3170,22 +4427,62 @@ function _installLegacyTerminalImeController(term, options) {
     }
   }
 
-  function onPaste() {
-    if (typeof queueMicrotask === 'function') {
-      queueMicrotask(function () {
-        if (!disposed && !term._imeComposing) resetBuffer();
-      });
-    }
+  function onPasteCapture(e) {
+    prepareBeforeXtermPaste(e);
+  }
+
+  function onPaste(e) {
+    syncAfterPaste(e, { allowPreventDefault: true });
   }
 
   function onStart() {
+    interruptedComposition = null;
+    lastSettledComp = null;
+    recentBeforeInsert = null;
     if (!helper) {
-      if (pendingFlushTimer !== null) {
+      if (externalSelection && !term._imeComposing) {
+        composingFromExternal = {
+          value: externalSelection.value,
+          start: externalSelection.start,
+          end: externalSelection.end,
+          baseline: '',
+          baseStart: 0,
+          baseEnd: 0,
+        };
+        externalSelection = null;
         clearPendingFlush();
-        flushTextareaDiff({ fromComposition: false });
-      }
-      if (!term._imeComposing && area.value === '' && syncedValue !== '') {
         syncedValue = '';
+        syncHelperPositions();
+      } else {
+        if (pendingFlushTimer !== null) {
+          clearPendingFlush();
+          flushTextareaDiff({ fromComposition: false });
+        }
+        if (!term._imeComposing && area.value === '' && syncedValue !== '') {
+          syncedValue = '';
+        }
+      }
+      pendingInterruptedStale = null;
+      explicitCompositionEnd = false;
+      pendingCompositionCommit = '';
+      pendingCompositionValue = '';
+      pendingCompositionRaw = '';
+      pendingCompositionCorrected = false;
+      lastCompositionUpdate = '';
+      lastCommittedValue = '';
+      if (composingFromExternal && !composingFromExternal.baseline) {
+        compBaseStr = '';
+        compBaseStart = 0;
+        compBaseEnd = 0;
+      } else {
+        compBaseStr = syncedValue;
+        var baseLen = syncedValue.length;
+        compBaseStart = typeof area.selectionStart === 'number'
+          ? Math.max(0, Math.min(area.selectionStart, baseLen))
+          : baseLen;
+        compBaseEnd = typeof area.selectionEnd === 'number'
+          ? Math.max(compBaseStart, Math.min(area.selectionEnd, baseLen))
+          : baseLen;
       }
       term._imeComposing = true;
     }
@@ -3194,14 +4491,146 @@ function _installLegacyTerminalImeController(term, options) {
     clearMobileLineBreak();
   }
 
+  function onUpdate(e) {
+    if (!helper) lastCompositionUpdate = (e && e.data) || '';
+  }
+
   function onEnd(e) {
     if (!helper) term._imeComposing = false;
+    explicitCompositionEnd = true;
     imeText = (e && e.data) || '';
     imeSent = false;
+    if (interruptedComposition) {
+      var ic = interruptedComposition;
+      if (!imeText && matchesInterruptedComposition(ic, area.value)) {
+        clearPendingFlush();
+        if (helper) helper._isSendingComposition = false;
+        if (area.value !== syncedValue) {
+          area.value = syncedValue;
+          moveCaretToEnd();
+        }
+        syncHelperPositions();
+        imeUntil = 0;
+        imeText = '';
+        imeSent = false;
+        return;
+      }
+      var interruptedCommitDom = (imeText && ic.baseline) ? (ic.basePrefix + imeText + ic.baseSuffix) : '';
+      var interruptedExtCommitDom = (imeText && ic.domValue && ic.domValue !== ic.baseline && ic.domValue !== ic.preeditDom)
+        ? (ic.domValue + imeText)
+        : '';
+      if (imeText) {
+        var staleList = [];
+        if (ic.domValue) staleList.push(ic.domValue);
+        if (ic.preeditDom && staleList.indexOf(ic.preeditDom) === -1) staleList.push(ic.preeditDom);
+        if (ic.baseline && staleList.indexOf(ic.baseline) === -1) staleList.push(ic.baseline);
+        if (interruptedCommitDom && staleList.indexOf(interruptedCommitDom) === -1) staleList.push(interruptedCommitDom);
+        if (interruptedExtCommitDom && staleList.indexOf(interruptedExtCommitDom) === -1) staleList.push(interruptedExtCommitDom);
+        pendingInterruptedStale = staleList.length ? staleList : null;
+        var isStaleCommitDom = (
+          area.value === ''
+          || area.value === syncedValue
+          || (Boolean(ic.baseline) && area.value === ic.baseline)
+          || (Boolean(ic.domValue) && area.value === ic.domValue)
+          || (Boolean(ic.preeditDom) && area.value === ic.preeditDom)
+          || (Boolean(interruptedCommitDom) && area.value === interruptedCommitDom)
+          || (Boolean(interruptedExtCommitDom) && area.value === interruptedExtCommitDom)
+        );
+        interruptedComposition = null;
+        if (isStaleCommitDom) {
+          area.value = syncedValue + imeText;
+          moveCaretToEnd();
+        }
+      } else {
+        interruptedComposition = null;
+        pendingInterruptedStale = null;
+      }
+    }
     imeUntil = Date.now() + imeGuardMs;
+    if (pendingFromComposition || (helper && helper._isSendingComposition)) {
+      if (!imeText) {
+        var commit = computeTextareaCommit(area.value, {
+          fromComposition: true,
+          compositionText: '',
+          explicitCancel: true,
+        });
+        if (composingFromExternal && composingFromExternal.baseline && commit.nextValue === composingFromExternal.baseline) {
+          var prevExt = composingFromExternal;
+          var prevPreedit = lastCompositionUpdate;
+          var baseline = prevExt.baseline;
+          var pRawStart = typeof prevExt.baseStart === 'number' ? prevExt.baseStart : baseline.length;
+          var pRawEnd = typeof prevExt.baseEnd === 'number' ? prevExt.baseEnd : baseline.length;
+          var pStart = Math.max(0, Math.min(pRawStart, baseline.length));
+          var pEnd = Math.max(pStart, Math.min(pRawEnd, baseline.length));
+          var preeditDom = prevPreedit ? (baseline.slice(0, pStart) + prevPreedit + baseline.slice(pEnd)) : '';
+          composingFromExternal = null;
+          lastCompositionUpdate = '';
+          lastCommittedValue = '';
+          compBaseStr = '';
+          compBaseStart = 0;
+          compBaseEnd = 0;
+          pendingCompositionRaw = '';
+          pendingCompositionCorrected = false;
+          clearPendingFlush();
+          if (helper) helper._isSendingComposition = false;
+          if (area.value !== baseline) area.value = baseline;
+          syncedValue = baseline;
+          moveCaretToEnd();
+          syncHelperPositions();
+          persistDraftForValue(baseline);
+          recordSettledComposition({
+            kind: 'cancel',
+            text: '',
+            settledValue: baseline,
+            baseline: baseline,
+            preeditDom: preeditDom,
+            extDom: prevExt.value || '',
+            hadExternal: true,
+          });
+          pendingCompositionCommit = '';
+          pendingCompositionValue = '';
+        } else if (composingFromExternal && commit.resetOnly) {
+          var prevResetExt = composingFromExternal;
+          var prevResetPreedit = lastCompositionUpdate;
+          resetBuffer({ clearDraft: false });
+          recordSettledComposition({
+            kind: 'cancel',
+            text: '',
+            settledValue: '',
+            baseline: '',
+            preeditDom: prevResetPreedit || '',
+            extDom: prevResetExt.value || '',
+            hadExternal: true,
+          });
+          pendingCompositionCommit = '';
+          pendingCompositionValue = '';
+          pendingCompositionRaw = '';
+          pendingCompositionCorrected = false;
+        } else {
+          pendingCompositionCommit = '';
+          pendingCompositionValue = commit.resetOnly ? '' : commit.nextValue;
+          pendingCompositionRaw = area.value;
+          pendingCompositionCorrected = Boolean(commit.correctedDom);
+        }
+      } else {
+        var commit = computeTextareaCommit(area.value, { fromComposition: true, compositionText: imeText });
+        pendingCompositionCommit = commit.delta;
+        pendingCompositionValue = commit.resetOnly ? '' : commit.nextValue;
+        pendingCompositionRaw = area.value;
+        pendingCompositionCorrected = Boolean(commit.correctedDom);
+      }
+    } else {
+      pendingCompositionCommit = '';
+      pendingCompositionValue = '';
+      pendingCompositionRaw = '';
+      pendingCompositionCorrected = false;
+    }
   }
 
   function onBeforeInput(e) {
+    if (!term._imeComposing && !(e && e.isComposing) && e && e.inputType === 'insertText' && typeof e.data === 'string' && e.data) {
+      recentBeforeInsert = { data: e.data, valueBefore: area.value, at: Date.now() };
+    }
     var isMobile = window.MobileUI ? window.MobileUI.isMobile() : window.innerWidth < 768;
     if (!isMobile || term._imeComposing || (e && e.isComposing)) return;
     var inputType = (e && e.inputType) || '';
@@ -3210,6 +4639,7 @@ function _installLegacyTerminalImeController(term, options) {
       if (e.cancelable) {
         e.preventDefault();
         if (!shouldSuppressData('\r')) {
+          if (externalSelection) resetBuffer();
           clearPendingFlush();
           if (helper) helper._isSendingComposition = false;
           flushTextareaDiff({ fromComposition: false });
@@ -3218,6 +4648,7 @@ function _installLegacyTerminalImeController(term, options) {
         }
         return;
       }
+      if (externalSelection) resetBuffer();
       mobileLineBreakUntil = Date.now() + 120;
       clearTimeout(mobileLineBreakTimer);
       mobileLineBreakTimer = setTimeout(function () {
@@ -3244,6 +4675,10 @@ function _installLegacyTerminalImeController(term, options) {
     if ((inputType === 'deleteContentBackward' || inputType === 'deleteWordBackward' || inputType === 'deleteSoftLineBackward')
       && area.value === ''
       && syncedValue === '') {
+      if (clearedByExternalEmpty) {
+        clearedByExternalEmpty = false;
+        if (restoreDraftBeforeFocus()) return;
+      }
       if (e.cancelable) e.preventDefault();
       clearPendingFlush();
       suspendedDraft = '';
@@ -3274,13 +4709,61 @@ function _installLegacyTerminalImeController(term, options) {
     persistDraftNow();
   }
 
+  function onElementPasteCapture(e) {
+    if (isEditableChildEventInsideTermEl(e)) {
+      var target = e && e.target;
+      if (target && target !== area && target !== termEl && e && e.bubbles !== false) {
+        var stopHost = target.nodeType === 1 ? target : target.parentElement;
+        if (stopHost && typeof stopHost.addEventListener === 'function') {
+          var cleanupStop = function () {
+            if (typeof stopHost.removeEventListener === 'function') {
+              stopHost.removeEventListener('paste', onStop);
+            }
+          };
+          var onStop = function (ev) {
+            if (ev === e) {
+              ev.stopPropagation();
+              cleanupStop();
+            }
+          };
+          stopHost.addEventListener('paste', onStop);
+          if (typeof queueMicrotask === 'function') {
+            queueMicrotask(cleanupStop);
+          } else if (typeof setTimeout === 'function') {
+            setTimeout(cleanupStop, 0);
+          }
+        }
+      }
+      return;
+    }
+    prepareBeforeXtermPaste(e);
+  }
+  function onElementPaste(e) {
+    if (isEditableChildEventInsideTermEl(e)) return;
+    syncAfterPaste(e, { allowPreventDefault: true });
+  }
+  function onElementContextMenu() {
+    markExternalAreaState();
+  }
+  function onElementMouseDown(e) {
+    if (e && e.button === 2) markExternalAreaState();
+  }
+
   area.addEventListener('blur', onBlur);
   area.addEventListener('focus', onFocus);
+  area.addEventListener('paste', onPasteCapture, true);
   area.addEventListener('paste', onPaste);
   area.addEventListener('compositionstart', onStart);
+  area.addEventListener('compositionupdate', onUpdate);
   area.addEventListener('compositionend', onEnd);
   area.addEventListener('beforeinput', onBeforeInput);
   area.addEventListener('keydown', onKeyDown, true);
+  if (hasTermEl) {
+    termEl.addEventListener('paste', onElementPasteCapture, true);
+    termEl.addEventListener('paste', onElementPaste);
+    termEl.addEventListener('contextmenu', onElementContextMenu);
+    termEl.addEventListener('mousedown', onElementMouseDown);
+  }
   document.addEventListener('visibilitychange', onVisibilityChange);
   window.addEventListener('pagehide', onPageHide);
 
@@ -3289,23 +4772,56 @@ function _installLegacyTerminalImeController(term, options) {
     normalizeInputData: normalizeInputData,
     shouldSuppressData: shouldSuppressData,
     restoreDraftBeforeFocus: restoreDraftBeforeFocus,
+    interruptForPaste: prepareForFallbackPaste,
     resetBuffer: resetBuffer,
     dispose: function () {
       if (disposed) return;
       disposed = true;
+      interruptedComposition = null;
+      pendingInterruptedStale = null;
+      explicitCompositionEnd = false;
+      lastSettledComp = null;
+      recentBeforeInsert = null;
+      var hadPending = Boolean(
+        term._imeComposing
+        || (helper && helper._isComposing)
+        || pendingFlushTimer !== null
+        || (helper && helper._isSendingComposition)
+      );
+      if (hadPending && area.value !== syncedValue) {
+        area.value = syncedValue;
+      }
+      if (hadPending || externalSelection || composingFromExternal) {
+        moveCaretToEnd();
+        syncHelperPositions();
+      }
       clearPendingFlush();
       clearMobileLineBreak();
       clearPersistTimer();
       clearDirectBackspaceTask();
       area.removeEventListener('blur', onBlur);
       area.removeEventListener('focus', onFocus);
+      area.removeEventListener('paste', onPasteCapture, true);
       area.removeEventListener('paste', onPaste);
       area.removeEventListener('compositionstart', onStart);
+      area.removeEventListener('compositionupdate', onUpdate);
       area.removeEventListener('compositionend', onEnd);
       area.removeEventListener('beforeinput', onBeforeInput);
       area.removeEventListener('keydown', onKeyDown, true);
+      if (hasTermEl) {
+        termEl.removeEventListener('paste', onElementPasteCapture, true);
+        termEl.removeEventListener('paste', onElementPaste);
+        termEl.removeEventListener('contextmenu', onElementContextMenu);
+        termEl.removeEventListener('mousedown', onElementMouseDown);
+      }
       document.removeEventListener('visibilitychange', onVisibilityChange);
       window.removeEventListener('pagehide', onPageHide);
+      term._imeComposing = false;
+      if (helper) {
+        helper._isComposing = false;
+        helper._isSendingComposition = false;
+        if (helper._compositionView && helper._compositionView.classList) helper._compositionView.classList.remove('active');
+      }
       for (var i = patchedCleanups.length - 1; i >= 0; i--) {
         patchedCleanups[i]();
       }
