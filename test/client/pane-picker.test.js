@@ -483,4 +483,259 @@ describe('PanePicker Scheme 1 desktop popover and mobile bottom sheet', () => {
     expect(wbCss).toMatch(/\.wb-pane-picker-overlay\.is-mobile-sheet\s+\.wb-pane-picker-box\s*>\s*\*\s*\{[^}]*flex-shrink:\s*0;/);
     expect(wbCss).toMatch(/\.wb-pane-picker-overlay\.is-mobile-sheet\s+\.wb-pane-picker-grid\s*\{[^}]*overflow-y:\s*visible;/);
   });
+
+  it('anchors cockpit side triggers outward, adapts to resize/scroll/rebuild/short viewports, and preserves closed-drawer snapshots', async () => {
+    const dom = makeDom({ width: 1440, height: 900, loadIcons: true });
+    const doc = dom.window.document;
+    Object.defineProperty(dom.window.HTMLElement.prototype, 'offsetHeight', {
+      configurable: true,
+      get() {
+        if (!this.classList?.contains('wb-pane-picker-popover')) return 0;
+        const hasAgents = this.querySelectorAll('.wb-pane-picker-agent-row').length > 0
+          && !this.querySelector('.wb-pane-picker-agents')?.hidden;
+        const hasMore = !this.querySelector('.wb-pane-picker-more-grid')?.hidden;
+        let h = 147;
+        if (hasAgents) h += 189; // 336 when 5 agents load
+        if (hasMore) h += 82;    // 418 when more grid expands
+        const rawMaxH = parseFloat(this.style?.maxHeight);
+        return Number.isFinite(rawMaxH) && rawMaxH > 0 ? Math.min(h, Math.round(rawMaxH)) : h;
+      },
+    });
+
+    const sampleAgents = [
+      { id: 'antigravity', label: 'Antigravity', bin: 'agy', icon: 'antigravity' },
+      { id: 'claude', label: 'Claude Code', bin: 'claude', icon: 'claude' },
+      { id: 'codex', label: 'Codex', bin: 'codex', icon: 'codex' },
+      { id: 'qoder', label: 'Qoder', bin: 'qodercli', icon: 'qoder' },
+      { id: 'dsh', label: 'DeepSeek', bin: 'dsh', icon: 'dsh' },
+    ];
+    let resolveAgents = null;
+    dom.window.Api = {
+      nodeUrl: (_s, p) => p,
+      get: vi.fn((url) => {
+        if (url.includes('/api/workspace/agents')) {
+          return new Promise((resolve) => { resolveAgents = resolve; });
+        }
+        return Promise.resolve({});
+      }),
+    };
+
+    // 1. Left cockpit wing add-slot with space on BOTH sides (left=320, right=504) must open to the RIGHT (512),
+    // reset old maxHeight before remeasuring, keep minimal upward nudge, and preserve snapshot when removed.
+    const leftLayout = doc.createElement('div');
+    leftLayout.className = 'seam-cockpit-layout wing-left';
+    const leftWing = doc.createElement('aside');
+    leftWing.className = 'seam-cockpit-wing';
+    const leftAdd = doc.createElement('button');
+    leftAdd.className = 'seam-wing-add-slot';
+    leftAdd.getBoundingClientRect = () => ({ left: 320, right: 504, top: 833, bottom: 882, width: 184, height: 49 });
+    leftWing.append(leftAdd);
+    leftLayout.append(leftWing);
+    doc.body.append(leftLayout);
+
+    const pLeft = openPanePicker(dom.window, { anchorEl: leftAdd, defaultDirection: 'standalone', allowStandalone: true });
+    const pop1 = doc.querySelector('.wb-pane-picker-popover');
+    expect(pop1.style.left).toBe('512px');
+    expect(pop1.style.top).toBe('741px');
+    expect(pop1.style.transform).toBe('');
+
+    await vi.waitFor(() => {
+      expect(typeof resolveAgents).toBe('function');
+    });
+    resolveAgents({ agents: sampleAgents });
+    await vi.waitFor(() => {
+      expect(pop1.querySelectorAll('.wb-pane-picker-agent-row')).toHaveLength(5);
+    });
+    expect(pop1.style.left).toBe('512px');
+    expect(pop1.style.top).toBe('552px');
+    expect(parseFloat(pop1.style.maxHeight)).toBeGreaterThanOrEqual(336);
+    expect(parseFloat(pop1.style.top) + pop1.offsetHeight).toBe(888);
+
+    // Expanding & collapsing More nudges smoothly without jumping or truncating height
+    const moreBtn = pop1.querySelector('.wb-pane-picker-more-btn');
+    moreBtn.click();
+    expect(pop1.style.top).toBe('470px');
+    expect(parseFloat(pop1.style.maxHeight)).toBeGreaterThanOrEqual(418);
+    expect(parseFloat(pop1.style.top) + pop1.offsetHeight).toBe(888);
+    moreBtn.click();
+    expect(pop1.style.top).toBe('552px');
+    expect(parseFloat(pop1.style.top) + pop1.offsetHeight).toBe(888);
+
+    // Detaching trigger with no replacement keeps snapshot instead of centering
+    leftAdd.remove();
+    moreBtn.click();
+    expect(pop1.style.left).toBe('512px');
+    expect(pop1.style.top).toBe('470px');
+    closeActivePanePicker(doc, { restoreFocus: false });
+    await expect(pLeft).resolves.toBeNull();
+    leftLayout.remove();
+
+    // 2. Threshold test (I1): right-wing slot at top=553 adjusts minimally by 1px (553 -> 552) at winH=900, no 296px jump
+    const rightLayout = doc.createElement('div');
+    rightLayout.className = 'seam-cockpit-layout';
+    const rightWing = doc.createElement('aside');
+    rightWing.className = 'seam-cockpit-wing';
+    const rightAdd = doc.createElement('button');
+    rightAdd.className = 'seam-wing-add-slot';
+    let rightRect = { left: 1180, right: 1432, top: 553, bottom: 593, width: 252, height: 40 };
+    rightAdd.getBoundingClientRect = () => rightRect;
+    rightWing.append(rightAdd);
+    rightLayout.append(rightWing);
+    doc.body.append(rightLayout);
+
+    const pRight = openPanePicker(dom.window, { anchorEl: rightAdd, defaultDirection: 'standalone', allowStandalone: true });
+    const pop2 = doc.querySelector('.wb-pane-picker-popover');
+    expect(pop2.style.left).toBe('900px');
+    expect(pop2.style.top).toBe('552px');
+
+    Object.defineProperty(dom.window, 'innerHeight', { value: 901, configurable: true });
+    dom.window.dispatchEvent(new dom.window.Event('resize'));
+    expect(pop2.style.top).toBe('553px');
+    Object.defineProperty(dom.window, 'innerHeight', { value: 900, configurable: true });
+
+    // I4: wing scroll updates position via rAF, self-scroll inside popover is ignored
+    const getRectSpy = vi.fn(() => rightRect);
+    rightAdd.getBoundingClientRect = getRectSpy;
+    getRectSpy.mockClear();
+    pop2.dispatchEvent(new dom.window.Event('scroll'));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(getRectSpy).not.toHaveBeenCalled();
+
+    rightRect = { left: 1180, right: 1432, top: 410, bottom: 450, width: 252, height: 40 };
+    rightWing.dispatchEvent(new dom.window.Event('scroll'));
+    await vi.waitFor(() => {
+      expect(pop2.style.top).toBe('410px');
+    });
+
+    closeActivePanePicker(doc, { restoreFocus: false });
+    await expect(pRight).resolves.toBeNull();
+    getRectSpy.mockClear();
+    rightWing.dispatchEvent(new dom.window.Event('scroll'));
+    dom.window.dispatchEvent(new dom.window.Event('resize'));
+    await new Promise((r) => setTimeout(r, 30));
+    expect(getRectSpy).not.toHaveBeenCalled();
+    rightLayout.remove();
+
+    // 3. Full-height empty cockpit add-rail centers vertically along rail (not pinned to top=52)
+    const emptyLayout = doc.createElement('div');
+    emptyLayout.className = 'seam-cockpit-layout';
+    const rail = doc.createElement('button');
+    rail.className = 'seam-wing-add-rail';
+    rail.getBoundingClientRect = () => ({ left: 1404, right: 1432, top: 52, bottom: 892, width: 28, height: 840 });
+    emptyLayout.append(rail);
+    doc.body.append(emptyLayout);
+
+    const pRail = openPanePicker(dom.window, { anchorEl: rail, defaultDirection: 'standalone', allowStandalone: true });
+    const pop3 = doc.querySelector('.wb-pane-picker-popover');
+    expect(pop3.style.left).toBe('1124px');
+    expect(parseFloat(pop3.style.top)).toBe(Math.round(52 + (840 - pop3.offsetHeight) / 2));
+    closeActivePanePicker(doc, { restoreFocus: false });
+    await expect(pRail).resolves.toBeNull();
+    emptyLayout.remove();
+
+    // 4. I3: Rebuilt trigger inside stage host adapts on resize, while closed .seam-edge-drawer freezes snapshot
+    const edgeStage = doc.createElement('div');
+    edgeStage.className = 'seam-edge-stage';
+    const edgeStrip = doc.createElement('div');
+    edgeStrip.className = 'seam-edge-strip';
+    const edgeBtn1 = doc.createElement('button');
+    edgeBtn1.className = 'seam-edge-add';
+    edgeBtn1.getBoundingClientRect = () => ({ left: 1408, right: 1432, top: 820, bottom: 844, width: 24, height: 24 });
+    edgeStrip.append(edgeBtn1);
+    edgeStage.append(edgeStrip);
+    doc.body.append(edgeStage);
+
+    const pEdge = openPanePicker(dom.window, { anchorEl: edgeBtn1, defaultDirection: 'standalone', allowStandalone: true });
+    const popEdge = doc.querySelector('.wb-pane-picker-popover');
+    expect(popEdge.style.left).toBe('1128px');
+
+    edgeBtn1.remove();
+    const edgeBtn2 = doc.createElement('button');
+    edgeBtn2.className = 'seam-edge-add';
+    edgeBtn2.getBoundingClientRect = () => ({ left: 968, right: 992, top: 820, bottom: 844, width: 24, height: 24 });
+    edgeStrip.append(edgeBtn2);
+    Object.defineProperty(dom.window, 'innerWidth', { value: 1000, configurable: true });
+    dom.window.dispatchEvent(new dom.window.Event('resize'));
+    expect(popEdge.style.left).toBe('688px');
+    closeActivePanePicker(doc, { restoreFocus: false });
+    await expect(pEdge).resolves.toBeNull();
+
+    Object.defineProperty(dom.window, 'innerWidth', { value: 1440, configurable: true });
+    const drawer = doc.createElement('aside');
+    drawer.className = 'seam-edge-drawer is-open';
+    const drawerSlot = doc.createElement('button');
+    drawerSlot.className = 'seam-wing-add-slot';
+    drawerSlot.getBoundingClientRect = () => ({ left: 1188, right: 1400, top: 520, bottom: 560, width: 212, height: 40 });
+    drawer.append(drawerSlot);
+    edgeStage.append(drawer);
+
+    const pDrawer = openPanePicker(dom.window, { anchorEl: drawerSlot, defaultDirection: 'standalone', allowStandalone: true });
+    const popDrawer = doc.querySelector('.wb-pane-picker-popover');
+    expect(popDrawer.style.left).toBe('908px');
+    // Closing drawer slides offscreen; snapshot stays frozen instead of drifting
+    drawer.classList.remove('is-open');
+    drawerSlot.getBoundingClientRect = () => ({ left: 1500, right: 1712, top: 520, bottom: 560, width: 212, height: 40 });
+    dom.window.dispatchEvent(new dom.window.Event('resize'));
+    expect(popDrawer.style.left).toBe('908px');
+    closeActivePanePicker(doc, { restoreFocus: false });
+    await expect(pDrawer).resolves.toBeNull();
+    edgeStage.remove();
+
+    // 5. I2: Short-viewport Deck stays strictly below cap (top>=90, maxH<=378), short Workplane shrinks below 200px cleanly
+    Object.defineProperty(dom.window, 'innerWidth', { value: 1440, configurable: true });
+    Object.defineProperty(dom.window, 'innerHeight', { value: 480, configurable: true });
+    const deckStage = doc.createElement('div');
+    deckStage.className = 'seam-deck-stage';
+    const deckCap = doc.createElement('button');
+    deckCap.className = 'seam-deck-add-cap';
+    deckCap.getBoundingClientRect = () => ({ left: 684, right: 756, top: 60, bottom: 84, width: 72, height: 24 });
+    deckStage.append(deckCap);
+    doc.body.append(deckStage);
+
+    const pDeck = openPanePicker(dom.window, { anchorEl: deckCap, defaultDirection: 'standalone', allowStandalone: true });
+    const popDeck = doc.querySelector('.wb-pane-picker-popover');
+    popDeck.querySelector('.wb-pane-picker-more-btn').click();
+    expect(parseFloat(popDeck.style.top)).toBe(90);
+    expect(parseFloat(popDeck.style.maxHeight)).toBe(378);
+    expect(parseFloat(popDeck.style.top) + popDeck.offsetHeight).toBeLessThanOrEqual(468);
+    closeActivePanePicker(doc, { restoreFocus: false });
+    await expect(pDeck).resolves.toBeNull();
+    deckStage.remove();
+
+    Object.defineProperty(dom.window, 'innerHeight', { value: 260, configurable: true });
+    const wpPill = doc.createElement('button');
+    wpPill.className = 'seam-wp-pill is-add';
+    wpPill.getBoundingClientRect = () => ({ left: 700, right: 724, top: 210, bottom: 234, width: 24, height: 24 });
+    doc.body.append(wpPill);
+
+    const pShortWp = openPanePicker(dom.window, { anchorEl: wpPill, defaultDirection: 'standalone', allowStandalone: true });
+    const popWp = doc.querySelector('.wb-pane-picker-popover');
+    expect(parseFloat(popWp.style.maxHeight)).toBe(152);
+    expect(parseFloat(popWp.style.top)).toBe(52);
+    expect(parseFloat(popWp.style.top) + popWp.offsetHeight).toBeLessThanOrEqual(204);
+    closeActivePanePicker(doc, { restoreFocus: false });
+    await expect(pShortWp).resolves.toBeNull();
+    wpPill.remove();
+
+    // 6. S1: Collapsing inline param row invalidates inflight suggestions request
+    Object.defineProperty(dom.window, 'innerHeight', { value: 900, configurable: true });
+    let resolveSlowPorts = null;
+    dom.window.Api.get = vi.fn((url) => {
+      if (url.includes('/api/ports')) return new Promise((resolve) => { resolveSlowPorts = resolve; });
+      if (url.includes('/api/workspace/agents')) return Promise.resolve({ agents: sampleAgents });
+      return Promise.resolve({});
+    });
+    const pSlow = openPanePicker(dom.window, { serverId: 'local', defaultDirection: 'horizontal' });
+    doc.querySelector('[data-picker-kind="browser"]').click();
+    await vi.waitFor(() => {
+      expect(typeof resolveSlowPorts).toBe('function');
+    });
+    doc.querySelector('.wb-pane-picker-param-close').click();
+    resolveSlowPorts({ byPane: { '%1': { ports: [4321], command: 'vite' } } });
+    await new Promise((r) => setTimeout(r, 20));
+    expect(doc.querySelector('.wb-pane-picker-param-row').hidden).toBe(true);
+    expect(doc.querySelector('.wb-pane-picker-suggestions').childElementCount).toBe(0);
+    closeActivePanePicker(doc, { restoreFocus: false });
+    await expect(pSlow).resolves.toBeNull();
+  });
 });

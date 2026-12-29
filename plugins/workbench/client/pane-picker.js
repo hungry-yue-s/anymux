@@ -308,64 +308,242 @@ async function populateSuggestions({ global, serverId, paneId, defaultCwd, param
   }
 }
 
-function positionPopover(global, box, anchorEl) {
+const STAGE_HOST_SELECTOR = '.seam-cockpit-layout, .seam-edge-stage, .seam-deck-stage, .seam-ribbon-wrap, .seam-workplane-viewport, .wb-stage';
+const SCROLL_CLIP_SELECTOR = '.seam-cockpit-wing, .seam-edge-drawer, .seam-ribbon-track, .seam-ribbon-mini-panes';
+const TRIGGER_SELECTOR_CANDIDATES = Object.freeze([
+  '.seam-wing-add-slot',
+  '.seam-wing-add-rail',
+  '.seam-edge-add',
+  '.seam-deck-add-cap',
+  '.seam-ribbon-add-col',
+  '.seam-ribbon-mini-add',
+  '.seam-wp-pill.is-add',
+  '[data-stage-action="add-pane"]',
+]);
+
+function normalizeAnchorRect(raw) {
+  if (!raw) return null;
+  const left = Number(raw.left) || 0;
+  const top = Number(raw.top) || 0;
+  const width = Number(raw.width) || 0;
+  const height = Number(raw.height) || 0;
+  if (!(width > 0 || height > 0)) return null;
+  const right = Number.isFinite(raw.right) ? raw.right : (left + width);
+  const bottom = Number.isFinite(raw.bottom) ? raw.bottom : (top + height);
+  return { left, top, right, bottom, width, height };
+}
+
+function classifyAnchorTrigger(anchorEl, rect, winW) {
+  const isSideTrigger = Boolean(
+    anchorEl.matches?.('.seam-wing-add-slot, .seam-wing-add-rail, .seam-edge-add, .seam-ribbon-add-col')
+    || anchorEl.closest?.('.seam-cockpit-wing, .seam-edge-strip, .seam-edge-drawer'),
+  );
+  if (isSideTrigger) {
+    let side;
+    if (anchorEl.closest?.('.seam-cockpit-layout.wing-left, .seam-cockpit-wing.wing-side-left')) {
+      side = 'left';
+    } else if (anchorEl.closest?.('.seam-cockpit-wing, .seam-cockpit-layout, .seam-edge-strip, .seam-edge-drawer, .seam-edge-stage')) {
+      side = 'right';
+    } else {
+      side = (rect.left + rect.width / 2) < winW / 2 ? 'left' : 'right';
+    }
+    return { placementKind: 'side', side };
+  }
+  const placementKind = anchorEl.matches?.('.seam-deck-add-cap') ? 'center-below' : 'vertical';
+  return { placementKind, side: null };
+}
+
+function captureAnchorMeta(anchorEl) {
+  if (!anchorEl) return null;
+  const stageHost = anchorEl.closest?.(STAGE_HOST_SELECTOR) || null;
+  const triggerSelector = TRIGGER_SELECTOR_CANDIDATES.find((sel) => anchorEl.matches?.(sel)) || null;
+  const fromEdgeDrawer = Boolean(anchorEl.closest?.('.seam-edge-drawer'));
+  return stageHost && triggerSelector ? { stageHost, triggerSelector, fromEdgeDrawer } : null;
+}
+
+function resolveAnchorMetrics(global, anchorEl) {
+  const winW = Number(global?.innerWidth || 1280);
+  const winH = Number(global?.innerHeight || 800);
+  if (!anchorEl?.isConnected || typeof anchorEl.getBoundingClientRect !== 'function') {
+    return null;
+  }
+  if (anchorEl.closest?.('.seam-edge-drawer:not(.is-open)')) {
+    return null;
+  }
+  const rect = normalizeAnchorRect(anchorEl.getBoundingClientRect());
+  if (!rect) return null;
+  const intersectsViewport = rect.right > 0 && rect.left < winW && rect.bottom > 0 && rect.top < winH;
+  if (!intersectsViewport) return null;
+  const scrollClip = anchorEl.closest?.(SCROLL_CLIP_SELECTOR);
+  const clipRect = scrollClip && typeof scrollClip.getBoundingClientRect === 'function'
+    ? normalizeAnchorRect(scrollClip.getBoundingClientRect())
+    : null;
+  if (clipRect) {
+    const visibleInClip = rect.right > clipRect.left && rect.left < clipRect.right
+      && rect.bottom > clipRect.top && rect.top < clipRect.bottom;
+    if (!visibleInClip) return null;
+  }
+  return {
+    rect,
+    ...classifyAnchorTrigger(anchorEl, rect, winW),
+  };
+}
+
+function findReplacementAnchor(global, state) {
+  const meta = state?.meta;
+  if (!meta?.stageHost?.isConnected || !meta.triggerSelector) return null;
+  if (meta.fromEdgeDrawer) {
+    const drawer = meta.stageHost.querySelector?.('.seam-edge-drawer');
+    if (drawer && !drawer.classList?.contains('is-open')) return null;
+  }
+  const candidate = meta.stageHost.querySelector?.(meta.triggerSelector);
+  if (!candidate) return null;
+  const metrics = resolveAnchorMetrics(global, candidate);
+  if (!metrics) return null;
+  return { el: candidate, metrics };
+}
+
+/**
+ * Resolve fresh anchor geometry when connected and visible; rebinds recreated stage triggers
+ * after view refreshes and keeps the last valid snapshot when detached or scrolled/slid offscreen.
+ */
+function inspectAnchorGeometry(global, anchorState) {
+  const el = anchorState?.el || null;
+  const prevSnapshot = anchorState?.snapshot || null;
+  const direct = resolveAnchorMetrics(global, el);
+  if (direct) {
+    return {
+      el,
+      meta: anchorState?.meta || captureAnchorMeta(el),
+      snapshot: direct,
+    };
+  }
+  if (!el?.isConnected) {
+    const rebound = findReplacementAnchor(global, anchorState);
+    if (rebound) {
+      return {
+        el: rebound.el,
+        meta: captureAnchorMeta(rebound.el) || anchorState?.meta || null,
+        snapshot: rebound.metrics,
+      };
+    }
+  }
+  return {
+    el,
+    meta: anchorState?.meta || null,
+    snapshot: prevSnapshot,
+  };
+}
+
+function positionPopover(global, box, anchorState) {
   const winW = Number(global?.innerWidth || 1280);
   const winH = Number(global?.innerHeight || 800);
   const topMargin = 52;
   const sideMargin = 10;
   const bottomMargin = 12;
+  const sideGap = 8;
+  const verticalGap = 6;
   const popW = Math.min(272, Math.max(236, winW - sideMargin * 2));
-  const rect = anchorEl?.isConnected && typeof anchorEl.getBoundingClientRect === 'function'
-    ? anchorEl.getBoundingClientRect()
-    : null;
-  const hasRect = Boolean(rect && (rect.width > 0 || rect.height > 0));
+  const maxAvailH = Math.max(0, winH - topMargin - bottomMargin);
 
   box.style.position = 'fixed';
-  if (!hasRect) {
-    const top = Math.max(topMargin, Math.min(84, Math.round(winH * 0.14)));
-    box.style.top = top + 'px';
-    box.style.left = Math.round(winW / 2) + 'px';
-    box.style.transform = 'translateX(-50%)';
-    box.style.maxHeight = Math.max(200, winH - top - bottomMargin) + 'px';
-    return;
+  box.style.transform = '';
+  // Reset any earlier maxHeight constraint before reading intrinsic layout height.
+  box.style.maxHeight = maxAvailH + 'px';
+  const measuredH = Math.min(box.offsetHeight || 280, maxAvailH);
+
+  const nextState = inspectAnchorGeometry(global, anchorState);
+  const snap = nextState.snapshot;
+
+  if (!snap) {
+    let top = Math.max(topMargin, Math.min(84, Math.round(winH * 0.14)));
+    if (top + measuredH > winH - bottomMargin) {
+      top = Math.max(topMargin, winH - bottomMargin - measuredH);
+    }
+    const maxH = Math.max(0, Math.min(maxAvailH, winH - top - bottomMargin));
+    box.style.left = Math.max(sideMargin, Math.round((winW - popW) / 2)) + 'px';
+    box.style.top = Math.round(top) + 'px';
+    box.style.maxHeight = Math.round(maxH) + 'px';
+    box.style.transformOrigin = 'top center';
+    return nextState;
   }
 
-  box.style.transform = '';
-  const maxAvailH = Math.max(200, winH - topMargin - bottomMargin);
-  const measuredH = Math.min(box.offsetHeight || 280, maxAvailH);
-  let left = rect.right - popW;
-  if (left < sideMargin) left = rect.left;
+  const { rect, placementKind, side } = snap;
+
+  if (placementKind === 'side') {
+    let left;
+    const rightCandidate = rect.right + sideGap;
+    const leftCandidate = rect.left - popW - sideGap;
+    if (side === 'left') {
+      if (rightCandidate + popW <= winW - sideMargin) {
+        left = rightCandidate;
+      } else if (leftCandidate >= sideMargin || (rect.left - sideMargin) > (winW - sideMargin - rect.right)) {
+        left = leftCandidate;
+      } else {
+        left = rightCandidate;
+      }
+    } else if (leftCandidate >= sideMargin) {
+      left = leftCandidate;
+    } else if (rightCandidate + popW <= winW - sideMargin || (winW - sideMargin - rect.right) > (rect.left - sideMargin)) {
+      left = rightCandidate;
+    } else {
+      left = leftCandidate;
+    }
+    left = Math.max(sideMargin, Math.min(left, winW - popW - sideMargin));
+
+    let top;
+    let originY;
+    const maxTop = Math.max(topMargin, winH - bottomMargin - measuredH);
+    if (rect.height > 120) {
+      top = Math.max(topMargin, Math.min(rect.top + (rect.height - measuredH) / 2, maxTop));
+      originY = 'center';
+    } else {
+      // Keep top-aligned and nudge upward minimally via maxTop instead of flipping above the trigger.
+      const topStart = Math.max(topMargin, rect.top);
+      top = Math.max(topMargin, Math.min(topStart, maxTop));
+      originY = top < topStart ? 'bottom' : 'top';
+    }
+
+    const maxH = Math.max(0, Math.min(maxAvailH, winH - bottomMargin - top));
+    const originX = left >= rect.right ? 'left' : 'right';
+    box.style.left = Math.round(left) + 'px';
+    box.style.top = Math.round(top) + 'px';
+    box.style.maxHeight = Math.round(maxH) + 'px';
+    box.style.transformOrigin = `${originX} ${originY}`;
+    return nextState;
+  }
+
+  let left;
+  if (placementKind === 'center-below') {
+    left = rect.left + (rect.width - popW) / 2;
+  } else {
+    left = (rect.left + rect.width / 2) >= winW / 2 ? (rect.right - popW) : rect.left;
+  }
   left = Math.max(sideMargin, Math.min(left, winW - popW - sideMargin));
 
-  const spaceBelow = winH - rect.bottom - bottomMargin;
-  const spaceAbove = rect.top - topMargin;
+  const availBelow = Math.max(0, winH - bottomMargin - (rect.bottom + verticalGap));
+  const availAbove = Math.max(0, (rect.top - verticalGap) - topMargin);
   let top;
-  if (spaceBelow >= measuredH || spaceBelow >= spaceAbove) {
-    top = Math.max(topMargin, rect.bottom + 6);
-    if (top + measuredH > winH - bottomMargin) {
-      top = Math.max(topMargin, winH - measuredH - bottomMargin);
-    }
+  let maxH;
+  let originY;
+  if (availBelow >= measuredH || availBelow >= availAbove) {
+    top = Math.max(topMargin, Math.min(rect.bottom + verticalGap, Math.max(topMargin, winH - bottomMargin)));
+    maxH = Math.max(0, Math.min(maxAvailH, winH - bottomMargin - top));
+    originY = 'top';
   } else {
-    top = Math.max(topMargin, rect.top - measuredH - 6);
+    maxH = Math.min(maxAvailH, availAbove);
+    top = Math.max(topMargin, rect.top - verticalGap - Math.min(measuredH, maxH));
+    originY = 'bottom';
   }
+
+  const originX = placementKind === 'center-below'
+    ? 'center'
+    : ((rect.left + rect.width / 2) >= winW / 2 ? 'right' : 'left');
   box.style.left = Math.round(left) + 'px';
   box.style.top = Math.round(top) + 'px';
-  box.style.maxHeight = Math.max(200, winH - top - bottomMargin) + 'px';
-}
-
-function clampPopoverBottom(global, box) {
-  const winH = Number(global?.innerHeight || 800);
-  const topMargin = 52;
-  const bottomMargin = 12;
-  const curTop = parseFloat(box.style.top);
-  if (!Number.isFinite(curTop)) return;
-  const h = box.offsetHeight || 0;
-  let nextTop = Math.max(topMargin, curTop);
-  if (h > 0 && nextTop + h > winH - bottomMargin) {
-    nextTop = Math.max(topMargin, winH - h - bottomMargin);
-  }
-  box.style.top = Math.round(nextTop) + 'px';
-  box.style.maxHeight = Math.max(200, winH - nextTop - bottomMargin) + 'px';
+  box.style.maxHeight = Math.round(maxH) + 'px';
+  box.style.transformOrigin = `${originX} ${originY}`;
+  return nextState;
 }
 
 function renderMobileSheet({
@@ -678,6 +856,43 @@ function renderDesktopPopover({
   const box = doc.createElement('div');
   box.className = 'wb-pane-picker-popover wb-pane-picker-box';
   box.setAttribute('role', 'dialog');
+  let anchorState = {
+    el: options.anchorEl || null,
+    meta: captureAnchorMeta(options.anchorEl || null),
+    snapshot: null,
+  };
+  let scrollRafId = null;
+  const cancelScrollReposition = () => {
+    if (scrollRafId == null) return;
+    if (typeof global.cancelAnimationFrame === 'function') global.cancelAnimationFrame(scrollRafId);
+    else global.clearTimeout?.(scrollRafId);
+    scrollRafId = null;
+  };
+  const reposition = () => {
+    if (closed || !box.isConnected) return;
+    anchorState = positionPopover(global, box, anchorState);
+  };
+  const onAncestorScroll = (event) => {
+    if (closed || !box.isConnected) return;
+    const target = event?.target;
+    if (!target || box.contains(target)) return;
+    const isDocScroll = target === doc || target === doc.documentElement || target === doc.body || target === global;
+    const activeEl = anchorState.el;
+    const hostEl = anchorState.meta?.stageHost;
+    const affectsAnchor = isDocScroll || (typeof target.contains === 'function' && (
+      activeEl?.isConnected
+        ? target.contains(activeEl)
+        : Boolean(hostEl?.isConnected && target.contains(hostEl))
+    ));
+    if (!affectsAnchor || scrollRafId != null) return;
+    const schedule = typeof global.requestAnimationFrame === 'function'
+      ? (cb) => global.requestAnimationFrame(cb)
+      : (cb) => global.setTimeout(cb, 0);
+    scrollRafId = schedule(() => {
+      scrollRafId = null;
+      reposition();
+    });
+  };
   const titleId = 'wb-pane-picker-title-' + Date.now();
   box.setAttribute('aria-labelledby', titleId);
 
@@ -801,7 +1016,7 @@ function renderDesktopPopover({
     moreGrid.hidden = !nextOpen;
     moreBtn.classList.toggle('is-open', nextOpen);
     moreBtn.setAttribute('aria-expanded', String(nextOpen));
-    clampPopoverBottom(global, box);
+    reposition();
   });
   iconBar.append(moreBtn);
 
@@ -849,7 +1064,7 @@ function renderDesktopPopover({
       dockList.hidden = !opening;
       dockToggle.setAttribute('aria-expanded', String(opening));
       toggleMeta.textContent = `${dockTabs.length} ${opening ? '▾' : '▸'}`;
-      clampPopoverBottom(global, box);
+      reposition();
     });
 
     for (const tab of dockTabs) {
@@ -975,7 +1190,7 @@ function renderDesktopPopover({
     }
     agentDivider.hidden = false;
     agentsWrap.hidden = false;
-    clampPopoverBottom(global, box);
+    reposition();
   }
 
   function needsInlineParam(kind) {
@@ -984,6 +1199,7 @@ function renderDesktopPopover({
   }
 
   function collapseParamRow({ focusLabel = false } = {}) {
+    suggestionToken += 1;
     currentKind = 'terminal';
     paramRow.hidden = true;
     paramInput.value = '';
@@ -991,6 +1207,7 @@ function renderDesktopPopover({
     suggestions.hidden = true;
     syncToolButtons();
     syncTitleHeadIcon();
+    reposition();
     if (focusLabel) labelInput.focus({ preventScroll: true });
   }
 
@@ -1028,14 +1245,16 @@ function renderDesktopPopover({
         spec,
         isClosedOrStale: () => closed || token !== suggestionToken,
       }).then(() => {
-        if (!closed) clampPopoverBottom(global, box);
+        if (!closed && token === suggestionToken) reposition();
       });
-      clampPopoverBottom(global, box);
+      reposition();
       if (focusInput) paramInput.focus({ preventScroll: true });
     } else {
+      suggestionToken += 1;
       paramInput.value = '';
       suggestions.replaceChildren();
       suggestions.hidden = true;
+      reposition();
       if (focusInput) labelInput.focus({ preventScroll: true });
     }
   }
@@ -1115,8 +1334,11 @@ function renderDesktopPopover({
   function close(result, closeOpts = {}) {
     if (closed) return;
     closed = true;
+    cancelScrollReposition();
     if (activeClosers.get(doc) === close) activeClosers.delete(doc);
     doc.removeEventListener('pointerdown', onOutsidePointerDown, true);
+    doc.removeEventListener('scroll', onAncestorScroll, true);
+    global.removeEventListener?.('resize', reposition);
     box.remove();
     const shouldRestoreFocus = closeOpts.restoreFocus !== false;
     if (shouldRestoreFocus && prevFocus && prevFocus.isConnected !== false && typeof prevFocus.focus === 'function') {
@@ -1192,8 +1414,10 @@ function renderDesktopPopover({
   }
 
   doc.body.append(box);
-  positionPopover(global, box, options.anchorEl);
+  reposition();
   doc.addEventListener('pointerdown', onOutsidePointerDown, true);
+  doc.addEventListener('scroll', onAncestorScroll, true);
+  global.addEventListener?.('resize', reposition);
 
   const initialFocus = !paramRow.hidden && explicitKind ? paramInput : labelInput;
   initialFocus.focus({ preventScroll: true });
