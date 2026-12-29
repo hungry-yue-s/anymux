@@ -179,6 +179,39 @@ private func testEndpointResolution() throws {
         ),
         "path outside base accepted"
     )
+
+    for allowedTerminal in ["/", "/index.html", "/terminal.html", "/terminal.html?pane=%250"] {
+        try expect(
+            PanelEndpointResolver.isAllowedTerminalDocument(
+                URL(string: "https://127.0.0.1:9443\(allowedTerminal)")!,
+                as: rootEndpoint
+            ),
+            "allowed terminal document rejected: \(allowedTerminal)"
+        )
+    }
+    for blockedTerminal in ["/login.html", "/p/preview/index.html", "/api/files/raw"] {
+        try expect(
+            !PanelEndpointResolver.isAllowedTerminalDocument(
+                URL(string: "https://127.0.0.1:9443\(blockedTerminal)")!,
+                as: rootEndpoint
+            ),
+            "non-terminal document accepted: \(blockedTerminal)"
+        )
+    }
+    try expect(
+        !PanelEndpointResolver.isAllowedTerminalDocument(
+            URL(string: "https://example.com/terminal.html")!, as: rootEndpoint
+        ),
+        "cross-origin terminal document accepted"
+    )
+    try expect(
+        PanelEndpointResolver.isAllowedTerminalDocument(
+            URL(string: "https://panel.test/base/terminal.html")!, as: baseEndpoint
+        ) && !PanelEndpointResolver.isAllowedTerminalDocument(
+            URL(string: "https://panel.test/base/login.html")!, as: baseEndpoint
+        ),
+        "base-path terminal document check failed"
+    )
 }
 
 private func testServiceStateParsing() throws {

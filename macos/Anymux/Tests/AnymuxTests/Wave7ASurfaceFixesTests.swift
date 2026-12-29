@@ -198,16 +198,28 @@ struct Wave7ASurfaceFixesTests {
             )
         }
 
-        // Finder copy non-image file with Finder icon TIFF -> paste text (never upload icon!)
+        // Finder copy non-image file with Finder icon TIFF -> local pastes path, remote falls back to text (never upload icon!)
         try expect(
             NativeTerminalSurface.decidePaste(
                 text: "readme.md",
                 files: [mdFile],
                 hasImageData: true,
                 html: nil,
-                allowUpload: true
+                allowUpload: true,
+                allowLocalPaths: true
+            ) == .pastePaths("/tmp/readme.md"),
+            "Finder copy of non-image file on local pane must paste path and never upload Finder TIFF icon"
+        )
+        try expect(
+            NativeTerminalSurface.decidePaste(
+                text: "readme.md",
+                files: [mdFile],
+                hasImageData: true,
+                html: nil,
+                allowUpload: true,
+                allowLocalPaths: false
             ) == .pasteText,
-            "Finder copy of non-image file must never upload Finder TIFF icon"
+            "Finder copy of non-image file on remote pane must fall back to text and never upload Finder TIFF icon"
         )
     }
 

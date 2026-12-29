@@ -39,7 +39,8 @@ else
 fi
 swiftc -target "$TARGET" -parse-as-library -swift-version 6 -I "$MODULES" \
   "$SOURCE/NativeTerminalView.swift" "$SOURCE/NativeTerminalWire.swift" \
-  "$SOURCE/NativeTerminalBridgePolicy.swift" "$SOURCE/PanelEndpoint.swift" \
+  "$SOURCE/NativeTerminalBridgePolicy.swift" "$SOURCE/TerminalFilePaste.swift" \
+  "$SOURCE/PanelEndpoint.swift" \
   "$SOURCE/FullscreenEscapeGuard.swift" "$SOURCE/NativeAppearanceConfig.swift" \
   "$PACKAGE/Tests/NativeTerminalSurfaceTests.swift" "${OBJECTS[@]}" \
   -o "$PROBE_DIR/surface-test"

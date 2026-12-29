@@ -9,6 +9,7 @@ final class NativeTerminalWorkspace {
         var connection: NativeTerminalConnection?
         var panes: [String: NativeTerminalViewport] = [:]
         var active = false
+        var isLocal = false
         var metrics: CGSize?
         var transitionTokens: [String: UInt64] = [:]
         var nextTransitionToken: UInt64 = 0
@@ -112,6 +113,7 @@ final class NativeTerminalWorkspace {
             return
         }
         let stream = Stream()
+        stream.isLocal = NativeTerminalBridgePolicy.isLocalStream(request, endpoint: endpoint.url)
         streams[id] = stream
         let store = webView.configuration.websiteDataStore.httpCookieStore
         Task { [weak self, weak stream] in
@@ -247,6 +249,7 @@ final class NativeTerminalWorkspace {
             return nil
         }
         pane.setVisibleAreas([])
+        pane.surface.allowLocalFilePaths = stream.isLocal
         pane.surface.onInput = { [weak stream] bytes in
             guard let stream, stream.active else { return false }
             return stream.connection?.sendInput(bytes, paneId: paneId) ?? false

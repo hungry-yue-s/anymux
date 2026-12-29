@@ -100,6 +100,7 @@ final class NativeTerminalSurface: TerminalView, @preconcurrency TerminalViewDel
     private var colorMode = Mode2031()
     private var lastReportedScheme: String?
     private var allowUpload = true
+    var allowLocalFilePaths = false
     private var snapshotHistoryLines = 0
     private var pendingScrollAnchor: (ratio: Double, cols: Int, historyLines: Int)?
     private var optionSelection = false
@@ -471,6 +472,8 @@ final class NativeTerminalSurface: TerminalView, @preconcurrency TerminalViewDel
     enum PasteDecision: Equatable {
         case uploadFiles([URL])
         case uploadImageData
+        case pastePaths(String)
+        case invalidPaths
         case pasteText
     }
 
@@ -479,26 +482,27 @@ final class NativeTerminalSurface: TerminalView, @preconcurrency TerminalViewDel
         files: [URL],
         hasImageData: Bool,
         html: String? = nil,
-        allowUpload: Bool
+        allowUpload: Bool,
+        allowLocalPaths: Bool = true
     ) -> PasteDecision {
-        guard allowUpload else { return .pasteText }
+        if !files.isEmpty {
+            switch TerminalFilePaste.resolve(
+                files: files,
+                text: text,
+                allowUpload: allowUpload,
+                allowLocalPaths: allowLocalPaths
+            ) {
+            case .images: return .uploadFiles(Array(files.prefix(10)))
+            case let .paths(paths): return .pastePaths(paths)
+            case .invalid: return .invalidPaths
+            case .text: return .pasteText
+            }
+        }
+        guard allowUpload, hasImageData else { return .pasteText }
         let lines = text.split(whereSeparator: \.isNewline)
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
             .filter { !$0.isEmpty }
 
-        if !files.isEmpty {
-            guard files.allSatisfy({ isImageFileURL($0) }) else {
-                // Non-image files from Finder still place a file-icon TIFF on NSPasteboard.
-                // Never upload that icon as an image.
-                return .pasteText
-            }
-            let matchesFiles = lines.isEmpty || lines.allSatisfy { line in
-                matchesPastedFile(line, files: files)
-            }
-            return matchesFiles ? .uploadFiles(files) : .pasteText
-        }
-
-        guard hasImageData else { return .pasteText }
         if lines.isEmpty { return .uploadImageData }
         if lines.count == 1, isSingleImageURL(lines[0], html: html) {
             return .uploadImageData
@@ -506,45 +510,20 @@ final class NativeTerminalSurface: TerminalView, @preconcurrency TerminalViewDel
         return .pasteText
     }
 
-    private static func isImageFileURL(_ url: URL) -> Bool {
-        let ext = url.pathExtension
-        guard !ext.isEmpty else { return false }
-        return UTType(filenameExtension: ext)?.conforms(to: .image) == true
-    }
-
-    private static func matchesPastedFile(_ line: String, files: [URL]) -> Bool {
-        let unquoted = line.trimmingCharacters(in: CharacterSet(charactersIn: "\"'"))
-        guard !unquoted.isEmpty else { return false }
-        let stripped = unquoted.hasPrefix("file://")
-            ? String(unquoted.dropFirst("file://".count))
-            : unquoted
-        let decoded = stripped.removingPercentEncoding ?? stripped
-        let candidateName = URL(fileURLWithPath: decoded).lastPathComponent
-        return files.contains { file in
-            let standardizedPath = file.standardizedFileURL.path
-            return file.lastPathComponent == unquoted
-                || file.lastPathComponent == candidateName
-                || file.path == unquoted
-                || file.path == decoded
-                || standardizedPath == decoded
-                || file.absoluteString == unquoted
-        }
-    }
-
     private static func isSingleImageURL(_ line: String, html: String?) -> Bool {
         guard !line.isEmpty, !line.contains(where: \.isWhitespace),
               let url = URL(string: line),
               let scheme = url.scheme?.lowercased() else { return false }
         if scheme == "file" {
-            return isImageFileURL(url)
+            return TerminalFilePaste.isImage(url)
         }
         guard scheme == "http" || scheme == "https", url.host != nil else { return false }
         if let html, !html.isEmpty {
             if htmlContainsImageSource(html, matching: line) { return true }
             let lowerHTML = html.lowercased()
-            return lowerHTML.contains("<img") && isImageFileURL(url)
+            return lowerHTML.contains("<img") && TerminalFilePaste.isImage(url)
         }
-        return isImageFileURL(url)
+        return TerminalFilePaste.isImage(url)
     }
 
     private static func htmlContainsImageSource(_ html: String, matching targetURL: String) -> Bool {
@@ -573,10 +552,22 @@ final class NativeTerminalSurface: TerminalView, @preconcurrency TerminalViewDel
         guard inputAllowed else { return }
         let board = NSPasteboard.general
         let text = board.string(forType: .string) ?? ""
-        let files = pastedFileURLs(board)
+        let files = TerminalFilePaste.urls(from: board)
         let hasImage = board.availableType(from: [.png, .tiff]) != nil
         let html = board.string(forType: .html)
-        switch Self.decidePaste(text: text, files: files, hasImageData: hasImage, html: html, allowUpload: allowUpload) {
+        switch Self.decidePaste(
+            text: text,
+            files: files,
+            hasImageData: hasImage,
+            html: html,
+            allowUpload: allowUpload,
+            allowLocalPaths: allowLocalFilePaths
+        ) {
+        case let .pastePaths(paths):
+            pasteText(paths, forceBracketedPaste: false)
+        case .invalidPaths:
+            NSSound.beep()
+            onInteraction?(.feedback(TerminalFilePaste.invalidPathFeedback))
         case let .uploadFiles(imageFiles):
             loadFiles(imageFiles)
         case .uploadImageData:
@@ -629,7 +620,7 @@ final class NativeTerminalSurface: TerminalView, @preconcurrency TerminalViewDel
     override func performDragOperation(_ sender: NSDraggingInfo) -> Bool {
         guard inputAllowed, allowUpload else { return false }
         let board = sender.draggingPasteboard
-        let files = pastedFileURLs(board)
+        let files = Array(TerminalFilePaste.urls(from: board).prefix(10))
         if !files.isEmpty { loadFiles(files); return true }
         switch readImageData(board) {
         case let .ready(bytes):
@@ -642,11 +633,6 @@ final class NativeTerminalSurface: TerminalView, @preconcurrency TerminalViewDel
         case .unavailable:
             return false
         }
-    }
-
-    private func pastedFileURLs(_ board: NSPasteboard) -> [URL] {
-        let values = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
-        return Array(values.prefix(10))
     }
 
     private enum ImageDataResult {

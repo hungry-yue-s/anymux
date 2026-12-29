@@ -28,6 +28,14 @@ swiftc \
 codesign --force --sign "$IDENTITY" "$TEST_BINARY" >/dev/null
 "$TEST_BINARY"
 
+PASTE_TEST_BINARY="$TEST_DIRECTORY/terminal-file-paste-test"
+swiftc -parse-as-library -swift-version 6 \
+  "$PACKAGE_DIR/Sources/Anymux/TerminalFilePaste.swift" \
+  "$PACKAGE_DIR/Tests/TerminalFilePasteTests.swift" \
+  -o "$PASTE_TEST_BINARY"
+codesign --force --sign "$IDENTITY" "$PASTE_TEST_BINARY" >/dev/null
+"$PASTE_TEST_BINARY" "$PROJECT_DIR/plugins/terminal/client/vendor/xterm/xterm.js"
+
 TERMINAL_TEST_BINARY="$TEST_DIRECTORY/native-terminal-self-test"
 swiftc -parse-as-library \
   "$PACKAGE_DIR/Sources/Anymux/NativeTerminalWire.swift" \

@@ -131,6 +131,7 @@ struct PanelWebView: NSViewRepresentable {
         configuration.websiteDataStore = model.usesIsolatedWebData ? .nonPersistent() : .default()
 
         let webView = PanelWKWebView(frame: .zero, configuration: configuration)
+        webView.panelEndpoint = model.endpoint.url
         webView.navigationDelegate = context.coordinator
         webView.uiDelegate = context.coordinator
         webView.allowsMagnification = true
@@ -740,6 +741,9 @@ struct PanelWebView: NSViewRepresentable {
             unprivilegedRole: PanelWebViewRole? = nil
         ) -> WKWebView {
             let child = PanelWKWebView(frame: .zero, configuration: configuration)
+            if unprivilegedRole == nil {
+                child.panelEndpoint = endpoint.url
+            }
             child.navigationDelegate = self
             child.uiDelegate = self
             child.allowsMagnification = true
@@ -824,12 +828,17 @@ struct PanelWebView: NSViewRepresentable {
 
 @MainActor
 final class PanelWKWebView: WKWebView {
+    var panelEndpoint: URL?
+
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
         guard !isUnprivilegedContent else {
             return super.performKeyEquivalent(with: event)
         }
         let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
+        if modifiers == .command, key == "v", pasteFinderFiles(isRepeat: event.isARepeat) {
+            return true
+        }
         let commandOnly = modifiers.contains(.command) &&
             !modifiers.contains(.option) && !modifiers.contains(.control)
         let isPaneShortcut = commandOnly &&
@@ -843,6 +852,58 @@ final class PanelWKWebView: WKWebView {
             return true
         }
         return super.performKeyEquivalent(with: event)
+    }
+
+    private func pasteFinderFiles(isRepeat: Bool) -> Bool {
+        guard !isUnprivilegedContent,
+              let responder = window?.firstResponder as? NSView, responder.isDescendant(of: self),
+              let panelEndpoint, let host = panelEndpoint.host, PanelEndpointResolver.isLoopback(host),
+              let url, PanelEndpointResolver.isAllowedTerminalDocument(url, as: panelEndpoint) else {
+            return false
+        }
+        let board = NSPasteboard.general
+        guard board.availableType(from: [.fileURL]) != nil,
+              let prepared = TerminalFilePaste.prepare(
+                  files: TerminalFilePaste.urls(from: board),
+                  text: board.string(forType: .string) ?? ""
+              ) else {
+            return false
+        }
+        if isRepeat { return true }
+        let change = board.changeCount
+        // WebKit hides Finder paths. Forward this keystroke only to a focused xterm on a
+        // local node, keeping normal WebKit paste available to editors, images, and remotes.
+        callAsyncJavaScript(
+            TerminalFilePaste.webPasteScript,
+            arguments: [
+                "paths": prepared.paths ?? "",
+                "page": url.absoluteString,
+                "isAllImages": prepared.isAllImages,
+                "invalidFeedback": TerminalFilePaste.invalidPathFeedback,
+            ],
+            in: nil,
+            in: .page
+        ) { [weak self, weak responder] result in
+            guard let self, let responder,
+                  self.window?.firstResponder === responder,
+                  self.url == url,
+                  NSPasteboard.general.changeCount == change else { return }
+            guard case let .success(value) = result, let status = value as? String else {
+                NSSound.beep()
+                return
+            }
+            switch status {
+            case "pasted", "abort":
+                break
+            case "invalid":
+                NSSound.beep()
+            case "fallback":
+                NSApp.sendAction(#selector(NSText.paste(_:)), to: responder, from: self)
+            default:
+                NSSound.beep()
+            }
+        }
+        return true
     }
 
     private func dispatchPaneShortcut(key: String, shift: Bool) {

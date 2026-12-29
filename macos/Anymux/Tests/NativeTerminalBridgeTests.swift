@@ -26,6 +26,23 @@ struct NativeTerminalBridgeTests {
         precondition(NativeTerminalBridgePolicy.request("wss://panel.example.test/ws/window-stream/@9?protocol=1", endpoint: secure) != nil)
         precondition(NativeTerminalBridgePolicy.request("ws://panel.example.test/ws/window-stream/@9?protocol=1",
                                                        endpoint: URL(string: "http://panel.example.test")!) == nil)
+
+        let localReq = NativeTerminalBridgePolicy.request(local, endpoint: panel)!
+        let explicitLocalReq = NativeTerminalBridgePolicy.request(
+            "ws://127.0.0.1:7682/n/local/ws/window-stream/@2?protocol=1",
+            endpoint: panel
+        )!
+        let remoteReq = NativeTerminalBridgePolicy.request(hub, endpoint: panel)!
+        let nonLoopbackReq = NativeTerminalBridgePolicy.request(
+            "wss://panel.example.test/ws/window-stream/@9?protocol=1",
+            endpoint: secure
+        )!
+        let traversalReq = URLRequest(url: URL(string: "ws://127.0.0.1:7682/ws/window-stream/../../n/remote-1/ws/window-stream/@2")!)
+        precondition(NativeTerminalBridgePolicy.isLocalStream(localReq, endpoint: panel))
+        precondition(NativeTerminalBridgePolicy.isLocalStream(explicitLocalReq, endpoint: panel))
+        precondition(!NativeTerminalBridgePolicy.isLocalStream(remoteReq, endpoint: panel))
+        precondition(!NativeTerminalBridgePolicy.isLocalStream(nonLoopbackReq, endpoint: secure))
+        precondition(!NativeTerminalBridgePolicy.isLocalStream(traversalReq, endpoint: panel))
         let cookie = HTTPCookie(properties: [.domain: "panel.example.test", .path: "/n/r1",
             .name: "session", .value: "bench", .secure: "TRUE"])!
         precondition(NativeTerminalBridgePolicy.cookies([cookie], for: URL(string: "wss://panel.example.test/n/r1/ws")!) == "session=bench")

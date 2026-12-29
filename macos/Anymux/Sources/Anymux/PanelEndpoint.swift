@@ -285,6 +285,26 @@ enum PanelEndpointResolver {
         return allowed.contains(candidate.path.isEmpty ? "/" : candidate.path)
     }
 
+    static func isAllowedTerminalDocument(_ candidate: URL, as endpoint: URL) -> Bool {
+        guard isSameOrigin(candidate, as: endpoint) else { return false }
+        let endpointPath = endpoint.path.isEmpty ? "/" : endpoint.path
+        let baseDirectory: String
+        if endpoint.hasDirectoryPath {
+            baseDirectory = endpointPath.hasSuffix("/") ? endpointPath : endpointPath + "/"
+        } else {
+            let parent = (endpointPath as NSString).deletingLastPathComponent
+            baseDirectory = parent == "/" ? "/" : parent + "/"
+        }
+        let candidatePath = candidate.path.isEmpty ? "/" : candidate.path
+        let allowed = Set([
+            endpointPath,
+            baseDirectory,
+            baseDirectory + "index.html",
+            baseDirectory + "terminal.html",
+        ])
+        return candidatePath != baseDirectory + "login.html" && allowed.contains(candidatePath)
+    }
+
     private static func effectivePort(for components: URLComponents) -> Int? {
         if let port = components.port { return port }
         switch components.scheme?.lowercased() {

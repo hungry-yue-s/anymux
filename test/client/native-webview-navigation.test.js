@@ -111,4 +111,17 @@ describe('macOS native WebView navigation', () => {
     expect(source).toContain('pasteboard.setData(data, forType: .png)');
     expect(previewSource).toContain('clipboard.postMessage({ pngBase64');
   });
+
+  it('guards Finder file paste interception to privileged local terminal documents', () => {
+    const keyEqStart = source.indexOf('override func performKeyEquivalent');
+    expect(keyEqStart).toBeGreaterThan(-1);
+    const keyEqBody = source.slice(keyEqStart, source.indexOf('private func pasteFinderFiles'));
+    const unprivGuard = keyEqBody.indexOf('guard !isUnprivilegedContent');
+    const pasteCall = keyEqBody.indexOf('pasteFinderFiles(');
+    expect(unprivGuard).toBeGreaterThan(-1);
+    expect(pasteCall).toBeGreaterThan(unprivGuard);
+    expect(source).toContain('if unprivilegedRole == nil {\n                child.panelEndpoint = endpoint.url\n            }');
+    expect(source).toContain('PanelEndpointResolver.isLoopback(host)');
+    expect(source).toContain('PanelEndpointResolver.isAllowedTerminalDocument(url, as: panelEndpoint)');
+  });
 });

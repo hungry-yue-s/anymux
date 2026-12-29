@@ -27,6 +27,18 @@ enum NativeTerminalBridgePolicy {
         return request
     }
 
+    static func isLocalStream(_ request: URLRequest, endpoint: URL) -> Bool {
+        guard let url = request.url,
+              let endpointHost = endpoint.host,
+              let requestHost = url.host,
+              PanelEndpointResolver.isLoopback(endpointHost),
+              PanelEndpointResolver.isLoopback(requestHost) else {
+            return false
+        }
+        let path = url.standardized.path
+        return path.hasPrefix("/ws/window-stream/") || path.hasPrefix("/n/local/ws/window-stream/")
+    }
+
     static func cookies(_ cookies: [HTTPCookie], for socket: URL) -> String? {
         guard let host = socket.host?.lowercased() else { return nil }
         let path = socket.path
