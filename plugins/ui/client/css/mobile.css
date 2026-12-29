@@ -161,6 +161,10 @@
     --ms-content-pad-right:max(16px,env(safe-area-inset-right,0px));
     padding:var(--ms-content-pad-top) var(--ms-content-pad-right) calc(16px + env(safe-area-inset-bottom,0px)) var(--ms-content-pad-left);
   }
+  .ms-app .ms-content:has(> .tabs),
+  .status-standalone .ms-app .ms-content:has(> .tabs) { padding-top:0; }
+  .ms-app .ms-content:has(> .tabs) > :first-child { margin-top:var(--ms-content-pad-top,20px)!important; }
+  .status-standalone .ms-app .ms-content:has(> .tabs) > :first-child { margin-top:var(--ms-content-pad-top,16px)!important; }
   .ms-app.mode-terminal .ms-content.terminal-mode { height:auto; padding:0; overflow:hidden; }
   .ms-app .terminal-stage,.ms-app .terminal-stage .terminal-view { height:100%; min-height:0; max-width:100%; }
   .ms-app .terminal-stage .terminal-container { padding:4px 8px; }
@@ -412,7 +416,7 @@
   .mobile-server-operations>div { position:absolute; z-index:35; right:0; top:48px; min-width:160px; display:grid; gap:4px; padding:8px; border:1px solid var(--workspace-line-strong); border-radius:var(--radius-float,12px); background:color-mix(in srgb,var(--workspace-panel) 84%,transparent); backdrop-filter:blur(16px) saturate(160%); -webkit-backdrop-filter:blur(16px) saturate(160%); box-shadow:var(--ui-shadow-md); }
   html[data-color-scheme="light"] .mobile-server-operations>div { background:color-mix(in srgb,var(--workspace-panel) 88%,rgba(255,255,255,.24)); }
   .ms-app .tabs {
-    position:sticky; top:calc(-1 * var(--ms-content-pad-top,20px)); z-index:20;
+    position:sticky; top:0; z-index:20;
     display:flex; flex-wrap:nowrap; gap:4px;
     margin:0 calc(-1 * var(--ms-content-pad-right,16px)) 20px calc(-1 * var(--ms-content-pad-left,16px));
     padding:8px var(--ms-content-pad-right,16px) 8px var(--ms-content-pad-left,16px);
@@ -496,7 +500,7 @@
   .ms-mobile-account-card .workspace-missing-actions .ms-btn.danger { width:100%; min-height:46px; justify-content:center; }
   .ms-terminal-reset-actions { display:flex; flex-wrap:wrap; gap:8px; }
   .ms-terminal-reset-actions .ms-btn { flex:1 1 auto; }
-  .status-standalone .ms-app .tabs { top:calc(-1 * var(--ms-content-pad-top,16px)); }
+  .status-standalone .ms-app .tabs { top:0; }
   .ms-app .tab,.mobile-settings-nav button { flex:1 0 auto; min-height:44px; padding:8px 12px; border:0; border-radius:12px; background:none; color:var(--workspace-muted); font:inherit; font-size:13px; text-align:center; white-space:nowrap; }
   .ms-app .tab.active,.mobile-settings-nav button[aria-current="page"] { color:var(--workspace-accent); background:var(--workspace-hover); box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--workspace-accent) 45%,transparent); font-weight:600; }
   html:is([data-wallpaper-active],[data-native-transparency],[data-backdrop-active]) .ms-app .tabs {

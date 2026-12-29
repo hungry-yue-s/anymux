@@ -3666,7 +3666,7 @@ describe('MsApp Phase 1 mobile shell navigation, in-place host switching, settin
     }
   });
 
-  it('W3-CODEX-L5: mobile host selection drains multi-sentinel AnymuxBackStack via Router.go before committing destination hash', async () => {
+  it('W3-CODEX-L5: mobile host selection drains multi-sentinel AnymuxBackStack via Router.go, truncates forward sentinels, and cancels stale pending switch', async () => {
     const ctx = loadStatusShell();
     try {
       const { win, MsApp, Store, Router, document } = ctx;
@@ -3676,39 +3676,100 @@ describe('MsApp Phase 1 mobile shell navigation, in-place host switching, settin
       Store.setRoute({ name: 'terminal', params: { serverId: 'local' } });
       Router.start();
 
-      const order = [];
-      let pendingSentinels = 2;
+      // Test multi-sentinel drain through MsApp -> Router.go with real win.history state
+      let pendingSentinels = 0;
+      let pendingDrain = null;
+      let suppressPop = 0;
+      const stack = [];
+      win.addEventListener('popstate', () => {
+        if (suppressPop > 0) {
+          suppressPop -= 1;
+          if (suppressPop === 0 && pendingDrain) {
+            const fn = pendingDrain;
+            pendingDrain = null;
+            fn();
+          }
+        }
+      });
       win.AnymuxBackStack = {
+        push(entry) {
+          stack.push(entry.id);
+          win.history.pushState({ __anymuxBack: entry.id }, '');
+          return true;
+        },
+        remove(id) {
+          const idx = stack.indexOf(id);
+          if (idx >= 0) { stack.splice(idx, 1); pendingSentinels += 1; }
+          return true;
+        },
         drainBeforeNavigation(fn) {
-          order.push(`drain:start:${pendingSentinels}`);
-          pendingSentinels = 1;
-          order.push(`drain:end:${pendingSentinels}`);
+          if (pendingDrain) {
+            const prev = pendingDrain;
+            pendingDrain = () => { prev(); win.AnymuxBackStack.drainBeforeNavigation(fn); };
+            return;
+          }
+          if (pendingSentinels > 1) {
+            const count = pendingSentinels;
+            pendingSentinels = 0;
+            suppressPop += 1;
+            pendingDrain = fn;
+            win.history.go(-count);
+            return;
+          }
           fn();
         },
         consumePendingSentinel() {
           if (pendingSentinels <= 0) return false;
           pendingSentinels -= 1;
-          order.push('consume');
           return true;
         },
       };
+
+      const order = [];
       const closeWsSpy = vi.spyOn(win.AppShell, 'closeMobileWorkspaceSheet').mockImplementation(() => {
         order.push('close:ws');
+        win.AnymuxBackStack.remove('ws-sheet');
       });
       const closeHostSpy = vi.spyOn(win.AppShell, 'closeMobileHostSheet').mockImplementation(() => {
         order.push('close:host');
+        win.AnymuxBackStack.remove('host-sheet');
       });
 
-      const node = document.createElement('button');
-      node.dataset.serverId = 'api-linux';
-      const initialHistoryLen = win.history.length;
-      await MsApp._handleAction('mobile-workspace-select-host', node);
+      win.AnymuxBackStack.push({ id: 'ws-sheet' });
+      win.AnymuxBackStack.push({ id: 'host-sheet' });
 
-      expect(order).toEqual(['close:ws', 'close:host', 'drain:start:2', 'drain:end:1', 'consume']);
+      // Rapidly trigger switching to api-linux, then immediately switch back to current host ('local')
+      const staleNode = document.createElement('button');
+      staleNode.dataset.serverId = 'api-linux';
+      const localNode = document.createElement('button');
+      localNode.dataset.serverId = 'local';
+      await MsApp._handleAction('mobile-workspace-select-host', staleNode);
+      await MsApp._handleAction('mobile-workspace-select-host', localNode);
+      await new Promise((r) => win.setTimeout(r, 40));
+
+      expect(win.location.hash).toBe('#/terminal/local');
+      expect(win.history.state ?? null).toBeNull();
+
+      // Now select api-linux with 2 open overlays -> unwinds 2 sentinels cleanly and navigates via hash commit
+      win.AnymuxBackStack.push({ id: 'ws-sheet' });
+      win.AnymuxBackStack.push({ id: 'host-sheet' });
+      order.length = 0;
+      await MsApp._handleAction('mobile-workspace-select-host', staleNode);
+      await new Promise((r) => win.setTimeout(r, 40));
+
+      expect(order).toEqual(['close:ws', 'close:host']);
       expect(win.location.hash).toBe('#/terminal/api-linux');
-      expect(win.history.length).toBe(initialHistoryLen);
+      expect(win.history.state ?? null).toBeNull();
       expect(closeWsSpy).toHaveBeenCalledWith({ restoreFocus: false });
       expect(closeHostSpy).toHaveBeenCalledWith({ restoreFocus: false });
+
+      // Back -> terminal/local, Forward -> terminal/api-linux (zero forward sentinel residue)
+      win.history.back();
+      await new Promise((r) => win.setTimeout(r, 40));
+      expect(win.location.hash).toBe('#/terminal/local');
+      win.history.forward();
+      await new Promise((r) => win.setTimeout(r, 40));
+      expect(win.location.hash).toBe('#/terminal/api-linux');
     } finally {
       ctx.win.close();
     }

@@ -520,4 +520,76 @@ describe('roaming-settings.js progressive 4-step wizard', () => {
     expect(urlInput.selectionStart).toBe(6);
     expect(urlInput.selectionEnd).toBe(11);
   });
+
+  it('patches mobile hero URL, badge, latency, CA actions, and guide toggle in place on successful refresh while form control is focused', async () => {
+    win = new JSDOM('<div id="view"></div>', { url: 'about:blank', runScripts: 'outside-only' }).window;
+    Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
+    win.MobileUI = { isMobile: () => true };
+    const currentStatus = sampleStatus({
+      network: { primaryIp: '192.168.1.20', allLanIps: ['192.168.1.20'], directUrl: 'https://192.168.1.20:7681/', primaryIpAllowed: true },
+      ca: { exists: false, fingerprint: '', leafValidForIp: false, leafExpiresAt: null },
+      relay: { pagesUrl: 'https://old.example/', allowCidrs: ['10.0.0.0/8'], siteDir: '/tmp/relay-site', siteRenderedAt: 0, siteStale: false },
+    });
+    const nextStatus = sampleStatus({
+      network: { primaryIp: '192.168.1.99', allLanIps: ['192.168.1.99'], directUrl: 'https://192.168.1.99:7681/', primaryIpAllowed: false },
+      ca: { exists: true, fingerprint: 'FF:EE:DD', leafValidForIp: true, leafExpiresAt: '2027-12-21T00:00:00.000Z' },
+      relay: { pagesUrl: 'https://old.example/', allowCidrs: ['10.0.0.0/8'], siteDir: '/tmp/relay-site', siteRenderedAt: 0, siteStale: false },
+    });
+    let resolveNext = null;
+    let firstFetch = true;
+    win.Api = {
+      get: vi.fn((path) => {
+        if (path !== '/api/roaming/status') return Promise.resolve({});
+        if (firstFetch) {
+          firstFetch = false;
+          return Promise.resolve(currentStatus);
+        }
+        return new Promise((resolve) => { resolveNext = resolve; });
+      }),
+      put: vi.fn(async () => currentStatus),
+      post: vi.fn(async () => ({ items: [] })),
+    };
+    win.AppShell = { toast: vi.fn() };
+    win.eval(slotsSource);
+    win.eval(qrSource);
+    win.eval(settingsSource);
+
+    const sec = win.PanelSlots.settingsSections.get('roaming');
+    const view = win.document.getElementById('view');
+    view.innerHTML = sec.render();
+    await sec.mount(view);
+
+    // Open wizard & focus input before refresh succeeds
+    view.querySelector('.roaming-host-wizard-fold').open = true;
+    const cidrInput = view.querySelector('#roam-allow-cidrs');
+    cidrInput.focus();
+    cidrInput.value = '172.16.0.0/12';
+
+    expect(view.querySelector('[data-roam-mobile-hero-slot="1"] .roam-mobile-url').textContent).toBe('https://192.168.1.20:7681/');
+    expect(view.querySelector('[data-roam-action="download-ca"]')).toBeNull();
+
+    view.querySelector('[data-roam-action="refresh"]').click();
+    resolveNext(nextStatus);
+    await vi.waitFor(() => expect(view.querySelector('[data-roam-action="download-ca"]')).not.toBeNull());
+
+    // Mobile hero updated in place (URL + badge + latency + CA download + guide listener) while focused input preserved
+    expect(view.querySelector('[data-roam-mobile-hero-slot="1"] .roam-mobile-url').textContent).toBe('https://192.168.1.99:7681/');
+    expect(view.querySelector('[data-roam-mobile-hero-slot="1"]').textContent).toContain('需放行网段');
+    expect(view.querySelector('[data-roam-latency="1"]').textContent).toMatch(/ms$/);
+    expect(view.querySelector('#roam-allow-cidrs')).toBe(cidrInput);
+    expect(win.document.activeElement).toBe(cidrInput);
+    expect(cidrInput.value).toBe('172.16.0.0/12');
+
+    // Re-bound toggle listener still persists mobileCaGuideOpen across subsequent in-place refreshes
+    const guide = view.querySelector('[data-roam-mobile-ca-guide]');
+    guide.open = true;
+    guide.dispatchEvent(new win.Event('toggle'));
+    view.querySelector('[data-roam-action="refresh"]').click();
+    resolveNext({
+      ...nextStatus,
+      network: { primaryIp: '192.168.1.100', allLanIps: ['192.168.1.100'], directUrl: 'https://192.168.1.100:7681/' },
+    });
+    await vi.waitFor(() => expect(view.querySelector('[data-roam-mobile-hero-slot="1"] .roam-mobile-url').textContent).toBe('https://192.168.1.100:7681/'));
+    expect(view.querySelector('[data-roam-mobile-ca-guide]').open).toBe(true);
+  });
 });

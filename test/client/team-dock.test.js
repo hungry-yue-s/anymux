@@ -1207,4 +1207,69 @@ describe('orchestration-ui listener cleanup, Tab focus trap, Escape yield & loca
     expect(orchCss).toContain('padding: 10px max(12px, env(safe-area-inset-right, 0px)) 10px max(12px, env(safe-area-inset-left, 0px));');
     expect(orchCss).toContain('padding: 7px max(10px, env(safe-area-inset-right, 0px)) 7px max(10px, env(safe-area-inset-left, 0px));');
   });
+
+  it('blocks silent @all fallback when selected target worker disappears during passive refresh', async () => {
+    const mobileUiSrc = readFileSync(resolve('plugins/ui/client/js/mobile-ui.js'), 'utf8');
+    const { win, doc } = bootTeamDockDom();
+    Object.defineProperty(win, 'innerWidth', { get: () => 390, configurable: true });
+    win.eval(mobileUiSrc);
+
+    const fetchSpy = vi.fn(async () => ({ ok: true, text: async () => '{}' }));
+    win.fetch = fetchSpy;
+
+    const worker1 = {
+      id: 'w1',
+      name: 'worker-alpha',
+      parent_pane_id: '%94',
+      pane_id: '%201',
+      agent_type: 'claude',
+      state: 'running',
+      unread_attention: 1,
+      agentStatus: { status: 'running', updatedAt: 1000 },
+      created_at: 10,
+    };
+    win.TeamDock.setSnapshot({ workers: [worker1], gates: [] });
+    win.TeamDock.openMobileSheet({ paneId: '%94' });
+
+    const sheet = doc.getElementById('am-mobile-team-sheet');
+    const sel = sheet.querySelector('.am-compose-select');
+    const input = sheet.querySelector('.am-compose-input');
+    const sendBtn = sheet.querySelector('button[type="submit"]');
+
+    sel.value = 'pane:%201';
+    sel.dispatchEvent(new win.Event('change', { bubbles: true }));
+    input.focus();
+    input.value = '发给 worker-alpha 的私信';
+    input.dispatchEvent(new win.Event('input', { bubbles: true }));
+    expect(sendBtn.disabled).toBe(false);
+
+    // Passive snapshot removes worker-alpha: recipient stays blocked instead of silently falling back to @all
+    win.TeamDock.setSnapshot({ workers: [], gates: [] });
+    win.TeamDock.syncDom();
+
+    expect(sel.value).toBe('');
+    const missingOpt = sel.querySelector('option[data-missing-target="1"]');
+    expect(missingOpt).not.toBeNull();
+    expect(missingOpt.disabled).toBe(true);
+    expect(sendBtn.disabled).toBe(true);
+
+    // Programmatic form submit must NOT send to @all
+    fetchSpy.mockClear();
+    sheet.querySelector('.am-mobile-compose').dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    expect(fetchSpy.mock.calls.filter((c) => String(c[0]).includes('/api/orchestration/mail/send'))).toHaveLength(0);
+
+    // Explicitly re-selecting @all clears missing placeholder and allows submit again
+    sel.value = '@all';
+    sel.dispatchEvent(new win.Event('change', { bubbles: true }));
+    expect(sel.querySelector('option[data-missing-target="1"]')).toBeNull();
+    expect(sendBtn.disabled).toBe(false);
+    sheet.querySelector('.am-mobile-compose').dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
+    await vi.waitFor(() => expect(fetchSpy.mock.calls.filter((c) => String(c[0]).includes('/api/orchestration/mail/send'))).toHaveLength(1));
+    const mailCall = fetchSpy.mock.calls.find((c) => String(c[0]).includes('/api/orchestration/mail/send'));
+    const reqBody = JSON.parse(mailCall[1].body);
+    expect(reqBody.to).toBe('@all');
+    expect(reqBody.body).toBe('发给 worker-alpha 的私信');
+    win.TeamDock.closeMobileSheet();
+  });
 });

@@ -181,7 +181,6 @@
     var loc = getLocation();
     if (!loc) return;
     var target = serialize(route);
-    if ((loc.hash || '') === target) return;
     var gen = ++goGeneration;
     var backStack = global.AnymuxBackStack;
     if (backStack && typeof backStack.drainBeforeNavigation === 'function') {
@@ -193,6 +192,7 @@
       });
       return;
     }
+    if ((loc.hash || '') === target) return;
     commitNavigation(loc, target, opts);
   }
 

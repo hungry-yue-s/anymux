@@ -512,6 +512,16 @@
     return typeof state.latencyMs === 'number' ? (state.latencyMs + ' ms') : '待检测';
   }
 
+  function bindMobileCaGuideToggle(host) {
+    var caGuideFold = host && host.querySelector('[data-roam-mobile-ca-guide]');
+    if (caGuideFold && !caGuideFold._roamBound) {
+      caGuideFold._roamBound = true;
+      caGuideFold.addEventListener('toggle', function () {
+        state.mobileCaGuideOpen = Boolean(caGuideFold.open);
+      });
+    }
+  }
+
   function patchRefreshInPlace(host) {
     if (!host || !state.status) return false;
     var root = host.querySelector('.roam-root');
@@ -530,6 +540,12 @@
 
     var allowlistSlot = host.querySelector('[data-roam-allowlist-slot="1"]');
     if (allowlistSlot) allowlistSlot.innerHTML = renderAllowlistBanner(state.status);
+
+    var mobileHeroSlot = host.querySelector('[data-roam-mobile-hero-slot="1"]');
+    if (mobileHeroSlot) {
+      mobileHeroSlot.innerHTML = renderMobileHero(state.status);
+      bindMobileCaGuideToggle(host);
+    }
 
     var latencyEl = host.querySelector('[data-roam-latency="1"]');
     if (latencyEl) latencyEl.textContent = renderMobileLatencyText();
@@ -576,7 +592,7 @@
         + '<button type="button" class="ms-btn" data-roam-action="refresh"' + (state.loading ? ' disabled' : '') + '>刷新</button></div>'
         + '<div data-roam-error-slot="1">' + renderErrorBanner() + '</div>'
         + '<div data-roam-allowlist-slot="1">' + renderAllowlistBanner(s) + '</div>'
-        + renderMobileHero(s)
+        + '<div data-roam-mobile-hero-slot="1">' + renderMobileHero(s) + '</div>'
         + '<details class="roaming-host-wizard-fold"' + (state.hostWizardOpen ? ' open' : '') + '>'
         + '<summary class="roaming-host-wizard-summary">'
         + '<strong>宿主机漫游配置（高级 · 作用于宿主机）</strong>'
@@ -594,12 +610,7 @@
           state.hostWizardOpen = Boolean(fold.open);
         });
       }
-      var caGuideFold = host.querySelector('[data-roam-mobile-ca-guide]');
-      if (caGuideFold) {
-        caGuideFold.addEventListener('toggle', function () {
-          state.mobileCaGuideOpen = Boolean(caGuideFold.open);
-        });
-      }
+      bindMobileCaGuideToggle(host);
       var mobEnabled = host.querySelector('#roam-duck-enabled');
       var mobDomain = host.querySelector('#roam-duck-domain');
       var mobCidrs = host.querySelector('#roam-allow-cidrs');

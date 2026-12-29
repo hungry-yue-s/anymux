@@ -111,6 +111,8 @@
     var searchSeq = 0;
     var detailSeq = 0;
     var searchTimer = null;
+    var searchPending = false;
+    var pushedDetailBack = false;
     var pendingRestoreScrollTop = lastUiState.scrollTop > 0 ? lastUiState.scrollTop : 0;
     var providerSelect = modal.querySelector('[data-sv-provider]');
     var searchInput = modal.querySelector('[data-sv-query]');
@@ -133,8 +135,9 @@
     }
 
     function closeMobileDetail(opts) {
-      var wasOpen = mobileDetailOpen || modal.classList.contains('is-mobile-detail-open');
+      var wasOpen = mobileDetailOpen || pushedDetailBack || modal.classList.contains('is-mobile-detail-open');
       mobileDetailOpen = false;
+      pushedDetailBack = false;
       modal.classList.remove('is-mobile-detail-open');
       if (wasOpen && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
         window.AnymuxBackStack.remove(DETAIL_BACK_ID, {
@@ -149,12 +152,13 @@
       modal.classList.add('is-mobile-master-detail', 'is-mobile-detail-open');
       mobileDetailOpen = true;
       if (window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
-        window.AnymuxBackStack.push({
+        var pushed = window.AnymuxBackStack.push({
           id: DETAIL_BACK_ID,
           level: 3,
           label: '返回列表',
           onBack: function () { closeMobileDetail({ fromPopstate: true }); },
         });
+        if (pushed !== false) pushedDetailBack = true;
       }
     }
 
@@ -213,10 +217,11 @@
       detailSeq += 1;
       var fromPopstate = Boolean(opts && opts.fromPopstate);
       var syncHistory = opts ? opts.syncHistory : undefined;
-      var hadDetail = mobileDetailOpen || modal.classList.contains('is-mobile-detail-open');
+      var hadDetail = mobileDetailOpen || pushedDetailBack || modal.classList.contains('is-mobile-detail-open');
       mobileDetailOpen = false;
+      pushedDetailBack = false;
       modal.classList.remove('is-mobile-detail-open');
-      if (mobile && window.AnymuxBackStack) {
+      if (window.AnymuxBackStack) {
         if (hadDetail && typeof window.AnymuxBackStack.removeMatching === 'function') {
           window.AnymuxBackStack.removeMatching(function (entry) {
             return entry && (entry.id === DETAIL_BACK_ID || entry.id === MODAL_BACK_ID);
@@ -235,7 +240,7 @@
         lastUiState.scrollTop = listEl.scrollTop;
       }
       backdrop.remove();
-      if (restoreFocus !== false && !mobile && prevFocus && prevFocus.isConnected && typeof prevFocus.focus === 'function') prevFocus.focus();
+      if (restoreFocus !== false && !isMobileMode() && prevFocus && prevFocus.isConnected && typeof prevFocus.focus === 'function') prevFocus.focus();
     }
     activeClose = close;
     if (mobile && window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
@@ -428,8 +433,25 @@
       });
     }
 
+    function markListStale() {
+      searchPending = true;
+      var list = modal.querySelector('[data-sv-list]');
+      if (!list) return;
+      list.dataset.svStale = '1';
+      list.querySelectorAll('.sv-item').forEach(function (btn) {
+        btn.disabled = true;
+        btn.setAttribute('aria-disabled', 'true');
+      });
+    }
+
+    function clearListStale(list) {
+      searchPending = false;
+      if (list) delete list.dataset.svStale;
+    }
+
     function refreshList() {
       clearSearchTimer();
+      markListStale();
       var seq = ++searchSeq;
       var provider = modal.querySelector('[data-sv-provider]').value;
       var q = modal.querySelector('[data-sv-query]').value.trim();
@@ -438,6 +460,7 @@
       var endpoint = q ? '/api/session-vault/search' : '/api/session-vault/sessions';
       client.get(endpoint, { provider: provider, q: q, limit: 60 }).then(function (res) {
         if (seq !== searchSeq || !backdrop.isConnected) return;
+        clearListStale(list);
         var sessions = res.results || res.sessions || [];
         if (typoEl) {
           if (res.correctedQuery) {
@@ -472,6 +495,7 @@
             item.appendChild(snipEl);
           }
           item.addEventListener('click', function () {
+            if (searchPending || item.disabled || list.dataset.svStale === '1') return;
             list.querySelectorAll('.sv-item.active').forEach(function (n) { n.classList.remove('active'); });
             item.classList.add('active');
             loadDetail(s);
@@ -485,6 +509,7 @@
         }
       }).catch(function (err) {
         if (seq !== searchSeq || !backdrop.isConnected) return;
+        clearListStale(list);
         list.replaceChildren();
         var errBox = document.createElement('div');
         errBox.setAttribute('role', 'alert');
@@ -504,6 +529,7 @@
     function scheduleSearch() {
       clearSearchTimer();
       ++searchSeq;
+      markListStale();
       searchTimer = setTimeout(function () {
         searchTimer = null;
         refreshList();

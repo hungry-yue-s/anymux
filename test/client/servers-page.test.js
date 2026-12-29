@@ -616,11 +616,13 @@ describe('ServersPage Wave 2B cohesion, semantics and clutter purge', () => {
     expect(mobileCss).toContain('.ms-modal-backdrop:has(.sv-modal,.wt-modal,.ports-modal,.auto-modal,.orch-modal)');
     expect(mobileCss).toContain('--mobile-viewport-height');
 
-    // W3-VIS-5 + W3-CODEX-V15 + A-SHELL-13: sticky tabs align flush at .ms-content top edge with frosted wallpaper backing and safe-area bottom padding
-    expect(mobileCss).toContain('--ms-content-pad-top:20px;');
-    expect(mobileCss).toContain('top:calc(-1 * var(--ms-content-pad-top,20px));');
+    // W3-VIS-5 + W3-CODEX-V15 + A-SHELL-13: cross-engine (Blink + WebKit) flush sticky tabs at top:0 with > .tabs padding reset, frosted wallpaper backing, and safe-area bottom padding
+    expect(mobileCss).toContain('.ms-app .ms-content:has(> .tabs)');
+    expect(mobileCss).toContain('margin-top:var(--ms-content-pad-top,20px)!important;');
+    expect(mobileCss).toContain('margin-top:var(--ms-content-pad-top,16px)!important;');
+    expect(mobileCss).toContain('top:0; z-index:20;');
     expect(mobileCss).toContain('margin:0 calc(-1 * var(--ms-content-pad-right,16px)) 20px calc(-1 * var(--ms-content-pad-left,16px));');
-    expect(mobileCss).toContain('.status-standalone .ms-app .tabs { top:calc(-1 * var(--ms-content-pad-top,16px)); }');
+    expect(mobileCss).toContain('.status-standalone .ms-app .tabs { top:0; }');
     expect(mobileCss).toContain('html:is([data-wallpaper-active],[data-native-transparency],[data-backdrop-active]) .ms-app .tabs');
     expect(mobileCss).toContain('background:color-mix(in srgb,var(--workspace-bg) 95%,transparent);');
     expect(mobileCss).toContain('calc(24px + env(safe-area-inset-bottom,0px))');

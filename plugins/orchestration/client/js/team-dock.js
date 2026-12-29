@@ -1017,76 +1017,11 @@
       list.append(row);
     });
 
-    var compose = doc.createElement('form');
-    compose.className = 'am-compose';
-    var sel = doc.createElement('select');
-    sel.className = 'am-compose-select';
-    sel.setAttribute('aria-label', '收件人');
-    var allOpt = doc.createElement('option');
-    allOpt.value = '@all';
-    allOpt.textContent = '@all';
-    sel.append(allOpt);
-    paneWorkers.forEach(function (w) {
-      var opt = doc.createElement('option');
-      opt.value = w.pane_id ? ('pane:' + w.pane_id) : ('dispatch:' + w.id);
-      opt.textContent = w.name || w.id;
-      sel.append(opt);
+    var compose = createComposeForm(paneId, paneWorkers, {
+      className: 'am-compose',
+      placeholder: '发消息…',
+      allowNonPercentFromPane: true,
     });
-    sel.value = state.composeTargetByPane.get(paneId) || '@all';
-    sel.addEventListener('change', function () {
-      state.composeTargetByPane.set(paneId, sel.value);
-      if (_mobileSheetSelectDeferRender) renderMobileSheet({ ignoreSelectFocus: true });
-    });
-    sel.addEventListener('blur', function () {
-      if (_mobileSheetSelectDeferRender) {
-        global.setTimeout(function () {
-          if (_mobileSheetSelectDeferRender && state.mobileSheetOpen) renderMobileSheet({ ignoreSelectFocus: true });
-        }, 0);
-      }
-    });
-
-    var input = doc.createElement('input');
-    input.type = 'text';
-    input.className = 'am-compose-input';
-    input.placeholder = '发消息…';
-    input.setAttribute('aria-label', '发送消息给团队');
-    input.value = state.composeDraftByPane.get(paneId) || '';
-    input.addEventListener('input', function () {
-      state.composeDraftByPane.set(paneId, input.value);
-    });
-
-    var sendBtn = doc.createElement('button');
-    sendBtn.type = 'submit';
-    sendBtn.className = 'am-btn is-primary';
-    sendBtn.textContent = '发送';
-
-    compose.addEventListener('submit', function (e) {
-      e.preventDefault();
-      if (sendBtn.disabled) return;
-      var rawDraft = input.value;
-      var text = rawDraft.trim();
-      if (!text) return;
-      state.composeDraftByPane.set(paneId, rawDraft);
-      input.disabled = true;
-      withBusyBtn(sendBtn, function () {
-        return performAction('send-mail', {
-          to: sel.value || '@all',
-          fromPaneId: paneId,
-          body: text,
-        }).then(function () {
-          state.composeDraftByPane.set(paneId, '');
-          if (input.isConnected) input.value = '';
-        });
-      }).catch(function (err) {
-        state.composeDraftByPane.set(paneId, rawDraft);
-        if (input.isConnected && !input.value) input.value = rawDraft;
-        notifyActionError(err);
-      }).finally(function () {
-        if (input.isConnected) input.disabled = false;
-      });
-    });
-
-    compose.append(sel, input, sendBtn);
     pop.append(head, list, compose);
 
     if (existing && existing.parentNode === doc.body) {
@@ -1361,6 +1296,14 @@
     return [g.id || '', g.status || '', g.title || '', g.question || '', (g.options || []).join(',')].join('\u0001');
   }
 
+  function syncComposeSubmitState(composeForm) {
+    if (!composeForm) return;
+    var selEl = composeForm.querySelector('.am-compose-select');
+    var btn = composeForm.querySelector('button[type="submit"]');
+    if (!btn) return;
+    btn.disabled = Boolean(selEl && !selEl.value);
+  }
+
   function syncComposeSelectOptions(sel, workers, paneId) {
     if (!sel) return;
     var items = [{ value: '@all', label: '@all' }];
@@ -1370,8 +1313,11 @@
         label: w.name || w.id,
       });
     });
-    var sig = items.map(function (it) { return it.value + '\u0001' + it.label; }).join('\u0002');
     var desired = state.composeTargetByPane.get(paneId) || '@all';
+    var hasDesired = items.some(function (it) { return it.value === desired; });
+    var missingTarget = desired !== '@all' && !hasDesired;
+    var sig = items.map(function (it) { return it.value + '\u0001' + it.label; }).join('\u0002')
+      + (missingTarget ? ('\u0003missing:' + desired) : '');
     if (sel.dataset.optionSig !== sig) {
       sel.dataset.optionSig = sig;
       sel.replaceChildren();
@@ -1381,23 +1327,41 @@
         opt.textContent = it.label;
         sel.append(opt);
       });
+      if (missingTarget) {
+        var missingOpt = doc.createElement('option');
+        missingOpt.value = '';
+        missingOpt.textContent = '原收件人已离开（请重选）';
+        missingOpt.disabled = true;
+        missingOpt.dataset.missingTarget = '1';
+        sel.append(missingOpt);
+      }
     }
-    var hasDesired = items.some(function (it) { return it.value === desired; });
-    sel.value = hasDesired ? desired : '@all';
+    sel.value = hasDesired ? desired : (missingTarget ? '' : '@all');
+    sel.classList.toggle('is-target-missing', missingTarget);
+    syncComposeSubmitState(sel.closest ? sel.closest('form') : null);
   }
 
-  function createMobileCompose(paneId, workers) {
+  function createComposeForm(paneId, workers, opts) {
+    var options = opts || {};
     var compose = doc.createElement('form');
-    compose.className = 'am-compose am-mobile-compose';
+    compose.className = options.className || 'am-compose am-mobile-compose';
     compose.dataset.paneId = paneId;
 
     var sel = doc.createElement('select');
     sel.className = 'am-compose-select';
     sel.setAttribute('aria-label', '收件人');
-    syncComposeSelectOptions(sel, workers, paneId);
     sel.addEventListener('change', function () {
       var activePaneId = compose.dataset.paneId || paneId;
       state.composeTargetByPane.set(activePaneId, sel.value);
+      if (sel.value) {
+        var missingOpt = sel.querySelector('option[data-missing-target="1"]');
+        if (missingOpt) {
+          missingOpt.remove();
+          delete sel.dataset.optionSig;
+        }
+        sel.classList.remove('is-target-missing');
+      }
+      syncComposeSubmitState(compose);
       if (_mobileSheetSelectDeferRender) renderMobileSheet({ ignoreSelectFocus: true });
     });
     sel.addEventListener('blur', function () {
@@ -1411,7 +1375,7 @@
     var input = doc.createElement('input');
     input.type = 'text';
     input.className = 'am-compose-input';
-    input.placeholder = '发消息给团队…';
+    input.placeholder = options.placeholder || '发消息给团队…';
     input.setAttribute('aria-label', '发送消息给团队');
     input.value = state.composeDraftByPane.get(paneId) || '';
     input.addEventListener('input', function () {
@@ -1426,17 +1390,21 @@
 
     compose.addEventListener('submit', function (e) {
       e.preventDefault();
-      if (sendBtn.disabled) return;
+      var target = sel.value;
+      if (!target || sendBtn.disabled) return;
       var activePaneId = compose.dataset.paneId || paneId;
       var rawDraft = input.value;
       var text = rawDraft.trim();
       if (!text) return;
       state.composeDraftByPane.set(activePaneId, rawDraft);
       input.disabled = true;
+      var fromPaneId = options.allowNonPercentFromPane
+        ? activePaneId
+        : (activePaneId && activePaneId.charAt(0) === '%' ? activePaneId : undefined);
       withBusyBtn(sendBtn, function () {
         return performAction('send-mail', {
-          to: sel.value || '@all',
-          fromPaneId: activePaneId && activePaneId.charAt(0) === '%' ? activePaneId : undefined,
+          to: target,
+          fromPaneId: fromPaneId,
           body: text,
         }).then(function () {
           state.composeDraftByPane.set(activePaneId, '');
@@ -1448,11 +1416,21 @@
         notifyActionError(err);
       }).finally(function () {
         if (input.isConnected) input.disabled = false;
+        syncComposeSubmitState(compose);
       });
     });
 
     compose.append(sel, input, sendBtn);
+    syncComposeSelectOptions(sel, workers, paneId);
     return compose;
+  }
+
+  function createMobileCompose(paneId, workers) {
+    return createComposeForm(paneId, workers, {
+      className: 'am-compose am-mobile-compose',
+      placeholder: '发消息给团队…',
+      allowNonPercentFromPane: false,
+    });
   }
 
   function renderMobileSheet(opts) {

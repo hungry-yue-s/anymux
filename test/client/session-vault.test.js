@@ -358,4 +358,69 @@ describe('session-vault-ui debounce, out-of-order seq guard & Tab focus trap', (
     expect(svCss).toContain('padding: 8px max(12px, env(safe-area-inset-right, 0px)) 8px max(12px, env(safe-area-inset-left, 0px));');
     expect(svCss).toContain('padding: 0 max(12px, env(safe-area-inset-right, 0px)) 16px max(12px, env(safe-area-inset-left, 0px));');
   });
+
+  it('disables stale session rows on scheduleSearch before debounce and cleans BackStack even after desktop->mobile resize', async () => {
+    vi.useFakeTimers();
+    const detailGet = vi.fn(async () => ({
+      session: { id: 's-old', title: 'Old Match', provider: 'claude', cwd: '/tmp', resumeCommand: 'claude --resume s-old' },
+      turns: [],
+    }));
+    const get = vi.fn((path) => {
+      if (path === '/api/session-vault/sessions') {
+        return Promise.resolve({ sessions: [{ id: 's-old', title: 'Old Match', provider: 'claude' }] });
+      }
+      if (path === '/api/session-vault/search') {
+        return Promise.resolve({ sessions: [{ id: 's-fresh', title: 'Fresh Match', provider: 'codex' }] });
+      }
+      if (path.startsWith('/api/session-vault/sessions/')) return detailGet();
+      return Promise.resolve({ totalSessions: 1, totalInputTokens: 0, totalOutputTokens: 0, byProvider: {} });
+    });
+
+    const { win, doc } = bootSessionVault(get);
+    let innerW = 1280;
+    Object.defineProperty(win, 'innerWidth', { get: () => innerW, configurable: true });
+    win.eval(readFileSync('plugins/ui/client/js/mobile-ui.js', 'utf8'));
+    const stackEntries = new Set();
+    const removeMatchingSpy = vi.fn((pred) => {
+      for (const id of [...stackEntries]) {
+        if (pred({ id })) stackEntries.delete(id);
+      }
+    });
+    win.AnymuxBackStack = {
+      push(entry) { stackEntries.add(entry.id); return true; },
+      remove(id) { stackEntries.delete(id); return true; },
+      removeMatching: removeMatchingSpy,
+    };
+
+    const cmd = win.PanelSlots.commands.list().find((c) => c.id === 'session-vault');
+    cmd.run();
+    await vi.advanceTimersByTimeAsync(0);
+
+    // Type new query -> existing stale row disables immediately & click is blocked during 200ms debounce
+    const input = doc.querySelector('.sv-search');
+    const oldItem = doc.querySelector('.sv-item');
+    expect(oldItem.disabled).toBe(false);
+    input.value = 'fresh';
+    input.dispatchEvent(new win.Event('input', { bubbles: true }));
+    expect(oldItem.disabled).toBe(true);
+    oldItem.click();
+    expect(detailGet).not.toHaveBeenCalled();
+
+    // Debounce completes -> new row renders enabled
+    await vi.advanceTimersByTimeAsync(200);
+    await vi.advanceTimersByTimeAsync(0);
+    const freshItem = doc.querySelector('.sv-item');
+    expect(freshItem.disabled).toBe(false);
+
+    // Opened at desktop (1280), now shrink to mobile (390) and open detail -> BackStack receives detail entry
+    innerW = 390;
+    freshItem.click();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(stackEntries.has('session-vault-detail')).toBe(true);
+
+    // Closing modal MUST remove session-vault-detail even though modal originally opened at desktop 1280
+    doc.querySelector('[data-sv-close]').click();
+    expect(removeMatchingSpy).toHaveBeenCalledTimes(1);
+    expect(stackEntries.size).toBe(0);
+  });
 });
