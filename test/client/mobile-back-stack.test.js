@@ -518,10 +518,13 @@ describe('AnymuxBackStack W3-CODEX-L6 cleanup after widen & L5 drainBeforeNaviga
     expect(timeoutCalls).toBe(1);
   });
 
-  it('waits for popstate across a >100ms main-thread stall without expiring drain timer prematurely (#67 Item 1)', () => {
+  it('waits for popstate across a >100ms main-thread stall and starts the 500ms fallback timer strictly after history.go(-count) returns (#67 Item 1, #74 Item 4)', () => {
     vi.useFakeTimers();
     const { stack } = setup({ mobile: true });
-    vi.spyOn(win.history, 'go').mockImplementation(() => {});
+    vi.spyOn(win.history, 'go').mockImplementation(() => {
+      // Simulate synchronous >100ms stall inside/before history.go returns
+      vi.advanceTimersByTime(150);
+    });
 
     stack.push({ id: 'layer-1', level: 1 });
     stack.push({ id: 'layer-2', level: 2 });
@@ -531,11 +534,23 @@ describe('AnymuxBackStack W3-CODEX-L6 cleanup after widen & L5 drainBeforeNaviga
     stack.drainBeforeNavigation(() => { navCalls++; });
     expect(navCalls).toBe(0);
 
-    // >100ms stall before browser delivers popstate must NOT expire the 500ms drain timer
-    vi.advanceTimersByTime(150);
+    // Timer must NOT consume the 150ms stall inside history.go; waits full 500ms after go(-2) returns
+    vi.advanceTimersByTime(350);
     expect(navCalls).toBe(0);
-
-    win.dispatchEvent(new win.PopStateEvent('popstate', { state: null }));
+    vi.advanceTimersByTime(149);
+    expect(navCalls).toBe(0);
+    vi.advanceTimersByTime(1);
     expect(navCalls).toBe(1);
+
+    // With normal popstate arriving after a 150ms stall post-go(), popstate finishes drain cleanly
+    stack.push({ id: 'layer-3', level: 1 });
+    stack.push({ id: 'layer-4', level: 2 });
+    expect(stack.removeMatching(() => true)).toBe(2);
+    let popCalls = 0;
+    stack.drainBeforeNavigation(() => { popCalls++; });
+    vi.advanceTimersByTime(150);
+    expect(popCalls).toBe(0);
+    win.dispatchEvent(new win.PopStateEvent('popstate', { state: null }));
+    expect(popCalls).toBe(1);
   });
 });

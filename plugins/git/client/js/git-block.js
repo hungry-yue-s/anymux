@@ -3613,6 +3613,8 @@
         var commitScrollTop = null;
         var lazyShownCount = 0;
         var lazyLoadedPaths = new Set();
+        var mobileBarSig = null;
+        var cancelRestoreScroll = null;
 
         function syncDetailBarHeight() {
           var detailBar = detail.querySelector('.git-mobile-detail-bar');
@@ -3638,7 +3640,40 @@
           });
         }
 
+        function captureMobileBarFocusKey() {
+          var active = typeof document !== 'undefined' ? document.activeElement : null;
+          if (!active || !mobileBar.contains(active)) return null;
+          if (active.classList.contains('git-mobile-all-files-btn')) return 'all-files';
+          if (active.classList.contains('git-mobile-back-btn')) return 'back-list';
+          if (active.classList.contains('git-mobile-file-more-btn')) return 'more';
+          if (active.closest && active.closest('.git-mobile-mode-switch')) return 'mode:' + (active.textContent || '').trim();
+          return null;
+        }
+
+        function restoreMobileBarFocus(key) {
+          if (!key) return;
+          var targetBtn = null;
+          if (key === 'all-files') targetBtn = mobileBar.querySelector('.git-mobile-all-files-btn');
+          else if (key === 'back-list') targetBtn = mobileBar.querySelector('.git-mobile-back-btn');
+          else if (key === 'more') targetBtn = mobileBar.querySelector('.git-mobile-file-more-btn');
+          else if (key.indexOf('mode:') === 0) {
+            var modeLabel = key.slice(5);
+            targetBtn = Array.prototype.find.call(
+              mobileBar.querySelectorAll('.git-mobile-mode-switch .blk-btn'),
+              function (b) { return (b.textContent || '').trim() === modeLabel; }
+            ) || null;
+          }
+          if (targetBtn && typeof targetBtn.focus === 'function') targetBtn.focus();
+        }
+
         function restoreMobileDetailBar() {
+          var sig = 'overview:' + (mobileTitle || '');
+          if (mobileBarSig === sig) {
+            mobileBar.classList.remove('is-morphed');
+            return;
+          }
+          var focusKey = captureMobileBarFocusKey();
+          mobileBarSig = sig;
           mobileBar.classList.remove('is-morphed');
           var kids = [makeMobileBackButton('返回列表')];
           if (mobileTitle) {
@@ -3647,6 +3682,7 @@
             kids.push(titleEl);
           }
           mobileBar.replaceChildren.apply(mobileBar, kids);
+          restoreMobileBarFocus(focusKey);
         }
 
         function morphMobileDetailBar(st) {
@@ -3664,6 +3700,12 @@
           var parts = splitPath(file.path);
 
           root.classList.add('is-mobile-file-open');
+          var sig = 'file:' + file.path + '\u0000' + (file.from || '') + '\u0000' + mode + '\u0000' + side + '\u0000' + (hasPreview ? '1' : '0');
+          if (mobileBarSig === sig && mobileBar.classList.contains('is-morphed')) {
+            return;
+          }
+          var focusKey = captureMobileBarFocusKey();
+          mobileBarSig = sig;
           mobileBar.classList.add('is-morphed');
 
           var allBtn = button('全部文件', function () { showAll(); }, {
@@ -3762,6 +3804,7 @@
           barKids.push(moreBtn);
 
           mobileBar.replaceChildren.apply(mobileBar, barKids);
+          restoreMobileBarFocus(focusKey);
         }
 
         detail.__restoreMobileDetailBar = function () {
@@ -3769,6 +3812,7 @@
           commitScrollTop = null;
           lazyShownCount = 0;
           lazyLoadedPaths.clear();
+          if (cancelRestoreScroll) cancelRestoreScroll();
           root.classList.remove('is-mobile-file-open');
           var dupBar = diffs.querySelector('.git-commit-file-bar');
           if (dupBar) dupBar.hidden = false;
@@ -3852,19 +3896,30 @@
           disposePreviews(diffs);
           if (res.diffOmitted) {
             var restoreDone = showAllLazily(targetLazyShown);
+            if (cancelRestoreScroll) cancelRestoreScroll();
             if (restoreOverviewTop != null) {
               detail.scrollTop = restoreOverviewTop;
               if (restoreDone) {
+                var restoreCancelled = false;
                 var userMoved = false;
                 var onRestoreScroll = function () { userMoved = true; };
+                var detachRestoreListeners = function () {
+                  detail.removeEventListener('wheel', onRestoreScroll);
+                  detail.removeEventListener('touchstart', onRestoreScroll);
+                };
+                cancelRestoreScroll = function () {
+                  restoreCancelled = true;
+                  cancelRestoreScroll = null;
+                  detachRestoreListeners();
+                };
                 detail.addEventListener('wheel', onRestoreScroll, { once: true, passive: true });
                 detail.addEventListener('touchstart', onRestoreScroll, { once: true, passive: true });
                 restoreDone.then(function () {
-                  detail.removeEventListener('wheel', onRestoreScroll);
-                  detail.removeEventListener('touchstart', onRestoreScroll);
-                  if (!disposed && !userMoved && !currentFileState && detail.__commit === asked) {
+                  detachRestoreListeners();
+                  if (!disposed && !restoreCancelled && !userMoved && !currentFileState && detail.__commit === asked) {
                     detail.scrollTop = restoreOverviewTop;
                   }
+                  if (!restoreCancelled) cancelRestoreScroll = null;
                 });
               }
             }
@@ -3884,6 +3939,7 @@
           var running = 0;
           var active = true;
           var restorePromises = [];
+          var restoreCancelResolvers = [];
           var pump = function () {
             while (active && running < LAZY_DIFFS_AT_ONCE && waiting.length) {
               running += 1;
@@ -3893,11 +3949,24 @@
           };
           var want = function (fn) { if (active) { waiting.push(fn); pump(); } };
           var enqueueRestored = function (fn) {
-            restorePromises.push(new Promise(function (resolve) {
-              want(function () {
-                return Promise.resolve(fn()).then(resolve, resolve);
-              });
-            }));
+            var settledOne = false;
+            var resolveOne;
+            var p = new Promise(function (resolve) {
+              resolveOne = function () {
+                if (settledOne) return;
+                settledOne = true;
+                resolve();
+              };
+            });
+            restoreCancelResolvers.push(resolveOne);
+            restorePromises.push(p);
+            want(function () {
+              if (!active) {
+                resolveOne();
+                return Promise.resolve();
+              }
+              return Promise.resolve(fn()).then(resolveOne, resolveOne);
+            });
           };
           var observer = typeof IntersectionObserver === 'function' ? new IntersectionObserver(function (entries) {
             entries.forEach(function (entry) {
@@ -3910,6 +3979,10 @@
             active = false;
             waiting = [];
             if (observer) observer.disconnect();
+            var resolvers = restoreCancelResolvers.slice();
+            restoreCancelResolvers.length = 0;
+            resolvers.forEach(function (resolveOne) { resolveOne(); });
+            if (cancelRestoreScroll) cancelRestoreScroll();
           };
           var addSection = function (file) {
             var section = el('section', 'blk-diff-filebox git-lazy-file');

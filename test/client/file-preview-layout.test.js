@@ -4127,4 +4127,114 @@ describe('mobile file-preview audit fixes (A-GIT-6, A-GIT-8, A-GIT-9, A-GIT-11, 
     preview.closeDocked();
     win.close();
   });
+
+  it('keeps bodyB and button busy during 3-way interleaved refresh B1 -> B2 -> C1 until B2 and C1 settle (#74 Item 1)', async () => {
+    const dom = new JSDOM(
+      '<!doctype html><body><div class="ms-app mode-terminal"><main class="ms-main"><div class="terminal-view"></div></main></div></body>',
+      { url: 'https://panel.test/' }
+    );
+    const win = dom.window;
+    const doc = win.document;
+    Object.defineProperty(win, 'innerWidth', { value: 1440, configurable: true });
+    Object.defineProperty(doc, 'hidden', { get: () => false, configurable: true });
+
+    const deferredB = [];
+    const deferredC = [];
+    let deferInfo = false;
+    const fetchMock = vi.fn((url) => {
+      const parsed = new URL(String(url), 'https://panel.test/');
+      const p = parsed.searchParams.get('path') || '';
+      if (parsed.pathname === '/api/files/info') {
+        if (deferInfo) {
+          if (p === '/tmp/tab-b.md') return new Promise((res) => deferredB.push(res));
+          if (p === '/tmp/tab-c.md') return new Promise((res) => deferredC.push(res));
+        }
+        return Promise.resolve({
+          status: 200,
+          json: async () => ({ success: true, data: { absPath: p, isText: true, isMarkdown: false, size: 6, mtimeMs: 10 } }),
+        });
+      }
+      if (parsed.pathname === '/api/files/content') {
+        return Promise.resolve({
+          status: 200,
+          json: async () => ({ success: true, data: { content: 'ok:' + p, language: null } }),
+        });
+      }
+      throw new Error('Unexpected fetch: ' + url);
+    });
+    new Function('window', 'document', 'fetch', source)(win, doc, fetchMock);
+    const preview = win.FilePreview;
+    preview.switchDockContext('local', '@0', INSTANCE);
+
+    await preview.openDocked('/tmp/tab-b.md', '%1');
+    await flush();
+    const tabBModal = doc.querySelector('.fp-dock-panels .fp-modal');
+    const bodyB = tabBModal.querySelector('.fp-body');
+    const keepWrap = doc.createElement('div');
+    keepWrap.className = 'fp-pdf-wrap';
+    keepWrap.appendChild(doc.createElement('iframe'));
+    bodyB.appendChild(keepWrap);
+
+    await preview.openDocked('/tmp/tab-c.md', '%1');
+    await flush();
+    const tabCModal = doc.querySelector('.fp-dock-panels .fp-modal:not([hidden])');
+    const bodyC = tabCModal.querySelector('.fp-body');
+
+    const tabs = preview.listDockTabs();
+    const tabB = tabs.find((t) => t.path === '/tmp/tab-b.md');
+    const tabC = tabs.find((t) => t.path === '/tmp/tab-c.md');
+
+    // Start B1 on Tab B, switch C -> B for B2, then switch to C for C1
+    preview.openDockTab(tabB.tabId);
+    await flush();
+    deferInfo = true;
+    const b1 = preview._test.refreshCurrent(false);
+
+    preview.openDockTab(tabC.tabId);
+    await flush();
+    preview.openDockTab(tabB.tabId);
+    await flush();
+    const b2 = preview._test.refreshCurrent(false);
+
+    preview.openDockTab(tabC.tabId);
+    await flush();
+    const c1 = preview._test.refreshCurrent(false);
+
+    const btnB = tabBModal.querySelector('.fp-btn-refresh');
+    const btnC = tabCModal.querySelector('.fp-btn-refresh');
+    expect(deferredB).toHaveLength(2);
+    expect(deferredC).toHaveLength(1);
+    expect(bodyB.classList.contains('fp-refreshing')).toBe(true);
+    expect(bodyC.classList.contains('fp-refreshing')).toBe(true);
+    expect(btnB.getAttribute('aria-busy')).toBe('true');
+    expect(btnC.getAttribute('aria-busy')).toBe('true');
+
+    // B1 settles first while B2 and C1 remain in flight -> BOTH bodyB and btnB stay busy
+    deferredB[0]({ status: 200, json: async () => ({ success: true, data: { absPath: '/tmp/tab-b.md', isText: true, isMarkdown: false, size: 6, mtimeMs: 10 } }) });
+    await b1;
+    await flush();
+    expect(bodyB.classList.contains('fp-refreshing')).toBe(true);
+    expect(bodyC.classList.contains('fp-refreshing')).toBe(true);
+    expect(btnB.getAttribute('aria-busy')).toBe('true');
+    expect(btnC.getAttribute('aria-busy')).toBe('true');
+
+    // B2 settles while C1 remains in flight -> Tab B clears, Tab C keeps bodyC & btnC busy
+    deferredB[1]({ status: 200, json: async () => ({ success: true, data: { absPath: '/tmp/tab-b.md', isText: true, isMarkdown: false, size: 6, mtimeMs: 10 } }) });
+    await b2;
+    await flush();
+    expect(bodyB.classList.contains('fp-refreshing')).toBe(false);
+    expect(btnB.getAttribute('aria-busy')).toBe('false');
+    expect(bodyC.classList.contains('fp-refreshing')).toBe(true);
+    expect(btnC.getAttribute('aria-busy')).toBe('true');
+
+    // C1 settles -> Tab C clears cleanly
+    deferredC[0]({ status: 200, json: async () => ({ success: true, data: { absPath: '/tmp/tab-c.md', isText: true, isMarkdown: false, size: 6, mtimeMs: 10 } }) });
+    await c1;
+    await flush();
+    expect(bodyC.classList.contains('fp-refreshing')).toBe(false);
+    expect(btnC.getAttribute('aria-busy')).toBe('false');
+
+    preview.closeDocked();
+    win.close();
+  });
 });

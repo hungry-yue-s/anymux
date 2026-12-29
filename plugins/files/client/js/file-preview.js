@@ -98,7 +98,7 @@ var FilePreview = (function () {
   var _linkChooserClose = null;
   var _activeOutlineClose = null;
   var _autoRefreshTimer = null;
-  var _refreshState = null;
+  var _activeRefreshes = new Set();
   var _previewGeneration = 0;
   var _mermaidThemeGeneration = 0;
   var _previewReady = false;
@@ -1120,11 +1120,17 @@ var FilePreview = (function () {
     var pathAtStart = fileAtStart.absPath;
     var noticeSnapshot = _previewNotices(pathAtStart);
     var requestId = _previewGeneration;
-    if (_refreshState
-      && _refreshState.tab === tabAtStart
-      && _refreshState.requestId === requestId
-      && _refreshState.path === pathAtStart) {
-      return _refreshState.promise;
+    var existingRefresh = null;
+    _activeRefreshes.forEach(function (entry) {
+      if (!existingRefresh
+        && entry.tab === tabAtStart
+        && entry.requestId === requestId
+        && entry.path === pathAtStart) {
+        existingRefresh = entry;
+      }
+    });
+    if (existingRefresh) {
+      return existingRefresh.promise;
     }
     var body = scope.body;
     // An open editor, board, filter, open outline, or playing video owns the view for passive refreshes.
@@ -1149,6 +1155,7 @@ var FilePreview = (function () {
       button: button,
       body: body,
     };
+    _activeRefreshes.add(refreshEntry);
     var p = fetch(_machine() + '/api/files/info' + qs, {
       headers: headers, cache: 'no-store',
     })
@@ -1205,16 +1212,21 @@ var FilePreview = (function () {
         return false;
       })
       .finally(function () {
-        if (_refreshState === refreshEntry) _refreshState = null;
-        if (button && (!_refreshState || _refreshState.button !== button)) {
+        _activeRefreshes.delete(refreshEntry);
+        var buttonBusy = false;
+        var bodyBusy = false;
+        _activeRefreshes.forEach(function (entry) {
+          if (button && entry.button === button) buttonBusy = true;
+          if (body && entry.body === body) bodyBusy = true;
+        });
+        if (button && !buttonBusy) {
           _setRefreshBusy(button, null, false);
         }
-        if (body && (!_refreshState || _refreshState.body !== body)) {
+        if (body && !bodyBusy) {
           _setRefreshBusy(null, body, false);
         }
       });
     refreshEntry.promise = p;
-    _refreshState = refreshEntry;
     return p;
   }
 

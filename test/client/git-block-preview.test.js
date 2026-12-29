@@ -3413,4 +3413,116 @@ describe('mobile Git preview audit fixes & B-GIT-1 Option 1 step-by-step navigat
     expect(detail.querySelectorAll('.git-lazy-file button.git-lazy-note')).toHaveLength(0);
     expect(detail.scrollTop).toBe(180);
   });
+
+  it('detaches wheel/touchstart listeners, settles queued restorePromises, and keeps scrollTop untouched when showFile cancels showAll restore (#74 Item 2)', async () => {
+    let deferShowFile = false;
+    const deferredResolvers = [];
+    const hugeFiles = Array.from({ length: 5 }, (_, i) => ({
+      path: `huge${i}.js`,
+      from: null,
+      status: 'M',
+      added: 2500,
+      removed: 0,
+      binary: false,
+    }));
+    const { win } = setupMobileDock({
+      '/api/git/show': async () => ({
+        diff: COMMIT + '\nT <t@e>\nnow\n\nsecond\n',
+        diffOmitted: true,
+        files: [
+          ...hugeFiles,
+          { path: 'small.txt', from: null, status: 'M', added: 1, removed: 0, binary: false },
+        ],
+      }),
+      '/api/git/show-file': (q) => {
+        if (deferShowFile && q.file.startsWith('huge')) {
+          return new Promise((res) => deferredResolvers.push(() => res({
+            diff: `diff --git a/${q.file} b/${q.file}\n--- a/${q.file}\n+++ b/${q.file}\n@@ -1,1 +1,2 @@\n line1\n+restored-${q.file}\n`,
+          })));
+        }
+        return Promise.resolve({
+          diff: `diff --git a/${q.file} b/${q.file}\n--- a/${q.file}\n+++ b/${q.file}\n@@ -1,1 +1,2 @@\n line1\n+loaded-${q.file}\n`,
+        });
+      },
+    });
+    await win.FilePreview.openDocked('/repo/README.md', '%1');
+    win.BlockHost.open('git', { path: '/repo' });
+    await settled();
+
+    const frame = win.BlockHost._test.instances()[0].frame;
+    const histBtn = [...frame.querySelectorAll('button')].find((b) => b.textContent.trim() === '历史');
+    histBtn.click();
+    await settled();
+    frame.querySelector('.git-log-row.has-commit').click();
+    await settled();
+
+    const detail = frame.querySelector('.git-log-detail');
+    const loadBtns = [...detail.querySelectorAll('.git-lazy-file button.git-lazy-note')];
+    expect(loadBtns).toHaveLength(5);
+    loadBtns.forEach((b) => b.click());
+    await settled();
+
+    // Scroll overview, enter small.txt, then switch to deferred showFile so 2 of 5 restored diffs queue in waiting[]
+    detail.scrollTop = 180;
+    const smallRow = [...detail.querySelectorAll('.git-commit-file-list .git-file')].find((r) => r.textContent.includes('small.txt'));
+    smallRow.click();
+    await settled();
+
+    const origAdd = detail.addEventListener.bind(detail);
+    const origRemove = detail.removeEventListener.bind(detail);
+    const counts = { wheelAdd: 0, wheelRem: 0, touchAdd: 0, touchRem: 0 };
+    detail.addEventListener = (type, fn, opts) => {
+      if (type === 'wheel') counts.wheelAdd++;
+      if (type === 'touchstart') counts.touchAdd++;
+      return origAdd(type, fn, opts);
+    };
+    detail.removeEventListener = (type, fn, opts) => {
+      if (type === 'wheel') counts.wheelRem++;
+      if (type === 'touchstart') counts.touchRem++;
+      return origRemove(type, fn, opts);
+    };
+
+    deferShowFile = true;
+    const detailBar = frame.querySelector('.git-mobile-detail-bar');
+    detailBar.querySelector('.git-mobile-all-files-btn').click();
+    expect(counts.wheelAdd).toBe(1);
+    expect(counts.touchAdd).toBe(1);
+
+    // Cancel restore mid-flight by re-entering small.txt before queued diffs resolve
+    smallRow.click();
+    expect(counts.wheelRem).toBe(1);
+    expect(counts.touchRem).toBe(1);
+    expect(detail.scrollTop).toBe(0);
+
+    // Settling active deferred fetches after cancel MUST NOT overwrite detail.scrollTop
+    while (deferredResolvers.length) deferredResolvers.shift()();
+    await settled();
+    expect(detail.scrollTop).toBe(0);
+  });
+
+  it('preserves .git-mobile-all-files-btn identity and focus across anymux:mobile-viewport-changed (#74 Item 3)', async () => {
+    const { win, doc } = setupMobileDock();
+    await win.FilePreview.openDocked('/repo/README.md', '%1');
+    win.BlockHost.open('git', { path: '/repo' });
+    await settled();
+
+    const frame = win.BlockHost._test.instances()[0].frame;
+    const histBtn = [...frame.querySelectorAll('button')].find((b) => b.textContent.trim() === '历史');
+    histBtn.click();
+    await settled();
+    frame.querySelector('.git-log-row.has-commit').click();
+    await settled();
+    frame.querySelector('.git-commit-file-list .git-file').click();
+    await settled();
+
+    const allBtn = frame.querySelector('.git-mobile-all-files-btn');
+    expect(allBtn).not.toBeNull();
+    allBtn.focus();
+    expect(doc.activeElement).toBe(allBtn);
+
+    win.dispatchEvent(new win.Event('anymux:mobile-viewport-changed'));
+    win.dispatchEvent(new win.Event('resize'));
+    expect(frame.querySelector('.git-mobile-all-files-btn')).toBe(allBtn);
+    expect(doc.activeElement).toBe(allBtn);
+  });
 });
