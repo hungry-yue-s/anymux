@@ -1270,6 +1270,40 @@ describe('orchestration-ui listener cleanup, Tab focus trap, Escape yield & loca
     const reqBody = JSON.parse(mailCall[1].body);
     expect(reqBody.to).toBe('@all');
     expect(reqBody.body).toBe('发给 worker-alpha 的私信');
+
+    // In-flight duplicate-send lock: passive refresh while send-mail POST is pending must NOT re-enable sendBtn
+    let resolveMail = null;
+    fetchSpy.mockImplementation((url) => {
+      if (String(url).includes('/api/orchestration/mail/send')) {
+        return new Promise((resolve) => { resolveMail = resolve; });
+      }
+      return Promise.resolve({ ok: true, text: async () => '{}' });
+    });
+    fetchSpy.mockClear();
+    input.value = '避免重复提交';
+    input.dispatchEvent(new win.Event('input', { bubbles: true }));
+    sheet.querySelector('.am-mobile-compose').dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    expect(sheet.querySelector('.am-mobile-compose').dataset.sending).toBe('1');
+    expect(sendBtn.disabled).toBe(true);
+
+    // Passive snapshot arrives mid-request -> syncComposeSelectOptions runs -> sendBtn MUST remain disabled
+    win.TeamDock.setSnapshot({
+      workers: [{ ...worker1, agentStatus: { status: 'running', updatedAt: 2000, reason: 'tick' } }],
+      gates: [],
+    });
+    win.TeamDock.syncDom();
+    expect(sendBtn.disabled).toBe(true);
+    expect(sheet.querySelector('.am-mobile-compose').dataset.sending).toBe('1');
+
+    // Attempting a second submit while in flight fires ZERO duplicate mail POSTs
+    sheet.querySelector('.am-mobile-compose').dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    expect(fetchSpy.mock.calls.filter((c) => String(c[0]).includes('/api/orchestration/mail/send'))).toHaveLength(1);
+
+    resolveMail({ ok: true, text: async () => '{}' });
+    await vi.waitFor(() => expect(sheet.querySelector('.am-mobile-compose').dataset.sending).toBe('0'));
+    expect(sendBtn.disabled).toBe(false);
     win.TeamDock.closeMobileSheet();
   });
 });

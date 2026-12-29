@@ -28,6 +28,7 @@ function createRouterEnv(backStack = null) {
 function createRealHistoryBackStackEnv(url = 'http://localhost/#/terminal/local') {
   const dom = new JSDOM('', { url, runScripts: 'outside-only', pretendToBeVisual: true });
   const win = dom.window;
+  Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
   win.MobileUI = { isMobile: () => true };
   win.eval(MOBILE_UI_SRC);
   win.eval(BACKSTACK_SRC);

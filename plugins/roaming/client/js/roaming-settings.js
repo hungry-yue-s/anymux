@@ -404,13 +404,15 @@
       + '</div></details>';
   }
 
-  function renderMobileHero(status) {
+  function renderMobileHero(status, opts) {
     var accessUrl = currentAccessUrl(status);
     var isHttps = status.listen && status.listen.tlsEnabled;
     var connBadge = status.listen && status.listen.lanEnabled && isHttps
       ? (status.network && status.network.primaryIpAllowed === false ? badgeHtml('warn', '需放行网段') : badgeHtml('pass', 'HTTPS 已连接'))
       : (status.listen && status.listen.lanEnabled ? badgeHtml('warn', 'HTTP 已连接') : badgeHtml('muted', '仅本机监听'));
-    var latencyText = typeof state.latencyMs === 'number' ? (state.latencyMs + ' ms') : '待检测';
+    var latencyText = (opts && opts.forSig)
+      ? '__LATENCY__'
+      : renderMobileLatencyText();
     var certText = !status.ca.exists ? '未生成' : (status.ca.leafValidForIp ? '已覆盖当前 IP' : '需要续签');
     var certBadge = status.ca.exists && status.ca.leafValidForIp
       ? badgeHtml('pass', '就绪')
@@ -434,8 +436,9 @@
     var iosHintHtml = isIosDevice()
       ? '<p class="roam-inline-note" data-roam-ios-hint="1">iOS 提示：请用 Safari 打开本页并下载证书描述文件，再前往「设置 → 已下载描述文件」安装并在「设置 → 通用 → 关于本机 → 证书信任设置」开启完全信任。</p>'
       : '<p class="roam-inline-note" data-roam-ios-hint="1">iOS 需使用 Safari 下载描述文件并在「设置 → 通用 → 关于本机 → 证书信任设置」开启完全信任。</p>';
+    var guideOpenAttr = (opts && opts.forSig) ? '' : (state.mobileCaGuideOpen ? ' open' : '');
     var mobileCaGuideHtml = status.ca.exists
-      ? '<details class="appearance-disclosure roam-mobile-ca-guide" data-roam-mobile-ca-guide="1"' + (state.mobileCaGuideOpen ? ' open' : '') + '>'
+      ? '<details class="appearance-disclosure roam-mobile-ca-guide" data-roam-mobile-ca-guide="1"' + guideOpenAttr + '>'
         + '<summary>安装证书步骤（Android / iOS）</summary>'
         + '<div class="appearance-disclosure-body">'
         + '<div class="appearance-segmented" role="tablist" aria-label="手机证书安装平台">'
@@ -522,6 +525,33 @@
     }
   }
 
+  function activeRoamingFocusSelector(container) {
+    var doc = global.document;
+    var active = doc && doc.activeElement;
+    if (!container || !active || !container.contains(active)) return null;
+    if (active.matches && active.matches('[data-roam-mobile-ca-guide] > summary')) {
+      return '[data-roam-mobile-ca-guide] > summary';
+    }
+    if (active.matches && active.matches('.roaming-host-wizard-summary')) {
+      return '.roaming-host-wizard-summary';
+    }
+    if (active.dataset && active.dataset.roamAction) {
+      return '[data-roam-action="' + active.dataset.roamAction + '"]';
+    }
+    if (active.dataset && active.dataset.roamPlatform) {
+      return '[data-roam-platform="' + active.dataset.roamPlatform + '"]';
+    }
+    return null;
+  }
+
+  function restoreRoamingFocus(container, selector) {
+    if (!container || !selector) return;
+    var el = container.querySelector(selector);
+    if (el && typeof el.focus === 'function') {
+      el.focus({ preventScroll: true });
+    }
+  }
+
   function patchRefreshInPlace(host) {
     if (!host || !state.status) return false;
     var root = host.querySelector('.roam-root');
@@ -543,8 +573,14 @@
 
     var mobileHeroSlot = host.querySelector('[data-roam-mobile-hero-slot="1"]');
     if (mobileHeroSlot) {
-      mobileHeroSlot.innerHTML = renderMobileHero(state.status);
-      bindMobileCaGuideToggle(host);
+      var nextHeroSig = renderMobileHero(state.status, { forSig: true });
+      if (mobileHeroSlot.dataset.heroSig !== nextHeroSig) {
+        var restoreSelector = activeRoamingFocusSelector(mobileHeroSlot);
+        mobileHeroSlot.dataset.heroSig = nextHeroSig;
+        mobileHeroSlot.innerHTML = renderMobileHero(state.status);
+        bindMobileCaGuideToggle(host);
+        restoreRoamingFocus(mobileHeroSlot, restoreSelector);
+      }
     }
 
     var latencyEl = host.querySelector('[data-roam-latency="1"]');
@@ -562,6 +598,7 @@
   function renderInto(host) {
     if (!host || (host._roamWasConnected && !host.isConnected)) return;
     captureDrafts(host);
+    var restoreFocusSel = activeRoamingFocusSelector(host);
     var scrollHost = host.closest ? host.closest('.ms-content') : null;
     var prevScrollTop = scrollHost ? scrollHost.scrollTop : 0;
     if (state.loading && !state.status) {
@@ -611,6 +648,10 @@
         });
       }
       bindMobileCaGuideToggle(host);
+      var initialHeroSlot = host.querySelector('[data-roam-mobile-hero-slot="1"]');
+      if (initialHeroSlot) {
+        initialHeroSlot.dataset.heroSig = renderMobileHero(s, { forSig: true });
+      }
       var mobEnabled = host.querySelector('#roam-duck-enabled');
       var mobDomain = host.querySelector('#roam-duck-domain');
       var mobCidrs = host.querySelector('#roam-allow-cidrs');
@@ -619,6 +660,7 @@
       state.rendered.duckDomain = mobDomain ? mobDomain.value : '';
       state.rendered.allowCidrs = mobCidrs ? mobCidrs.value : '';
       state.rendered.pagesUrl = mobPages ? mobPages.value : '';
+      restoreRoamingFocus(host, restoreFocusSel);
       return;
     }
 
@@ -638,6 +680,7 @@
     state.rendered.duckDomain = nextDomain ? nextDomain.value : '';
     state.rendered.allowCidrs = nextCidrs ? nextCidrs.value : '';
     state.rendered.pagesUrl = nextPages ? nextPages.value : '';
+    restoreRoamingFocus(host, restoreFocusSel);
     if (scrollHost && prevScrollTop > 0) scrollHost.scrollTop = prevScrollTop;
   }
 

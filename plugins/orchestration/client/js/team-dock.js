@@ -1301,7 +1301,7 @@
     var selEl = composeForm.querySelector('.am-compose-select');
     var btn = composeForm.querySelector('button[type="submit"]');
     if (!btn) return;
-    btn.disabled = Boolean(selEl && !selEl.value);
+    btn.disabled = Boolean(composeForm.dataset.sending === '1' || (selEl && !selEl.value));
   }
 
   function syncComposeSelectOptions(sel, workers, paneId) {
@@ -1391,12 +1391,13 @@
     compose.addEventListener('submit', function (e) {
       e.preventDefault();
       var target = sel.value;
-      if (!target || sendBtn.disabled) return;
+      if (!target || compose.dataset.sending === '1' || sendBtn.disabled) return;
       var activePaneId = compose.dataset.paneId || paneId;
       var rawDraft = input.value;
       var text = rawDraft.trim();
       if (!text) return;
       state.composeDraftByPane.set(activePaneId, rawDraft);
+      compose.dataset.sending = '1';
       input.disabled = true;
       var fromPaneId = options.allowNonPercentFromPane
         ? activePaneId
@@ -1409,12 +1410,15 @@
         }).then(function () {
           state.composeDraftByPane.set(activePaneId, '');
           if (input.isConnected) input.value = '';
+        }).finally(function () {
+          compose.dataset.sending = '0';
         });
       }).catch(function (err) {
         state.composeDraftByPane.set(activePaneId, rawDraft);
         if (input.isConnected && !input.value) input.value = rawDraft;
         notifyActionError(err);
       }).finally(function () {
+        compose.dataset.sending = '0';
         if (input.isConnected) input.disabled = false;
         syncComposeSubmitState(compose);
       });

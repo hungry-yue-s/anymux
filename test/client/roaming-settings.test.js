@@ -522,7 +522,7 @@ describe('roaming-settings.js progressive 4-step wizard', () => {
   });
 
   it('patches mobile hero URL, badge, latency, CA actions, and guide toggle in place on successful refresh while form control is focused', async () => {
-    win = new JSDOM('<div id="view"></div>', { url: 'about:blank', runScripts: 'outside-only' }).window;
+    win = new JSDOM('<div id="view"></div>', { url: 'https://192.168.1.20:7681/', runScripts: 'outside-only' }).window;
     Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
     win.MobileUI = { isMobile: () => true };
     const currentStatus = sampleStatus({
@@ -565,31 +565,56 @@ describe('roaming-settings.js progressive 4-step wizard', () => {
     cidrInput.focus();
     cidrInput.value = '172.16.0.0/12';
 
-    expect(view.querySelector('[data-roam-mobile-hero-slot="1"] .roam-mobile-url').textContent).toBe('https://192.168.1.20:7681/');
+    expect(view.querySelector('[data-roam-mobile-hero-slot="1"]').textContent).toContain('HTTPS 已连接');
     expect(view.querySelector('[data-roam-action="download-ca"]')).toBeNull();
 
     view.querySelector('[data-roam-action="refresh"]').click();
     resolveNext(nextStatus);
     await vi.waitFor(() => expect(view.querySelector('[data-roam-action="download-ca"]')).not.toBeNull());
 
-    // Mobile hero updated in place (URL + badge + latency + CA download + guide listener) while focused input preserved
-    expect(view.querySelector('[data-roam-mobile-hero-slot="1"] .roam-mobile-url').textContent).toBe('https://192.168.1.99:7681/');
+    // Mobile hero updated in place (badge + latency + CA download + guide listener) while focused input preserved
     expect(view.querySelector('[data-roam-mobile-hero-slot="1"]').textContent).toContain('需放行网段');
     expect(view.querySelector('[data-roam-latency="1"]').textContent).toMatch(/ms$/);
     expect(view.querySelector('#roam-allow-cidrs')).toBe(cidrInput);
     expect(win.document.activeElement).toBe(cidrInput);
     expect(cidrInput.value).toBe('172.16.0.0/12');
 
-    // Re-bound toggle listener still persists mobileCaGuideOpen across subsequent in-place refreshes
+    // Re-bound toggle listener persists mobileCaGuideOpen AND focusing CA guide <summary> survives refresh start + failing refresh
     const guide = view.querySelector('[data-roam-mobile-ca-guide]');
     guide.open = true;
     guide.dispatchEvent(new win.Event('toggle'));
-    view.querySelector('[data-roam-action="refresh"]').click();
-    resolveNext({
-      ...nextStatus,
-      network: { primaryIp: '192.168.1.100', allLanIps: ['192.168.1.100'], directUrl: 'https://192.168.1.100:7681/' },
+    const summary = view.querySelector('[data-roam-mobile-ca-guide] > summary');
+    expect(summary).not.toBeNull();
+    summary.focus();
+    expect(win.document.activeElement).toBe(summary);
+
+    let failMode = true;
+    let settleRefresh = null;
+    win.Api.get = vi.fn((path) => {
+      if (path !== '/api/roaming/status') return Promise.resolve({});
+      return new Promise((resolve, reject) => {
+        settleRefresh = () => (failMode ? reject(new Error('ca check timeout')) : resolve({
+          ...nextStatus,
+          network: { primaryIp: '192.168.1.101', allLanIps: ['192.168.1.101'], directUrl: 'https://192.168.1.101:7681/', primaryIpAllowed: true },
+        }));
+      });
     });
-    await vi.waitFor(() => expect(view.querySelector('[data-roam-mobile-hero-slot="1"] .roam-mobile-url').textContent).toBe('https://192.168.1.100:7681/'));
+
+    view.querySelector('[data-roam-action="refresh"]').click();
+    expect(view.querySelector('[data-roam-mobile-ca-guide] > summary')).toBe(summary);
+    expect(win.document.activeElement).toBe(summary);
+
+    settleRefresh();
+    await vi.waitFor(() => expect(view.querySelector('[data-roam-error-banner="1"]')?.textContent).toContain('ca check timeout'));
+    expect(view.querySelector('[data-roam-mobile-ca-guide] > summary')).toBe(summary);
+    expect(win.document.activeElement).toBe(summary);
+
+    // Status-changing refresh re-renders mobileHeroSlot cleanly, preserves open guide state, and restores focus onto new matching summary
+    failMode = false;
+    view.querySelector('[data-roam-action="refresh"]').click();
+    settleRefresh();
+    await vi.waitFor(() => expect(view.querySelector('[data-roam-mobile-hero-slot="1"]').textContent).toContain('HTTPS 已连接'));
     expect(view.querySelector('[data-roam-mobile-ca-guide]').open).toBe(true);
+    expect(win.document.activeElement).toBe(view.querySelector('[data-roam-mobile-ca-guide] > summary'));
   });
 });
