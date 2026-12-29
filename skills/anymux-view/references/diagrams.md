@@ -46,9 +46,10 @@
 | `failure` | `--pp-danger` | 报错路径、回滚、超时熔断、降级分支 |
 | `neutral` | `--pp-muted` / `--pp-border` | 辅助组件、普通上下文节点 |
 
-**保持画布清爽的写法**：
-- 画布上的 `label` 保持简短，`sublabel` 写 1 行角色或职责，详细原理解释写进 `explanation`（点击节点时在右侧 **Semantic Passport** 抽屉展示），不要把整段文字塞进节点框。
-- 每张图讲清一条完整行为（主体角色 + 关键守卫/失败路径 + 最终结果）；如果系统过大，拆成总览图 + 子图，用 `href` / `drilldowns` 下钻。
+**竖屏侧栏方向与画布预算**：
+- **默认竖向 `TB` 适配右侧分窗**：`architecture`、`workflow`（含 `lanes` 垂直泳道列）、`dataflow`、`lifecycle`、`class`、`tree` 默认 `meta.direction = "TB"`，使图形在 `360–560px` 窄侧栏中自顶向下自然展开；确需宽屏横向拓扑或横排对比时，再显式指定 `meta.direction = "LR"`。
+- **保持单图紧凑、善用下钻**：`sequence` 参与者建议 `<= 4–5` 个（窄标签），`workflow` 泳道建议 `<= 3–4` 列；画布上的 `label` 保持简短，`sublabel` 写 1 行角色或职责，详细原理解释写进 `explanation`（窄屏点击节点时在底部 **Semantic Passport** 抽屉展示，上半画布仍保持可见）。
+- **每张图讲清一条完整行为**：主体角色 + 关键守卫/失败路径 + 最终结果；系统过大时拆成总览图 + 子图，用 `href` / `drilldowns` 下钻。
 
 ## 4. 源码证据、Git 溯源与可选 GitNexus 互补
 

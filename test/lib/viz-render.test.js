@@ -422,7 +422,7 @@ function createExplainerFixture() {
   };
 }
 
-function mountInAnymuxHost(html, { native = false, transparency = 0, glass = 80, capabilities = ['open-source', 'open-sibling', 'prefill-terminal', 'export-artifact'] } = {}) {
+function mountInAnymuxHost(html, { native = false, transparency = 0, glass = 80, capabilities = ['open-source', 'open-sibling', 'prefill-terminal', 'export-artifact'], innerWidth } = {}) {
   const hostWin = new JSDOM('', { url: 'https://panel.test', runScripts: 'outside-only' }).window;
   openWindows.push(hostWin);
   if (native) {
@@ -449,6 +449,9 @@ function mountInAnymuxHost(html, { native = false, transparency = 0, glass = 80,
     runScripts: 'dangerously',
     beforeParse(window) {
       Object.defineProperty(window, 'parent', { value: hostWin });
+      if (typeof innerWidth === 'number') {
+        Object.defineProperty(window, 'innerWidth', { value: innerWidth, configurable: true });
+      }
       window.matchMedia = () => ({ matches: false, addEventListener() {}, removeEventListener() {} });
     },
   }).window;
@@ -1059,6 +1062,64 @@ describe('lib/viz/viewer-runtime.js — interactive viewer, theme adaptation, Br
     viewport.dispatchEvent(new childWin.MouseEvent('pointerdown', { bubbles: true, button: 0, clientX: 10, clientY: 10 }));
     viewport.dispatchEvent(new childWin.MouseEvent('pointerup', { bubbles: true, button: 0, clientX: 10, clientY: 10 }));
     expect(passport.hidden).toBe(true);
+  });
+
+  it('includes portrait-sidebar responsive CSS rules, auto-collapses radar on <=640px, and re-fits across breakpoint resizes', () => {
+    const vCss = buildViewerCss();
+    expect(vCss).toContain('@media (max-width:720px)');
+    expect(vCss).toContain('.av-passport{top:auto;left:8px;right:8px;bottom:8px;width:auto;max-height:min(48vh,calc(100% - 16px))}');
+    expect(vCss).toContain('.av-lensbar{flex-wrap:nowrap;overflow-x:auto');
+
+    // compactCss preserves CSS string literals containing colons/commas/semicolons/comment tokens
+    expect(compactCss('/* drop */ .a{content:"x: y /* keep */, z; w";width:calc(100% - 16px)} .b :hover{color:red}')).toBe(
+      '.a{content:"x: y /* keep */, z; w";width:calc(100% - 16px)}.b :hover{color:red}',
+    );
+
+    const eCss = buildExplainerCss();
+    expect(eCss).toContain('@media (max-width:680px)');
+    expect(eCss).toContain('.av-kpi-grid{grid-template-columns:repeat(auto-fit,minmax(132px,1fr))');
+    expect(eCss).toContain('.av-exp-toc{flex-wrap:nowrap;overflow-x:auto');
+
+    const html = renderDiagramHtml(createArchitectureScene());
+    // Narrow 420px dock -> radar collapses by default and toggles cleanly
+    const narrow = mountInAnymuxHost(html, { innerWidth: 420 });
+    const narrowRadar = narrow.childWin.document.querySelector('[data-av-radar]');
+    const narrowBtn = narrow.childWin.document.querySelector('[data-av-action="toggle-radar"]');
+    expect(narrowRadar.hidden).toBe(true);
+    expect(narrowBtn.getAttribute('aria-pressed')).toBe('false');
+    narrowBtn.click();
+    expect(narrowRadar.hidden).toBe(false);
+    expect(narrowBtn.getAttribute('aria-pressed')).toBe('true');
+
+    // Wide 1024px dock -> resize down to 360px re-fits untouched canvas & collapses untouched radar,
+    // while wide-back then respects manual zoom & manual radar toggle!
+    const wide = mountInAnymuxHost(html, { innerWidth: 1024 });
+    const wideInst = wide.childWin.__AnymuxViz.getInstances()[0];
+    const wideVp = wide.childWin.document.querySelector('[data-av-viewport]');
+    const wideRadar = wide.childWin.document.querySelector('[data-av-radar]');
+    const wideBtn = wide.childWin.document.querySelector('[data-av-action="toggle-radar"]');
+    let vpW = 1024;
+    Object.defineProperty(wideVp, 'clientWidth', { get: () => vpW, configurable: true });
+    Object.defineProperty(wideVp, 'clientHeight', { value: 600, configurable: true });
+    wide.childWin.dispatchEvent(new wide.childWin.Event('resize'));
+    const scaleWide = wideInst.state.scale;
+    expect(wideRadar.hidden).toBe(false);
+
+    // Resize narrow (untransformed & untoggled): fits narrower dock AND hides radar
+    vpW = 360;
+    wide.childWin.dispatchEvent(new wide.childWin.Event('resize'));
+    expect(wideInst.state.scale).toBeLessThan(scaleWide);
+    expect(wideRadar.hidden).toBe(true);
+    expect(wideBtn.getAttribute('aria-pressed')).toBe('false');
+
+    // After manual zoom & manual radar open, resize preserves BOTH user preferences
+    wideBtn.click();
+    wide.childWin.document.querySelector('[data-av-action="zoom-in"]').click();
+    const manualScale = wideInst.state.scale;
+    vpW = 900;
+    wide.childWin.dispatchEvent(new wide.childWin.Event('resize'));
+    expect(wideInst.state.scale).toBe(manualScale);
+    expect(wideRadar.hidden).toBe(false);
   });
 });
 

@@ -311,6 +311,64 @@ describe('lib/viz/layout: deterministic SceneGraph & CJK sizing', () => {
     const rTree = checkSpec(lrTree);
     expect(rTree.ok, JSON.stringify(rTree.errors)).toBe(true);
     expect(rTree.scene.edges.length).toBe(4); // 3 parentId edges + 1 cross edge
+
+    // Portrait sidebar default: architecture, workflow (vertical swimlanes), dataflow, lifecycle default to 'TB',
+    // while explicit meta.direction: 'LR' switches back cleanly with zero geometry collisions.
+    for (const type of ['architecture', 'workflow', 'dataflow', 'lifecycle']) {
+      const g = getGuideForType(type);
+      const specNoDir = structuredClone(g.example);
+      delete specNoDir.meta?.direction;
+      const rTb = checkSpec(specNoDir);
+      expect(rTb.ok, `${type} default TB failed: ${JSON.stringify(rTb.errors)}`).toBe(true);
+      expect(rTb.scene.meta.direction).toBe('TB');
+
+      const specLr = structuredClone(g.example);
+      specLr.meta = { ...(specLr.meta || {}), direction: 'LR' };
+      const rLr = checkSpec(specLr);
+      expect(rLr.ok, `${type} explicit LR failed: ${JSON.stringify(rLr.errors)}`).toBe(true);
+      expect(rLr.scene.meta.direction).toBe('LR');
+    }
+
+    // Verify vertical swimlane geometry for default TB workflow vs horizontal for LR workflow
+    const wfTb = checkSpec(getGuideForType('workflow').example);
+    expect(wfTb.scene.lanes.length).toBe(3);
+    expect(wfTb.scene.lanes[0].orientation).toBe('vertical');
+    expect(wfTb.scene.lanes[1].x).toBeGreaterThan(wfTb.scene.lanes[0].x);
+    expect(wfTb.scene.lanes[1].y).toBe(wfTb.scene.lanes[0].y);
+
+    // Row-0 self-loop must clear the vertical lane header (y + 30)
+    const wfSelf = structuredClone(getGuideForType('workflow').example);
+    wfSelf.edges.push({ from: 'extract', to: 'extract', label: '重试' });
+    const rWfSelf = checkSpec(wfSelf);
+    expect(rWfSelf.ok, JSON.stringify(rWfSelf.errors)).toBe(true);
+    const selfEdge = rWfSelf.scene.edges.at(-1);
+    const laneHeaderBottom = rWfSelf.scene.lanes[0].y + 30;
+    expect(Math.min(...selfEdge.points.map((p) => p.y))).toBeGreaterThan(laneHeaderBottom);
+    expect(selfEdge.labelPos.y).toBeGreaterThan(laneHeaderBottom);
+
+    // Cross-column branch must not overlap collinear horizontal segments of other edges
+    const wfCross = structuredClone(getGuideForType('workflow').example);
+    wfCross.edges.push({ from: 'draft', to: 'build', label: '跨列' });
+    const rWfCross = checkSpec(wfCross);
+    expect(rWfCross.ok, JSON.stringify(rWfCross.errors)).toBe(true);
+    const hSegs = [];
+    for (const e of rWfCross.scene.edges) {
+      for (let i = 0; i < e.points.length - 1; i++) {
+        const a = e.points[i];
+        const b = e.points[i + 1];
+        if (Math.abs(a.y - b.y) < 1) {
+          hSegs.push({ edge: e.id, y: a.y, x1: Math.min(a.x, b.x), x2: Math.max(a.x, b.x) });
+        }
+      }
+    }
+    for (let i = 0; i < hSegs.length; i++) {
+      for (let j = i + 1; j < hSegs.length; j++) {
+        if (hSegs[i].edge === hSegs[j].edge) continue;
+        if (Math.abs(hSegs[i].y - hSegs[j].y) < 1.5) {
+          expect(Math.min(hSegs[i].x2, hSegs[j].x2) - Math.max(hSegs[i].x1, hSegs[j].x1)).toBeLessThanOrEqual(1);
+        }
+      }
+    }
   });
 
   it('handles minimal 1-node specs across all 10 diagram types and parallel edges cleanly', () => {

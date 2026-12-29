@@ -2,9 +2,9 @@
 
 `anymux-view` 统一替代原有的 `agent-docs` 技能，为终端内的任何 CLI Agent（Claude、Codex、Qoder、DeepSeek Harness、Gemini CLI 等）提供三层右侧分窗呈现能力：
 
-1. **Tier 1 · 富 Markdown 文档（默认）**：方案、设计、调研、评审结论、计划清单、对比表与离线主题原生 `beautiful-mermaid` 图表；支持勾选写回、划词批注/引用、草稿路径与入库提案。
-2. **Tier 2 · 确定性交互图表（`anymux viz`）**：纯 ESM 零原生依赖管线，支持 10 类图表（`architecture`、`workflow`、`sequence`、`dataflow`、`lifecycle`、`erd`、`class`、`tree`、`timeline`、`waterfall`），内置三阶段门禁（Schema 与文本预算 → 仓库源码行号校验 → 纯数学零碰撞几何门禁），产出单文件离线 `.viz.html`，自动跟随 Anymux 12 套明暗/壁纸磨砂主题，提供搜索、语义滤镜、上下游 Reach/Route、Semantic Passport 源码跳转与静态 SVG/2x PNG 导出。
-3. **Tier 3 · 结构化讲解页（Explainer，严格按需）与自定义主题 HTML**：仅在用户明确要求「做成一页」「用页面讲」时生成 8 块语义 `.explainer.html`（顶层结论 + 内嵌交互图表/对比表/指标/步骤/Diff/提示/证据，无嵌套 iframe），或按 `<meta name="anymux-presentation" content="1">` + `--pp-*` + Presentation Bridge v2 协议编写自包含 HTML。
+1. **Tier 1 · 富 Markdown 文档（默认）**：方案、设计、调研、评审结论、计划清单、对比表与离线主题原生 `beautiful-mermaid` 图表；支持勾选写回、划词批注/引用、草稿路径与入库提案，规则针对 `360–560px` 右侧竖屏分窗做了排版约束（`<= 3–4` 列表格、默认 `flowchart TD`）。
+2. **Tier 2 · 确定性交互图表（`anymux viz`）**：纯 ESM 零原生依赖管线，支持 10 类图表（`architecture`、`workflow`、`sequence`、`dataflow`、`lifecycle`、`erd`、`class`、`tree`、`timeline`、`waterfall`），默认采用竖向 `TB` 布局（含垂直泳道列，保留显式 `LR` 覆盖），内置三阶段门禁（Schema 与文本预算 → 仓库源码行号校验 → 纯数学零碰撞几何门禁），产出单文件离线 `.viz.html`，自动跟随 Anymux 12 套明暗/壁纸磨砂主题；窄屏侧栏下自动切换为底部 Passport 抽屉、单行滑动滤镜栏与默认折叠雷达缩略图，同时保留源码跳转与静态 SVG/2x PNG 导出。
+3. **Tier 3 · 结构化讲解页（Explainer，严格按需）与自定义主题 HTML**：仅在用户明确要求「做成一页」「用页面讲」时生成 8 块语义 `.explainer.html`（顶层结论 + 内嵌交互图表/对比表/指标/步骤/Diff/提示/证据，无嵌套 iframe，窄屏下 2 列紧凑 KPI 与不撑破宽度表格），或按 `<meta name="anymux-presentation" content="1">` + `--pp-*` + Presentation Bridge v2 协议编写单栏响应式自包含 HTML。
 
 ## 组成
 

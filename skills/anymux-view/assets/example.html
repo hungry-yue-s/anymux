@@ -15,10 +15,10 @@
       color: var(--pp-fg, CanvasText);
       font: 16px/1.7 system-ui, -apple-system, sans-serif;
     }
-    main { width: min(960px, 100%); margin: auto; padding: clamp(24px, 6vw, 64px); }
+    main { width: min(960px, 100%); margin: auto; padding: clamp(16px, 5vw, 56px); }
     .eyebrow, a { color: var(--pp-accent, LinkText); }
-    .eyebrow { letter-spacing: .12em; font-size: 13px; }
-    h1 { margin: 12px 0; font-size: clamp(32px, 5vw, 50px); line-height: 1.2; letter-spacing: -.03em; }
+    .eyebrow { letter-spacing: .12em; font-size: 12px; }
+    h1 { margin: 10px 0; font-size: clamp(24px, 5vw, 48px); line-height: 1.2; letter-spacing: -.03em; }
     .muted { color: var(--pp-muted, GrayText); }
     .toolbar {
       display: flex;
@@ -43,13 +43,18 @@
     }
     .toolbar button:focus-visible,
     input:focus-visible { outline: 2px solid var(--pp-accent, Highlight); outline-offset: 3px; }
-    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 250px), 1fr)); gap: 18px; margin: 28px 0; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr)); gap: 14px; margin: 22px 0; }
     /* 卡片内容区保持高对比实色表面，避免壁纸透底影响可读性 */
     article {
-      padding: 24px;
+      padding: 20px;
       border: 1px solid var(--pp-border, GrayText);
-      border-radius: 16px;
+      border-radius: 14px;
       background: var(--pp-surface, Canvas);
+    }
+    @media (max-width: 600px) {
+      main { padding: 14px 12px 32px; }
+      article { padding: 14px; border-radius: 12px; }
+      .toolbar { padding: 9px 10px; gap: 8px; }
     }
     h2 { font-size: 18px; margin: 0 0 12px; }
     input {

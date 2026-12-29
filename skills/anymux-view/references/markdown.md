@@ -71,14 +71,23 @@ scope: markdown-preview
 
 ````markdown
 ```mermaid
-flowchart LR
+flowchart TD
   A[草稿验证] --> B{是否放进项目?}
   B -->|是| C[anymux open --dock 新路径 --replaces 草稿]
   B -->|否| D[保持草稿]
 ```
 ````
 
-## 5. GitHub 风格安全 HTML（适合 README 与展示型文档）
+## 5. 竖屏侧栏排版建议（360–560px 优先）
+
+右侧分窗宽度常见只有 360–560px，写法上建议默认顺应窄屏扫读习惯：
+
+- **表格 ≤ 3–4 列，单元格尽量短**：需要对比 5 个以上维度或长文本说明时，改为**每个对象一小节（`###`）+ 列表或 2–3 列表格**，比勉强塞进宽表并依赖横向滚动条更好读。
+- **Mermaid 默认自顶向下**：优先用 `flowchart TD` / `graph TD`（`sequenceDiagram` 控制在 3–4 个参与者、短名字），避免横向拉长后在侧栏缩得过小；确需展示宽时间轴或横向全貌时再改 `LR`（可配合点击放大灯箱查看）。
+- **标题简洁、列表浅层、长命令换行**：标题尽量一句话说完（避免左侧/顶部大纲与正文频繁折两行），列表嵌套建议 `<= 2` 层，超长 CLI 命令用 `\` 分多行。
+- **大块附录收进折叠块**：长日志、大段 JSON/diff 示例放在 `<details>` 或 `> [!tip]-` 中，保持主阅读流干净连贯。
+
+## 6. GitHub 风格安全 HTML（适合 README 与展示型文档）
 
 预览内置严格白名单 HTML 净化器，用于兼容 GitHub README 与展示文档；不在白名单内的标签（如 `<script>`、`<iframe>`、`<style>`、`<form>`、`<noscript>` 及泛型写法 `Set<T>`）保持转义为纯文本，事件属性、`style`/`class` 与非 `http(s)`/相对路径协议会被移除或拦截：
 
@@ -89,7 +98,7 @@ flowchart LR
   - `<picture>` 内的 `<source media="(prefers-color-scheme: light|dark)" srcset="...">` 会绑定 **Anymux 当前面板主题** 并随切换实时更新；`<source media="(prefers-reduced-motion: reduce)">` 随系统减弱动态偏好生效；也支持 `![图](a.png#gh-dark-mode-only)` / `#gh-light-mode-only` 片段。独立导出与分享快照会自动剔除非当前主题的资源并内联本地图片。
 - **行内语义标签**：支持 `<a>`、`<strong>`/`<b>`、`<em>`/`<i>`、`<ins>`/`<u>`、`<del>`/`<s>`、`<sub>`/`<sup>`、`<small>`、`<code>`、`<kbd>`（按键样式，可嵌小图标）、`<mark>`、`<abbr title="...">`、`<time>`、`<ruby>`/`<rt>`/`<rp>`、`<br>`、`<wbr>` 等。
 
-## 6. 双链与协同原则
+## 7. 双链与协同原则
 
 - **双链与嵌入**：支持 `[[相对路径/文档.md]]`、`[[文档#标题]]`、`[[#当前文档标题]]`、`[[目标|显示名]]`、`![[图片.png]]`。
 - **保持可编辑性**：**普通方案、调研和评审草稿仍优先写纯 Markdown**，不要混入 `<!-- -->` 注释、块级/成对 HTML 标签（如 `<div ...>`、`<table>`、`<kbd>`）或 JSX/Vue 标签，否则用户点击编辑时为保护原格式会自动退化为源码模式，无法使用所见即所得编辑；只有在编写 GitHub README 或展示型文档时再选用上一节的白名单 HTML。段落保持清晰分段，方便用户划词「引用到 Agent」或「加批注」时精准定位到行号。

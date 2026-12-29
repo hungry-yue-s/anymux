@@ -108,7 +108,16 @@ if (pp && typeof pp.hasCapability === 'function' && pp.hasCapability('open-sourc
 
 **降级规则**：在普通浏览器独立打开时 `window.PanelPresentation` 不存在或 `hasCapability(...)` 为 `false`，代码必须干净回退到普通 `<a href>`、Blob 下载或 `navigator.clipboard`，不得抛错。
 
-### 5. 设计自由与验证
+### 5. 竖屏侧栏响应式规范（360–560px 优先）
+
+Anymux 分窗典型宽度为 `360px–560px`（最小 `320px`）：
+
+- **Explainer IR 撰写约束**：`comparison` 表格控在 `<= 3–4` 列、表头与单元格简短；`metrics` 指标卡标签简洁（窄屏自动 2 列排布，避免长标签把数值挤换行）；内嵌 `diagram` 默认使用 `direction: "TB"`。
+- **自定义 HTML 单栏流式优先**：默认按窄侧栏可用（`360–560px` 零整页横向滚动条）设计，不要假设 `1200px` 桌面全宽。
+- **自适应网格与局部滚动**：卡片网格使用 `repeat(auto-fit, minmax(min(100%, 220px), 1fr))`（或小指标卡 `132px`），禁止写死固定宽多栏、`min-width > 300px` 或固定宽侧边浮层；代码块与宽表格用容器内部 `overflow-x: auto`。
+- **窄屏空间收紧（`@media (max-width: 680px)`）**：缩减页面外边距至 `12px–16px`、标题用 `clamp()` 避免折行占满半屏；多标签/滤镜栏设为单行 `overflow-x: auto` 横滑；辅助详情优先做底部抽屉或 `<details>`，不与主视图争抢水平宽度。
+
+### 6. 设计自由与验证
 
 - 这是一份颜色与宿主通信协议，不是版式模板。可自由决定排版、信息架构、字体、间距与组件。
 - 用户要求独立视觉风格时优先满足用户；品牌色、领域约定色和语义数据色可按需保留，并配合文字或形状确保无障碍辨识。
