@@ -89,6 +89,30 @@ function isCapabilityPreviewUrl(safeUrl, global) {
   }
 }
 
+function isNativeShell(global = globalThis) {
+  const docEl = global?.document?.documentElement;
+  if (docEl?.classList?.contains('tmux-native-shell')) return true;
+  if (!global) return false;
+  if (typeof global.__anymuxNativeTerminal === 'boolean') return true;
+  if (global.__anymuxTransparency === true || global.__tmuxPanelTransparency === true) return true;
+  const handlers = global.webkit?.messageHandlers;
+  if (!handlers) return false;
+  const names = [
+    'anymuxOpenWindow', 'tmuxPanelOpenWindow',
+    'anymuxOpenBrowser', 'tmuxPanelOpenBrowser',
+    'anymuxAppearance', 'tmuxPanelAppearance',
+    'anymuxAction', 'tmuxPanelAction',
+    'anymuxNotification', 'tmuxPanelNotification',
+    'anymuxClipboard', 'tmuxPanelClipboard',
+    'anymuxNativeTerminal', 'anymuxLocalTerminal',
+  ];
+  return names.some((name) => Boolean(handlers[name]));
+}
+
+function allowsIsolatedPreviewPopups(global = globalThis) {
+  return !isNativeShell(global) || global?.__anymuxIsolatedPreviewPopups === true;
+}
+
 function el(doc, tag, className, text) {
   const node = doc.createElement(tag);
   if (className) node.className = className;
@@ -245,7 +269,9 @@ function createBrowserTile(host, ctx) {
     iframe.setAttribute(
       'sandbox',
       isCapabilityPreviewUrl(safe, ctx.global)
-        ? 'allow-scripts allow-forms'
+        ? (allowsIsolatedPreviewPopups(ctx.global)
+          ? 'allow-scripts allow-forms allow-popups'
+          : 'allow-scripts allow-forms')
         : 'allow-scripts allow-same-origin allow-forms allow-popups',
     );
     iframe.src = safe;

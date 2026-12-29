@@ -19,7 +19,37 @@
     { id: 'tablet', label: '768', title: '平板视口 768×1024', width: 768, height: 1024 },
   ];
   var SANDBOX_DEV = 'allow-scripts allow-forms allow-same-origin allow-popups allow-modals allow-downloads';
-  var SANDBOX_PREVIEW = 'allow-scripts allow-forms';
+  var SANDBOX_PREVIEW = 'allow-scripts allow-forms allow-popups';
+  var SANDBOX_PREVIEW_LEGACY_SHELL = 'allow-scripts allow-forms';
+
+  function isNativeShell() {
+    var docEl = typeof document !== 'undefined' ? document.documentElement : null;
+    if (docEl && docEl.classList && docEl.classList.contains('tmux-native-shell')) return true;
+    if (typeof window === 'undefined') return false;
+    if (typeof window.__anymuxNativeTerminal === 'boolean') return true;
+    if (window.__anymuxTransparency === true || window.__tmuxPanelTransparency === true) return true;
+    var handlers = window.webkit && window.webkit.messageHandlers;
+    if (!handlers) return false;
+    var names = [
+      'anymuxOpenWindow', 'tmuxPanelOpenWindow',
+      'anymuxOpenBrowser', 'tmuxPanelOpenBrowser',
+      'anymuxAppearance', 'tmuxPanelAppearance',
+      'anymuxAction', 'tmuxPanelAction',
+      'anymuxNotification', 'tmuxPanelNotification',
+      'anymuxClipboard', 'tmuxPanelClipboard',
+      'anymuxNativeTerminal', 'anymuxLocalTerminal',
+    ];
+    for (var i = 0; i < names.length; i++) {
+      if (handlers[names[i]]) return true;
+    }
+    return false;
+  }
+
+  function previewSandbox() {
+    return (!isNativeShell() || window.__anymuxIsolatedPreviewPopups === true)
+      ? SANDBOX_PREVIEW
+      : SANDBOX_PREVIEW_LEGACY_SHELL;
+  }
 
   function isMobileViewport() {
     if (typeof window === 'undefined') return false;
@@ -449,7 +479,7 @@
         });
         return;
       }
-      frame.setAttribute('sandbox', isCapabilityPreviewUrl(target) ? SANDBOX_PREVIEW : SANDBOX_DEV);
+      frame.setAttribute('sandbox', isCapabilityPreviewUrl(target) ? previewSandbox() : SANDBOX_DEV);
       var rewriteHost = meta && meta.rewrittenHost;
       if (isMixedContentBlocked(target)) {
         var mixedMsg = rewriteHost

@@ -203,6 +203,7 @@ struct PanelWebView: NSViewRepresentable {
         private var nativeTerminals: NativeTerminalWorkspace?
         private var localTerminals: LocalTerminalBridge?
         private var childWindows: [ObjectIdentifier: NSWindowController] = [:]
+        private var unprivilegedChildRoles: [ObjectIdentifier: PanelWebViewRole] = [:]
         private var appearanceConfig = PanelBackgroundView.initialAppearance
         private var downloadDestinations: [ObjectIdentifier: (temporary: URL, final: URL)] = [:]
 
@@ -234,7 +235,7 @@ struct PanelWebView: NSViewRepresentable {
                 source += "; window.__anymuxTransparency = true; window.__tmuxPanelTransparency = true; window.__anymuxGlassEngine = 'material'"
                 if PanelBackgroundView.supportsLiquidGlass { source += "; window.__anymuxLiquidGlass = true" }
             }
-            source += "; window.__anymuxNativeTerminal = \(enabled); window.__anymuxNativeTerminalTransitions = \(enabled)"
+            source += "; window.__anymuxNativeTerminal = \(enabled); window.__anymuxNativeTerminalTransitions = \(enabled); window.__anymuxIsolatedPreviewPopups = true"
             let controller = webView.configuration.userContentController
             controller.removeAllUserScripts()
             controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
@@ -254,7 +255,7 @@ struct PanelWebView: NSViewRepresentable {
                 nativeTerminals = nil
             }
             if publish, webView.url != nil {
-                webView.evaluateJavaScript("window.__anymuxNativeTerminal = \(enabled); window.__anymuxNativeTerminalTransitions = \(enabled); dispatchEvent(new Event('anymux-native-terminal-change'))")
+                webView.evaluateJavaScript("window.__anymuxNativeTerminal = \(enabled); window.__anymuxNativeTerminalTransitions = \(enabled); window.__anymuxIsolatedPreviewPopups = true; dispatchEvent(new Event('anymux-native-terminal-change'))")
             }
         }
 
@@ -273,7 +274,6 @@ struct PanelWebView: NSViewRepresentable {
 
         func closeAllChildWindows() {
             let controllers = Array(childWindows.values)
-            childWindows.removeAll()
             for controller in controllers {
                 if let window = controller.window {
                     window.delegate = nil
@@ -283,11 +283,16 @@ struct PanelWebView: NSViewRepresentable {
                 }
                 controller.close()
             }
+            childWindows.removeAll()
+            unprivilegedChildRoles.removeAll()
         }
 
         private func detachChildWebView(_ webView: WKWebView) {
-            for name in Self.childHandlerNames {
-                webView.configuration.userContentController.removeScriptMessageHandler(forName: name)
+            let id = ObjectIdentifier(webView)
+            if unprivilegedChildRoles[id] == nil {
+                for name in Self.childHandlerNames {
+                    webView.configuration.userContentController.removeScriptMessageHandler(forName: name)
+                }
             }
             webView.navigationDelegate = nil
             webView.uiDelegate = nil
@@ -303,7 +308,7 @@ struct PanelWebView: NSViewRepresentable {
                 source += "; window.__anymuxTransparency = true; window.__tmuxPanelTransparency = true; window.__anymuxGlassEngine = 'material'"
                 if PanelBackgroundView.supportsLiquidGlass { source += "; window.__anymuxLiquidGlass = true" }
             }
-            source += "; window.__anymuxNativeTerminal = false; window.__anymuxNativeTerminalTransitions = false"
+            source += "; window.__anymuxNativeTerminal = false; window.__anymuxNativeTerminalTransitions = false; window.__anymuxIsolatedPreviewPopups = true"
             controller.addUserScript(WKUserScript(source: source, injectionTime: .atDocumentStart, forMainFrameOnly: true))
             return controller
         }
@@ -348,9 +353,8 @@ struct PanelWebView: NSViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            if webView === primaryWebView {
-                model?.markReady()
-            }
+            guard webView === primaryWebView else { return }
+            model?.markReady()
             (webView as? PanelWKWebView)?.publishFullscreenState()
             (webView as? PanelWKWebView)?.publishActivityState(force: true)
         }
@@ -374,9 +378,14 @@ struct PanelWebView: NSViewRepresentable {
         }
 
         func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
+            if let webView = message.webView,
+               unprivilegedChildRoles[ObjectIdentifier(webView)] != nil {
+                return
+            }
             guard message.frameInfo.isMainFrame,
                   let sourceURL = message.frameInfo.request.url,
-                  PanelEndpointResolver.isSameOrigin(sourceURL, as: endpoint.url) else {
+                  PanelEndpointResolver.isSameOrigin(sourceURL, as: endpoint.url),
+                  !PanelNavigationPolicy.isPreviewPathPrefix(sourceURL, relativeTo: endpoint.url) else {
                 return
             }
             let name = Self.legacyHandlerNames[message.name] ?? message.name
@@ -438,46 +447,78 @@ struct PanelWebView: NSViewRepresentable {
             }
         }
 
+        private static func isUserInitiated(_ navigationAction: WKNavigationAction) -> Bool {
+            let selector = Selector(("_isUserInitiated"))
+            guard navigationAction.responds(to: selector) else { return false }
+            let value = navigationAction.value(forKey: "_isUserInitiated")
+            return (value as? NSNumber)?.boolValue ?? (value as? Bool) ?? false
+        }
+
+        private static func hasRequestBody(_ request: URLRequest) -> Bool {
+            if let body = request.httpBody, !body.isEmpty {
+                return true
+            }
+            return request.httpBodyStream != nil
+        }
+
+        private func webViewRole(for webView: WKWebView) -> PanelWebViewRole {
+            if webView === primaryWebView {
+                return .primary
+            }
+            let id = ObjectIdentifier(webView)
+            if let unprivilegedRole = unprivilegedChildRoles[id] {
+                return unprivilegedRole
+            }
+            if childWindows[id] != nil {
+                return .privilegedChild
+            }
+            return .untrusted
+        }
+
+        private static func isOpaqueOrigin(_ frame: WKFrameInfo) -> Bool {
+            frame.securityOrigin.protocol.isEmpty && frame.securityOrigin.host.isEmpty
+        }
+
+        private static func originMatchesEndpoint(_ frame: WKFrameInfo, endpoint: URL) -> Bool {
+            PanelNavigationPolicy.originMatchesEndpoint(
+                protocol: frame.securityOrigin.protocol,
+                host: frame.securityOrigin.host,
+                port: frame.securityOrigin.port,
+                endpoint: endpoint
+            )
+        }
+
         func webView(
             _ webView: WKWebView,
             decidePolicyFor navigationAction: WKNavigationAction,
             decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void
         ) {
-            guard let url = navigationAction.request.url else {
-                decisionHandler(.cancel)
-                return
-            }
-
-            if navigationAction.shouldPerformDownload, isTrusted(webView) {
-                decisionHandler(.download)
-                return
-            }
-
-            if navigationAction.targetFrame?.isMainFrame == true {
-                if webView === primaryWebView {
-                    if PanelEndpointResolver.isAllowedPrimaryDocument(url, as: endpoint.url) {
-                        decisionHandler(.allow)
-                    } else if PanelEndpointResolver.isSameOrigin(url, as: endpoint.url) {
-                        decisionHandler(.cancel)
-                    } else {
-                        openExternalHTTPURL(url)
-                        decisionHandler(.cancel)
-                    }
-                    return
-                }
-                if isInternal(url, in: webView) {
-                    decisionHandler(.allow)
-                    return
-                }
-            }
-
-            if navigationAction.targetFrame?.isMainFrame == false {
+            let decision = PanelNavigationPolicy.decideNavigation(
+                url: navigationAction.request.url,
+                endpoint: endpoint.url,
+                webViewRole: webViewRole(for: webView),
+                shouldPerformDownload: navigationAction.shouldPerformDownload,
+                sourceIsMainFrame: navigationAction.sourceFrame.isMainFrame,
+                sourceURL: navigationAction.sourceFrame.request.url,
+                sourceHasOpaqueOrigin: Self.isOpaqueOrigin(navigationAction.sourceFrame),
+                sourceOriginMatchesEndpoint: Self.originMatchesEndpoint(navigationAction.sourceFrame, endpoint: endpoint.url),
+                targetFrameIsMainFrame: navigationAction.targetFrame?.isMainFrame,
+                navigationType: navigationAction.navigationType,
+                isUserInitiated: Self.isUserInitiated(navigationAction),
+                httpMethod: navigationAction.request.httpMethod,
+                hasHTTPBody: Self.hasRequestBody(navigationAction.request)
+            )
+            switch decision {
+            case .allow:
                 decisionHandler(.allow)
-                return
+            case .cancel:
+                decisionHandler(.cancel)
+            case .download:
+                decisionHandler(.download)
+            case let .openExternal(url):
+                openExternalURL(url)
+                decisionHandler(.cancel)
             }
-
-            openExternalHTTPURL(url)
-            decisionHandler(.cancel)
         }
 
         func webView(
@@ -486,22 +527,68 @@ struct PanelWebView: NSViewRepresentable {
             for navigationAction: WKNavigationAction,
             windowFeatures: WKWindowFeatures
         ) -> WKWebView? {
-            guard navigationAction.targetFrame == nil,
-                  isTrusted(webView) else { return nil }
-            if let url = navigationAction.request.url,
-               !isInternal(url, in: webView) {
-                openExternalHTTPURL(url)
+            let decision = PanelNavigationPolicy.decidePopup(
+                url: navigationAction.request.url,
+                endpoint: endpoint.url,
+                webViewRole: webViewRole(for: webView),
+                sourceIsMainFrame: navigationAction.sourceFrame.isMainFrame,
+                sourceURL: navigationAction.sourceFrame.request.url,
+                sourceHasOpaqueOrigin: Self.isOpaqueOrigin(navigationAction.sourceFrame),
+                sourceOriginMatchesEndpoint: Self.originMatchesEndpoint(navigationAction.sourceFrame, endpoint: endpoint.url),
+                targetFrameExists: navigationAction.targetFrame != nil,
+                navigationType: navigationAction.navigationType,
+                isUserInitiated: Self.isUserInitiated(navigationAction),
+                httpMethod: navigationAction.request.httpMethod,
+                hasHTTPBody: Self.hasRequestBody(navigationAction.request)
+            )
+            switch decision {
+            case .ignore:
                 return nil
+            case let .openExternal(url):
+                openExternalURL(url)
+                return nil
+            case .createSandboxedPreviewWindow:
+                return makeUnprivilegedChildWindow(
+                    configuration: configuration,
+                    windowFeatures: windowFeatures,
+                    role: .sandboxedPreviewChild
+                )
+            case .createUnprivilegedContentWindow:
+                return makeUnprivilegedChildWindow(
+                    configuration: configuration,
+                    windowFeatures: windowFeatures,
+                    role: .unprivilegedContentChild
+                )
+            case .createChildWindow:
+                let width = max(640, windowFeatures.width?.doubleValue ?? 1000)
+                let height = max(480, windowFeatures.height?.doubleValue ?? 720)
+                configuration.userContentController = makeChildUserContentController()
+                return makeChildWindow(
+                    configuration: configuration,
+                    title: "Anymux",
+                    width: width,
+                    height: height
+                )
             }
+        }
 
+        private func makeUnprivilegedChildWindow(
+            configuration: WKWebViewConfiguration,
+            windowFeatures: WKWindowFeatures,
+            role: PanelWebViewRole
+        ) -> WKWebView {
             let width = max(640, windowFeatures.width?.doubleValue ?? 1000)
             let height = max(480, windowFeatures.height?.doubleValue ?? 720)
-            configuration.userContentController = makeChildUserContentController()
+            let preferences = (configuration.preferences.copy() as? WKPreferences) ?? WKPreferences()
+            preferences.javaScriptCanOpenWindowsAutomatically = false
+            configuration.preferences = preferences
+            configuration.userContentController = WKUserContentController()
             return makeChildWindow(
                 configuration: configuration,
                 title: "Anymux",
                 width: width,
-                height: height
+                height: height,
+                unprivilegedRole: role
             )
         }
 
@@ -513,8 +600,10 @@ struct PanelWebView: NSViewRepresentable {
         func windowWillClose(_ notification: Notification) {
             guard let window = notification.object as? NSWindow,
                   let webView = window.contentView?.subviews.compactMap({ $0 as? WKWebView }).first else { return }
+            let id = ObjectIdentifier(webView)
             detachChildWebView(webView)
-            childWindows.removeValue(forKey: ObjectIdentifier(webView))
+            childWindows.removeValue(forKey: id)
+            unprivilegedChildRoles.removeValue(forKey: id)
         }
 
         func webView(
@@ -576,10 +665,6 @@ struct PanelWebView: NSViewRepresentable {
             showDownloadError(error.localizedDescription)
         }
 
-        private func isTrusted(_ webView: WKWebView) -> Bool {
-            webView === primaryWebView || childWindows[ObjectIdentifier(webView)] != nil
-        }
-
         private func copyToPasteboard(_ body: [String: Any]) {
             let pasteboard = NSPasteboard.general
             if let text = body["text"] as? String,
@@ -598,45 +683,67 @@ struct PanelWebView: NSViewRepresentable {
             pasteboard.setData(data, forType: .png)
         }
 
-        private func isInternal(_ url: URL, in webView: WKWebView) -> Bool {
-            if PanelEndpointResolver.isSameOrigin(url, as: endpoint.url) { return true }
-            guard isTrusted(webView) else { return false }
-            return url.scheme?.lowercased() == "about" || url.scheme?.lowercased() == "blob"
-        }
-
         private func openNativeWindow(_ body: [String: Any]) {
             guard let primaryWebView else { return }
             let width = max(640, min(2400, (body["width"] as? NSNumber)?.doubleValue ?? 1000))
             let height = max(480, min(1600, (body["height"] as? NSNumber)?.doubleValue ?? 720))
             let title = String((body["title"] as? String ?? "Anymux").prefix(200))
-            let configuration = WKWebViewConfiguration()
-            configuration.userContentController = makeChildUserContentController()
-            configuration.preferences.javaScriptCanOpenWindowsAutomatically = true
-            configuration.websiteDataStore = primaryWebView.configuration.websiteDataStore
 
             if let html = body["html"] as? String,
                html.utf8.count <= Self.maximumWindowHTMLBytes {
-                makeChildWindow(configuration: configuration, title: title, width: width, height: height)
-                    .loadHTMLString(html, baseURL: endpoint.url)
+                guard let role = PanelNavigationPolicy.nativeWindowRole(
+                    for: nil,
+                    isHTMLPayload: true,
+                    relativeTo: endpoint.url
+                ) else { return }
+                let configuration = WKWebViewConfiguration()
+                configuration.userContentController = WKUserContentController()
+                configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+                configuration.websiteDataStore = primaryWebView.configuration.websiteDataStore
+                makeChildWindow(
+                    configuration: configuration,
+                    title: title,
+                    width: width,
+                    height: height,
+                    unprivilegedRole: role
+                ).loadHTMLString(html, baseURL: nil)
                 return
             }
             guard let rawURL = body["url"] as? String,
                   let url = URL(string: rawURL, relativeTo: endpoint.url)?.absoluteURL,
-                  PanelEndpointResolver.isSameOrigin(url, as: endpoint.url) else { return }
-            makeChildWindow(configuration: configuration, title: title, width: width, height: height)
-                .load(URLRequest(url: url))
+                  let role = PanelNavigationPolicy.nativeWindowRole(
+                      for: url,
+                      isHTMLPayload: false,
+                      relativeTo: endpoint.url
+                  ) else { return }
+            let isPrivileged = role == .privilegedChild
+            let configuration = WKWebViewConfiguration()
+            configuration.userContentController = isPrivileged
+                ? makeChildUserContentController()
+                : WKUserContentController()
+            configuration.preferences.javaScriptCanOpenWindowsAutomatically = isPrivileged
+            configuration.websiteDataStore = primaryWebView.configuration.websiteDataStore
+            makeChildWindow(
+                configuration: configuration,
+                title: title,
+                width: width,
+                height: height,
+                unprivilegedRole: isPrivileged ? nil : role
+            ).load(URLRequest(url: url))
         }
 
         private func makeChildWindow(
             configuration: WKWebViewConfiguration,
             title: String,
             width: Double,
-            height: Double
+            height: Double,
+            unprivilegedRole: PanelWebViewRole? = nil
         ) -> WKWebView {
             let child = PanelWKWebView(frame: .zero, configuration: configuration)
             child.navigationDelegate = self
             child.uiDelegate = self
             child.allowsMagnification = true
+            child.isUnprivilegedContent = (unprivilegedRole != nil)
             let window = PanelChildWindow(
                 contentRect: NSRect(x: 0, y: 0, width: width, height: height),
                 styleMask: [.titled, .closable, .miniaturizable, .resizable],
@@ -649,6 +756,9 @@ struct PanelWebView: NSViewRepresentable {
             window.delegate = self
             window.center()
             let controller = NSWindowController(window: window)
+            if let unprivilegedRole {
+                unprivilegedChildRoles[ObjectIdentifier(child)] = unprivilegedRole
+            }
             childWindows[ObjectIdentifier(child)] = controller
             controller.showWindow(nil)
             NSApp.activate(ignoringOtherApps: true)
@@ -667,9 +777,8 @@ struct PanelWebView: NSViewRepresentable {
             }
         }
 
-        private func openExternalHTTPURL(_ url: URL) {
-            guard let scheme = url.scheme?.lowercased(),
-                  scheme == "http" || scheme == "https" else { return }
+        private func openExternalURL(_ url: URL) {
+            guard PanelNavigationPolicy.isHTTPOrHTTPS(url) || PanelNavigationPolicy.isMailto(url) else { return }
             NSWorkspace.shared.open(url)
         }
 
@@ -716,6 +825,9 @@ struct PanelWebView: NSViewRepresentable {
 @MainActor
 final class PanelWKWebView: WKWebView {
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        guard !isUnprivilegedContent else {
+            return super.performKeyEquivalent(with: event)
+        }
         let modifiers = event.modifierFlags.intersection([.command, .shift, .option, .control])
         let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
         let commandOnly = modifiers.contains(.command) &&
@@ -741,6 +853,7 @@ final class PanelWKWebView: WKWebView {
     }
 
 
+    var isUnprivilegedContent = false
     private var integratedTitlebar = false
     private weak var titlebarDragArea: PanelTitlebarDragView?
     private var titlebarDragHeight: NSLayoutConstraint?
@@ -1036,6 +1149,7 @@ final class PanelWKWebView: WKWebView {
     }
 
     private func publishFullscreenState(_ active: Bool) {
+        guard integratedTitlebar else { return }
         let script = "document.dispatchEvent(new CustomEvent('anymux-native-fullscreen', {detail:{active:\(active)}}))"
         evaluateJavaScript(script)
     }

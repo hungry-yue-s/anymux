@@ -6,7 +6,7 @@ const INSTANCE = '1873:1700000000';
 
 const source = readFileSync('plugins/files/client/js/file-preview.js', 'utf8');
 
-function setup(width = 1440, native = false, { openBrowserHandler = null } = {}) {
+function setup(width = 1440, native = false, { openBrowserHandler = null, isolatedPreviewPopups = false } = {}) {
   const dom = new JSDOM('<div class="ms-app mode-terminal"><main class="ms-main"><div class="terminal-view"></div></main></div>', { url: 'https://panel.test/', runScripts: 'outside-only' });
   const { window } = dom;
   Object.defineProperty(window, 'innerWidth', { value: width });
@@ -45,6 +45,9 @@ function setup(width = 1440, native = false, { openBrowserHandler = null } = {})
     if (openBrowserHandler) {
       window.webkit.messageHandlers.anymuxOpenBrowser = openBrowserHandler;
     }
+  }
+  if (isolatedPreviewPopups) {
+    window.__anymuxIsolatedPreviewPopups = true;
   }
   window.eval(readFileSync('plugins/ui/client/js/theme.js', 'utf8'));
   window.eval(readFileSync('plugins/files/client/js/panel-presentation.js', 'utf8'));
@@ -103,7 +106,7 @@ describe('HTML and PDF previews', () => {
     const exported = new JSDOM((await preview._test.buildStandaloneDoc()).html);
     const snapshot = exported.window.document.querySelector('iframe');
     expect(snapshot.srcdoc).toContain('frost-peak');
-    expect(snapshot.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(snapshot.getAttribute('sandbox')).toBe('allow-scripts allow-popups');
     expect(snapshot.hidden).toBe(false);
     exported.window.close();
     preview.closeDocked();
@@ -115,7 +118,7 @@ describe('HTML and PDF previews', () => {
     await preview.openFile('/tmp/' + filename, '%1');
     const frame = window.document.querySelector('.fp-html-wrap iframe');
     expect(frame.srcdoc).toContain('<h1>Report</h1>');
-    expect(frame.getAttribute('sandbox')).toBe('allow-scripts');
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-popups');
     expect(frame.referrerPolicy).toBe('no-referrer');
     expect(frame.srcdoc).not.toContain('document-test');
     expect(window.document.querySelector('.fp-html-wrap .fp-document-toolbar')).toBeNull();
@@ -125,7 +128,7 @@ describe('HTML and PDF previews', () => {
     expect(window.document.querySelector('.fp-menu')).toBeNull();
     expect(window.document.querySelector('.fp-html-source code').textContent).toBe(frame.srcdoc);
     const exported = new JSDOM((await preview._test.buildStandaloneDoc()).html);
-    expect(exported.window.document.querySelector('iframe').getAttribute('sandbox')).toBe('allow-scripts');
+    expect(exported.window.document.querySelector('iframe').getAttribute('sandbox')).toBe('allow-scripts allow-popups');
     expect(exported.window.document.querySelector('iframe').hidden).toBe(false);
     exported.window.close();
     setContent('<h1>Updated</h1>');
@@ -239,7 +242,7 @@ describe('HTML and PDF previews', () => {
 
   it('opens HTML, PDF and image previews in the macOS default browser via anymuxOpenBrowser', async () => {
     const postMessage = vi.fn();
-    const { window, preview } = setup(1440, true, { openBrowserHandler: { postMessage } });
+    const { window, preview } = setup(1440, true, { openBrowserHandler: { postMessage }, isolatedPreviewPopups: true });
     window.open = vi.fn();
 
     await preview.openFile('/tmp/report.html', '%1');
@@ -251,7 +254,7 @@ describe('HTML and PDF previews', () => {
     await vi.waitFor(() => expect(postMessage).toHaveBeenCalledTimes(1));
     expect(postMessage.mock.calls[0][0]).toMatchObject({
       filename: 'report.html',
-      html: expect.stringContaining('sandbox="allow-scripts"'),
+      html: expect.stringContaining('sandbox="allow-scripts allow-popups"'),
     });
     expect(window.open).not.toHaveBeenCalled();
 
@@ -276,6 +279,29 @@ describe('HTML and PDF previews', () => {
 
     preview.close();
     window.close();
+  });
+
+  it('omits allow-popups for srcdoc and standalone exports inside legacy macOS native shells without __anymuxIsolatedPreviewPopups', async () => {
+    const postMessage = vi.fn();
+    const legacy = setup(1440, true, { openBrowserHandler: { postMessage }, isolatedPreviewPopups: false });
+    await legacy.preview.openFile('/tmp/legacy-report.html', '%1');
+    const legacyFrame = legacy.window.document.querySelector('.fp-html-wrap iframe');
+    expect(legacyFrame.getAttribute('sandbox')).toBe('allow-scripts');
+    const legacyExport = new JSDOM((await legacy.preview._test.buildStandaloneDoc()).html);
+    expect(legacyExport.window.document.querySelector('iframe').getAttribute('sandbox')).toBe('allow-scripts');
+    legacyExport.window.close();
+    legacy.preview.close();
+    legacy.window.close();
+
+    const upgraded = setup(1440, true, { openBrowserHandler: { postMessage }, isolatedPreviewPopups: true });
+    await upgraded.preview.openFile('/tmp/upgraded-report.html', '%1');
+    const upgradedFrame = upgraded.window.document.querySelector('.fp-html-wrap iframe');
+    expect(upgradedFrame.getAttribute('sandbox')).toBe('allow-scripts allow-popups');
+    const upgradedExport = new JSDOM((await upgraded.preview._test.buildStandaloneDoc()).html);
+    expect(upgradedExport.window.document.querySelector('iframe').getAttribute('sandbox')).toBe('allow-scripts allow-popups');
+    upgradedExport.window.close();
+    upgraded.preview.close();
+    upgraded.window.close();
   });
 
   it('renders mobile PDF native new-tab card with eager blob fetch, sync window.open, retry on failure, and >=44px targets (B-GIT-6 Option 1)', async () => {

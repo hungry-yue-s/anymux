@@ -12,6 +12,8 @@ function setup({
   rawHtml = '<!doctype html><h1>Board</h1><img src="./direction-a/A-T2.png">',
   markdownRaw = '# Notes\n\nBody\n',
   openBrowserHandler = null,
+  nativeShell = false,
+  isolatedPreviewPopups = false,
   width = null,
   injectDockStyles = false,
 } = {}) {
@@ -84,6 +86,12 @@ function setup({
   });
 
   window.Api = { activeServerId: () => 'remote', nodeUrl: (id, path) => (id === 'local' ? path : '/n/' + id + path) };
+  if (nativeShell) {
+    window.document.documentElement.classList.add('tmux-native-shell');
+  }
+  if (isolatedPreviewPopups) {
+    window.__anymuxIsolatedPreviewPopups = true;
+  }
   if (openBrowserHandler) {
     window.webkit = { messageHandlers: { anymuxOpenBrowser: openBrowserHandler } };
   }
@@ -108,7 +116,7 @@ describe('multi-file HTML site preview client', () => {
 
     const frame = window.document.querySelector('.fp-html-wrap iframe');
     expect(frame.getAttribute('src')).toBe('/p/grant1234/style-board-review.html');
-    expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-forms allow-popups');
     expect(frame.getAttribute('sandbox')).not.toContain('allow-same-origin');
 
     // Open in new tab uses the capability URL directly.
@@ -127,10 +135,26 @@ describe('multi-file HTML site preview client', () => {
 
     // Export / share still builds an isolated srcdoc snapshot.
     const doc = await preview._test.buildStandaloneDoc();
-    expect(doc.html).toContain('sandbox="allow-scripts"');
+    expect(doc.html).toContain('sandbox="allow-scripts allow-popups"');
     expect(doc.html).toContain('Board');
     preview.close();
     window.close();
+  });
+
+  it('omits allow-popups for /p/ previews inside legacy macOS native shells without __anymuxIsolatedPreviewPopups', async () => {
+    const legacy = setup({ nativeShell: true, isolatedPreviewPopups: false });
+    await legacy.preview.openFile('/srv/art/legacy-board.html', '%1');
+    expect(legacy.window.document.querySelector('.fp-html-wrap iframe').getAttribute('sandbox')).toBe('allow-scripts allow-forms');
+    expect((await legacy.preview._test.buildStandaloneDoc()).html).toContain('sandbox="allow-scripts"');
+    legacy.preview.close();
+    legacy.window.close();
+
+    const upgraded = setup({ nativeShell: true, isolatedPreviewPopups: true });
+    await upgraded.preview.openFile('/srv/art/upgraded-board.html', '%1');
+    expect(upgraded.window.document.querySelector('.fp-html-wrap iframe').getAttribute('sandbox')).toBe('allow-scripts allow-forms allow-popups');
+    expect((await upgraded.preview._test.buildStandaloneDoc()).html).toContain('sandbox="allow-scripts allow-popups"');
+    upgraded.preview.close();
+    upgraded.window.close();
   });
 
   it('passes capability URL directly to macOS anymuxOpenBrowser', async () => {

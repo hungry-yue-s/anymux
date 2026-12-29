@@ -15,6 +15,7 @@ trap cleanup EXIT
 
 swiftc \
   "$PACKAGE_DIR/Sources/Anymux/PanelEndpoint.swift" \
+  "$PACKAGE_DIR/Sources/Anymux/PanelNavigationPolicy.swift" \
   "$PACKAGE_DIR/Sources/Anymux/ServiceInspector.swift" \
   "$PACKAGE_DIR/Sources/Anymux/PanelTitlebarDragView.swift" \
   "$PACKAGE_DIR/Sources/Anymux/NativeAppearanceConfig.swift" \

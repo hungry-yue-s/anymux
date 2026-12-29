@@ -44,6 +44,38 @@ var FilePreview = (function () {
     }
   }
 
+  function _isNativeShell() {
+    var docEl = typeof document !== 'undefined' ? document.documentElement : null;
+    if (docEl && docEl.classList && docEl.classList.contains('tmux-native-shell')) return true;
+    if (typeof window === 'undefined') return false;
+    if (typeof window.__anymuxNativeTerminal === 'boolean') return true;
+    if (window.__anymuxTransparency === true || window.__tmuxPanelTransparency === true) return true;
+    var handlers = window.webkit && window.webkit.messageHandlers;
+    if (!handlers) return false;
+    var names = [
+      'anymuxOpenWindow', 'tmuxPanelOpenWindow',
+      'anymuxOpenBrowser', 'tmuxPanelOpenBrowser',
+      'anymuxAppearance', 'tmuxPanelAppearance',
+      'anymuxAction', 'tmuxPanelAction',
+      'anymuxNotification', 'tmuxPanelNotification',
+      'anymuxClipboard', 'tmuxPanelClipboard',
+      'anymuxNativeTerminal', 'anymuxLocalTerminal',
+    ];
+    for (var i = 0; i < names.length; i++) {
+      if (handlers[names[i]]) return true;
+    }
+    return false;
+  }
+
+  function _allowsIsolatedPreviewPopups() {
+    return !_isNativeShell() || (typeof window !== 'undefined' && window.__anymuxIsolatedPreviewPopups === true);
+  }
+
+  function _isolatedHtmlSandbox(includeForms) {
+    var tokens = includeForms ? 'allow-scripts allow-forms' : 'allow-scripts';
+    return _allowsIsolatedPreviewPopups() ? (tokens + ' allow-popups') : tokens;
+  }
+
   /**
    * '' for the panel's own machine, '/n/:serverId' for another server: files
    * are always read on the machine whose pane printed the path.
@@ -6612,7 +6644,7 @@ var FilePreview = (function () {
         var clone = frame.cloneNode(true);
         clone.removeAttribute('src');
         clone.removeAttribute('data-fp-preview-url');
-        clone.setAttribute('sandbox', 'allow-scripts');
+        clone.setAttribute('sandbox', _isolatedHtmlSandbox(false));
         clone.srcdoc = snapshot;
         clone.hidden = false;
         return {
@@ -8150,7 +8182,7 @@ var FilePreview = (function () {
     if (previewSite && previewSite.url) {
       // Same-directory resources load under /p/:grantId/* with HTTP CSP: sandbox.
       // Never grant allow-same-origin, allow-top-navigation, or allow-popups-to-escape-sandbox.
-      frame.setAttribute('sandbox', 'allow-scripts allow-forms');
+      frame.setAttribute('sandbox', _isolatedHtmlSandbox(true));
       frame.setAttribute('data-fp-preview-url', previewSite.url);
       if (previewSite.grantId) frame.setAttribute('data-fp-preview-grant', previewSite.grantId);
       if (previewSite.isPresentation && window.PanelPresentation && typeof window.PanelPresentation.attach === 'function') {
@@ -8160,7 +8192,7 @@ var FilePreview = (function () {
     } else {
       // Scripts can render interactive reports, but cannot access the panel's
       // origin, credentials, native bridge, top-level navigation or popups.
-      frame.setAttribute('sandbox', 'allow-scripts');
+      frame.setAttribute('sandbox', _isolatedHtmlSandbox(false));
       if (window.PanelPresentation) window.PanelPresentation.mount(frame, content);
       else frame.srcdoc = content;
     }

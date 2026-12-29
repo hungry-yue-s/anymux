@@ -630,8 +630,1048 @@ private func testNativeActivityResolver() throws {
     )
 }
 
+private func testPanelNavigationPolicy() throws {
+    let endpoint = URL(string: "https://127.0.0.1:9443/")!
+    let githubURL = URL(string: "https://github.com/tt-a1i/archify")!
+    let mailtoURL = URL(string: "mailto:2801884530@qq.com?subject=Archify%20feedback")!
+
+    // Primary document allowlist & non-allowlist same-origin block & external open
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: URL(string: "https://127.0.0.1:9443/index.html"),
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: true,
+            targetFrameIsMainFrame: true,
+            navigationType: .other,
+            isUserInitiated: false
+        ) == .allow,
+        "primary allowlist URL must be allowed"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: URL(string: "https://127.0.0.1:9443/api/files/raw"),
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: true,
+            targetFrameIsMainFrame: true,
+            navigationType: .linkActivated,
+            isUserInitiated: true
+        ) == .cancel,
+        "primary same-origin non-allowlist path must be blocked"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: githubURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: true,
+            targetFrameIsMainFrame: true,
+            navigationType: .linkActivated,
+            isUserInitiated: true
+        ) == .openExternal(githubURL),
+        "primary external HTTPS navigation must open externally when user-initiated"
+    )
+    let relayDepositURL = URL(string: "https://relay.example.com/deposit#token=abc")!
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: relayDepositURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: true,
+            targetFrameIsMainFrame: true,
+            navigationType: .other,
+            isUserInitiated: false
+        ) == .openExternal(relayDepositURL),
+        "primary main-frame GET external HTTPS redirect (e.g. login.html roaming deposit) must open externally"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: relayDepositURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: true,
+            targetFrameIsMainFrame: true,
+            navigationType: .formSubmitted,
+            isUserInitiated: false,
+            httpMethod: "POST",
+            hasHTTPBody: true
+        ) == .cancel,
+        "non-user-initiated primary main-frame POST must still be cancelled"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: githubURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: false,
+            targetFrameIsMainFrame: true,
+            navigationType: .other,
+            isUserInitiated: false
+        ) == .cancel,
+        "non-user-initiated subframe-driven external main-frame navigation must not launch browser"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: githubURL,
+            endpoint: endpoint,
+            webViewRole: .sandboxedPreviewChild,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: true,
+            targetFrameIsMainFrame: true,
+            navigationType: .other,
+            isUserInitiated: false
+        ) == .cancel,
+        "non-user-initiated external redirect from sandboxedPreviewChild must be cancelled"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: githubURL,
+            endpoint: endpoint,
+            webViewRole: .unprivilegedContentChild,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: true,
+            targetFrameIsMainFrame: true,
+            navigationType: .other,
+            isUserInitiated: false
+        ) == .cancel,
+        "non-user-initiated external redirect from unprivilegedContentChild must be cancelled"
+    )
+
+    // Subframe (preview iframe) links: _blank GitHub, mailto user-initiated vs scripted
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: githubURL,
+            endpoint: endpoint,
+            webViewRole: .privilegedChild,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: false,
+            targetFrameIsMainFrame: nil,
+            navigationType: .linkActivated,
+            isUserInitiated: true
+        ) == .openExternal(githubURL),
+        "subframe target=_blank HTTPS link must open externally when user-initiated"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: githubURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: false,
+            targetFrameIsMainFrame: nil,
+            navigationType: .linkActivated,
+            isUserInitiated: false
+        ) == .cancel,
+        "scripted subframe target=_blank without user action must be blocked"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: mailtoURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: false,
+            targetFrameIsMainFrame: false,
+            navigationType: .linkActivated,
+            isUserInitiated: true
+        ) == .openExternal(mailtoURL),
+        "user-clicked mailto link inside subframe must open externally"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: mailtoURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: false,
+            targetFrameIsMainFrame: false,
+            navigationType: .linkActivated,
+            isUserInitiated: false
+        ) == .cancel,
+        "scripted mailto a.click() without user action must be blocked"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: mailtoURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: false,
+            targetFrameIsMainFrame: false,
+            navigationType: .other,
+            isUserInitiated: true
+        ) == .cancel,
+        "non-linkActivated mailto navigation must be blocked"
+    )
+
+    // External forms: GET is URL-representable; POST / body requests must not be downgraded to GET
+    let getFormURL = URL(string: "https://example.com/search?q=anymux")!
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: getFormURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: false,
+            targetFrameIsMainFrame: nil,
+            navigationType: .formSubmitted,
+            isUserInitiated: true,
+            httpMethod: "GET",
+            hasHTTPBody: false
+        ) == .openExternal(getFormURL),
+        "user-submitted GET target=_blank form must open externally"
+    )
+    let postFormURL = URL(string: "https://example.com/submit")!
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: postFormURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: false,
+            targetFrameIsMainFrame: nil,
+            navigationType: .formSubmitted,
+            isUserInitiated: true,
+            httpMethod: "POST",
+            hasHTTPBody: true
+        ) == .cancel,
+        "external target=_blank POST form must not be downgraded to GET"
+    )
+    try expect(
+        PanelNavigationPolicy.decidePopup(
+            url: postFormURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            sourceIsMainFrame: false,
+            targetFrameExists: false,
+            navigationType: .formSubmitted,
+            isUserInitiated: true,
+            httpMethod: "POST",
+            hasHTTPBody: false
+        ) == .ignore,
+        "popup delegate must ignore POST form instead of opening GET in browser"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: postFormURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: false,
+            targetFrameIsMainFrame: false,
+            navigationType: .formSubmitted,
+            isUserInitiated: true,
+            httpMethod: "POST",
+            hasHTTPBody: true
+        ) == .allow,
+        "same-frame POST form inside preview iframe must remain allowed"
+    )
+
+    // Subframe isolation: same-origin panel routes, traversal, scripted popups, and non-HTTP schemes
+    for blockedSubframeURL in [
+        "https://127.0.0.1:9443/",
+        "https://127.0.0.1:9443/api/files/raw",
+        "https://127.0.0.1:9443/p/../api/secret",
+        "https://127.0.0.1:9443/p/%2e%2e/api/secret",
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+    ] {
+        let candidate = URL(string: blockedSubframeURL)!
+        try expect(
+            PanelNavigationPolicy.decideNavigation(
+                url: candidate,
+                endpoint: endpoint,
+                webViewRole: .primary,
+                shouldPerformDownload: false,
+                sourceIsMainFrame: false,
+                targetFrameIsMainFrame: nil,
+                navigationType: .linkActivated,
+                isUserInitiated: true
+            ) == .cancel,
+            "subframe must not externally open \(blockedSubframeURL)"
+        )
+        try expect(
+            PanelNavigationPolicy.decidePopup(
+                url: candidate,
+                endpoint: endpoint,
+                webViewRole: .primary,
+                sourceIsMainFrame: false,
+                targetFrameExists: false,
+                navigationType: .other,
+                isUserInitiated: true
+            ) == .ignore,
+            "subframe popup must be ignored for \(blockedSubframeURL)"
+        )
+    }
+
+    try expect(
+        PanelNavigationPolicy.decidePopup(
+            url: githubURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            sourceIsMainFrame: false,
+            targetFrameExists: false,
+            navigationType: .other,
+            isUserInitiated: false
+        ) == .ignore,
+        "subframe scripted window.open without user action must be ignored"
+    )
+    try expect(
+        PanelNavigationPolicy.decidePopup(
+            url: githubURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            sourceIsMainFrame: false,
+            targetFrameExists: false,
+            navigationType: .other,
+            isUserInitiated: true
+        ) == .openExternal(githubURL),
+        "user-initiated subframe window.open to external HTTPS must open externally"
+    )
+    try expect(
+        PanelNavigationPolicy.decidePopup(
+            url: URL(string: "about:blank"),
+            endpoint: endpoint,
+            webViewRole: .primary,
+            sourceIsMainFrame: false,
+            targetFrameExists: false,
+            navigationType: .other,
+            isUserInitiated: true
+        ) == .ignore,
+        "subframe window.open(about:blank) must never spawn a privileged child window"
+    )
+    try expect(
+        PanelNavigationPolicy.decidePopup(
+            url: nil,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            sourceIsMainFrame: false,
+            targetFrameExists: false,
+            navigationType: .other,
+            isUserInitiated: true
+        ) == .ignore,
+        "subframe popup with nil URL must never spawn a child window"
+    )
+
+    // Same-origin /p/ capability preview URLs: keep TLS pinning inside an unprivileged preview child window
+    let capabilityURL = URL(string: "https://127.0.0.1:9443/p/grant123/sub.html")!
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: capabilityURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: false,
+            targetFrameIsMainFrame: nil,
+            navigationType: .linkActivated,
+            isUserInitiated: true
+        ) == .allow,
+        "user-clicked same-origin /p/ target=_blank must proceed to createWebViewWith for unprivileged child window"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: capabilityURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: false,
+            targetFrameIsMainFrame: nil,
+            navigationType: .linkActivated,
+            isUserInitiated: false
+        ) == .cancel,
+        "non-user-initiated same-origin /p/ target=_blank must be cancelled"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: capabilityURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: false,
+            targetFrameIsMainFrame: nil,
+            navigationType: .formSubmitted,
+            isUserInitiated: true,
+            httpMethod: "POST",
+            hasHTTPBody: true
+        ) == .cancel,
+        "POST target=_blank to same-origin /p/ must be blocked rather than downgraded"
+    )
+    try expect(
+        PanelNavigationPolicy.decidePopup(
+            url: capabilityURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            sourceIsMainFrame: false,
+            targetFrameExists: false,
+            navigationType: .other,
+            isUserInitiated: true
+        ) == .createSandboxedPreviewWindow,
+        "same-origin /p/ popup must open an unprivileged preview child window retaining TLS pinning"
+    )
+    try expect(
+        PanelNavigationPolicy.decidePopup(
+            url: capabilityURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            sourceIsMainFrame: true,
+            targetFrameExists: false,
+            navigationType: .other,
+            isUserInitiated: true
+        ) == .createSandboxedPreviewWindow,
+        "even main-frame /p/ popup must never receive privileged child bridge"
+    )
+    try expect(
+        PanelNavigationPolicy.decidePopup(
+            url: capabilityURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            sourceIsMainFrame: false,
+            targetFrameExists: false,
+            navigationType: .other,
+            isUserInitiated: false
+        ) == .ignore,
+        "scripted /p/ popup without user action must be ignored"
+    )
+
+    // Unprivileged preview child WebView restrictions
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: capabilityURL,
+            endpoint: endpoint,
+            webViewRole: .sandboxedPreviewChild,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: true,
+            targetFrameIsMainFrame: true,
+            navigationType: .other,
+            isUserInitiated: false
+        ) == .allow,
+        "unprivileged preview child must allow initial /p/ main-frame load"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: URL(string: "https://127.0.0.1:9443/api/files/raw")!,
+            endpoint: endpoint,
+            webViewRole: .sandboxedPreviewChild,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: true,
+            targetFrameIsMainFrame: true,
+            navigationType: .linkActivated,
+            isUserInitiated: true
+        ) == .cancel,
+        "unprivileged preview child must block same-origin non-/p/ navigation"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: githubURL,
+            endpoint: endpoint,
+            webViewRole: .sandboxedPreviewChild,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: true,
+            targetFrameIsMainFrame: true,
+            navigationType: .linkActivated,
+            isUserInitiated: true
+        ) == .openExternal(githubURL),
+        "unprivileged preview child user-clicked external link must open externally"
+    )
+    try expect(
+        PanelNavigationPolicy.decidePopup(
+            url: URL(string: "about:blank"),
+            endpoint: endpoint,
+            webViewRole: .sandboxedPreviewChild,
+            sourceIsMainFrame: true,
+            targetFrameExists: false,
+            navigationType: .other,
+            isUserInitiated: true
+        ) == .ignore,
+        "unprivileged preview child must never spawn a privileged child window"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: URL(string: "blob:null/1234"),
+            endpoint: endpoint,
+            webViewRole: .sandboxedPreviewChild,
+            shouldPerformDownload: true,
+            sourceIsMainFrame: true,
+            targetFrameIsMainFrame: true,
+            navigationType: .linkActivated,
+            isUserInitiated: false
+        ) == .cancel,
+        "unprivileged preview child main-frame download without user action must be cancelled"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: URL(string: "blob:null/1234"),
+            endpoint: endpoint,
+            webViewRole: .sandboxedPreviewChild,
+            shouldPerformDownload: true,
+            sourceIsMainFrame: true,
+            targetFrameIsMainFrame: true,
+            navigationType: .linkActivated,
+            isUserInitiated: true
+        ) == .download,
+        "unprivileged preview child user-initiated download must route to .download"
+    )
+
+    // Root-mounted /p/ recognition even when ANYMUX_URL includes a path prefix (e.g. /base/)
+    let customBaseEndpoint = URL(string: "https://panel.test/base/")!
+    try expect(
+        PanelNavigationPolicy.isCapabilityPreviewURL(
+            URL(string: "https://panel.test/p/grant123/doc.html")!,
+            relativeTo: customBaseEndpoint
+        ),
+        "root-mounted /p/ capability URL must match regardless of endpoint path prefix"
+    )
+    try expect(
+        !PanelNavigationPolicy.isCapabilityPreviewURL(
+            URL(string: "https://panel.test/base/p/grant123/doc.html")!,
+            relativeTo: customBaseEndpoint
+        ),
+        "non-root /base/p/ path must not match root-mounted /p/ router"
+    )
+    try expect(
+        PanelNavigationPolicy.isCapabilityPreviewURL(
+            URL(string: "https://panel.test/p/grant123/guide%2Ehtml")!,
+            relativeTo: customBaseEndpoint
+        ),
+        "percent-encoded dot in valid filename (guide%2Ehtml) must be accepted"
+    )
+    try expect(
+        !PanelNavigationPolicy.isCapabilityPreviewURL(
+            URL(string: "https://panel.test/p/grant123/%2e%2e/api/secret")!,
+            relativeTo: customBaseEndpoint
+        ),
+        "percent-encoded traversal segment (%2e%2e) must still be rejected"
+    )
+    try expect(
+        !PanelNavigationPolicy.isCapabilityPreviewURL(
+            URL(string: "https://panel.test/p/grant123/sub%2Ffile.html")!,
+            relativeTo: customBaseEndpoint
+        ),
+        "percent-encoded slash (%2F) must still be rejected"
+    )
+
+    // Main frame popup handling & download gating
+    try expect(
+        PanelNavigationPolicy.decidePopup(
+            url: URL(string: "about:blank"),
+            endpoint: endpoint,
+            webViewRole: .primary,
+            sourceIsMainFrame: true,
+            targetFrameExists: false,
+            navigationType: .other,
+            isUserInitiated: true
+        ) == .createChildWindow,
+        "trusted main frame about:blank popup must create child window"
+    )
+    try expect(
+        PanelNavigationPolicy.decidePopup(
+            url: githubURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            sourceIsMainFrame: true,
+            targetFrameExists: false,
+            navigationType: .linkActivated,
+            isUserInitiated: true
+        ) == .openExternal(githubURL),
+        "main frame external HTTPS popup must open externally when user-initiated"
+    )
+    try expect(
+        PanelNavigationPolicy.decidePopup(
+            url: githubURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            sourceIsMainFrame: true,
+            targetFrameExists: false,
+            navigationType: .other,
+            isUserInitiated: false
+        ) == .ignore,
+        "non-user-initiated main frame external popup must be ignored"
+    )
+    try expect(
+        !PanelNavigationPolicy.isCapabilityPreviewURL(
+            URL(string: "https://panel.test/p/")!,
+            relativeTo: customBaseEndpoint
+        ),
+        "bare /p/ without grant segment must be rejected"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: URL(string: "blob:null/1234"),
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: true,
+            sourceIsMainFrame: false,
+            sourceURL: capabilityURL,
+            sourceHasOpaqueOrigin: true,
+            targetFrameIsMainFrame: false,
+            navigationType: .linkActivated,
+            isUserInitiated: true
+        ) == .download,
+        "user-initiated preview subframe download must route to .download"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: URL(string: "blob:null/1234"),
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: true,
+            sourceIsMainFrame: false,
+            sourceURL: capabilityURL,
+            sourceHasOpaqueOrigin: true,
+            targetFrameIsMainFrame: false,
+            navigationType: .linkActivated,
+            isUserInitiated: false
+        ) == .cancel,
+        "automatic preview subframe download without user action must be cancelled"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: URL(string: "blob:http://127.0.0.1:3000/report"),
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: true,
+            sourceIsMainFrame: false,
+            sourceURL: URL(string: "about:srcdoc")!,
+            sourceHasOpaqueOrigin: false,
+            sourceOriginMatchesEndpoint: false,
+            targetFrameIsMainFrame: false,
+            navigationType: .linkActivated,
+            isUserInitiated: false
+        ) == .download,
+        "browser-block same-origin srcdoc async download with non-opaque origin must remain allowed"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: URL(string: "blob:null/auto"),
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: true,
+            sourceIsMainFrame: false,
+            sourceURL: URL(string: "about:srcdoc")!,
+            sourceHasOpaqueOrigin: true,
+            sourceOriginMatchesEndpoint: false,
+            targetFrameIsMainFrame: false,
+            navigationType: .linkActivated,
+            isUserInitiated: false
+        ) == .cancel,
+        "isolated opaque-origin srcdoc preview auto-download must remain blocked"
+    )
+
+    // Dev-block user-initiated blank / blob popups (without native bridge) vs opaque / panel-origin isolation
+    let devOriginURL = URL(string: "http://127.0.0.1:3000/app")!
+    for popupURL in [nil, URL(string: "about:blank"), URL(string: "blob:http://127.0.0.1:3000/report")] {
+        try expect(
+            PanelNavigationPolicy.decidePopup(
+                url: popupURL,
+                endpoint: endpoint,
+                webViewRole: .primary,
+                sourceIsMainFrame: false,
+                sourceURL: devOriginURL,
+                sourceHasOpaqueOrigin: false,
+                sourceOriginMatchesEndpoint: false,
+                targetFrameExists: false,
+                navigationType: .other,
+                isUserInitiated: true
+            ) == .createUnprivilegedContentWindow,
+            "user-initiated dev-block blank/blob popup must create unprivileged content window"
+        )
+        try expect(
+            PanelNavigationPolicy.decidePopup(
+                url: popupURL,
+                endpoint: endpoint,
+                webViewRole: .primary,
+                sourceIsMainFrame: false,
+                sourceURL: devOriginURL,
+                sourceHasOpaqueOrigin: false,
+                sourceOriginMatchesEndpoint: false,
+                targetFrameExists: false,
+                navigationType: .other,
+                isUserInitiated: false
+            ) == .ignore,
+            "non-user-initiated dev-block blank/blob popup must be ignored"
+        )
+        try expect(
+            PanelNavigationPolicy.decidePopup(
+                url: popupURL,
+                endpoint: endpoint,
+                webViewRole: .primary,
+                sourceIsMainFrame: false,
+                sourceURL: URL(string: "about:srcdoc")!,
+                sourceHasOpaqueOrigin: true,
+                sourceOriginMatchesEndpoint: false,
+                targetFrameExists: false,
+                navigationType: .other,
+                isUserInitiated: true
+            ) == .ignore,
+            "opaque-origin preview subframe must never spawn unprivileged content window"
+        )
+        try expect(
+            PanelNavigationPolicy.decidePopup(
+                url: popupURL,
+                endpoint: endpoint,
+                webViewRole: .primary,
+                sourceIsMainFrame: false,
+                sourceURL: URL(string: "https://127.0.0.1:9443/index.html")!,
+                sourceHasOpaqueOrigin: false,
+                sourceOriginMatchesEndpoint: true,
+                targetFrameExists: false,
+                navigationType: .other,
+                isUserInitiated: true
+            ) == .ignore,
+            "panel-origin subframe must never spawn unprivileged content window"
+        )
+    }
+
+    // .unprivilegedContentChild restrictions
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: URL(string: "blob:http://127.0.0.1:3000/report")!,
+            endpoint: endpoint,
+            webViewRole: .unprivilegedContentChild,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: true,
+            targetFrameIsMainFrame: true,
+            navigationType: .other,
+            isUserInitiated: false
+        ) == .allow,
+        "unprivileged content child must allow blob report loading"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: URL(string: "https://127.0.0.1:9443/api/files/raw")!,
+            endpoint: endpoint,
+            webViewRole: .unprivilegedContentChild,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: true,
+            targetFrameIsMainFrame: true,
+            navigationType: .linkActivated,
+            isUserInitiated: true
+        ) == .cancel,
+        "unprivileged content child must block panel same-origin navigation"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: githubURL,
+            endpoint: endpoint,
+            webViewRole: .unprivilegedContentChild,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: true,
+            targetFrameIsMainFrame: true,
+            navigationType: .linkActivated,
+            isUserInitiated: true
+        ) == .openExternal(githubURL),
+        "unprivileged content child external link must open externally when user-initiated"
+    )
+    try expect(
+        PanelNavigationPolicy.decidePopup(
+            url: URL(string: "about:blank"),
+            endpoint: endpoint,
+            webViewRole: .unprivilegedContentChild,
+            sourceIsMainFrame: true,
+            targetFrameExists: false,
+            navigationType: .other,
+            isUserInitiated: true
+        ) == .ignore,
+        "unprivileged content child must never spawn a privileged child window"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: URL(string: "blob:http://127.0.0.1:3000/report")!,
+            endpoint: endpoint,
+            webViewRole: .unprivilegedContentChild,
+            shouldPerformDownload: true,
+            sourceIsMainFrame: true,
+            sourceHasOpaqueOrigin: false,
+            targetFrameIsMainFrame: true,
+            navigationType: .linkActivated,
+            isUserInitiated: false
+        ) == .download,
+        "unprivileged content child from dev origin must preserve async download"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: URL(string: "blob:http://127.0.0.1:3000/report")!,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: true,
+            sourceIsMainFrame: false,
+            sourceURL: URL(string: "http://127.0.0.1:3000/dashboard")!,
+            sourceHasOpaqueOrigin: false,
+            sourceOriginMatchesEndpoint: false,
+            targetFrameIsMainFrame: false,
+            navigationType: .linkActivated,
+            isUserInitiated: false
+        ) == .download,
+        "browser-block async download with non-opaque origin must remain allowed"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: URL(string: "blob:https://127.0.0.1:9443/1234"),
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: true,
+            sourceIsMainFrame: true,
+            targetFrameIsMainFrame: true,
+            navigationType: .linkActivated,
+            isUserInitiated: false
+        ) == .download,
+        "trusted main-frame async download must remain allowed"
+    )
+
+    // IPv6 loopback endpoint origin matching (bare "::1" and bracketed "[::1]")
+    let ipv6HTTPEndpoint = URL(string: "http://[::1]:7681/")!
+    try expect(
+        PanelNavigationPolicy.originMatchesEndpoint(
+            protocol: "http",
+            host: "::1",
+            port: 7681,
+            endpoint: ipv6HTTPEndpoint
+        ),
+        "IPv6 originMatchesEndpoint must match bare ::1 against http://[::1]:7681/"
+    )
+    try expect(
+        PanelNavigationPolicy.originMatchesEndpoint(
+            protocol: "http",
+            host: "[::1]",
+            port: 7681,
+            endpoint: ipv6HTTPEndpoint
+        ),
+        "IPv6 originMatchesEndpoint must match bracketed [::1] against http://[::1]:7681/"
+    )
+    try expect(
+        !PanelNavigationPolicy.originMatchesEndpoint(
+            protocol: "http",
+            host: "::1",
+            port: 7682,
+            endpoint: ipv6HTTPEndpoint
+        ),
+        "IPv6 originMatchesEndpoint must reject mismatched port"
+    )
+    let ipv6HTTPSEndpoint = URL(string: "https://[::1]/")!
+    try expect(
+        PanelNavigationPolicy.originMatchesEndpoint(
+            protocol: "https",
+            host: "::1",
+            port: 0,
+            endpoint: ipv6HTTPSEndpoint
+        ),
+        "IPv6 originMatchesEndpoint must match default HTTPS port 0 against https://[::1]/"
+    )
+    try expect(
+        PanelNavigationPolicy.originMatchesEndpoint(
+            protocol: "https",
+            host: "[::1]",
+            port: 443,
+            endpoint: ipv6HTTPSEndpoint
+        ),
+        "IPv6 originMatchesEndpoint must match explicit port 443 against https://[::1]/"
+    )
+
+    // Native window bridge role classification (anymuxOpenWindow)
+    let nativePreviewURL = URL(string: "/p/grant42/report.html", relativeTo: endpoint)!.absoluteURL
+    try expect(
+        PanelNavigationPolicy.nativeWindowRole(
+            for: nativePreviewURL,
+            isHTMLPayload: false,
+            relativeTo: endpoint
+        ) == .sandboxedPreviewChild,
+        "anymuxOpenWindow with /p/ preview URL must produce sandboxedPreviewChild"
+    )
+    try expect(
+        PanelNavigationPolicy.nativeWindowRole(
+            for: nil,
+            isHTMLPayload: true,
+            relativeTo: endpoint
+        ) == .unprivilegedContentChild,
+        "anymuxOpenWindow with standalone HTML payload must produce unprivilegedContentChild"
+    )
+    let terminalWindowURL = URL(string: "/terminal.html?pane=%1", relativeTo: endpoint)!.absoluteURL
+    try expect(
+        PanelNavigationPolicy.nativeWindowRole(
+            for: terminalWindowURL,
+            isHTMLPayload: false,
+            relativeTo: endpoint
+        ) == .privilegedChild,
+        "anymuxOpenWindow with terminal route must retain privilegedChild"
+    )
+    let encodedTraversalPreview = URL(string: "https://127.0.0.1:9443/p/%2e%2e/terminal.html")!
+    try expect(
+        PanelNavigationPolicy.nativeWindowRole(
+            for: encodedTraversalPreview,
+            isHTMLPayload: false,
+            relativeTo: endpoint
+        ) == nil,
+        "anymuxOpenWindow must reject malformed /p/ traversal URL instead of falling back to privilegedChild"
+    )
+    try expect(
+        PanelNavigationPolicy.nativeWindowRole(
+            for: URL(string: "https://example.com/")!,
+            isHTMLPayload: false,
+            relativeTo: endpoint
+        ) == nil,
+        "anymuxOpenWindow must reject cross-origin URLs"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: URL(string: "https://127.0.0.1:9443/api/files/info")!,
+            endpoint: endpoint,
+            webViewRole: .sandboxedPreviewChild,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: true,
+            targetFrameIsMainFrame: true,
+            navigationType: .linkActivated,
+            isUserInitiated: true
+        ) == .cancel,
+        "native-window sandboxedPreviewChild must reject same-origin API navigation"
+    )
+    try expect(
+        !PanelNavigationPolicy.originMatchesEndpoint(
+            protocol: "http",
+            host: "::1",
+            port: 443,
+            endpoint: ipv6HTTPSEndpoint
+        ),
+        "IPv6 originMatchesEndpoint must reject mismatched protocol"
+    )
+
+    // target="_blank" (<a href="blob:..." target="_blank">) in decideNavigation must share decidePopup rules
+    let blobReportURL = URL(string: "blob:http://127.0.0.1:3000/report")!
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: blobReportURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: false,
+            sourceURL: devOriginURL,
+            sourceHasOpaqueOrigin: false,
+            sourceOriginMatchesEndpoint: false,
+            targetFrameIsMainFrame: nil,
+            navigationType: .linkActivated,
+            isUserInitiated: true
+        ) == .allow,
+        "user-clicked dev-block target=_blank blob link must reach createWebViewWith via .allow"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: blobReportURL,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: false,
+            sourceURL: devOriginURL,
+            sourceHasOpaqueOrigin: false,
+            sourceOriginMatchesEndpoint: false,
+            targetFrameIsMainFrame: nil,
+            navigationType: .linkActivated,
+            isUserInitiated: false
+        ) == .cancel,
+        "non-user-initiated dev-block target=_blank blob link must be cancelled"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: URL(string: "blob:null/report")!,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: false,
+            sourceURL: URL(string: "about:srcdoc")!,
+            sourceHasOpaqueOrigin: true,
+            sourceOriginMatchesEndpoint: false,
+            targetFrameIsMainFrame: nil,
+            navigationType: .linkActivated,
+            isUserInitiated: true
+        ) == .cancel,
+        "opaque-origin preview subframe target=_blank blob link must be cancelled"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: URL(string: "blob:https://127.0.0.1:9443/report")!,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: false,
+            sourceURL: URL(string: "https://127.0.0.1:9443/index.html")!,
+            sourceHasOpaqueOrigin: false,
+            sourceOriginMatchesEndpoint: true,
+            targetFrameIsMainFrame: nil,
+            navigationType: .linkActivated,
+            isUserInitiated: true
+        ) == .cancel,
+        "panel-origin subframe target=_blank blob link must be cancelled"
+    )
+    try expect(
+        PanelNavigationPolicy.decideNavigation(
+            url: URL(string: "blob:https://127.0.0.1:9443/export")!,
+            endpoint: endpoint,
+            webViewRole: .primary,
+            shouldPerformDownload: false,
+            sourceIsMainFrame: true,
+            sourceURL: URL(string: "https://127.0.0.1:9443/index.html")!,
+            sourceHasOpaqueOrigin: false,
+            sourceOriginMatchesEndpoint: true,
+            targetFrameIsMainFrame: nil,
+            navigationType: .linkActivated,
+            isUserInitiated: true
+        ) == .allow,
+        "trusted primary main-frame target=_blank blob link must reach createWebViewWith"
+    )
+    for blockedPreviewPath in [
+        "/p/grant42/report.html",
+        "/p/",
+        "/p",
+        "/p/grant123/sub%2Ffile.html",
+        "/a/../p/grant42/report.html",
+    ] {
+        let namedWindowPreviewURL = URL(string: blockedPreviewPath, relativeTo: endpoint)!.absoluteURL
+        try expect(
+            PanelNavigationPolicy.decideNavigation(
+                url: namedWindowPreviewURL,
+                endpoint: endpoint,
+                webViewRole: .privilegedChild,
+                shouldPerformDownload: false,
+                sourceIsMainFrame: true,
+                sourceURL: URL(string: "about:blank")!,
+                sourceHasOpaqueOrigin: false,
+                sourceOriginMatchesEndpoint: false,
+                targetFrameIsMainFrame: true,
+                navigationType: .linkActivated,
+                isUserInitiated: true
+            ) == .cancel,
+            "privilegedChild main-frame navigation into preview prefix \(blockedPreviewPath) must be cancelled"
+        )
+    }
+    for allowedInternalPath in ["/terminal.html", "/plugins/foo.js"] {
+        let internalURL = URL(string: allowedInternalPath, relativeTo: endpoint)!.absoluteURL
+        try expect(
+            PanelNavigationPolicy.decideNavigation(
+                url: internalURL,
+                endpoint: endpoint,
+                webViewRole: .privilegedChild,
+                shouldPerformDownload: false,
+                sourceIsMainFrame: true,
+                sourceURL: URL(string: "about:blank")!,
+                sourceHasOpaqueOrigin: false,
+                sourceOriginMatchesEndpoint: false,
+                targetFrameIsMainFrame: true,
+                navigationType: .other,
+                isUserInitiated: false
+            ) == .allow,
+            "privilegedChild main-frame navigation to internal path \(allowedInternalPath) must stay allowed"
+        )
+    }
+}
+
 do {
     try testEndpointResolution()
+    try testPanelNavigationPolicy()
     try testServiceStateParsing()
     try MainActor.assumeIsolated {
         try testTitlebarDragHitTesting()

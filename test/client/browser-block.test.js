@@ -26,10 +26,18 @@ function setupBrowserBlock({
   serverId = 'local',
   server = null,
   initialParams = {},
+  nativeShell = false,
+  isolatedPreviewPopups = false,
 } = {}) {
   const dom = new JSDOM('<div id="root"></div>', { url, runScripts: 'outside-only' });
   cleanups.push(() => dom.window.close());
   const { window } = dom;
+  if (nativeShell) {
+    window.document.documentElement.classList.add('tmux-native-shell');
+  }
+  if (isolatedPreviewPopups) {
+    window.__anymuxIsolatedPreviewPopups = true;
+  }
   window.__anymuxStatus = {
     sessions: [{ name: 'dev', windowDetails: [{ name: 'web', panes: [{ id: '%1', command: 'next-dev', ports: statusPorts }] }] }],
   };
@@ -102,7 +110,10 @@ describe('browser-block & browser tile local dev preview', () => {
     input.value = '/p/abc12345/style-board-review.html';
     instance.toolbar.dispatchEvent(new window.Event('submit', { cancelable: true }));
     expect(frame.getAttribute('src')).toBe('/p/abc12345/style-board-review.html');
-    expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
+    expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-forms allow-popups');
+    expect(frame.getAttribute('sandbox')).not.toContain('allow-downloads');
+    expect(frame.getAttribute('sandbox')).not.toContain('allow-same-origin');
+    expect(frame.getAttribute('sandbox')).not.toContain('allow-popups-to-escape-sandbox');
 
     // Cycle viewport presets: 自适应 -> 390 -> 768 -> 自适应, preserving .blk-btn-label span.
     const vpBtn = instance.toolbar.querySelector('.browser-viewport-btn');
@@ -177,7 +188,10 @@ describe('browser-block & browser tile local dev preview', () => {
     tile.update({ global: win, serverId: 'local', payloadData: { url: '/p/grant99/index.html' } });
     const pFrame = host.querySelector('iframe.seam-tile-frame');
     expect(pFrame?.getAttribute('src')).toBe('/p/grant99/index.html');
-    expect(pFrame?.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
+    expect(pFrame?.getAttribute('sandbox')).toBe('allow-scripts allow-forms allow-popups');
+    expect(pFrame?.getAttribute('sandbox')).not.toContain('allow-downloads');
+    expect(pFrame?.getAttribute('sandbox')).not.toContain('allow-same-origin');
+    expect(pFrame?.getAttribute('sandbox')).not.toContain('allow-popups-to-escape-sandbox');
     tile.dispose();
   });
 
@@ -371,5 +385,44 @@ describe('browser-block & browser tile local dev preview', () => {
     expect(localDesktop.instance.el.classList.contains('blk-mobile-compact')).toBe(false);
     expect(localDesktop.instance.toolbar.querySelector('.browser-input').hasAttribute('data-autofocus')).toBe(true);
     expect(localDesktop.instance.toolbar.querySelector('.browser-more-btn').hidden).toBe(true);
+  });
+
+  it('gates allow-popups for /p/ previews on __anymuxIsolatedPreviewPopups in legacy vs upgraded macOS native shells', () => {
+    const legacyBlock = setupBrowserBlock({ nativeShell: true, isolatedPreviewPopups: false });
+    const legacyInput = legacyBlock.instance.toolbar.querySelector('.browser-input');
+    const legacyFrame = legacyBlock.instance.el.querySelector('.browser-frame');
+    legacyInput.value = '/p/grant-legacy/index.html';
+    legacyBlock.instance.toolbar.dispatchEvent(new legacyBlock.window.Event('submit', { cancelable: true }));
+    expect(legacyFrame.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
+    legacyInput.value = ':3000/app';
+    legacyBlock.instance.toolbar.dispatchEvent(new legacyBlock.window.Event('submit', { cancelable: true }));
+    expect(legacyFrame.getAttribute('sandbox')).toContain('allow-same-origin');
+    expect(legacyFrame.getAttribute('sandbox')).toContain('allow-popups');
+
+    const upgradedBlock = setupBrowserBlock({ nativeShell: true, isolatedPreviewPopups: true });
+    const upgradedInput = upgradedBlock.instance.toolbar.querySelector('.browser-input');
+    const upgradedFrame = upgradedBlock.instance.el.querySelector('.browser-frame');
+    upgradedInput.value = '/p/grant-upgraded/index.html';
+    upgradedBlock.instance.toolbar.dispatchEvent(new upgradedBlock.window.Event('submit', { cancelable: true }));
+    expect(upgradedFrame.getAttribute('sandbox')).toBe('allow-scripts allow-forms allow-popups');
+
+    const dom = new JSDOM('<div id="host"></div>', { url: 'https://panel.test:7681/' });
+    cleanups.push(() => dom.window.close());
+    const win = dom.window;
+    const host = win.document.getElementById('host');
+    const registry = createTileRegistry();
+
+    win.document.documentElement.classList.add('tmux-native-shell');
+    const tile = registry.mount('browser', host, {
+      global: win,
+      serverId: 'local',
+      payload: JSON.stringify({ url: '/p/grant-tile-legacy/index.html' }),
+    });
+    expect(host.querySelector('iframe.seam-tile-frame')?.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
+
+    win.__anymuxIsolatedPreviewPopups = true;
+    tile.update({ global: win, serverId: 'local', payloadData: { url: '/p/grant-tile-upgraded/index.html' } });
+    expect(host.querySelector('iframe.seam-tile-frame')?.getAttribute('sandbox')).toBe('allow-scripts allow-forms allow-popups');
+    tile.dispose();
   });
 });

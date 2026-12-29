@@ -7,6 +7,10 @@ const source = readFileSync(
   repoPath('macos/Anymux/Sources/Anymux/PanelWebView.swift'),
   'utf8',
 );
+const navigationPolicySource = readFileSync(
+  repoPath('macos/Anymux/Sources/Anymux/PanelNavigationPolicy.swift'),
+  'utf8',
+);
 const browserLauncherSource = readFileSync(
   repoPath('macos/Anymux/Sources/Anymux/NativeBrowserLauncher.swift'),
   'utf8',
@@ -30,11 +34,33 @@ describe('macOS native WebView navigation', () => {
 
   it('opens trusted popups in native windows while keeping external URLs outside', () => {
     expect(source).toContain('javaScriptCanOpenWindowsAutomatically = true');
-    expect(source).toContain('if let url = navigationAction.request.url');
+    expect(source).toContain('PanelNavigationPolicy.decidePopup(');
+    expect(source).toContain('case .createSandboxedPreviewWindow:');
+    expect(source).toContain('case .createUnprivilegedContentWindow:');
+    expect(source).toContain('unprivilegedChildRoles');
+    expect(source).toContain('configuration.preferences.copy()');
+    expect(source).toContain('configuration.userContentController = WKUserContentController()');
     expect(source).toContain('let child = PanelWKWebView');
     expect(source).toContain('childWindows[ObjectIdentifier(child)] = controller');
-    expect(source).toContain('return url.scheme?.lowercased() == "about"');
-    expect(source).toContain('openExternalHTTPURL(url)');
+    expect(source).toContain('window.__anymuxIsolatedPreviewPopups = true');
+    expect(navigationPolicySource).toContain('return scheme == "about" || scheme == "blob"');
+    expect(navigationPolicySource).toContain('case sandboxedPreviewChild');
+    expect(navigationPolicySource).toContain('case unprivilegedContentChild');
+    expect(navigationPolicySource).toContain('static func isBlankOrBlobPopupURL(_ url: URL?) -> Bool');
+    expect(navigationPolicySource).toContain('static func isDevBlockSubframe(');
+    expect(navigationPolicySource).toContain('static func isMailto(_ url: URL) -> Bool');
+    expect(navigationPolicySource).toContain('static func isCapabilityPreviewURL(_ candidate: URL, relativeTo endpoint: URL) -> Bool');
+    expect(navigationPolicySource).toContain('rawPath.hasPrefix("/p/")');
+    expect(navigationPolicySource).toContain('static func requiresUserInitiatedDownload(');
+    expect(navigationPolicySource).toContain('static func isURLRepresentableRequest(');
+    expect(navigationPolicySource).toContain('bareHost.contains(":")');
+    expect(navigationPolicySource).toContain('if sourceIsMainFrame,');
+    expect(navigationPolicySource).toContain('switch decidePopup(');
+    expect(navigationPolicySource).toContain('guard isUserInitiated');
+    expect(navigationPolicySource).toContain('!needsGesture || isUserInitiated');
+    expect(source).toContain('_isUserInitiated');
+    expect(source).toContain('hasRequestBody(');
+    expect(source).toContain('openExternalURL(url)');
     expect(source).toContain('func webViewDidClose');
   });
 
@@ -42,16 +68,18 @@ describe('macOS native WebView navigation', () => {
     expect(endpointSource).toContain('isAllowedPrimaryDocument');
     expect(endpointSource).toContain('baseDirectory + "login.html"');
     expect(source).toContain('webView === primaryWebView');
-    expect(source).toContain('PanelEndpointResolver.isAllowedPrimaryDocument(url, as: endpoint.url)');
-    expect(source).toContain('PanelEndpointResolver.isSameOrigin(url, as: endpoint.url)');
-    expect(source).toContain('navigationAction.targetFrame?.isMainFrame == false');
+    expect(source).toContain('PanelNavigationPolicy.decideNavigation(');
+    expect(navigationPolicySource).toContain('PanelEndpointResolver.isAllowedPrimaryDocument(url, as: endpoint)');
+    expect(navigationPolicySource).toContain('PanelEndpointResolver.isSameOrigin(url, as: endpoint)');
+    expect(navigationPolicySource).toContain('if targetFrameIsMainFrame == false');
     expect(source).toContain('decisionHandler(.cancel)');
   });
 
   it('keeps the primary document allowlist without toolbar navigation controls', () => {
     expect(endpointSource).toContain('isAllowedPrimaryDocument');
     expect(source).toContain('webView === primaryWebView');
-    expect(source).toContain('PanelEndpointResolver.isAllowedPrimaryDocument(url, as: endpoint.url)');
+    expect(source).toContain('PanelNavigationPolicy.decideNavigation(');
+    expect(navigationPolicySource).toContain('PanelEndpointResolver.isAllowedPrimaryDocument(url, as: endpoint)');
     expect(appSource).not.toContain('Image(systemName: "chevron.left")');
     expect(appSource).not.toContain('Image(systemName: "house")');
     expect(appSource).not.toContain('Button("回到首页")');
@@ -65,6 +93,10 @@ describe('macOS native WebView navigation', () => {
     expect(source).toContain('NativeBrowserLauncher.open(body, relativeTo: endpoint.url)');
     expect(browserLauncherSource).toContain('allowedExtensions');
     expect(source).toContain('html.utf8.count <= Self.maximumWindowHTMLBytes');
+    expect(source).toContain('PanelNavigationPolicy.nativeWindowRole(');
+    expect(source).toContain('unprivilegedRole: isPrivileged ? nil : role');
+    expect(source).toContain('loadHTMLString(html, baseURL: nil)');
+    expect(navigationPolicySource).toContain('static func nativeWindowRole(');
     expect(previewSource).toContain('handlers.anymuxOpenWindow');
     expect(previewSource).toContain('handlers.anymuxOpenBrowser');
     expect(previewSource).toContain('html: out.html');
