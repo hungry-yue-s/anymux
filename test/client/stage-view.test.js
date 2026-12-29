@@ -20,6 +20,7 @@ import {
   flushActiveFlipAnimations,
   focusRibbonPane,
   focusWorkplanePane,
+  getAddPaneTriggerAnchor,
   playFlip,
   STAGE_MODE_ICONS,
 } from '../../plugins/workbench/client/stage-view.js';
@@ -7490,6 +7491,308 @@ describe('Stage cards full parity (team wing, group dedup & children, compact, h
         zone: 'center',
       });
     } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('records the clicked trigger button in getAddPaneTriggerAnchor while keeping plain onAddPane payloads', () => {
+    const f = createSessionFixture();
+    const doc = f.win.document;
+    const add = vi.fn();
+    expect(getAddPaneTriggerAnchor(null)).toBeNull();
+    expect(getAddPaneTriggerAnchor('bad')).toBeNull();
+    expect(getAddPaneTriggerAnchor({ mode: 'standalone' })).toBeNull();
+
+    renderCockpitView({
+      doc, host: f.host, activeEntry: makeMockEntry(doc, '%1', 0, 'main'),
+      bgEntries: [makeMockEntry(doc, '%2', 1, 'two')],
+      cockpitLayout: 'left', onAddPane: add,
+    });
+    const wingSlot = f.host.querySelector('.wing-left .seam-wing-add-slot');
+    wingSlot.click();
+
+    refreshWingContainer(f.host, { bgEntries: [] });
+    const railSlot = f.host.querySelector('.seam-wing-add-rail');
+    railSlot.click();
+
+    refreshWingContainer(f.host, { cockpitLayout: 'edge', edgeOpen: true });
+    const edgeSlot = f.host.querySelector('.seam-edge-add');
+    const drawerSlot = f.host.querySelector('.seam-edge-drawer .seam-wing-add-slot');
+    edgeSlot.click();
+    drawerSlot.click();
+
+    renderDeckView({
+      doc, host: f.host, activeEntry: makeMockEntry(doc, '%1', 0, 'main'),
+      bgEntries: [makeMockEntry(doc, '%2', 1, 'two')],
+      viewportWidth: 900, onAddPane: add,
+    });
+    const deckCap = f.host.querySelector('.seam-deck-add-cap');
+    deckCap.click();
+
+    const standaloneButtons = [wingSlot, railSlot, edgeSlot, drawerSlot, deckCap];
+    standaloneButtons.forEach((btn, idx) => {
+      const [detail] = add.mock.calls[idx];
+      expect(detail).toEqual({ mode: 'standalone' });
+      expect(Object.keys(detail)).toEqual(['mode']);
+      expect(getAddPaneTriggerAnchor(detail)).toBe(btn);
+    });
+
+    const rEntries = [makeMockEntry(doc, '%1', 0, 'main'), makeMockEntry(doc, '%2', 1, 'two')];
+    renderRibbonView({
+      doc, host: f.host, entries: rEntries, activePaneId: '%1', ribbonWidthPct: 72,
+      nativeMode: false, getStatus: () => 'idle', onSelect: vi.fn(), onAddPane: add,
+    });
+    const ribbonColAdd = f.host.querySelector('.seam-ribbon-add-col');
+    const ribbonMiniAdd = f.host.querySelector('.seam-ribbon-mini-add');
+    ribbonColAdd.click();
+    ribbonMiniAdd.click();
+    [ribbonColAdd, ribbonMiniAdd].forEach((btn, idx) => {
+      const [detail] = add.mock.calls[standaloneButtons.length + idx];
+      expect(detail).toEqual({ mode: 'ribbon' });
+      expect(Object.keys(detail)).toEqual(['mode']);
+      expect(getAddPaneTriggerAnchor(detail)).toBe(btn);
+    });
+
+    const wpState = { panX: 0, panY: 0, zoom: 1, positions: new Map() };
+    renderWorkplaneView({
+      doc, host: f.host, entries: [makeMockEntry(doc, '%1', 0, 'main'), makeMockEntry(doc, '%2', 1, 'two')],
+      activePaneId: '%1', workplaneState: wpState, getStatus: () => 'idle',
+      onZoomPane: vi.fn(), onZoomChange: vi.fn(), onReset: vi.fn(), onAddPane: add,
+    });
+    const wpAdd = f.host.querySelector('.seam-wp-pill.is-add');
+    wpAdd.click();
+    const [wpDetail] = add.mock.calls[standaloneButtons.length + 2];
+    expect(wpDetail).toEqual({
+      mode: 'workplane',
+      pos: expect.objectContaining({ x: expect.any(Number), y: expect.any(Number) }),
+    });
+    expect(Object.keys(wpDetail)).toEqual(['mode', 'pos']);
+    expect(getAddPaneTriggerAnchor(wpDetail)).toBe(wpAdd);
+    f.close();
+  });
+
+  it('delivers add-slot anchors across capture overwrites, Ribbon/Workplane triggers, anymux-new-pane, and explicit anchorEl priority', async () => {
+    const f = createSessionFixture();
+    const capturedAnchors = [];
+    let session = null;
+    const onAction = vi.fn((action) => {
+      if (action === 'add-pane') {
+        capturedAnchors.push(session.consumeInteractiveAnchor());
+      }
+    });
+    session = new SeamWindowSession(f.win, { container: f.host, target, onAction, cockpitLayout: 'left' });
+    try {
+      await session.ready;
+      hydrateThreePanes(f.sockets[0], { soloClient: true, stageLayout: true });
+      session.setStageMode('cockpit');
+
+      const slotBtn = f.host.querySelector('.wing-left .seam-wing-add-slot');
+      expect(slotBtn).not.toBeNull();
+      expect(f.win.document.activeElement).toBe(f.win.document.body);
+
+      // Force a real nested non-anchor click inside container during capture so capture-phase fallback clears naturally.
+      const dummyNode = f.win.document.createElement('div');
+      session.container.append(dummyNode);
+      session.container.addEventListener('click', (event) => {
+        if (event.target === slotBtn) {
+          dummyNode.dispatchEvent(new f.win.MouseEvent('click', { bubbles: false }));
+        }
+      }, true);
+
+      slotBtn.click();
+      expect(f.win.document.activeElement).toBe(f.win.document.body);
+      expect(capturedAnchors.at(-1)).toBe(slotBtn);
+
+      // Ribbon & Workplane add buttons forward through SeamWindowSession cleanly.
+      session.setStageMode('ribbon');
+      const ribbonColBtn = f.host.querySelector('.seam-ribbon-add-col');
+      const ribbonMiniBtn = f.host.querySelector('.seam-ribbon-mini-add');
+      ribbonColBtn.click();
+      ribbonMiniBtn.click();
+      expect(capturedAnchors.slice(-2)).toEqual([ribbonColBtn, ribbonMiniBtn]);
+
+      session.setStageMode('workplane');
+      const wpAddBtn = f.host.querySelector('.seam-wp-pill.is-add');
+      wpAddBtn.click();
+      expect(capturedAnchors.at(-1)).toBe(wpAddBtn);
+
+      // Forward an untouched WeakMap-registered detail via anymux-new-pane, and verify explicit anchorEl overrides WeakMap.
+      session.setStageMode('cockpit');
+      const cockpitBtn = f.host.querySelector('.wing-left .seam-wing-add-slot');
+      let forwardedDetail = null;
+      const nestedHost = f.win.document.createElement('div');
+      session.treeHost.append(nestedHost);
+      renderCockpitView({
+        doc: f.win.document, host: nestedHost, activeEntry: makeMockEntry(f.win.document, '%1', 0, 'main'),
+        bgEntries: [makeMockEntry(f.win.document, '%2', 1, 'two')],
+        cockpitLayout: 'left', onAddPane: (detail) => { forwardedDetail = detail; },
+      });
+      const nestedBtn = nestedHost.querySelector('.seam-wing-add-slot');
+      nestedBtn.click();
+      expect(getAddPaneTriggerAnchor(forwardedDetail)).toBe(nestedBtn);
+
+      f.win.dispatchEvent(new f.win.CustomEvent('anymux-new-pane', {
+        detail: { serverId: target.serverId, windowId: target.windowId, options: forwardedDetail },
+      }));
+      expect(capturedAnchors.at(-1)).toBe(nestedBtn);
+
+      f.win.dispatchEvent(new f.win.CustomEvent('anymux-new-pane', {
+        detail: {
+          serverId: target.serverId,
+          windowId: target.windowId,
+          options: Object.assign(forwardedDetail, { anchorEl: cockpitBtn }),
+        },
+      }));
+      expect(capturedAnchors.at(-1)).toBe(cockpitBtn);
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('rejects unrelated stopPropagation clicks, detached WeakMap buttons, parked sessions, and disposed sessions', async () => {
+    const f = createSessionFixture();
+    const capturedAnchors = [];
+    let session = null;
+    const onAction = vi.fn((action) => {
+      if (action === 'add-pane') {
+        capturedAnchors.push(session.consumeInteractiveAnchor());
+      }
+    });
+    session = new SeamWindowSession(f.win, { container: f.host, target, onAction, cockpitLayout: 'left' });
+    try {
+      await session.ready;
+      hydrateThreePanes(f.sockets[0], { soloClient: true, stageLayout: true });
+
+      const dispatchGlobalAdd = () => {
+        f.win.dispatchEvent(new f.win.CustomEvent('anymux-new-pane', {
+          detail: { serverId: target.serverId, windowId: target.windowId, options: { mode: 'standalone' } },
+        }));
+      };
+
+      // I1: Workplane zoom button calls stopPropagation(); neither direct action after click ends nor anymux-new-pane during dispatch may inherit it.
+      session.setStageMode('workplane');
+      const zoom75 = [...f.host.querySelectorAll('.seam-wp-pill')].find((b) => b.textContent === '75%');
+      expect(zoom75).toBeDefined();
+
+      zoom75.addEventListener('click', () => {
+        dispatchGlobalAdd();
+      }, { once: true });
+      zoom75.click();
+      expect(capturedAnchors.at(-1)).toBeNull();
+
+      zoom75.click();
+      await Promise.resolve();
+      session._requestAddPane({ mode: 'standalone' });
+      expect(capturedAnchors.at(-1)).toBeNull();
+
+      // Switch to deck (detaching zoom75) before macrotask fires.
+      zoom75.click();
+      session.setStageMode('deck');
+      dispatchGlobalAdd();
+      expect(capturedAnchors.at(-1)).toBeNull();
+
+      // Capture old deck button, park/unpark window, and also test I2 detached WeakMap trigger.
+      const oldDeckCap = f.host.querySelector('.seam-deck-add-cap');
+      expect(oldDeckCap).not.toBeNull();
+
+      session.setStageMode('workplane');
+      const zoom100 = [...f.host.querySelectorAll('.seam-wp-pill')].find((b) => b.textContent === '100%');
+      zoom100.click();
+      session.setParked(true);
+      session.setParked(false);
+      await Promise.resolve();
+      dispatchGlobalAdd();
+      expect(capturedAnchors.at(-1)).toBeNull();
+
+      // I2a: Stale Deck button detached by switching back to cockpit must NOT anchor popover.
+      session.setStageMode('cockpit');
+      expect(oldDeckCap.isConnected).toBe(false);
+      oldDeckCap.click();
+      expect(capturedAnchors.at(-1)).toBeNull();
+
+      // I2b: Parked session drops WeakMap trigger anchor.
+      const cockpitSlot = f.host.querySelector('.wing-left .seam-wing-add-slot');
+      session.setParked(true);
+      cockpitSlot.click();
+      expect(capturedAnchors.at(-1)).toBeNull();
+      session.setParked(false);
+
+      // I2c: Disposed session ignores _requestAddPane completely.
+      onAction.mockClear();
+      session.dispose();
+      oldDeckCap.click();
+      cockpitSlot.click();
+      expect(onAction).not.toHaveBeenCalled();
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+
+  it('cancels exact macrotask timer IDs across replacement, bubble, macrotask flush, and dispose', async () => {
+    vi.useFakeTimers();
+    const f = createSessionFixture();
+    const setTimeoutSpy = vi.spyOn(f.win, 'setTimeout');
+    const clearTimeoutSpy = vi.spyOn(f.win, 'clearTimeout');
+    const session = new SeamWindowSession(f.win, { container: f.host, target, onAction: vi.fn() });
+    try {
+      await session.ready;
+      const bubbleBtn = f.win.document.createElement('button');
+      bubbleBtn.type = 'button';
+      session.container.append(bubbleBtn);
+
+      bubbleBtn.click();
+      const bubbleTimerId = setTimeoutSpy.mock.results.at(-1)?.value;
+      expect(bubbleTimerId).toBeDefined();
+      expect(clearTimeoutSpy).toHaveBeenCalledWith(bubbleTimerId);
+      expect(session._lastClickedAnchor).toBeNull();
+      expect(session._lastClickedAnchorTimer).toBeNull();
+
+      const stopBtn1 = f.win.document.createElement('button');
+      stopBtn1.type = 'button';
+      stopBtn1.addEventListener('click', (event) => { event.stopPropagation(); });
+      const stopBtn2 = f.win.document.createElement('button');
+      stopBtn2.type = 'button';
+      stopBtn2.addEventListener('click', (event) => { event.stopPropagation(); });
+      session.container.append(stopBtn1, stopBtn2);
+
+      clearTimeoutSpy.mockClear();
+      stopBtn1.click();
+      const timerId1 = setTimeoutSpy.mock.results.at(-1)?.value;
+      expect(timerId1).toBeDefined();
+      expect(session._lastClickedAnchor).toBe(stopBtn1);
+
+      // Surviving microtask checkpoints prevents WebKit capture->target anchor loss.
+      await Promise.resolve();
+      await Promise.resolve();
+      expect(session._lastClickedAnchor).toBe(stopBtn1);
+
+      // Replacing with a second stopPropagation click before macrotask cancels timerId1 specifically.
+      stopBtn2.click();
+      const timerId2 = setTimeoutSpy.mock.results.at(-1)?.value;
+      expect(clearTimeoutSpy).toHaveBeenCalledWith(timerId1);
+      expect(session._lastClickedAnchor).toBe(stopBtn2);
+      expect(session._lastClickedAnchorTimer).toBe(timerId2);
+
+      vi.advanceTimersByTime(0);
+      expect(session._lastClickedAnchor).toBeNull();
+      expect(session._lastClickedEvent).toBeNull();
+      expect(session._lastClickedAnchorTimer).toBeNull();
+
+      // Re-arm and confirm dispose cancels the exact pending timerId3 immediately.
+      clearTimeoutSpy.mockClear();
+      stopBtn2.click();
+      const timerId3 = setTimeoutSpy.mock.results.at(-1)?.value;
+      expect(timerId3).toBeDefined();
+      session.dispose();
+      expect(clearTimeoutSpy).toHaveBeenCalledWith(timerId3);
+      expect(session._lastClickedAnchor).toBeNull();
+      expect(session._lastClickedEvent).toBeNull();
+      expect(session._lastClickedAnchorTimer).toBeNull();
+    } finally {
+      vi.useRealTimers();
       session.dispose();
       f.close();
     }

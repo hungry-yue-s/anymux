@@ -11,6 +11,7 @@ import {
   flushStageGhosts,
   focusRibbonPane,
   focusWorkplanePane,
+  getAddPaneTriggerAnchor,
   playFlip,
   refreshDeckBackCards,
   refreshWingContainer,
@@ -978,6 +979,9 @@ export class SeamWindowSession {
     this._edgeDrawerOpen = false;
     this._pendingZoomTarget = null;
     this._pendingPaneExit = false;
+    this._lastClickedAnchor = null;
+    this._lastClickedAnchorTimer = null;
+    this._lastClickedEvent = null;
     this._draggingPaneId = null;
     this.activePaneId = null;
     this._localActivePaneId = null;
@@ -1190,18 +1194,28 @@ export class SeamWindowSession {
       const detail = event?.detail || {};
       if (detail.serverId && detail.serverId !== this.target.serverId) return;
       if (detail.windowId && detail.windowId !== this.target.windowId) return;
-      this._requestAddPane(detail.options || {});
+      this._requestAddPane(detail.options || {}, { fallbackCapture: false });
     });
 
     this._listen(this.container, 'click', (event) => {
       const anchor = event.target?.closest?.('[data-stage-action="add-pane"], [data-pane-action], button') || null;
+      this._clearLastClickedAnchor();
       this._lastClickedAnchor = anchor;
+      this._lastClickedEvent = anchor ? event : null;
       if (anchor) {
-        Promise.resolve().then(() => {
-          if (this._lastClickedAnchor === anchor) this._lastClickedAnchor = null;
-        });
+        // Clear in a macrotask rather than a microtask so WebKit's capture->target microtask checkpoint cannot wipe the anchor mid-dispatch.
+        this._lastClickedAnchorTimer = this.global.setTimeout(() => {
+          this._lastClickedAnchorTimer = null;
+          if (this._lastClickedAnchor === anchor) {
+            this._lastClickedAnchor = null;
+            this._lastClickedEvent = null;
+          }
+        }, 0);
       }
     }, true);
+    this._listen(this.container, 'click', () => {
+      this._clearLastClickedAnchor();
+    });
     this._bindStageMenus();
 
     const handleViewportResize = () => {
@@ -3153,16 +3167,36 @@ export class SeamWindowSession {
     return { term, fitAddon };
   }
 
-  _emitUiAction(action, detail, anchorEl = null) {
+  /** Clear any captured click anchor and cancel its fallback macrotask timer. */
+  _clearLastClickedAnchor() {
+    if (this._lastClickedAnchorTimer != null) {
+      this.global.clearTimeout(this._lastClickedAnchorTimer);
+      this._lastClickedAnchorTimer = null;
+    }
+    this._lastClickedAnchor = null;
+    this._lastClickedEvent = null;
+  }
+
+  _resolveCapturedClickAnchor() {
+    const anchor = this._lastClickedAnchor;
+    const event = this._lastClickedEvent;
+    if (!anchor || this.disposed || this.parked) return null;
+    // Reject anchors from click events whose dispatch already finished (e.g. stopPropagation() buttons earlier in the same task).
+    if (event && event.eventPhase === 0) return null;
+    if (!anchor.isConnected || !this.container?.contains?.(anchor)) return null;
+    return anchor;
+  }
+
+  _emitUiAction(action, detail, anchorEl = null, { fallbackCapture = true } = {}) {
     const token = {};
     this._interactiveActionToken = token;
     this._interactiveAction = action;
-    this._interactiveAnchorEl = anchorEl || this._lastClickedAnchor || null;
-    this._lastClickedAnchor = null;
+    this._interactiveAnchorEl = anchorEl || (fallbackCapture ? this._resolveCapturedClickAnchor() : null);
+    this._clearLastClickedAnchor();
     try {
       return this.onAction(action, detail);
     } finally {
-      this._lastClickedAnchor = null;
+      this._clearLastClickedAnchor();
       if (this._interactiveActionToken === token) {
         this._interactiveAction = null;
         this._interactiveAnchorEl = null;
@@ -5110,7 +5144,14 @@ export class SeamWindowSession {
     return true;
   }
 
-  _requestAddPane({ mode = 'standalone', pos = null, kind, paneId = null, interactive, anchorEl = null } = {}) {
+  _requestAddPane(opts = {}, { fallbackCapture = true } = {}) {
+    if (this.disposed) return null;
+    const { mode = 'standalone', pos = null, kind, paneId = null, interactive, anchorEl = null } = opts || {};
+    const triggerAnchor = getAddPaneTriggerAnchor(opts);
+    const validTriggerAnchor = (!this.parked && triggerAnchor?.isConnected && this.treeHost?.contains?.(triggerAnchor))
+      ? triggerAnchor
+      : null;
+    const resolvedAnchor = anchorEl || validTriggerAnchor || null;
     const resolvedKind = kind || 'terminal';
     const isInteractive = interactive !== undefined ? Boolean(interactive) : kind === undefined;
     this._pendingStageSplit = null;
@@ -5123,7 +5164,7 @@ export class SeamWindowSession {
       ...(pos ? { pos } : {}),
     };
     const request = isInteractive
-      ? this._emitUiAction('add-pane', payload, anchorEl)
+      ? this._emitUiAction('add-pane', payload, resolvedAnchor, { fallbackCapture })
       : this.onAction('add-pane', payload);
     if (request?.then) {
       // The REST response and the window layout can arrive in either order.
@@ -11531,6 +11572,7 @@ export class SeamWindowSession {
       this._cancelBackingResizeTimers();
       this._cancelViewportDemandTimer();
       this._cancelWingSettleTimer();
+      this._clearLastClickedAnchor();
       if (this._wingHoverFrozen) {
         this._wingHoverFrozen = false;
         this._wingOrderCtrl.unfreeze();
@@ -12624,6 +12666,7 @@ export class SeamWindowSession {
     cancelWorkplaneDrag(this.treeHost);
     this._clearJunctions();
     this._disconnect();
+    this._clearLastClickedAnchor();
     this.global.clearTimeout(this.wheelTimer);
     if (this._deferredCardRefreshTimer != null) {
       this.global.clearTimeout(this._deferredCardRefreshTimer);

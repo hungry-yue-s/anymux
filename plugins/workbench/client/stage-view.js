@@ -1801,6 +1801,16 @@ function createStageAction(doc, action, label, icon, onClick, className = '') {
   return button;
 }
 
+const addPaneTriggerAnchors = new WeakMap();
+
+/**
+ * Look up the trigger button recorded when an add-pane payload was created.
+ * Kept in a WeakMap rather than on `detail` so callers expecting plain `{ mode }` objects stay unaffected.
+ */
+export function getAddPaneTriggerAnchor(detail) {
+  return detail && typeof detail === 'object' ? (addPaneTriggerAnchors.get(detail) || null) : null;
+}
+
 function createAddPaneButton(doc, className, mode, onAddPane, getPosition) {
   const button = doc.createElement('button');
   button.type = 'button';
@@ -1812,7 +1822,9 @@ function createAddPaneButton(doc, className, mode, onAddPane, getPosition) {
   button.innerHTML = STAGE_ACTION_ICONS.addPane;
   button.addEventListener('click', (event) => {
     event.stopPropagation();
-    onAddPane({ mode, ...(getPosition ? { pos: getPosition() } : {}) });
+    const detail = { mode, ...(getPosition ? { pos: getPosition() } : {}) };
+    addPaneTriggerAnchors.set(detail, button);
+    onAddPane(detail);
   });
   return button;
 }
