@@ -46,6 +46,7 @@ import {
 } from '../../plugins/workbench/client/mobile/toolbar-strip.js';
 import {
   createPaneSearchController,
+  syncViewportSearchState,
 } from '../../plugins/workbench/client/terminal/search.js';
 import { createWorkbench } from '../../plugins/workbench/client/index.js';
 import { SeamWindowSession } from '../../plugins/workbench/client/seam-window-session.js';
@@ -1871,17 +1872,34 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
     expect(paneEl.classList.contains('is-search-open')).toBe(true);
     expect(viewport.classList.contains('is-pane-search-open')).toBe(true);
     expect(paneEl.style.getPropertyValue('--wb-search-offset')).toBe('108px');
+    expect(viewport.style.getPropertyValue('--wb-search-offset')).toBe('108px');
     expect(bar.querySelector('.wb-pane-search-btn.is-case')).not.toBeNull();
     expect(bar.querySelector('.wb-pane-search-btn.is-regex')).not.toBeNull();
     expect(bar.querySelector('.wb-pane-search-btn.is-prev')).not.toBeNull();
     expect(bar.querySelector('.wb-pane-search-btn.is-next')).not.toBeNull();
     expect(bar.querySelector('.wb-pane-search-btn.is-close')).not.toBeNull();
 
-    ctrl.close();
-    expect(paneEl.classList.contains('is-search-open')).toBe(false);
+    // Detaching paneEl (e.g. mobile pane switch) clears viewport state without losing paneEl's offset,
+    // re-attaching restores viewport state, and disposing while detached cleans lastViewport.
+    const paneB = win.document.createElement('div');
+    paneB.className = 'seam-pane is-active';
+    viewport.replaceChildren(paneB);
+    expect(syncViewportSearchState(viewport)).toBe(false);
     expect(viewport.classList.contains('is-pane-search-open')).toBe(false);
-    expect(paneEl.style.getPropertyValue('--wb-search-offset')).toBe('');
+    expect(viewport.style.getPropertyValue('--wb-search-offset')).toBe('');
+
+    viewport.replaceChildren(paneEl);
+    expect(syncViewportSearchState(viewport)).toBe(true);
+    expect(viewport.classList.contains('is-pane-search-open')).toBe(true);
+    expect(viewport.style.getPropertyValue('--wb-search-offset')).toBe('108px');
+
+    viewport.replaceChildren(paneB);
+    expect(syncViewportSearchState(viewport)).toBe(false);
     ctrl.dispose();
+    expect(viewport.classList.contains('is-pane-search-open')).toBe(false);
+    expect(viewport.style.getPropertyValue('--wb-search-offset')).toBe('');
+    expect(paneEl.classList.contains('is-search-open')).toBe(false);
+    expect(paneEl.style.getPropertyValue('--wb-search-offset')).toBe('');
 
     const wbCss = readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
     expect(wbCss).toContain('.seam-pane:is(.is-search-open, :has(> .wb-pane-search:not([hidden]))) > :is(.seam-pane-takeover.is-overlay, .seam-pane-takeover.is-chip)');

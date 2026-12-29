@@ -61,7 +61,7 @@ import {
   createTerminalKeyHandler,
 } from './terminal/keyboard.js';
 import { installTerminalImeController } from './terminal/ime.js';
-import { createPaneSearchController } from './terminal/search.js';
+import { createPaneSearchController, syncViewportSearchState } from './terminal/search.js';
 import { createWindowSocket } from './terminal/local-stream.js';
 import { installLineEditor } from './terminal/line-editor.js';
 import {
@@ -4588,6 +4588,7 @@ export class SeamWindowSession {
       this._syncPaneStageButtons(entry);
     }
     this._syncChromelessState();
+    syncViewportSearchState(this.viewport);
   }
 
   _isSpatialFocusMode(mode = this.stageMode) {
@@ -8539,6 +8540,7 @@ export class SeamWindowSession {
         if (activeEntry2 && !activeEntry2.isRich && doc.activeElement !== activeEntry2.term?.textarea) activeEntry2.term?.focus();
       }
     } finally {
+      syncViewportSearchState(this.viewport);
       this._finalizeTreeScroll(preRenderScroll);
       this.global?.PerfTelemetry?.schedulePatch?.(this.stage);
     }

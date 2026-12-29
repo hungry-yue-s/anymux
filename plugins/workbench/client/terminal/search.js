@@ -76,6 +76,41 @@ export function safeFind(searchFn, query, options) {
 }
 
 /**
+ * Synchronize `.seam-viewport`'s `.is-pane-search-open` class and `--wb-search-offset`
+ * strictly from mounted, visible `.wb-pane-search` bars inside that viewport so
+ * detaching or switching mobile panes never leaves a stale search offset behind.
+ */
+export function syncViewportSearchState(viewport) {
+  if (!viewport) return false;
+  const bars = typeof viewport.querySelectorAll === 'function'
+    ? [...viewport.querySelectorAll('.wb-pane-search:not([hidden])')]
+    : (viewport.querySelector?.('.wb-pane-search:not([hidden])')
+      ? [viewport.querySelector('.wb-pane-search:not([hidden])')]
+      : []);
+  const activeBar = bars.length
+    ? (bars.find((b) => b.closest?.('.seam-pane.is-active')) || bars[0])
+    : null;
+  if (!activeBar) {
+    viewport.classList?.remove?.('is-pane-search-open');
+    viewport.style?.removeProperty?.('--wb-search-offset');
+    return false;
+  }
+  const paneEl = activeBar.closest?.('.seam-pane') || null;
+  const measured = Math.ceil(activeBar.getBoundingClientRect?.().height || activeBar.offsetHeight || 0);
+  const fallbackRaw = paneEl?.style?.getPropertyValue?.('--wb-search-offset') || '';
+  if (measured > 0) {
+    paneEl?.style?.setProperty?.('--wb-search-offset', measured + 'px');
+    viewport.style?.setProperty?.('--wb-search-offset', measured + 'px');
+  } else if (fallbackRaw) {
+    viewport.style?.setProperty?.('--wb-search-offset', fallbackRaw);
+  } else {
+    viewport.style?.removeProperty?.('--wb-search-offset');
+  }
+  viewport.classList?.add?.('is-pane-search-open');
+  return true;
+}
+
+/**
  * Create a self-contained floating search bar attached to a `.seam-pane` container.
  */
 export function createPaneSearchController({ entry, globalObj = globalThis, onFocusTerminal }) {
@@ -89,6 +124,7 @@ export function createPaneSearchController({ entry, globalObj = globalThis, onFo
   let bar = null;
   let barObserver = null;
   let offsetRaf = 0;
+  let lastViewport = null;
   let input = null;
   let countEl = null;
   let caseBtn = null;
@@ -101,23 +137,21 @@ export function createPaneSearchController({ entry, globalObj = globalThis, onFo
     const activeOpen = Boolean(opened && bar && !bar.hidden);
     entry.el.classList?.toggle?.('is-search-open', activeOpen);
     const viewport = entry.el.closest?.('.seam-viewport') || null;
+    if (viewport) lastViewport = viewport;
     if (activeOpen) {
       const measured = Math.ceil(bar.getBoundingClientRect?.().height || bar.offsetHeight || 0);
       if (measured > 0) {
         entry.el.style?.setProperty?.('--wb-search-offset', measured + 'px');
-        viewport?.style?.setProperty?.('--wb-search-offset', measured + 'px');
       } else {
         entry.el.style?.removeProperty?.('--wb-search-offset');
-        viewport?.style?.removeProperty?.('--wb-search-offset');
       }
-      viewport?.classList?.add?.('is-pane-search-open');
     } else {
       entry.el.style?.removeProperty?.('--wb-search-offset');
-      if (viewport) {
-        const anyOpen = Boolean(viewport.querySelector?.('.wb-pane-search:not([hidden])'));
-        viewport.classList?.toggle?.('is-pane-search-open', anyOpen);
-        if (!anyOpen) viewport.style?.removeProperty?.('--wb-search-offset');
-      }
+    }
+    if (viewport) {
+      syncViewportSearchState(viewport);
+    } else if (lastViewport) {
+      syncViewportSearchState(lastViewport);
     }
   };
 
@@ -322,6 +356,7 @@ export function createPaneSearchController({ entry, globalObj = globalThis, onFo
     bar?.remove?.();
     bar = null;
     syncSearchHostState();
+    lastViewport = null;
   };
 
   return { open, close, toggle, dispose, runSearch, isOpen: () => opened && !bar?.hidden };

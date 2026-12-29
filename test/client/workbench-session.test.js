@@ -6671,4 +6671,48 @@ describe('SeamWindowSession multi-pane workbench session', () => {
       f.close();
     }
   });
+
+  it('W3-CODEX-V10 / W3-VIS-9: clears stale --wb-search-offset and .is-pane-search-open on .seam-viewport across mobile pane switches and detached dispose', async () => {
+    const f = fixture();
+    try {
+      f.win.MobileUI = { isMobile: () => true };
+      const session = new SeamWindowSession(f.win, { container: f.host, target });
+      await session.ready;
+      const socket = f.sockets[0];
+      hydrateWindow(socket, { activePaneId: '%1' });
+
+      expect(session.openSearch('%1')).toBe(true);
+      const entry1 = session.panes.get('%1');
+      const bar1 = entry1.el.querySelector('.wb-pane-search');
+      expect(bar1).not.toBeNull();
+      Object.defineProperty(bar1, 'offsetHeight', { value: 108, configurable: true });
+      entry1.searchController.open();
+
+      expect(entry1.el.classList.contains('is-search-open')).toBe(true);
+      expect(session.viewport.classList.contains('is-pane-search-open')).toBe(true);
+      expect(session.viewport.style.getPropertyValue('--wb-search-offset')).toBe('108px');
+
+      // Switch to %2 on mobile -> %1 detaches and stale 108px offset / class on .seam-viewport must clear
+      session.selectPane('%2');
+      expect(entry1.el.isConnected).toBe(false);
+      expect(session.viewport.classList.contains('is-pane-search-open')).toBe(false);
+      expect(session.viewport.style.getPropertyValue('--wb-search-offset')).toBe('');
+
+      // Switch back to %1 -> search bar re-mounts and .seam-viewport offset/class restore
+      session.selectPane('%1');
+      expect(entry1.el.isConnected).toBe(true);
+      expect(session.viewport.classList.contains('is-pane-search-open')).toBe(true);
+      expect(session.viewport.style.getPropertyValue('--wb-search-offset')).toBe('108px');
+
+      // Close/dispose while %1 is detached under %2 must keep .seam-viewport clean
+      session.selectPane('%2');
+      entry1.searchController.dispose();
+      expect(session.viewport.classList.contains('is-pane-search-open')).toBe(false);
+      expect(session.viewport.style.getPropertyValue('--wb-search-offset')).toBe('');
+
+      session.dispose();
+    } finally {
+      f.close();
+    }
+  });
 });

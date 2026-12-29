@@ -175,16 +175,99 @@ describe('mobile font size constants', () => {
 });
 
 describe('mobile touch forwarding', () => {
-  it('focuses xterm without disabling the swipe overlay', () => {
+  function mountTouchOverlay({ initialInputMode = 'none' } = {}) {
+    const attrs = new Map();
+    if (initialInputMode !== null) attrs.set('inputmode', initialInputMode);
+    const doc = { activeElement: null };
+    const textarea = {
+      getAttribute: (k) => (attrs.has(k) ? attrs.get(k) : null),
+      setAttribute: (k, v) => attrs.set(k, String(v)),
+      removeAttribute: (k) => attrs.delete(k),
+      hasAttribute: (k) => attrs.has(k),
+      blur: vi.fn(() => { if (doc.activeElement === textarea) doc.activeElement = null; }),
+      focus: vi.fn(() => { doc.activeElement = textarea; }),
+    };
+    const restoreDraftBeforeFocus = vi.fn();
+    let focusedSync = false;
+    const term = {
+      textarea,
+      _imeController: { restoreDraftBeforeFocus },
+      focus: vi.fn(() => {
+        focusedSync = true;
+        textarea.focus();
+      }),
+    };
+    const listeners = {};
+    const overlay = {
+      style: { pointerEvents: '' },
+      addEventListener: (type, fn) => { listeners[type] = fn; },
+    };
+    const setTimeoutSpy = vi.fn();
+    const clearTimeoutSpy = vi.fn();
+
+    const focusHelper = TERMINAL_SRC.slice(
+      TERMINAL_SRC.indexOf('function _prepareLegacyTerminalFocus('),
+      TERMINAL_SRC.indexOf('function _createFabPanel('),
+    );
+    const touchBlock = TERMINAL_SRC.slice(
+      TERMINAL_SRC.indexOf('  var ts = {'),
+      TERMINAL_SRC.indexOf('  // ResizeObserver for auto-fit'),
+    );
+    const install = new Function(
+      'window', 'document', 'overlay', 'term', 'longPress', 'sel', 'state',
+      'LONG_PRESS_MS', 'LONG_PRESS_MOVE_TOLERANCE', 'FLING_IDLE_CANCEL_MS', 'FLING_START_V',
+      '_stopFling', '_enterSelectionMode', '_extendSelection', '_exitSelectionMode',
+      '_isMobileTerminal', '_setFontOffset', 'fitAddon', '_syncTerminalSize', 'terminalState',
+      '_cellMetrics', '_sendWheelLines', 'vSamples', '_trackVelocity', '_windowVelocity', '_startFling',
+      '_touchToCell', '_getLineText', '_resolvePreviewPaneId', 'switchPaneByDirection',
+      'MOBILE_MIN_FONT_SIZE', 'MOBILE_BASE_FONT_SIZE', 'DESKTOP_BASE_FONT_SIZE',
+      'setTimeout', 'clearTimeout',
+      focusHelper + '\n' + touchBlock,
+    );
+    install(
+      {}, doc, overlay, term, { timer: null, active: false }, { dragging: false }, { currentPane: '%1' },
+      500, 10, 100, 0.08,
+      vi.fn(), vi.fn(), vi.fn(), vi.fn(),
+      () => true, vi.fn(), { fit: vi.fn() }, vi.fn(), {},
+      () => ({ w: 8, h: 16 }), vi.fn(() => true), [], vi.fn(), () => 0, vi.fn(),
+      () => null, () => '', () => Promise.resolve('%1'), vi.fn(),
+      11, 13, 14,
+      setTimeoutSpy, clearTimeoutSpy,
+    );
+    return {
+      doc,
+      textarea,
+      term,
+      overlay,
+      listeners,
+      restoreDraftBeforeFocus,
+      setTimeoutSpy,
+      wasFocusedSync: () => focusedSync,
+    };
+  }
+
+  it('focuses xterm synchronously without disabling the swipe overlay', () => {
     const tapBlock = TERMINAL_SRC.slice(
       TERMINAL_SRC.indexOf('// No file path hit'),
       TERMINAL_SRC.indexOf('if (ts.direction === \'vertical\')', TERMINAL_SRC.indexOf('// No file path hit')),
     );
 
     expect(tapBlock).toContain('refocusOnClick = true');
-    expect(tapBlock).toContain('term.focus()');
+    expect(tapBlock).toContain('_focusLegacyTerminal(term)');
     expect(tapBlock).not.toContain('overlay.style.pointerEvents');
     expect(tapBlock).not.toContain('setTimeout');
+
+    const { overlay, listeners, textarea, term, restoreDraftBeforeFocus, setTimeoutSpy, wasFocusedSync } = mountTouchOverlay();
+    listeners.touchstart({ touches: [{ clientX: 60, clientY: 60 }] });
+    setTimeoutSpy.mockClear();
+    listeners.touchend({ touches: [], changedTouches: [{ clientX: 60, clientY: 60 }] });
+
+    expect(wasFocusedSync()).toBe(true);
+    expect(term.focus).toHaveBeenCalledTimes(1);
+    expect(textarea.hasAttribute('inputmode')).toBe(false);
+    expect(restoreDraftBeforeFocus).toHaveBeenCalledTimes(1);
+    expect(overlay.style.pointerEvents).toBe('');
+    expect(setTimeoutSpy).not.toHaveBeenCalled();
   });
 
   it('still treats sub-threshold finger jitter as a tap', () => {
@@ -205,7 +288,32 @@ describe('mobile touch forwarding', () => {
 
     expect(clickBlock).toContain('if (!refocusOnClick) return');
     expect(clickBlock).toContain('e.preventDefault()');
-    expect(clickBlock).toContain('term.focus()');
+    expect(clickBlock).toContain('_focusLegacyTerminal(term, { blurIfStale: false })');
+
+    const { doc, listeners, textarea, term } = mountTouchOverlay();
+    // Stray click before a tap is ignored
+    const idleClick = { preventDefault: vi.fn() };
+    listeners.click(idleClick);
+    expect(idleClick.preventDefault).not.toHaveBeenCalled();
+    expect(term.focus).not.toHaveBeenCalled();
+
+    // After plain touchend primes refocusOnClick, compatibility click refocuses synchronously without blur()
+    listeners.touchstart({ touches: [{ clientX: 60, clientY: 60 }] });
+    listeners.touchend({ touches: [], changedTouches: [{ clientX: 60, clientY: 60 }] });
+    term.focus.mockClear();
+    textarea.blur.mockClear();
+    const clickEv = { preventDefault: vi.fn() };
+    listeners.click(clickEv);
+    expect(clickEv.preventDefault).toHaveBeenCalledOnce();
+    expect(textarea.blur).not.toHaveBeenCalled();
+    expect(term.focus).toHaveBeenCalledTimes(1);
+    expect(doc.activeElement).toBe(textarea);
+
+    // Second click does not re-fire
+    const secondClick = { preventDefault: vi.fn() };
+    listeners.click(secondClick);
+    expect(secondClick.preventDefault).not.toHaveBeenCalled();
+    expect(term.focus).toHaveBeenCalledTimes(1);
   });
 });
 
