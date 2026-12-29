@@ -3873,4 +3873,174 @@ describe('mobile file-preview audit fixes (A-GIT-6, A-GIT-8, A-GIT-9, A-GIT-11, 
     live.preview.close();
     win.close();
   });
+
+  it('aborts commit without acknowledging notices when a passive hold opens mid-fetch (#59 Item 2)', async () => {
+    const dom = new JSDOM(
+      '<!doctype html><body><div class="ms-app mode-terminal"><main class="ms-main"><div class="terminal-view"></div></main></div></body>',
+      { url: 'https://panel.test/' }
+    );
+    const win = dom.window;
+    const doc = win.document;
+    Object.defineProperty(win, 'innerWidth', { value: 1440, configurable: true });
+    Object.defineProperty(doc, 'hidden', { get: () => false, configurable: true });
+
+    const previewViewed = vi.fn();
+    win.NotificationPanel = {
+      previewSnapshot: () => ({ ts: 1 }),
+      previewViewed,
+    };
+
+    let mtimeMs = 100;
+    let bodyText = 'initial';
+    let deferContent = null;
+    const fetchMock = vi.fn((url) => {
+      const parsed = new URL(String(url), 'https://panel.test/');
+      const p = parsed.searchParams.get('path') || '';
+      if (parsed.pathname === '/api/files/info') {
+        return Promise.resolve({
+          status: 200,
+          json: async () => ({ success: true, data: { absPath: p, isText: true, isMarkdown: false, size: bodyText.length, mtimeMs } }),
+        });
+      }
+      if (parsed.pathname === '/api/files/content') {
+        if (deferContent) return deferContent;
+        return Promise.resolve({
+          status: 200,
+          json: async () => ({ success: true, data: { content: bodyText, language: null } }),
+        });
+      }
+      throw new Error('Unexpected fetch: ' + url);
+    });
+    new Function('window', 'document', 'fetch', source)(win, doc, fetchMock);
+    const preview = win.FilePreview;
+    preview.switchDockContext('local', '@0', INSTANCE);
+
+    await preview.openDocked('/tmp/hold-mid.txt', '%1');
+    await flush();
+    previewViewed.mockClear();
+
+    // Start passive refresh while no hold exists; defer /api/files/content response
+    mtimeMs = 200;
+    bodyText = 'updated-from-disk';
+    let resolveContent;
+    deferContent = new Promise((res) => { resolveContent = res; });
+    const pendingRefresh = preview._test.refreshCurrent(false);
+    await flush();
+
+    // User opens an editor / hold mid-fetch before commit() runs
+    const activeModal = doc.querySelector('.fp-dock-panels .fp-modal:not([hidden])');
+    const holdEl = doc.createElement('div');
+    holdEl.className = 'fp-md-editor';
+    holdEl.setAttribute('data-fp-hold-refresh', '1');
+    activeModal.querySelector('.fp-body').appendChild(holdEl);
+
+    resolveContent({
+      status: 200,
+      json: async () => ({ success: true, data: { content: bodyText, language: null } }),
+    });
+    const refreshed = await pendingRefresh;
+    expect(refreshed).toBe(false);
+    expect(activeModal.querySelector('.fp-md-editor[data-fp-hold-refresh="1"]')).not.toBeNull();
+    expect(activeModal.querySelector('.fp-body').textContent).toContain('initial');
+    expect(activeModal.querySelector('.fp-body').textContent).not.toContain('updated-from-disk');
+    expect(previewViewed).not.toHaveBeenCalled();
+
+    // Removing the hold allows the subsequent refresh to observe the still-pending update and commit
+    deferContent = null;
+    holdEl.remove();
+    expect(await preview._test.refreshCurrent(false)).toBe(true);
+    await flush();
+    expect(activeModal.querySelector('.fp-body').textContent).toContain('updated-from-disk');
+
+    preview.closeDocked();
+    win.close();
+  });
+
+  it('scopes _setPreviewTitle and _refreshCurrent dedup per active dock tab (#59 Item 3)', async () => {
+    const dom = new JSDOM(
+      '<!doctype html><body><div class="ms-app mode-terminal"><main class="ms-main"><div class="terminal-view"></div></main></div></body>',
+      { url: 'https://panel.test/' }
+    );
+    const win = dom.window;
+    const doc = win.document;
+    Object.defineProperty(win, 'innerWidth', { value: 1440, configurable: true });
+    Object.defineProperty(doc, 'hidden', { get: () => false, configurable: true });
+
+    const mtimes = { '/alpha/dir-a/a.md': 10, '/beta/dir-b/b.md': 10, '/gamma/dir-c/c.md': 10 };
+    const contents = { '/alpha/dir-a/a.md': 'AAA', '/beta/dir-b/b.md': 'BBB_1', '/gamma/dir-c/c.md': 'CCC_1' };
+    let deferBInfo = null;
+    const fetchMock = vi.fn((url) => {
+      const parsed = new URL(String(url), 'https://panel.test/');
+      const p = parsed.searchParams.get('path') || '';
+      if (parsed.pathname === '/api/files/info') {
+        if (p === '/beta/dir-b/b.md' && deferBInfo) return deferBInfo;
+        return Promise.resolve({
+          status: 200,
+          json: async () => ({ success: true, data: { absPath: p, isText: true, isMarkdown: false, size: 8, mtimeMs: mtimes[p] || 10 } }),
+        });
+      }
+      if (parsed.pathname === '/api/files/content') {
+        return Promise.resolve({
+          status: 200,
+          json: async () => ({ success: true, data: { content: contents[p] || '', language: null } }),
+        });
+      }
+      throw new Error('Unexpected fetch: ' + url);
+    });
+    new Function('window', 'document', 'fetch', source)(win, doc, fetchMock);
+    const preview = win.FilePreview;
+    preview.switchDockContext('local', '@0', INSTANCE);
+
+    // Tab A stays mounted (hidden) due to .fp-md-editor; Tab B & Tab C sit after it
+    await preview.openDocked('/alpha/dir-a/a.md', '%1');
+    await flush();
+    const tabAModal = doc.querySelector('.fp-dock-panels .fp-modal');
+    const holdA = doc.createElement('div');
+    holdA.className = 'fp-md-editor';
+    holdA.setAttribute('data-fp-hold-refresh', '1');
+    tabAModal.querySelector('.fp-body').appendChild(holdA);
+    expect(tabAModal.querySelector('.fp-title').textContent).toBe('/alpha/dir-a');
+
+    await preview.openDocked('/beta/dir-b/b.md', '%1');
+    await flush();
+    await preview.openDocked('/gamma/dir-c/c.md', '%1');
+    await flush();
+
+    const tabs = preview.listDockTabs();
+    const tabB = tabs.find((t) => t.path === '/beta/dir-b/b.md');
+    const tabC = tabs.find((t) => t.path === '/gamma/dir-c/c.md');
+
+    // Refreshing active Tab C MUST NOT overwrite hidden Tab A's .fp-title
+    mtimes['/gamma/dir-c/c.md'] = 20;
+    contents['/gamma/dir-c/c.md'] = 'CCC_2';
+    expect(await preview._test.refreshCurrent(false)).toBe(true);
+    await flush();
+    expect(tabAModal.querySelector('.fp-title').textContent).toBe('/alpha/dir-a');
+    expect(doc.querySelector('.fp-dock-panels .fp-modal:not([hidden]) .fp-title').textContent).toBe('/gamma/dir-c');
+
+    // Start in-flight refresh on Tab B, switch to Tab C, and trigger Tab C refresh -> must NOT dedup onto Tab B's promise
+    preview.openDockTab(tabB.tabId);
+    await flush();
+    let resolveBInfo;
+    deferBInfo = new Promise((res) => { resolveBInfo = res; });
+    const promiseB = preview._test.refreshCurrent(false);
+
+    preview.openDockTab(tabC.tabId);
+    await flush();
+    mtimes['/gamma/dir-c/c.md'] = 30;
+    contents['/gamma/dir-c/c.md'] = 'CCC_3';
+    const promiseC = preview._test.refreshCurrent(false);
+    expect(promiseC).not.toBe(promiseB);
+    expect(await promiseC).toBe(true);
+    await flush();
+    expect(doc.querySelector('.fp-dock-panels .fp-modal:not([hidden]) .fp-body').textContent).toContain('CCC_3');
+
+    deferBInfo = null;
+    resolveBInfo({ status: 200, json: async () => ({ success: true, data: { absPath: '/beta/dir-b/b.md', isText: true, isMarkdown: false, size: 8, mtimeMs: 25 } }) });
+    await promiseB;
+    expect(doc.querySelector('.fp-dock-panels .fp-modal:not([hidden]) .fp-title').textContent).toBe('/gamma/dir-c');
+
+    preview.closeDocked();
+    win.close();
+  });
 });

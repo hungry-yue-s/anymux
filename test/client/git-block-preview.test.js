@@ -3293,4 +3293,67 @@ describe('mobile Git preview audit fixes & B-GIT-1 Option 1 step-by-step navigat
     expect(frame.querySelector('.git-mobile-detail-bar.is-morphed')).toBeNull();
     expect(win.AnymuxBackStack.list().map((e) => e.id)).toEqual(['fp-mobile-drawer']);
   });
+
+  it('preserves lazy batch expansion count across showFile/showAll and updates preview height on resize without resetting scrollTop (#59 Item 4)', async () => {
+    const manyFiles = Array.from({ length: 350 }, (_, i) => ({
+      path: `f${i}.png`,
+      from: null,
+      status: 'M',
+      added: 0,
+      removed: 0,
+      binary: true,
+    }));
+    const { win } = setupMobileDock({
+      '/api/git/show': async () => ({
+        diff: COMMIT + '\nT <t@e>\nnow\n\nsecond\n',
+        diffOmitted: true,
+        files: manyFiles,
+      }),
+    });
+    await win.FilePreview.openDocked('/repo/README.md', '%1');
+    win.BlockHost.open('git', { path: '/repo' });
+    await settled();
+
+    const frame = win.BlockHost._test.instances()[0].frame;
+    const histBtn = [...frame.querySelectorAll('button')].find((b) => b.textContent.trim() === '历史');
+    histBtn.click();
+    await settled();
+    frame.querySelector('.git-log-row.has-commit').click();
+    await settled();
+
+    const detail = frame.querySelector('.git-log-detail');
+    expect(detail.querySelectorAll('.git-lazy-file')).toHaveLength(300);
+
+    // Expand second batch of lazy files (total 350), scroll to file #301, open it, then return via showAll
+    detail.querySelector('.git-commit-diffs .git-more').click();
+    expect(detail.querySelectorAll('.git-lazy-file')).toHaveLength(350);
+    detail.scrollTop = 240;
+
+    detail.querySelectorAll('.git-lazy-file .blk-diff-filehead')[300].click();
+    await settled();
+
+    const detailBar = frame.querySelector('.git-mobile-detail-bar');
+    detailBar.querySelector('.git-mobile-all-files-btn').click();
+    expect(detail.querySelectorAll('.git-lazy-file')).toHaveLength(350);
+    expect(detail.scrollTop).toBe(240);
+
+    // Non-zero preview height updates cleanly on resize without resetting detail.scrollTop
+    let detailHeight = 280;
+    Object.defineProperty(detail, 'clientHeight', { get: () => detailHeight, configurable: true });
+    Object.defineProperty(detailBar, 'offsetHeight', { get: () => 48, configurable: true });
+    detail.querySelector('.git-lazy-file .blk-diff-filehead').click();
+    await settled();
+
+    const previewModeBtn = [...detailBar.querySelectorAll('.git-mobile-mode-switch .blk-btn')].find((b) => b.textContent.trim() === '预览');
+    previewModeBtn.click();
+    await settled();
+
+    const previewBox = frame.querySelector('.git-commit-diffs .git-preview');
+    expect(previewBox.style.height).toBe('204px');
+    detail.scrollTop = 25;
+    detailHeight = 360;
+    win.dispatchEvent(new win.Event('resize'));
+    expect(previewBox.style.height).toBe('284px');
+    expect(detail.scrollTop).toBe(25);
+  });
 });

@@ -3610,6 +3610,7 @@
         var mobileBar = buildMobileDetailBar(mobileTitle);
         var currentFileState = null;
         var commitScrollTop = null;
+        var lazyShownCount = 0;
 
         function syncDetailBarHeight() {
           var detailBar = detail.querySelector('.git-mobile-detail-bar');
@@ -3764,6 +3765,7 @@
         detail.__restoreMobileDetailBar = function () {
           currentFileState = null;
           commitScrollTop = null;
+          lazyShownCount = 0;
           root.classList.remove('is-mobile-file-open');
           var dupBar = diffs.querySelector('.git-commit-file-bar');
           if (dupBar) dupBar.hidden = false;
@@ -3773,6 +3775,7 @@
         detail.__syncMobileFileHeader = function () {
           var mobile = isMobileMode();
           var dupBar = diffs.querySelector('.git-commit-file-bar');
+          var openPreview = diffs.querySelector('.git-preview');
           if (mobile && currentFileState && mobileFileOpen) {
             if (dupBar) dupBar.hidden = true;
             morphMobileDetailBar(currentFileState);
@@ -3781,8 +3784,25 @@
             root.classList.remove('is-mobile-file-open');
             restoreMobileDetailBar();
           }
-          syncDetailBarHeight();
+          if (openPreview && openPreview.isConnected && currentFileState) {
+            syncPreviewHeight(dupBar, openPreview);
+          } else {
+            syncDetailBarHeight();
+          }
         };
+
+        function syncPreviewHeight(barEl, preview) {
+          if (!preview) return;
+          var mobile = isMobileMode();
+          var detailBarH = syncDetailBarHeight();
+          var barOffsetH = mobile ? 0 : ((barEl && barEl.offsetHeight) || 0);
+          var minPreviewH = mobile ? 0 : 320;
+          if (!mobile || detail.clientHeight > 0) {
+            preview.style.height = Math.max(minPreviewH, detail.clientHeight - detailBarH - barOffsetH - 28) + 'px';
+          } else {
+            preview.style.height = '';
+          }
+        }
 
         function bringUp(barEl, preview) {
           var mobile = isMobileMode();
@@ -3790,7 +3810,6 @@
           var anchorEl = mobile
             ? (preview || diffs.querySelector('.git-commit-file-diff') || diffs)
             : barEl;
-          var barOffsetH = mobile ? 0 : (barEl.offsetHeight || 0);
           if (mobile) {
             detail.scrollTop = 0;
             detail.scrollLeft = 0;
@@ -3802,19 +3821,13 @@
           } else {
             detail.scrollTop += anchorEl.getBoundingClientRect().top - detail.getBoundingClientRect().top - detailBarH - 8;
           }
-          if (preview) {
-            var minPreviewH = mobile ? 0 : 320;
-            if (!mobile || detail.clientHeight > 0) {
-              preview.style.height = Math.max(minPreviewH, detail.clientHeight - detailBarH - barOffsetH - 28) + 'px';
-            } else {
-              preview.style.height = '';
-            }
-          }
+          syncPreviewHeight(barEl, preview);
         }
 
         function showAll(opts) {
           closeToolMenu(opts);
           var restoreOverviewTop = commitScrollTop;
+          var targetLazyShown = lazyShownCount;
           commitScrollTop = null;
           currentFileState = null;
           mobileFileOpen = false;
@@ -3835,7 +3848,7 @@
           stopLazyDiffs();
           disposePreviews(diffs);
           if (res.diffOmitted) {
-            showAllLazily();
+            showAllLazily(targetLazyShown);
             if (restoreOverviewTop != null) detail.scrollTop = restoreOverviewTop;
             return;
           }
@@ -3847,7 +3860,7 @@
           if (restoreOverviewTop != null) detail.scrollTop = restoreOverviewTop;
         }
 
-        function showAllLazily() {
+        function showAllLazily(targetShown) {
           diffs.replaceChildren();
           var waiting = [];
           var running = 0;
@@ -3911,18 +3924,24 @@
               want(loadFn);
             }
           };
+          var desiredShown = Math.max(FILE_LIST_SHOWN, targetShown || 0);
           var shown = 0, more = null;
           function addSections() {
             if (!active) return;
             if (more) more.remove();
+            more = null;
             files.slice(shown, shown + FILE_LIST_SHOWN).forEach(addSection);
             shown = Math.min(shown + FILE_LIST_SHOWN, files.length);
+            lazyShownCount = shown;
             if (shown < files.length) {
               more = button('显示更多 ' + Math.min(FILE_LIST_SHOWN, files.length - shown) + ' 个文件', addSections, { className: 'blk-btn-ghost blk-btn-small git-more' });
               diffs.appendChild(more);
             }
           }
           addSections();
+          while (shown < Math.min(desiredShown, files.length)) {
+            addSections();
+          }
         }
 
         function showFile(file) {

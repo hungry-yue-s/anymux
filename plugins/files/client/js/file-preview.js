@@ -98,7 +98,7 @@ var FilePreview = (function () {
   var _linkChooserClose = null;
   var _activeOutlineClose = null;
   var _autoRefreshTimer = null;
-  var _refreshPromise = null;
+  var _refreshState = null;
   var _previewGeneration = 0;
   var _mermaidThemeGeneration = 0;
   var _previewReady = false;
@@ -1076,9 +1076,12 @@ var FilePreview = (function () {
     if (mdWrap && typeof mdWrap.__fpActivateMarkdown === 'function') mdWrap.__fpActivateMarkdown();
   }
 
-  function _setPreviewTitle(path) {
-    if (!_overlay) return;
-    var titleEl = _overlay.querySelector('.fp-title');
+  function _setPreviewTitle(path, rootOverride) {
+    var scope = rootOverride ? { root: rootOverride } : _activePreviewScope();
+    var root = (scope && scope.root)
+      || ((_overlay === _dockOverlay && _placement === 'side') ? null : _overlay);
+    if (!root) return;
+    var titleEl = root.querySelector('.fp-title');
     if (!titleEl) return;
     var parent = path.replace(/\/[^/]+\/?$/, '') || '/';
     var mobile = _isMobileReader();
@@ -1087,7 +1090,7 @@ var FilePreview = (function () {
     titleEl.setAttribute('data-parent', parent);
     titleEl.setAttribute('aria-label', path);
     titleEl.title = path;
-    var back = _overlay.querySelector('.fp-btn-back');
+    var back = root.querySelector('.fp-btn-back');
     if (back) {
       var inMobileDock = _isDockOverlayMode() && _overlay === _dockOverlay;
       var activeTab = inMobileDock ? _activeDockTab() : null;
@@ -1104,7 +1107,6 @@ var FilePreview = (function () {
   }
 
   function _refreshCurrent(force) {
-    if (_refreshPromise) return _refreshPromise;
     if (!_overlay || !_overlay.isConnected || !_currentFile || !_currentFile.absPath) {
       return Promise.resolve(false);
     }
@@ -1118,6 +1120,12 @@ var FilePreview = (function () {
     var pathAtStart = fileAtStart.absPath;
     var noticeSnapshot = _previewNotices(pathAtStart);
     var requestId = _previewGeneration;
+    if (_refreshState
+      && _refreshState.tab === tabAtStart
+      && _refreshState.requestId === requestId
+      && _refreshState.path === pathAtStart) {
+      return _refreshState.promise;
+    }
     var body = scope.body;
     // An open editor, board, filter, open outline, or playing video owns the view for passive refreshes.
     if (!force && (_hasPassiveRefreshHold(body) || _hasPassiveRefreshHold(scope.root))) return Promise.resolve(false);
@@ -1133,7 +1141,8 @@ var FilePreview = (function () {
 
     _clearRefreshError(button);
     _setRefreshBusy(button, body, true);
-    _refreshPromise = fetch(_machine() + '/api/files/info' + qs, {
+    var refreshEntry = { promise: null, tab: tabAtStart, requestId: requestId, path: pathAtStart };
+    var p = fetch(_machine() + '/api/files/info' + qs, {
       headers: headers, cache: 'no-store',
     })
       .then(function (r) {
@@ -1159,7 +1168,7 @@ var FilePreview = (function () {
           _acknowledgeFilePreview();
           return false;
         }
-        return Promise.resolve(_renderResolvedPreview(body, info, null, {
+        var renderOpts = {
           reuseCurrent: true,
           force: !!force,
           requestId: requestId,
@@ -1167,9 +1176,11 @@ var FilePreview = (function () {
           expectedPath: pathAtStart,
           expectedTab: tabAtStart,
           noticeSnapshot: noticeSnapshot,
-        })).then(function (didUpdate) {
+        };
+        return Promise.resolve(_renderResolvedPreview(body, info, null, renderOpts)).then(function (didUpdate) {
           if (!_isPreviewRequestCurrent(requestId, body, fileAtStart, pathAtStart, tabAtStart)) return false;
           if (didUpdate === false) {
+            if (renderOpts.abortedByHold) return false;
             fileAtStart.noticeSnapshot = noticeSnapshot;
             _acknowledgeFilePreview();
             return false;
@@ -1188,9 +1199,11 @@ var FilePreview = (function () {
       })
       .finally(function () {
         _setRefreshBusy(button, body, false);
-        _refreshPromise = null;
+        if (_refreshState === refreshEntry) _refreshState = null;
       });
-    return _refreshPromise;
+    refreshEntry.promise = p;
+    _refreshState = refreshEntry;
+    return p;
   }
 
   function _tabTitle(tab) {
@@ -14268,6 +14281,20 @@ var FilePreview = (function () {
 
     function commit(next, mode) {
       if (!isCurrent()) return false;
+      if (!options.force && options.reuseCurrent) {
+        var modalRoot = (body && body.closest && body.closest('.fp-modal'))
+          || (_activePreviewScope() && _activePreviewScope().root)
+          || body;
+        var shouldHold = _hasPassiveRefreshHold(body)
+          || _hasPassiveRefreshHold(modalRoot)
+          || (window.AnymuxMarkdownReview
+            && typeof window.AnymuxMarkdownReview.shouldDeferRefresh === 'function'
+            && window.AnymuxMarkdownReview.shouldDeferRefresh(body, function () { _refreshCurrent(false); }));
+        if (shouldHold) {
+          options.abortedByHold = true;
+          return false;
+        }
+      }
       next.noticeSnapshot = options.noticeSnapshot;
       var scroll = options.reuseCurrent ? _capturePreviewScroll(body) : null;
       var dirFocus = (options.reuseCurrent && mode === 'dir') ? _captureDirectoryFocus(body) : null;
@@ -14279,7 +14306,7 @@ var FilePreview = (function () {
       if (mode !== 'dir') {
         _syncHeaderDirCrumb(body && body.closest ? body.closest('.fp-modal') : null, null, null);
       }
-      _setPreviewTitle(next.absPath);
+      _setPreviewTitle(next.absPath, body && body.closest ? body.closest('.fp-modal') : null);
       if (scroll) _restorePreviewScroll(body, scroll);
       if (dirFocus) _restoreDirectoryFocus(body, dirFocus);
       _decorate(body, next);

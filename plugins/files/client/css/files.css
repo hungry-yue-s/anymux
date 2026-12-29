@@ -1385,7 +1385,6 @@ html[data-backdrop-active][data-color-scheme="light"] .fp-menu {
 }
 
 .fp-mobile-edge-handle.is-empty.is-idle {
-  opacity: 1;
   border-color: color-mix(in srgb, var(--fp-line, var(--border-subtle)) 56%, transparent);
   box-shadow: none;
 }

@@ -11,6 +11,7 @@
   var _recycleFromHref = '';
   var _suspendRecycleDepth = 0;
   var _pendingDrain = null;
+  var _drainSeq = 0;
   var _enabledOverride = null;
 
   function isEnabled() {
@@ -46,8 +47,10 @@
 
   function clearDrain() {
     if (!_pendingDrain) return;
+    _pendingDrain.canceled = true;
     if (_pendingDrain.timer !== null) {
       clearTimeout(_pendingDrain.timer);
+      _pendingDrain.timer = null;
     }
     _pendingDrain = null;
   }
@@ -60,6 +63,10 @@
 
   function drainBeforeNavigation(fn) {
     if (typeof fn !== 'function') return;
+    if (_pendingDrain && !_pendingDrain.finished) {
+      _pendingDrain.callbacks.push(fn);
+      return;
+    }
     if (_recycleFromHref && currentHref() !== _recycleFromHref) {
       cancelPendingRecycle();
     }
@@ -67,46 +74,50 @@
       fn();
       return;
     }
-    var extra = _pendingRecycle - 1;
+    var count = _pendingRecycle;
     clearRecycleTimer();
-    _pendingRecycle = 1;
-    var finished = false;
+    _pendingRecycle = 0;
+    _recycleFromHref = '';
+    var priorSuppress = _suppressPopCount;
+    var drain = {
+      token: ++_drainSeq,
+      callbacks: [fn],
+      remainingPops: priorSuppress + 1,
+      timer: null,
+      finished: false,
+      canceled: false,
+      finish: null,
+    };
     function finish(fromTimeout) {
-      if (finished) return;
-      finished = true;
-      if (_pendingDrain && _pendingDrain.finish === finish) {
-        clearDrain();
+      if (drain.finished || drain.canceled) return;
+      drain.finished = true;
+      if (_pendingDrain === drain) {
+        _pendingDrain = null;
+      }
+      if (drain.timer !== null) {
+        clearTimeout(drain.timer);
+        drain.timer = null;
       }
       if (fromTimeout) {
         decrementSuppress(1);
       }
-      try {
-        fn();
-      } finally {
-        if (_pendingRecycle > 0 && _suspendRecycleDepth === 0 && _recycleTimer === null) {
-          _recycleTimer = setTimeout(flushPendingRecycle, 0);
-        }
+      var cbs = drain.callbacks.slice();
+      drain.callbacks.length = 0;
+      for (var i = 0; i < cbs.length; i++) {
+        cbs[i]();
       }
     }
-    if (_pendingDrain) {
-      var prevFinish = _pendingDrain.finish;
-      clearDrain();
-      var prevFn = finish;
-      finish = function (fromTimeout) {
-        prevFinish(fromTimeout);
-        prevFn(false);
-      };
-    }
+    drain.finish = finish;
     bumpSuppress(1);
-    var fallbackTimer = setTimeout(function () {
+    drain.timer = setTimeout(function () {
+      if (_pendingDrain !== drain) return;
       finish(true);
     }, 60);
-    _pendingDrain = { finish: finish, timer: fallbackTimer };
+    _pendingDrain = drain;
     try {
-      global.history.go(-extra);
+      global.history.go(-count);
     } catch (_err) {
       decrementSuppress(1);
-      clearDrain();
       finish(false);
     }
   }
@@ -360,10 +371,11 @@
   function onPopstate(event) {
     if (_suppressPopCount > 0) {
       decrementSuppress(1);
-      if (_pendingDrain) {
-        var drain = _pendingDrain;
-        clearDrain();
-        drain.finish(false);
+      if (_pendingDrain && !_pendingDrain.finished && !_pendingDrain.canceled) {
+        _pendingDrain.remainingPops -= 1;
+        if (_pendingDrain.remainingPops <= 0) {
+          _pendingDrain.finish(false);
+        }
       }
       return;
     }

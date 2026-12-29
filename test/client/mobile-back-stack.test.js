@@ -459,18 +459,50 @@ describe('AnymuxBackStack W3-CODEX-L6 cleanup after widen & L5 drainBeforeNaviga
     expect(goSpy).not.toHaveBeenCalled();
     expect(stack.consumePendingSentinel()).toBe(true);
 
-    // 2 pending -> unwinds extra = 1 via history.go(-1) and invokes fn after popstate (leaving 1 sentinel if needed)
+    // 2 pending -> unwinds ALL 2 via history.go(-2), clears pending sentinels, and invokes fn after popstate
     stack.push({ id: 'layer-a', level: 1 });
     stack.push({ id: 'layer-b', level: 2 });
     expect(stack.removeMatching(() => true)).toBe(2);
     let multiCalls = 0;
     stack.drainBeforeNavigation(() => { multiCalls++; });
-    expect(goSpy).toHaveBeenCalledWith(-1);
+    expect(goSpy).toHaveBeenCalledWith(-2);
     expect(multiCalls).toBe(0);
+
+    // A 2nd drainBeforeNavigation while _pendingDrain is in flight MUST wait instead of running synchronously (Bug A)
+    let queuedCalls = 0;
+    const order = [];
+    stack.drainBeforeNavigation(() => {
+      queuedCalls++;
+      order.push('second');
+    });
+    expect(queuedCalls).toBe(0);
+    expect(goSpy).toHaveBeenCalledTimes(1);
 
     win.dispatchEvent(new win.PopStateEvent('popstate', { state: null }));
     expect(multiCalls).toBe(1);
-    expect(stack.consumePendingSentinel()).toBe(true);
+    expect(queuedCalls).toBe(1);
+    expect(order).toEqual(['second']);
+    expect(stack.consumePendingSentinel()).toBe(false);
+
+    // Earlier in-flight flushPendingRecycle popstate MUST NOT prematurely resolve a newer drain (popstate guard)
+    const backSpy = vi.spyOn(win.history, 'back').mockImplementation(() => {});
+    stack.push({ id: 'layer-prior', level: 1 });
+    expect(stack.remove('layer-prior')).toBe(true);
+    await waitTick(); // flushPendingRecycle fired history.back() with _suppressPopCount = 1, waiting for its popstate
+    expect(backSpy).toHaveBeenCalledTimes(1);
+    backSpy.mockRestore();
+    stack.push({ id: 'layer-e', level: 1 });
+    stack.push({ id: 'layer-f', level: 2 });
+    expect(stack.removeMatching(() => true)).toBe(2);
+    let guardedCalls = 0;
+    stack.drainBeforeNavigation(() => { guardedCalls++; });
+    expect(guardedCalls).toBe(0);
+    // 1st popstate belongs to layer-prior -> drain stays pending
+    win.dispatchEvent(new win.PopStateEvent('popstate', { state: null }));
+    expect(guardedCalls).toBe(0);
+    // 2nd popstate belongs to history.go(-2) -> drain resolves now
+    win.dispatchEvent(new win.PopStateEvent('popstate', { state: null }));
+    expect(guardedCalls).toBe(1);
 
     // Fallback timeout fires cleanly in JSDOM when history.go produces no popstate
     stack.push({ id: 'layer-c', level: 1 });
