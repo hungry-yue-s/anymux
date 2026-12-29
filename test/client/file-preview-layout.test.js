@@ -4043,4 +4043,88 @@ describe('mobile file-preview audit fixes (A-GIT-6, A-GIT-8, A-GIT-9, A-GIT-11, 
     preview.closeDocked();
     win.close();
   });
+
+  it('prevents an older settled refresh from clearing busy state of a newer in-flight refresh (#67 Item 3)', async () => {
+    const dom = new JSDOM(
+      '<!doctype html><body><div class="ms-app mode-terminal"><main class="ms-main"><div class="terminal-view"></div></main></div></body>',
+      { url: 'https://panel.test/' }
+    );
+    const win = dom.window;
+    const doc = win.document;
+    Object.defineProperty(win, 'innerWidth', { value: 1440, configurable: true });
+    Object.defineProperty(doc, 'hidden', { get: () => false, configurable: true });
+
+    const deferredQueue = [];
+    let deferBInfo = false;
+    const fetchMock = vi.fn((url) => {
+      const parsed = new URL(String(url), 'https://panel.test/');
+      const p = parsed.searchParams.get('path') || '';
+      if (parsed.pathname === '/api/files/info') {
+        if (p === '/tmp/tab-b.md' && deferBInfo) {
+          return new Promise((res) => deferredQueue.push(res));
+        }
+        return Promise.resolve({
+          status: 200,
+          json: async () => ({ success: true, data: { absPath: p, isText: true, isMarkdown: false, size: 6, mtimeMs: 10 } }),
+        });
+      }
+      if (parsed.pathname === '/api/files/content') {
+        return Promise.resolve({
+          status: 200,
+          json: async () => ({ success: true, data: { content: 'ok:' + p, language: null } }),
+        });
+      }
+      throw new Error('Unexpected fetch: ' + url);
+    });
+    new Function('window', 'document', 'fetch', source)(win, doc, fetchMock);
+    const preview = win.FilePreview;
+    preview.switchDockContext('local', '@0', INSTANCE);
+
+    await preview.openDocked('/tmp/tab-b.md', '%1');
+    await flush();
+    await preview.openDocked('/tmp/tab-c.md', '%1');
+    await flush();
+    const tabs = preview.listDockTabs();
+    const tabB = tabs.find((t) => t.path === '/tmp/tab-b.md');
+    const tabC = tabs.find((t) => t.path === '/tmp/tab-c.md');
+
+    // Start refresh 1 on Tab B, switch away to C and back to B, then start refresh 2 on Tab B
+    preview.openDockTab(tabB.tabId);
+    await flush();
+    deferBInfo = true;
+    const refresh1 = preview._test.refreshCurrent(false);
+
+    preview.openDockTab(tabC.tabId);
+    await flush();
+    preview.openDockTab(tabB.tabId);
+    await flush();
+    const refresh2 = preview._test.refreshCurrent(false);
+    expect(refresh2).not.toBe(refresh1);
+    expect(deferredQueue).toHaveLength(2);
+
+    const refreshBtn = doc.querySelector('.fp-dock .fp-btn-refresh');
+    const activeBody = doc.querySelector('.fp-dock-panels .fp-modal:not([hidden]) .fp-body');
+    expect(refreshBtn.getAttribute('aria-busy')).toBe('true');
+    expect(refreshBtn.classList.contains('is-refreshing')).toBe(true);
+    expect(activeBody.classList.contains('fp-refreshing')).toBe(true);
+
+    // Older refresh 1 settles first -> MUST keep button and body busy for newer refresh 2
+    deferredQueue[0]({ status: 200, json: async () => ({ success: true, data: { absPath: '/tmp/tab-b.md', isText: true, isMarkdown: false, size: 6, mtimeMs: 10 } }) });
+    await refresh1;
+    await flush();
+    expect(refreshBtn.getAttribute('aria-busy')).toBe('true');
+    expect(refreshBtn.classList.contains('is-refreshing')).toBe(true);
+    expect(activeBody.classList.contains('fp-refreshing')).toBe(true);
+
+    // Newer refresh 2 settles -> clears busy state cleanly
+    deferredQueue[1]({ status: 200, json: async () => ({ success: true, data: { absPath: '/tmp/tab-b.md', isText: true, isMarkdown: false, size: 6, mtimeMs: 10 } }) });
+    await refresh2;
+    await flush();
+    expect(refreshBtn.getAttribute('aria-busy')).toBe('false');
+    expect(refreshBtn.classList.contains('is-refreshing')).toBe(false);
+    expect(activeBody.classList.contains('fp-refreshing')).toBe(false);
+
+    preview.closeDocked();
+    win.close();
+  });
 });

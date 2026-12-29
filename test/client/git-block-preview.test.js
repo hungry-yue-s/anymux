@@ -3355,5 +3355,62 @@ describe('mobile Git preview audit fixes & B-GIT-1 Option 1 step-by-step navigat
     win.dispatchEvent(new win.Event('resize'));
     expect(previewBox.style.height).toBe('284px');
     expect(detail.scrollTop).toBe(25);
+
+    // Mobile viewport change event also updates preview height cleanly and is removed on dispose
+    detailHeight = 380;
+    win.dispatchEvent(new win.Event('anymux:mobile-viewport-changed'));
+    expect(previewBox.style.height).toBe('304px');
+    expect(detail.scrollTop).toBe(25);
+
+    win.BlockHost.close(win.BlockHost._test.instances()[0].id);
+    detailHeight = 440;
+    win.dispatchEvent(new win.Event('anymux:mobile-viewport-changed'));
+    expect(previewBox.style.height).toBe('304px');
+  });
+
+  it('auto-restores manually expanded large diffs on showAll without collapsing scrollTop (#67 Item 2)', async () => {
+    const { win } = setupMobileDock({
+      '/api/git/show': async () => ({
+        diff: COMMIT + '\nT <t@e>\nnow\n\nsecond\n',
+        diffOmitted: true,
+        files: [
+          { path: 'huge.js', from: null, status: 'M', added: 2500, removed: 0, binary: false },
+          { path: 'other.txt', from: null, status: 'M', added: 1, removed: 0, binary: false },
+        ],
+      }),
+      '/api/git/show-file': async (q) => ({
+        diff: `diff --git a/${q.file} b/${q.file}\n--- a/${q.file}\n+++ b/${q.file}\n@@ -1,1 +1,2 @@\n line1\n+restored-line\n`,
+      }),
+    });
+    await win.FilePreview.openDocked('/repo/README.md', '%1');
+    win.BlockHost.open('git', { path: '/repo' });
+    await settled();
+
+    const frame = win.BlockHost._test.instances()[0].frame;
+    const histBtn = [...frame.querySelectorAll('button')].find((b) => b.textContent.trim() === '历史');
+    histBtn.click();
+    await settled();
+    frame.querySelector('.git-log-row.has-commit').click();
+    await settled();
+
+    const detail = frame.querySelector('.git-log-detail');
+    const loadBtn = [...detail.querySelectorAll('.git-lazy-file .git-lazy-note')].find((b) => b.tagName === 'BUTTON');
+    expect(loadBtn).toBeTruthy();
+    loadBtn.click();
+    await settled();
+    expect(detail.querySelector('.git-lazy-file').textContent).toContain('restored-line');
+
+    detail.scrollTop = 180;
+    detail.querySelectorAll('.git-commit-file-list .git-file')[1].click();
+    await settled();
+
+    const detailBar = frame.querySelector('.git-mobile-detail-bar');
+    detailBar.querySelector('.git-mobile-all-files-btn').click();
+    await settled();
+
+    // Large diff auto-restores cleanly rather than collapsing back to button, keeping scrollTop intact
+    expect(detail.querySelector('.git-lazy-file').textContent).toContain('restored-line');
+    expect(detail.querySelectorAll('.git-lazy-file button.git-lazy-note')).toHaveLength(0);
+    expect(detail.scrollTop).toBe(180);
   });
 });

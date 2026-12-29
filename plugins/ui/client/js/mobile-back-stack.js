@@ -109,13 +109,15 @@
     }
     drain.finish = finish;
     bumpSuppress(1);
-    drain.timer = setTimeout(function () {
-      if (_pendingDrain !== drain) return;
-      finish(true);
-    }, 60);
     _pendingDrain = drain;
     try {
       global.history.go(-count);
+      if (!drain.finished && !drain.canceled && _pendingDrain === drain) {
+        drain.timer = setTimeout(function () {
+          if (_pendingDrain !== drain) return;
+          finish(true);
+        }, SUPPRESS_TIMEOUT_MS);
+      }
     } catch (_err) {
       decrementSuppress(1);
       finish(false);

@@ -1141,7 +1141,14 @@ var FilePreview = (function () {
 
     _clearRefreshError(button);
     _setRefreshBusy(button, body, true);
-    var refreshEntry = { promise: null, tab: tabAtStart, requestId: requestId, path: pathAtStart };
+    var refreshEntry = {
+      promise: null,
+      tab: tabAtStart,
+      requestId: requestId,
+      path: pathAtStart,
+      button: button,
+      body: body,
+    };
     var p = fetch(_machine() + '/api/files/info' + qs, {
       headers: headers, cache: 'no-store',
     })
@@ -1198,8 +1205,13 @@ var FilePreview = (function () {
         return false;
       })
       .finally(function () {
-        _setRefreshBusy(button, body, false);
         if (_refreshState === refreshEntry) _refreshState = null;
+        if (button && (!_refreshState || _refreshState.button !== button)) {
+          _setRefreshBusy(button, null, false);
+        }
+        if (body && (!_refreshState || _refreshState.body !== body)) {
+          _setRefreshBusy(null, body, false);
+        }
       });
     refreshEntry.promise = p;
     _refreshState = refreshEntry;

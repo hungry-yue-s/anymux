@@ -504,14 +504,38 @@ describe('AnymuxBackStack W3-CODEX-L6 cleanup after widen & L5 drainBeforeNaviga
     win.dispatchEvent(new win.PopStateEvent('popstate', { state: null }));
     expect(guardedCalls).toBe(1);
 
-    // Fallback timeout fires cleanly in JSDOM when history.go produces no popstate
+    // Fallback timeout uses SUPPRESS_TIMEOUT_MS (500ms) cleanly when history.go produces no popstate
+    vi.useFakeTimers();
     stack.push({ id: 'layer-c', level: 1 });
     stack.push({ id: 'layer-d', level: 2 });
     expect(stack.removeMatching(() => true)).toBe(2);
     let timeoutCalls = 0;
     stack.drainBeforeNavigation(() => { timeoutCalls++; });
     expect(timeoutCalls).toBe(0);
-    await new Promise((resolve) => win.setTimeout(resolve, 90));
+    vi.advanceTimersByTime(499);
+    expect(timeoutCalls).toBe(0);
+    vi.advanceTimersByTime(1);
     expect(timeoutCalls).toBe(1);
+  });
+
+  it('waits for popstate across a >100ms main-thread stall without expiring drain timer prematurely (#67 Item 1)', () => {
+    vi.useFakeTimers();
+    const { stack } = setup({ mobile: true });
+    vi.spyOn(win.history, 'go').mockImplementation(() => {});
+
+    stack.push({ id: 'layer-1', level: 1 });
+    stack.push({ id: 'layer-2', level: 2 });
+    expect(stack.removeMatching(() => true)).toBe(2);
+
+    let navCalls = 0;
+    stack.drainBeforeNavigation(() => { navCalls++; });
+    expect(navCalls).toBe(0);
+
+    // >100ms stall before browser delivers popstate must NOT expire the 500ms drain timer
+    vi.advanceTimersByTime(150);
+    expect(navCalls).toBe(0);
+
+    win.dispatchEvent(new win.PopStateEvent('popstate', { state: null }));
+    expect(navCalls).toBe(1);
   });
 });

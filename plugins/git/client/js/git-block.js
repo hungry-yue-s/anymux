@@ -874,6 +874,7 @@
     }
     syncMobileLayout();
     window.addEventListener('resize', syncMobileLayout);
+    window.addEventListener('anymux:mobile-viewport-changed', syncMobileLayout);
 
     function wrapToggle() {
       var toggle = button('自动换行', function () {
@@ -3611,6 +3612,7 @@
         var currentFileState = null;
         var commitScrollTop = null;
         var lazyShownCount = 0;
+        var lazyLoadedPaths = new Set();
 
         function syncDetailBarHeight() {
           var detailBar = detail.querySelector('.git-mobile-detail-bar');
@@ -3766,6 +3768,7 @@
           currentFileState = null;
           commitScrollTop = null;
           lazyShownCount = 0;
+          lazyLoadedPaths.clear();
           root.classList.remove('is-mobile-file-open');
           var dupBar = diffs.querySelector('.git-commit-file-bar');
           if (dupBar) dupBar.hidden = false;
@@ -3848,8 +3851,23 @@
           stopLazyDiffs();
           disposePreviews(diffs);
           if (res.diffOmitted) {
-            showAllLazily(targetLazyShown);
-            if (restoreOverviewTop != null) detail.scrollTop = restoreOverviewTop;
+            var restoreDone = showAllLazily(targetLazyShown);
+            if (restoreOverviewTop != null) {
+              detail.scrollTop = restoreOverviewTop;
+              if (restoreDone) {
+                var userMoved = false;
+                var onRestoreScroll = function () { userMoved = true; };
+                detail.addEventListener('wheel', onRestoreScroll, { once: true, passive: true });
+                detail.addEventListener('touchstart', onRestoreScroll, { once: true, passive: true });
+                restoreDone.then(function () {
+                  detail.removeEventListener('wheel', onRestoreScroll);
+                  detail.removeEventListener('touchstart', onRestoreScroll);
+                  if (!disposed && !userMoved && !currentFileState && detail.__commit === asked) {
+                    detail.scrollTop = restoreOverviewTop;
+                  }
+                });
+              }
+            }
             return;
           }
           ui.renderDiffInto(diffs, diffText, {
@@ -3865,6 +3883,7 @@
           var waiting = [];
           var running = 0;
           var active = true;
+          var restorePromises = [];
           var pump = function () {
             while (active && running < LAZY_DIFFS_AT_ONCE && waiting.length) {
               running += 1;
@@ -3873,6 +3892,13 @@
             }
           };
           var want = function (fn) { if (active) { waiting.push(fn); pump(); } };
+          var enqueueRestored = function (fn) {
+            restorePromises.push(new Promise(function (resolve) {
+              want(function () {
+                return Promise.resolve(fn()).then(resolve, resolve);
+              });
+            }));
+          };
           var observer = typeof IntersectionObserver === 'function' ? new IntersectionObserver(function (entries) {
             entries.forEach(function (entry) {
               if (!entry.isIntersecting) return;
@@ -3915,7 +3941,11 @@
             if (file.binary) {
               body.appendChild(el('div', 'blk-muted git-lazy-note', '二进制文件，单独查看时可以预览。'));
             } else if (file.added + file.removed > LAZY_DIFF_ASK_LINES) {
-              body.appendChild(button('改动较多（+' + file.added + ' −' + file.removed + '），点击加载', function () { want(loadFn); }, { className: 'blk-btn-ghost blk-btn-small git-lazy-note' }));
+              body.appendChild(button('改动较多（+' + file.added + ' −' + file.removed + '），点击加载', function () {
+                lazyLoadedPaths.add(file.path);
+                want(loadFn);
+              }, { className: 'blk-btn-ghost blk-btn-small git-lazy-note' }));
+              if (lazyLoadedPaths.has(file.path)) enqueueRestored(loadFn);
             } else if (observer) {
               body.style.minHeight = (Math.min(file.added + file.removed + 8, LAZY_DIFF_LINES) * DIFF_LINE_PX + 44) + 'px';
               section.__loadDiff = loadFn;
@@ -3942,6 +3972,7 @@
           while (shown < Math.min(desiredShown, files.length)) {
             addSections();
           }
+          return restorePromises.length ? Promise.all(restorePromises) : null;
         }
 
         function showFile(file) {
@@ -4720,6 +4751,7 @@
         fitGraphGutter = function () {};
         closeMobileDetail();
         window.removeEventListener('resize', syncMobileLayout);
+        window.removeEventListener('anymux:mobile-viewport-changed', syncMobileLayout);
         window.removeEventListener('focus', onFocus);
         closeAllMenus();
         stopLazyDiffs();
