@@ -91,7 +91,7 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
   height: 44px;
   min-height: 44px;
   min-width: 0;
-  padding: 0 6px 0 8px;
+  padding: 0 max(6px, env(safe-area-inset-right, 0px)) 0 max(8px, env(safe-area-inset-left, 0px));
 }
 
 .fab-drawer-heading {
@@ -312,7 +312,7 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
   gap: 2px;
   flex: 0 0 44px;
   min-height: 44px;
-  margin: 0 10px;
+  margin: 0 max(10px, env(safe-area-inset-right, 0px)) 0 max(10px, env(safe-area-inset-left, 0px));
   padding: 0 3px;
   border-bottom: 0;
   overflow-x: auto;
@@ -377,7 +377,7 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
   gap: 8px;
   flex: 0 0 auto;
   min-height: 44px;
-  padding: 0 10px;
+  padding: 0 max(10px, env(safe-area-inset-right, 0px)) 0 max(10px, env(safe-area-inset-left, 0px));
   border-bottom: 0;
   background: transparent;
   overflow-x: auto;
@@ -530,7 +530,7 @@ html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer {
 .fab-drawer-mount > .fab-drawer .fab-drawer-body,
 .fab-drawer-body {
   position: relative;
-  padding: 4px 10px 8px;
+  padding: 4px max(10px, env(safe-area-inset-right, 0px)) 8px max(10px, env(safe-area-inset-left, 0px));
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   overscroll-behavior: contain;
@@ -1224,11 +1224,13 @@ html[data-color-scheme="light"] .fab-override-menu {
     flex: 0 0 40px;
     height: 40px;
     min-height: 40px;
+    padding: 0 max(6px, env(safe-area-inset-right, 0px)) 0 max(8px, env(safe-area-inset-left, 0px));
   }
   .fab-drawer-mount > .fab-drawer .fab-drawer-tabbar,
   .fab-drawer-tabbar {
     flex: 0 0 38px;
     min-height: 38px;
+    margin: 0 max(10px, env(safe-area-inset-right, 0px)) 0 max(10px, env(safe-area-inset-left, 0px));
   }
   .fab-drawer-tab {
     min-height: 38px;
@@ -1238,6 +1240,7 @@ html[data-color-scheme="light"] .fab-override-menu {
   }
   .fab-mod-rail {
     min-height: 38px;
+    padding: 0 max(10px, env(safe-area-inset-right, 0px)) 0 max(10px, env(safe-area-inset-left, 0px));
   }
   .fab-mod-btn,
   .fab-smart-btn {
@@ -1250,7 +1253,7 @@ html[data-color-scheme="light"] .fab-override-menu {
   }
   .fab-drawer-mount > .fab-drawer .fab-drawer-body,
   .fab-drawer-body {
-    padding: 2px 10px 14px;
+    padding: 2px max(10px, env(safe-area-inset-right, 0px)) 14px max(10px, env(safe-area-inset-left, 0px));
     -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 14px), rgba(0, 0, 0, 0.25) 100%);
     mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 14px), rgba(0, 0, 0, 0.25) 100%);
   }
@@ -1283,20 +1286,21 @@ html[data-color-scheme="light"] .fab-override-menu {
     flex: 0 0 44px;
     height: 44px;
     min-height: 44px;
-    padding-top: 0;
+    padding: 0 max(6px, env(safe-area-inset-right, 0px)) 0 max(8px, env(safe-area-inset-left, 0px));
   }
   .fab-drawer-mount > .fab-drawer .fab-drawer-tabbar,
   .fab-drawer-tabbar {
     flex: 0 0 44px;
     min-height: 44px;
+    margin: 0 max(10px, env(safe-area-inset-right, 0px)) 0 max(10px, env(safe-area-inset-left, 0px));
   }
   .fab-mod-rail {
     min-height: 44px;
-    padding: 0 10px;
+    padding: 0 max(10px, env(safe-area-inset-right, 0px)) 0 max(10px, env(safe-area-inset-left, 0px));
   }
   .fab-drawer-mount > .fab-drawer .fab-drawer-body,
   .fab-drawer-body {
-    padding: 2px 10px 4px;
+    padding: 2px max(10px, env(safe-area-inset-right, 0px)) 4px max(10px, env(safe-area-inset-left, 0px));
   }
   .fab-drawer-body.is-common-tab {
     display: grid;

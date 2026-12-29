@@ -472,14 +472,16 @@
 @media (prefers-reduced-transparency: reduce) {
   html[data-wallpaper-active] .mobile-terminal-controls,
   html[data-wallpaper-active][data-color-scheme="light"] .mobile-terminal-controls,
-  html[data-native-transparency] .mobile-terminal-controls {
+  html[data-native-transparency] .mobile-terminal-controls,
+  html[data-native-transparency][data-color-scheme="light"] .mobile-terminal-controls {
     background: var(--workspace-bg, var(--bg-primary));
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
   html[data-wallpaper-active] .fab-drawer-mount > .fab-drawer,
   html[data-wallpaper-active][data-color-scheme="light"] .fab-drawer-mount > .fab-drawer,
-  html[data-native-transparency] .fab-drawer-mount > .fab-drawer {
+  html[data-native-transparency] .fab-drawer-mount > .fab-drawer,
+  html[data-native-transparency][data-color-scheme="light"] .fab-drawer-mount > .fab-drawer {
     background: var(--workspace-panel, var(--bg-card));
     backdrop-filter: none;
     -webkit-backdrop-filter: none;

@@ -95,17 +95,27 @@ describe('FabDrawer P0-7 built-in delete cloning & touchmove long-press guard', 
     expect(win.showConfirm).not.toHaveBeenCalled();
   });
 
-  it('W3-VIS-11: compacts drawer spacing/key heights and adds subtle bottom scroll cue under short (<=700px) viewports', () => {
+  it('W3-VIS-11: compacts drawer spacing/key heights, preserves horizontal safe-area insets, and adds subtle bottom scroll cue under short (<=700px) viewports', () => {
     const keypadCss = readFileSync('plugins/keypad/client/css/keypad.css', 'utf8');
     const shortStart = keypadCss.indexOf('@media (max-height: 700px)');
     const landscapeStart = keypadCss.indexOf('@media (pointer: coarse) and (max-height: 560px)');
     expect(shortStart).toBeGreaterThan(-1);
     expect(landscapeStart).toBeGreaterThan(shortStart);
 
+    const baseBlock = keypadCss.slice(0, shortStart);
     const shortBlock = keypadCss.slice(shortStart, landscapeStart);
+    const landscapeBlock = keypadCss.slice(landscapeStart, keypadCss.indexOf('@media (prefers-reduced-motion: reduce)'));
+
     expect(shortBlock).toContain('#workbench-key-drawer > .fab-drawer::after');
     expect(shortBlock).toContain('mask-image: linear-gradient(to bottom,');
     expect(shortBlock).toMatch(/\.fab-drawer-btn[\s\S]*min-height:\s*38px;\s*height:\s*38px;/);
-    expect(shortBlock).toContain('padding: 2px 10px 14px;');
+    expect(shortBlock).toContain('padding: 2px max(10px, env(safe-area-inset-right, 0px)) 14px max(10px, env(safe-area-inset-left, 0px));');
+
+    for (const block of [baseBlock, shortBlock, landscapeBlock]) {
+      expect(block).toMatch(/\.fab-drawer-header\s*\{[^}]*env\(safe-area-inset-right,\s*0px\)[^}]*env\(safe-area-inset-left,\s*0px\)/);
+      expect(block).toMatch(/\.fab-drawer-tabbar\s*\{[^}]*env\(safe-area-inset-right,\s*0px\)[^}]*env\(safe-area-inset-left,\s*0px\)/);
+      expect(block).toMatch(/\.fab-mod-rail\s*\{[^}]*env\(safe-area-inset-right,\s*0px\)[^}]*env\(safe-area-inset-left,\s*0px\)/);
+      expect(block).toMatch(/\.fab-drawer-body\s*\{[^}]*env\(safe-area-inset-right,\s*0px\)[^}]*env\(safe-area-inset-left,\s*0px\)/);
+    }
   });
 });

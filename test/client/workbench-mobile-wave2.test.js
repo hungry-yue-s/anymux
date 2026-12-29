@@ -1897,6 +1897,8 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
     expect(wbCss).toMatch(/\.wb-paste-sheet\s*\{[^}]*top:\s*var\(--mobile-viewport-top,\s*0px\);[^}]*height:\s*var\(--mobile-viewport-height,\s*100dvh\);/);
     expect(wbCss).toMatch(/\.wb-paste-sheet-card\s*\{[^}]*max-height:\s*100%;[^}]*overflow:\s*hidden;/);
     expect(wbCss).toMatch(/\.wb-paste-sheet-body\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/);
+    expect(wbCss).toMatch(/\.wb-pane-picker-overlay\.is-mobile-sheet \.wb-pane-picker-box\s*\{[^}]*env\(safe-area-inset-right,\s*0px\)[^}]*env\(safe-area-inset-left,\s*0px\)/);
+    expect(wbCss).toContain('html:is([data-wallpaper-active], [data-native-transparency])[data-color-scheme="light"] .wb-mobile .wb-mobile-tools');
 
     const dom = new JSDOM('<header class="mobile-header"></header><div id="ms-top-actions"></div><main id="host"></main>', {
       url: 'https://panel.test',

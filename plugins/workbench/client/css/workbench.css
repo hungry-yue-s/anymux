@@ -1994,7 +1994,8 @@ html[data-native-transparency][data-color-scheme="light"] .wb-mobile .wb-mobile-
   background: color-mix(in srgb, var(--workspace-sidebar, #e6eaf0) 86%, rgba(255, 255, 255, 0.22));
 }
 @media (prefers-reduced-transparency: reduce) {
-  html:is([data-wallpaper-active], [data-native-transparency]) .wb-mobile .wb-mobile-tools {
+  html:is([data-wallpaper-active], [data-native-transparency]) .wb-mobile .wb-mobile-tools,
+  html:is([data-wallpaper-active], [data-native-transparency])[data-color-scheme="light"] .wb-mobile .wb-mobile-tools {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
     background: var(--workspace-panel, var(--bg-card));
@@ -4321,10 +4322,11 @@ html[data-color-scheme="light"] .wb-pane-picker-popover {
   .wb-pane-picker-overlay.is-mobile-sheet .wb-pane-picker-box {
     width: 100%;
     max-width: 100%;
+    box-sizing: border-box;
     max-height: min(88dvh, calc(var(--mobile-viewport-height, 100dvh) - 12px));
     overflow-y: auto;
     border-radius: 16px 16px 0 0;
-    padding: 16px 14px calc(16px + env(safe-area-inset-bottom, 0px));
+    padding: 16px max(14px, env(safe-area-inset-right, 0px)) calc(16px + env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px));
   }
   .wb-pane-picker-overlay.is-mobile-sheet .wb-pane-picker-box > * {
     flex-shrink: 0;

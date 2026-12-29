@@ -821,5 +821,10 @@ describe('mobile.css & mobile-terminal.css layout, touch targets, shadow, and gl
     expect(mobileTerminalCss).toMatch(/html\[data-wallpaper-active\]\[data-color-scheme="light"\] \.mobile-terminal-controls\s*\{[^}]*84%,/);
     expect(mobileTerminalCss).toMatch(/html\[data-native-transparency\] \.mobile-terminal-controls\s*\{[^}]*82%,\s*transparent\)[^}]*backdrop-filter:/);
     expect(mobileTerminalCss).toMatch(/html\[data-native-transparency\]\[data-color-scheme="light"\] \.mobile-terminal-controls\s*\{[^}]*86%,/);
+    const reducedStart = mobileTerminalCss.indexOf('@media (prefers-reduced-transparency: reduce)');
+    expect(reducedStart).toBeGreaterThan(-1);
+    const reducedBlock = mobileTerminalCss.slice(reducedStart);
+    expect(reducedBlock).toContain('html[data-wallpaper-active][data-color-scheme="light"] .mobile-terminal-controls');
+    expect(reducedBlock).toContain('html[data-native-transparency][data-color-scheme="light"] .mobile-terminal-controls');
   });
 });
