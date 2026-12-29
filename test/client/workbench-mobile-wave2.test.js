@@ -1894,7 +1894,8 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
     expect(viewport.style.getPropertyValue('--wb-search-offset')).toBe('108px');
 
     viewport.replaceChildren(paneB);
-    expect(syncViewportSearchState(viewport)).toBe(false);
+    expect(viewport.classList.contains('is-pane-search-open')).toBe(true);
+    expect(viewport.style.getPropertyValue('--wb-search-offset')).toBe('108px');
     ctrl.dispose();
     expect(viewport.classList.contains('is-pane-search-open')).toBe(false);
     expect(viewport.style.getPropertyValue('--wb-search-offset')).toBe('');

@@ -198,8 +198,20 @@ describe('mobile touch forwarding', () => {
       }),
     };
     const listeners = {};
+    let pointerEventsVal = '';
+    const pointerEventsWrites = [];
+    const overlayStyle = {};
+    Object.defineProperty(overlayStyle, 'pointerEvents', {
+      configurable: true,
+      enumerable: true,
+      get: () => pointerEventsVal,
+      set: (v) => {
+        pointerEventsVal = v;
+        pointerEventsWrites.push(v);
+      },
+    });
     const overlay = {
-      style: { pointerEvents: '' },
+      style: overlayStyle,
       addEventListener: (type, fn) => { listeners[type] = fn; },
     };
     const setTimeoutSpy = vi.fn();
@@ -240,6 +252,7 @@ describe('mobile touch forwarding', () => {
       term,
       overlay,
       listeners,
+      pointerEventsWrites,
       restoreDraftBeforeFocus,
       setTimeoutSpy,
       wasFocusedSync: () => focusedSync,
@@ -257,7 +270,7 @@ describe('mobile touch forwarding', () => {
     expect(tapBlock).not.toContain('overlay.style.pointerEvents');
     expect(tapBlock).not.toContain('setTimeout');
 
-    const { overlay, listeners, textarea, term, restoreDraftBeforeFocus, setTimeoutSpy, wasFocusedSync } = mountTouchOverlay();
+    const { overlay, listeners, textarea, term, pointerEventsWrites, restoreDraftBeforeFocus, setTimeoutSpy, wasFocusedSync } = mountTouchOverlay();
     listeners.touchstart({ touches: [{ clientX: 60, clientY: 60 }] });
     setTimeoutSpy.mockClear();
     listeners.touchend({ touches: [], changedTouches: [{ clientX: 60, clientY: 60 }] });
@@ -266,6 +279,7 @@ describe('mobile touch forwarding', () => {
     expect(term.focus).toHaveBeenCalledTimes(1);
     expect(textarea.hasAttribute('inputmode')).toBe(false);
     expect(restoreDraftBeforeFocus).toHaveBeenCalledTimes(1);
+    expect(pointerEventsWrites).toEqual([]);
     expect(overlay.style.pointerEvents).toBe('');
     expect(setTimeoutSpy).not.toHaveBeenCalled();
   });
@@ -282,32 +296,40 @@ describe('mobile touch forwarding', () => {
 
   it('refocuses xterm after Chrome dispatches its compatibility click', () => {
     const clickBlock = TERMINAL_SRC.slice(
-      TERMINAL_SRC.indexOf("overlay.addEventListener('click'"),
+      TERMINAL_SRC.indexOf("overlay.addEventListener('click'", TERMINAL_SRC.indexOf('  var ts = {')),
       TERMINAL_SRC.indexOf('// ResizeObserver for auto-fit'),
     );
 
     expect(clickBlock).toContain('if (!refocusOnClick) return');
     expect(clickBlock).toContain('e.preventDefault()');
     expect(clickBlock).toContain('_focusLegacyTerminal(term, { blurIfStale: false })');
+    expect(clickBlock).not.toContain('overlay.style.pointerEvents');
+    expect(clickBlock).not.toContain('setTimeout');
 
-    const { doc, listeners, textarea, term } = mountTouchOverlay();
+    const { doc, overlay, listeners, textarea, term, pointerEventsWrites, setTimeoutSpy } = mountTouchOverlay();
     // Stray click before a tap is ignored
     const idleClick = { preventDefault: vi.fn() };
     listeners.click(idleClick);
     expect(idleClick.preventDefault).not.toHaveBeenCalled();
     expect(term.focus).not.toHaveBeenCalled();
 
-    // After plain touchend primes refocusOnClick, compatibility click refocuses synchronously without blur()
+    // After plain touchend primes refocusOnClick, compatibility click refocuses synchronously without blur(),
+    // overlay pointerEvents mutations, or setTimeout calls
     listeners.touchstart({ touches: [{ clientX: 60, clientY: 60 }] });
     listeners.touchend({ touches: [], changedTouches: [{ clientX: 60, clientY: 60 }] });
     term.focus.mockClear();
     textarea.blur.mockClear();
+    setTimeoutSpy.mockClear();
+    pointerEventsWrites.length = 0;
     const clickEv = { preventDefault: vi.fn() };
     listeners.click(clickEv);
     expect(clickEv.preventDefault).toHaveBeenCalledOnce();
     expect(textarea.blur).not.toHaveBeenCalled();
     expect(term.focus).toHaveBeenCalledTimes(1);
     expect(doc.activeElement).toBe(textarea);
+    expect(pointerEventsWrites).toEqual([]);
+    expect(overlay.style.pointerEvents).toBe('');
+    expect(setTimeoutSpy).not.toHaveBeenCalled();
 
     // Second click does not re-fire
     const secondClick = { preventDefault: vi.fn() };
