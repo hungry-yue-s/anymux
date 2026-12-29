@@ -152,9 +152,10 @@ async function fetchInstalledAgents(global, serverId) {
   const promise = Promise.resolve()
     .then(() => apiGet(nodeUrl(global, serverId, '/api/workspace/agents')))
     .then((data) => {
-      const list = Array.isArray(data?.agents)
-        ? data.agents.filter((a) => a && typeof a.id === 'string' && a.id)
-        : [];
+      const rawAgents = Array.isArray(data?.agents)
+        ? data.agents
+        : (Array.isArray(data?.data?.agents) ? data.data.agents : []);
+      const list = rawAgents.filter((a) => a && typeof a.id === 'string' && a.id);
       const cur = agentFetchInflight.get(cacheKey);
       if (epoch === agentCacheEpoch && (!cur || cur.promise === promise)) {
         agentListCache.set(cacheKey, { at: Date.now(), apiGet, agents: list });
@@ -310,8 +311,10 @@ async function populateSuggestions({ global, serverId, paneId, defaultCwd, param
 function positionPopover(global, box, anchorEl) {
   const winW = Number(global?.innerWidth || 1280);
   const winH = Number(global?.innerHeight || 800);
-  const margin = 8;
-  const popW = Math.min(284, Math.max(240, winW - margin * 2));
+  const topMargin = 52;
+  const sideMargin = 10;
+  const bottomMargin = 12;
+  const popW = Math.min(272, Math.max(236, winW - sideMargin * 2));
   const rect = anchorEl?.isConnected && typeof anchorEl.getBoundingClientRect === 'function'
     ? anchorEl.getBoundingClientRect()
     : null;
@@ -319,46 +322,50 @@ function positionPopover(global, box, anchorEl) {
 
   box.style.position = 'fixed';
   if (!hasRect) {
-    box.style.top = Math.min(84, Math.max(margin, Math.round(winH * 0.14))) + 'px';
+    const top = Math.max(topMargin, Math.min(84, Math.round(winH * 0.14)));
+    box.style.top = top + 'px';
     box.style.left = Math.round(winW / 2) + 'px';
     box.style.transform = 'translateX(-50%)';
-    box.style.maxHeight = Math.max(220, winH - margin * 2 - 72) + 'px';
+    box.style.maxHeight = Math.max(200, winH - top - bottomMargin) + 'px';
     return;
   }
 
   box.style.transform = '';
-  const measuredH = Math.min(box.offsetHeight || 300, winH - margin * 2);
+  const maxAvailH = Math.max(200, winH - topMargin - bottomMargin);
+  const measuredH = Math.min(box.offsetHeight || 280, maxAvailH);
   let left = rect.right - popW;
-  if (left < margin) left = rect.left;
-  left = Math.max(margin, Math.min(left, winW - popW - margin));
+  if (left < sideMargin) left = rect.left;
+  left = Math.max(sideMargin, Math.min(left, winW - popW - sideMargin));
 
-  const spaceBelow = winH - rect.bottom - margin;
-  const spaceAbove = rect.top - margin;
+  const spaceBelow = winH - rect.bottom - bottomMargin;
+  const spaceAbove = rect.top - topMargin;
   let top;
   if (spaceBelow >= measuredH || spaceBelow >= spaceAbove) {
-    top = rect.bottom + 6;
-    if (top + measuredH > winH - margin) {
-      top = Math.max(margin, winH - measuredH - margin);
+    top = Math.max(topMargin, rect.bottom + 6);
+    if (top + measuredH > winH - bottomMargin) {
+      top = Math.max(topMargin, winH - measuredH - bottomMargin);
     }
   } else {
-    top = Math.max(margin, rect.top - measuredH - 6);
+    top = Math.max(topMargin, rect.top - measuredH - 6);
   }
   box.style.left = Math.round(left) + 'px';
   box.style.top = Math.round(top) + 'px';
-  box.style.maxHeight = Math.max(220, winH - top - margin) + 'px';
+  box.style.maxHeight = Math.max(200, winH - top - bottomMargin) + 'px';
 }
 
 function clampPopoverBottom(global, box) {
   const winH = Number(global?.innerHeight || 800);
-  const margin = 8;
+  const topMargin = 52;
+  const bottomMargin = 12;
   const curTop = parseFloat(box.style.top);
   if (!Number.isFinite(curTop)) return;
   const h = box.offsetHeight || 0;
-  if (h > 0 && curTop + h > winH - margin) {
-    const nextTop = Math.max(margin, winH - h - margin);
-    box.style.top = Math.round(nextTop) + 'px';
-    box.style.maxHeight = Math.max(220, winH - nextTop - margin) + 'px';
+  let nextTop = Math.max(topMargin, curTop);
+  if (h > 0 && nextTop + h > winH - bottomMargin) {
+    nextTop = Math.max(topMargin, winH - h - bottomMargin);
   }
+  box.style.top = Math.round(nextTop) + 'px';
+  box.style.maxHeight = Math.max(200, winH - nextTop - bottomMargin) + 'px';
 }
 
 function renderMobileSheet({
@@ -442,7 +449,7 @@ function renderMobileSheet({
 
   const labelInput = doc.createElement('input');
   labelInput.type = 'text';
-  labelInput.className = 'modal-input wb-pane-picker-label';
+  labelInput.className = 'wb-pane-picker-label';
   labelInput.maxLength = maxLabelLen;
   labelInput.value = typeof options.defaultLabel === 'string' ? options.defaultLabel.slice(0, maxLabelLen) : '';
 
@@ -690,7 +697,7 @@ function renderDesktopPopover({
 
   const labelInput = doc.createElement('input');
   labelInput.type = 'text';
-  labelInput.className = 'modal-input wb-pane-picker-label';
+  labelInput.className = 'wb-pane-picker-label';
   labelInput.maxLength = maxLabelLen;
   labelInput.value = typeof options.defaultLabel === 'string' ? options.defaultLabel.slice(0, maxLabelLen) : '';
   labelInput.placeholder = isSwitchMode ? '窗格名称（可选）' : '窗格名称（留空默认）';
@@ -806,37 +813,6 @@ function renderDesktopPopover({
   toolsSection.append(iconBar, moreGrid);
   box.append(toolsSection);
 
-  // Optional right-dock tab promotion chips (desktop create mode only)
-  if (!isSwitchMode && dockTabs.length > 0) {
-    const dockSection = doc.createElement('div');
-    dockSection.className = 'wb-pane-picker-dock';
-    const dockTitle = doc.createElement('div');
-    dockTitle.className = 'wb-pane-picker-section-title';
-    dockTitle.textContent = '从右侧栏移入';
-    const dockList = doc.createElement('div');
-    dockList.className = 'wb-pane-picker-dock-list';
-    for (const tab of dockTabs) {
-      const chip = doc.createElement('button');
-      chip.type = 'button';
-      chip.className = 'wb-pane-picker-chip is-dock-tab';
-      if (tab.tabId != null) chip.dataset.dockTabId = String(tab.tabId);
-      if (tab.kind) chip.dataset.dockKind = tab.kind;
-      const badge = doc.createElement('span');
-      badge.className = 'wb-pane-picker-chip-badge';
-      badge.textContent = DOCK_KIND_BADGES[tab.kind] || tab.kind || '标签';
-      const text = doc.createElement('span');
-      text.className = 'wb-pane-picker-chip-text';
-      text.textContent = tab.label || tab.payload?.path || tab.payload?.url || tab.kind;
-      chip.append(badge, text);
-      chip.addEventListener('click', () => {
-        close({ action: 'promote-dock', dockTab: tab, direction: currentDirection });
-      });
-      dockList.append(chip);
-    }
-    dockSection.append(dockTitle, dockList);
-    box.append(dockSection);
-  }
-
   // Hairline divider + installed agents list (hidden in switch mode or when none detected)
   const agentDivider = doc.createElement('div');
   agentDivider.className = 'wb-pane-picker-divider';
@@ -847,6 +823,59 @@ function renderDesktopPopover({
   agentsWrap.setAttribute('aria-label', 'Agent');
   agentsWrap.hidden = true;
   box.append(agentDivider, agentsWrap);
+
+  // Optional right-dock tab promotion drawer at bottom (collapsed by default to keep popover compact)
+  if (!isSwitchMode && dockTabs.length > 0) {
+    const dockSection = doc.createElement('div');
+    dockSection.className = 'wb-pane-picker-dock';
+
+    const dockToggle = doc.createElement('button');
+    dockToggle.type = 'button';
+    dockToggle.className = 'wb-pane-picker-dock-toggle';
+    dockToggle.setAttribute('aria-expanded', 'false');
+    const toggleTitle = doc.createElement('span');
+    toggleTitle.textContent = '从右侧栏移入';
+    const toggleMeta = doc.createElement('span');
+    toggleMeta.className = 'wb-pane-picker-dock-meta';
+    toggleMeta.textContent = `${dockTabs.length} ▸`;
+    dockToggle.append(toggleTitle, toggleMeta);
+
+    const dockList = doc.createElement('div');
+    dockList.className = 'wb-pane-picker-dock-list';
+    dockList.hidden = true;
+
+    dockToggle.addEventListener('click', () => {
+      const opening = dockList.hidden;
+      dockList.hidden = !opening;
+      dockToggle.setAttribute('aria-expanded', String(opening));
+      toggleMeta.textContent = `${dockTabs.length} ${opening ? '▾' : '▸'}`;
+      clampPopoverBottom(global, box);
+    });
+
+    for (const tab of dockTabs) {
+      const chip = doc.createElement('button');
+      chip.type = 'button';
+      chip.className = 'wb-pane-picker-chip is-dock-tab';
+      const dockKind = tab.richKind
+        || (tab.kind && tab.kind !== 'dock-tab' ? tab.kind : '')
+        || (tab.tabType === 'file' ? 'doc' : '');
+      if (tab.tabId != null) chip.dataset.dockTabId = String(tab.tabId);
+      if (dockKind) chip.dataset.dockKind = dockKind;
+      const badge = doc.createElement('span');
+      badge.className = 'wb-pane-picker-chip-badge';
+      badge.textContent = DOCK_KIND_BADGES[dockKind] || '标签';
+      const text = doc.createElement('span');
+      text.className = 'wb-pane-picker-chip-text';
+      text.textContent = tab.label || tab.path || tab.payload?.path || tab.payload?.url || dockKind || '标签';
+      chip.append(badge, text);
+      chip.addEventListener('click', () => {
+        close({ action: 'promote-dock', dockTab: tab, direction: currentDirection });
+      });
+      dockList.append(chip);
+    }
+    dockSection.append(dockToggle, dockList);
+    box.append(dockSection);
+  }
 
   function syncTitleHeadIcon() {
     if (currentKind !== 'terminal') {

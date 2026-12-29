@@ -3849,6 +3849,10 @@ html[data-backdrop-active] .seam-mobile-pane-drawer {
 }
 
 /* Unified Pane Picker — Scheme 1 anchored popover (desktop) + mobile bottom sheet */
+.wb-pane-picker-popover [hidden],
+.wb-pane-picker-overlay [hidden] {
+  display: none !important;
+}
 .wb-pane-picker-sr-title {
   position: absolute;
   width: 1px;
@@ -3862,12 +3866,12 @@ html[data-backdrop-active] .seam-mobile-pane-drawer {
 .wb-pane-picker-popover {
   position: fixed;
   z-index: var(--z-context-menu, 14000);
-  width: min(284px, calc(100vw - 16px));
+  width: min(272px, calc(100vw - 20px));
   max-height: min(82dvh, 520px);
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 0 0 10px;
+  gap: 4px;
+  padding: 0 0 6px;
   overflow-y: auto;
   overflow-x: hidden;
   overscroll-behavior: contain;
@@ -3887,7 +3891,7 @@ html[data-color-scheme="light"] .wb-pane-picker-popover {
   display: flex;
   align-items: center;
   gap: 8px;
-  padding: 10px 10px 9px 12px;
+  padding: 9px 10px 8px 12px;
   background: color-mix(in srgb, var(--workspace-bg, var(--bg-primary)) 58%, transparent);
   border-bottom: 2px solid color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 42%, var(--workspace-line, var(--border-subtle)));
 }
@@ -3915,6 +3919,7 @@ html[data-color-scheme="light"] .wb-pane-picker-popover {
 .wb-pane-picker-popover .wb-pane-picker-label {
   flex: 1 1 0;
   min-width: 0;
+  margin: 0;
   padding: 4px 2px;
   border: 0;
   border-radius: 0;
@@ -3925,6 +3930,13 @@ html[data-color-scheme="light"] .wb-pane-picker-popover {
   font-size: 14px;
   font-weight: 600;
   line-height: 1.3;
+  outline: none;
+}
+.wb-pane-picker-popover .wb-pane-picker-label:focus,
+.wb-pane-picker-popover .wb-pane-picker-label:focus-visible {
+  border: 0;
+  background: transparent;
+  box-shadow: none;
   outline: none;
 }
 .wb-pane-picker-popover .wb-pane-picker-label::placeholder {
@@ -4020,8 +4032,8 @@ html[data-color-scheme="light"] .wb-pane-picker-popover {
   align-items: center;
   justify-content: center;
   gap: 4px;
-  min-height: 50px;
-  padding: 6px 4px;
+  min-height: 44px;
+  padding: 5px 4px;
   border: 1px solid transparent;
   border-radius: 8px;
   background: transparent;
@@ -4077,19 +4089,47 @@ html[data-color-scheme="light"] .wb-pane-picker-popover {
 .wb-pane-picker-dock {
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  margin: 0 10px;
-  padding: 8px 10px;
-  border-radius: 8px;
-  border: 1px solid var(--workspace-line, var(--border-subtle));
-  background: color-mix(in srgb, var(--workspace-bg, var(--bg-primary)) 70%, transparent);
+  gap: 4px;
+  margin: 4px 10px 0;
+  padding: 6px 0 0;
+  border-top: 1px solid color-mix(in srgb, var(--workspace-line, var(--border-subtle)) 80%, transparent);
 }
-.wb-pane-picker-section-title {
-  font-size: 11px;
-  font-weight: 600;
+.wb-pane-picker-dock-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
   color: var(--workspace-muted, var(--text-secondary));
+  font: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
 }
-.wb-pane-picker-dock-list,
+.wb-pane-picker-dock-toggle:hover {
+  background: var(--workspace-hover, var(--bg-hover));
+  color: var(--workspace-text, var(--text-primary));
+}
+.wb-pane-picker-dock-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  opacity: 0.85;
+}
+.wb-pane-picker-dock-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  max-height: 156px;
+  overflow-y: auto;
+  padding-top: 2px;
+}
 .wb-pane-picker-suggestions {
   display: flex;
   flex-wrap: wrap;
@@ -4114,7 +4154,21 @@ html[data-color-scheme="light"] .wb-pane-picker-popover {
   border-color: var(--workspace-accent, var(--accent-blue));
   background: var(--workspace-hover, var(--bg-hover));
 }
+.wb-pane-picker-dock-list .wb-pane-picker-chip.is-dock-tab {
+  width: 100%;
+  justify-content: flex-start;
+  min-height: 28px;
+  padding: 4px 6px;
+  border-color: transparent;
+  border-radius: 7px;
+  background: transparent;
+}
+.wb-pane-picker-dock-list .wb-pane-picker-chip.is-dock-tab:hover {
+  background: var(--workspace-hover, var(--bg-hover));
+}
 .wb-pane-picker-chip-badge {
+  flex: none;
+  white-space: nowrap;
   padding: 1px 5px;
   border-radius: 4px;
   font-size: 10px;

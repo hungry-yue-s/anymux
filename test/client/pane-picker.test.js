@@ -42,13 +42,15 @@ describe('PanePicker Scheme 1 desktop popover and mobile bottom sheet', () => {
     opener.focus();
 
     const p1 = openPanePicker(dom.window, { anchorEl: opener, defaultDirection: 'standalone', allowStandalone: true });
-    // Lightweight popover: NO modal-overlay and NO aria-modal, NO placement toggles
+    // Lightweight popover: NO modal-overlay and NO aria-modal, NO placement toggles, and label avoids modal-input chrome
     expect(doc.querySelector('.modal-overlay.wb-pane-picker-overlay')).toBeNull();
     const pop = doc.querySelector('.wb-pane-picker-popover');
     expect(pop).not.toBeNull();
     expect(pop.hasAttribute('aria-modal')).toBe(false);
     expect(doc.querySelector('.wb-pane-picker-placements')).toBeNull();
     expect(doc.activeElement?.classList.contains('wb-pane-picker-label')).toBe(true);
+    expect(doc.activeElement?.classList.contains('modal-input')).toBe(false);
+    expect(parseFloat(pop.style.top)).toBeGreaterThanOrEqual(52);
     expect(doc.querySelectorAll('[data-picker-kind]')).toHaveLength(PANE_PICKER_KINDS.length);
     expect(doc.querySelector('[data-picker-kind="terminal"] svg[data-icon="terminal"]')).not.toBeNull();
 
@@ -180,7 +182,15 @@ describe('PanePicker Scheme 1 desktop popover and mobile bottom sheet', () => {
 
     const dockTabs = [{ kind: 'dock-tab', tabType: 'file', tabId: 7, richKind: 'doc', path: '/repo/NOTES.md', label: 'NOTES.md' }];
     const pDock = openPanePicker(dom.window, { dockTabs, serverId: 'local', paneId: '%1' });
-    expect(doc.querySelector('.wb-pane-picker-dock')).not.toBeNull();
+    const dockEl = doc.querySelector('.wb-pane-picker-dock');
+    const agentsEl = doc.querySelector('.wb-pane-picker-agents');
+    expect(dockEl).not.toBeNull();
+    // Placed below agentsWrap so tools + agents always take priority; collapsed by default
+    expect(agentsEl.compareDocumentPosition(dockEl) & dom.window.Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(doc.querySelector('.wb-pane-picker-dock-list')?.hidden).toBe(true);
+    expect(doc.querySelector('.wb-pane-picker-chip.is-dock-tab .wb-pane-picker-chip-badge')?.textContent).toBe('文档');
+    doc.querySelector('.wb-pane-picker-dock-toggle').click();
+    expect(doc.querySelector('.wb-pane-picker-dock-list')?.hidden).toBe(false);
     doc.querySelector('.wb-pane-picker-chip.is-dock-tab').click();
     await expect(pDock).resolves.toMatchObject({ action: 'promote-dock', dockTab: dockTabs[0], direction: 'horizontal' });
 
@@ -468,6 +478,7 @@ describe('PanePicker Scheme 1 desktop popover and mobile bottom sheet', () => {
     await expect(pEight).resolves.toBeNull();
 
     const wbCss = readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
+    expect(wbCss).toMatch(/\.wb-pane-picker-popover\s+\[hidden\][^{]*\{[^}]*display:\s*none\s*!important;/);
     expect(wbCss).toMatch(/\.wb-pane-picker-overlay\s*\{[^}]*z-index:\s*var\(--z-mobile-modal,\s*var\(--z-modal,\s*13000\)\);/);
     expect(wbCss).toMatch(/\.wb-pane-picker-overlay\.is-mobile-sheet\s+\.wb-pane-picker-box\s*>\s*\*\s*\{[^}]*flex-shrink:\s*0;/);
     expect(wbCss).toMatch(/\.wb-pane-picker-overlay\.is-mobile-sheet\s+\.wb-pane-picker-grid\s*\{[^}]*overflow-y:\s*visible;/);
