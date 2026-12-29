@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // anymux — script the panel from inside a pane or over Hub /n/:serverId.
 
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, mkdirSync, readFileSync } from 'node:fs';
+import { basename, dirname, extname, relative, resolve } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { assertLocalOnly, createPanelClient, resolveServerId } from '../lib/cli/client.js';
 import { CliError, formatCliError, formatCliSuccess } from '../lib/cli/errors.js';
@@ -629,6 +629,7 @@ async function cmdOpen({ args, client, json, writeOut, env, pid, cwd, scriptPath
       body.placement = 'dock';
       body.cwd = cwd;
       if (background) body.activate = false;
+      else if (/\.(?:viz|diagram|explainer)\.html?$/i.test(body.path)) body.activate = true;
       Object.assign(body, sourceCtx);
       retryArgs = [
         'open',
@@ -775,6 +776,579 @@ async function cmdDoc({ args, client, json, writeOut, cwd, platform }) {
     json,
     formatText: (res) => (platform === 'win32' ? res.nativePath : res.path),
   }));
+}
+
+async function openFileInDock({
+  targetPath,
+  background = false,
+  replaces = null,
+  kind = null,
+  owner = null,
+  explicitPane = null,
+  client,
+  env,
+  pid,
+  cwd,
+  scriptPath,
+}) {
+  const sourceCtx = collectSourceContext({ explicitPane, env, pid });
+  const { target, fragment } = splitFragment(targetPath);
+  const body = {
+    path: absolutePath(target, cwd),
+    placement: 'dock',
+    cwd,
+    activate: !background,
+    ...sourceCtx,
+    ...(fragment ? { fragment } : {}),
+    ...(replaces ? { replaces: absolutePath(replaces, cwd) } : {}),
+    ...(kind ? { kind } : {}),
+    ...(owner ? { owner } : {}),
+  };
+  const retryArgs = [
+    'open',
+    background ? '--background' : '--dock',
+    '--pane', '<PANE_ID>',
+    ...(replaces ? ['--replaces', absolutePath(replaces, cwd)] : []),
+    ...(kind ? ['--kind', kind] : []),
+    ...(owner ? ['--owner', owner] : []),
+    targetPath,
+  ];
+  return client.postJson('/api/open', body).catch((error) => {
+    appendRetryHint(error, formatRetryCommand(retryArgs, { scriptPath }));
+  });
+}
+
+function readVizTextInput(filePath, cwd) {
+  try {
+    return filePath === '-'
+      ? readFileSync(0, 'utf8')
+      : readFileSync(absolutePath(filePath, cwd), 'utf8');
+  } catch (error) {
+    throw new CliError('invalid_argument', `Unable to read input file "${filePath}": ${error?.message || error}`, {
+      data: { file: filePath },
+      exitCode: 2,
+    });
+  }
+}
+
+function readVizJsonInput(filePath, cwd) {
+  const raw = readVizTextInput(filePath, cwd);
+  let parsed;
+  try {
+    parsed = JSON.parse(raw);
+  } catch (error) {
+    throw new CliError('invalid_argument', `Invalid JSON in "${filePath}": ${error?.message || error}`, {
+      data: { file: filePath },
+      exitCode: 2,
+    });
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new CliError('invalid_argument', `Visualization IR in "${filePath}" must be a JSON object`, {
+      data: { file: filePath },
+      exitCode: 2,
+    });
+  }
+  return parsed;
+}
+
+function vizSlugFromSpec(spec, irFile) {
+  const fallbackName = irFile && irFile !== '-' ? basename(irFile, extname(irFile)) : '';
+  const raw = String(spec?.title || fallbackName || spec?.type || 'diagram')
+    .normalize('NFC')
+    .trim()
+    .replace(/\.(viz|explainer|diagram)(\.html?)?$/i, '')
+    .replace(/[^\p{L}\p{N}._-]+/gu, '-')
+    .replace(/-{2,}/g, '-')
+    .replace(/^[-.]+|[-.]+$/g, '')
+    .slice(0, 64)
+    .replace(/[-.]+$/g, '');
+  return raw || (spec?.type === 'explainer' ? 'explainer' : 'diagram');
+}
+
+function isPanelOfflineError(error) {
+  if (!error) return false;
+  if (error instanceof CliError) {
+    // Never treat an explicit HTTP/API rejection from the panel as offline.
+    if (error.data && (typeof error.data.status === 'number' || typeof error.data.serverCode === 'string')) {
+      return false;
+    }
+    return error.code === 'panel_unavailable' || error.code === 'transport_error';
+  }
+  const code = String(error.code || '');
+  return ['ECONNREFUSED', 'ENOENT', 'ETIMEDOUT', 'ECONNRESET', 'EHOSTUNREACH', 'ENETUNREACH', 'EPIPE'].includes(code);
+}
+
+function verifyGitIgnored(projectFsRoot, relPath) {
+  const cleanEnv = { ...process.env };
+  delete cleanEnv.GIT_DIR;
+  delete cleanEnv.GIT_WORK_TREE;
+  delete cleanEnv.GIT_INDEX_FILE;
+  delete cleanEnv.GIT_COMMON_DIR;
+  try {
+    execFileSync('git', ['-C', projectFsRoot, 'check-ignore', '-q', '--', relPath], {
+      stdio: 'ignore',
+      timeout: 5000,
+      env: cleanEnv,
+    });
+    return { ok: true };
+  } catch (error) {
+    if (error?.status === 1) {
+      return { ok: false, reason: 'path is not ignored by Git (check for negation rules in .gitignore)' };
+    }
+    const detail = error?.code === 'ENOENT'
+      ? 'git binary not found'
+      : (error?.message || `git check-ignore exited with ${error?.status ?? 'error'}`);
+    return { ok: false, reason: detail };
+  }
+}
+
+async function resolveVizOutputPath({ outOpt, spec, irFile, client, cwd, draftCwd = cwd, platform }) {
+  if (outOpt) {
+    const abs = absolutePath(outOpt, cwd);
+    mkdirSync(dirname(abs), { recursive: true });
+    return { outputPath: abs, openPath: abs, source: 'explicit' };
+  }
+  const suffix = spec?.type === 'explainer' ? 'explainer' : 'viz';
+  const draftName = `${vizSlugFromSpec(spec, irFile)}.${suffix}`;
+  try {
+    const draft = await client.postJson('/api/agent-docs/draft', { cwd: draftCwd, name: draftName, ext: 'html' });
+    const fsPath = platform === 'win32' ? (draft?.nativePath || draft?.path) : draft?.path;
+    if (!fsPath) {
+      throw new CliError('api_error', 'Panel draft endpoint returned an empty path', {
+        nextSteps: ['Pass `-o <out.html>` to choose an explicit output path.'],
+        exitCode: 1,
+      });
+    }
+    if (draft?.inProject === true) {
+      if (draft?.excluded === false) {
+        throw new CliError(
+          'draft_not_excluded',
+          `Panel allocated an in-project draft (${fsPath}), but Git exclusion (/.anymux/) failed; refusing to write an untracked file into the repository.`,
+          {
+            data: { path: fsPath, project: draft.project || null, inProject: true, excluded: false },
+            nextSteps: ['Pass `-o <out.html>` to specify an explicit output path, or check permissions on `.git/info/exclude`.'],
+            exitCode: 1,
+          },
+        );
+      }
+      const { findProjectRoot, pathSpace } = await import('../lib/agent-docs/project.js');
+      const projectFsRoot = draft.project
+        ? pathSpace.toFs(draft.project)
+        : await findProjectRoot(dirname(fsPath)).then((p) => (p ? pathSpace.toFs(p.root) : null)).catch(() => null);
+      const relDraftPath = projectFsRoot ? relative(projectFsRoot, fsPath).replace(/\\/g, '/') : '';
+      const validRel = Boolean(relDraftPath && !relDraftPath.startsWith('..') && !relDraftPath.startsWith('/'));
+      const ignoreCheck = projectFsRoot && validRel
+        ? verifyGitIgnored(projectFsRoot, relDraftPath)
+        : { ok: false, reason: 'unable to resolve Git repository root for in-project draft' };
+      if (!ignoreCheck.ok) {
+        throw new CliError(
+          'draft_not_excluded',
+          `Panel allocated an in-project draft (${fsPath}), but Git does not ignore "${relDraftPath || fsPath}" (${ignoreCheck.reason}); refusing to write an untracked file into the repository.`,
+          {
+            data: { path: fsPath, project: projectFsRoot || draft.project || null, inProject: true, excluded: Boolean(draft.excluded) },
+            nextSteps: ['Pass `-o <out.html>` to specify an explicit output path, or remove negation rules overriding `/.anymux/` in `.gitignore`.'],
+            exitCode: 1,
+          },
+        );
+      }
+    }
+    mkdirSync(dirname(fsPath), { recursive: true });
+    return { outputPath: fsPath, openPath: draft.path || fsPath, source: 'draft' };
+  } catch (error) {
+    if (!isPanelOfflineError(error)) throw error;
+    // Only fall back locally when the panel is genuinely offline/unreachable,
+    // and only inside a Git repository whose ignore rules actually exclude the draft path.
+    const { ensureExcluded, excludeFile, findProjectRoot, pathSpace } = await import('../lib/agent-docs/project.js');
+    const project = await findProjectRoot(draftCwd).catch(() => null);
+    if (!project) {
+      throw new CliError(
+        'draft_unavailable',
+        'Panel is offline and current directory is not inside a Git repository; refusing to write an untracked draft.',
+        {
+          data: { cwd: draftCwd },
+          nextSteps: ['Pass `-o <out.html>` to specify an explicit output path, or start the AnyMux panel service.'],
+          exitCode: 1,
+        },
+      );
+    }
+    const excludePath = await excludeFile(project).catch(() => null);
+    let excluded = false;
+    let excludeErr = '';
+    if (excludePath) {
+      try {
+        excluded = await ensureExcluded(excludePath);
+      } catch (err) {
+        excludeErr = err?.message || String(err);
+      }
+    }
+    if (!excluded) {
+      throw new CliError(
+        'draft_unavailable',
+        `Panel is offline and could not ensure "/.anymux/" is excluded in Git info/exclude${excludeErr ? `: ${excludeErr}` : ''}.`,
+        {
+          data: { cwd: draftCwd, projectRoot: project.root, excludePath: excludePath || null },
+          nextSteps: ['Pass `-o <out.html>` to specify an explicit output path, or check permissions on `.git/info/exclude`.'],
+          exitCode: 1,
+        },
+      );
+    }
+    const projectFsRoot = pathSpace.toFs(project.root);
+    const relDraftPath = `.anymux/docs/${draftName}.html`;
+    const ignoreCheck = verifyGitIgnored(projectFsRoot, relDraftPath);
+    if (!ignoreCheck.ok) {
+      throw new CliError(
+        'draft_not_excluded',
+        `Panel is offline and Git does not ignore "${relDraftPath}" (${ignoreCheck.reason}); refusing to write an untracked draft.`,
+        {
+          data: { cwd: draftCwd, projectRoot: projectFsRoot, path: resolve(projectFsRoot, relDraftPath) },
+          nextSteps: ['Pass `-o <out.html>` to specify an explicit output path, or remove negation rules overriding `/.anymux/` in `.gitignore`.'],
+          exitCode: 1,
+        },
+      );
+    }
+    const fallbackPath = resolve(projectFsRoot, '.anymux', 'docs', `${draftName}.html`);
+    mkdirSync(dirname(fallbackPath), { recursive: true });
+    return { outputPath: fallbackPath, openPath: fallbackPath, source: 'local_fallback' };
+  }
+}
+
+function formatVizIssue(item) {
+  if (!item || typeof item !== 'object') return String(item || '');
+  const code = item.code ? `[${item.code}] ` : '';
+  const loc = item.path ? `${item.path}: ` : '';
+  const msg = item.message || String(item);
+  const hint = item.hint ? ` (${item.hint})` : '';
+  return `${code}${loc}${msg}${hint}`;
+}
+
+function formatVizWarnings(warnings) {
+  if (!Array.isArray(warnings)) return [];
+  return warnings.map(formatVizIssue).filter(Boolean);
+}
+
+function formatVizCheckErrorSummary(result) {
+  const errors = Array.isArray(result?.errors) ? result.errors : [];
+  if (!errors.length) {
+    return result?.message || 'Visualization check failed';
+  }
+  const lines = errors.slice(0, 12).map((e) => `- ${formatVizIssue(e)}`);
+  if (errors.length > 12) lines.push(`- ... and ${errors.length - 12} more error(s)`);
+  return `Visualization check failed (${errors.length} error(s)):\n${lines.join('\n')}`;
+}
+
+function collectVizHints(result) {
+  const errors = Array.isArray(result?.errors) ? result.errors : [];
+  const hints = [];
+  for (const e of errors) {
+    if (e?.hint && !hints.includes(e.hint)) hints.push(e.hint);
+    if (hints.length >= 5) break;
+  }
+  return hints;
+}
+
+function formatVizGuideText(data) {
+  if (data && typeof data === 'object' && Array.isArray(data.types)) {
+    const guides = data.guides || {};
+    const lines = ['Supported visualization types:'];
+    for (const type of data.types) {
+      const g = guides[type];
+      const title = g?.title ? ` — ${g.title}` : '';
+      const summary = g?.summary ? `: ${g.summary}` : '';
+      lines.push(`  ${type.padEnd(14)}${title}${summary}`);
+    }
+    lines.push('', 'Run `anymux viz guide <type> --json` for exact fields, text budgets, and a valid example.');
+    return lines.join('\n');
+  }
+  const lines = [`# ${data.title || data.type} (${data.type})`];
+  if (data.summary) lines.push('', data.summary);
+  if (data.budgets) lines.push('', `Budgets: ${JSON.stringify(data.budgets)}`);
+  if (data.fields) lines.push('', `Fields: ${JSON.stringify(data.fields, null, 2)}`);
+  if (data.example) lines.push('', 'Example:', JSON.stringify(data.example, null, 2));
+  return lines.join('\n');
+}
+
+function formatVizExtractText(data) {
+  const lines = [
+    `repo:    ${data.repoRoot || '.'}`,
+    ...(data.branch || data.commit ? [`git:     ${[data.branch, data.commit?.slice?.(0, 12) || data.commit].filter(Boolean).join(' @ ')}`] : []),
+    `files:   ${Array.isArray(data.files) ? data.files.length : 0}`,
+    `edges:   ${Array.isArray(data.edges) ? data.edges.length : 0}`,
+  ];
+  if (data.diff) {
+    lines.push(`diff:    ${data.diff.range || ''} (${Array.isArray(data.diff.files) ? data.diff.files.length : 0} file(s))`);
+  }
+  if (typeof data.summary === 'string' && data.summary.trim()) {
+    lines.push('', data.summary.trim());
+  }
+  return lines.join('\n');
+}
+
+function formatVizCheckText(data) {
+  const stats = data.stats || {};
+  const parts = [
+    `ok (${data.kind || 'viz'})`,
+    ...(stats.nodeCount != null ? [`nodes=${stats.nodeCount}`] : []),
+    ...(stats.edgeCount != null ? [`edges=${stats.edgeCount}`] : []),
+    ...(stats.width != null && stats.height != null ? [`size=${Math.round(stats.width)}x${Math.round(stats.height)}`] : []),
+  ];
+  const lines = [parts.join(' · ')];
+  const warnings = formatVizWarnings(data.warnings);
+  if (warnings.length) {
+    lines.push(`warnings (${warnings.length}):`);
+    for (const w of warnings) lines.push(`  - ${w}`);
+  }
+  return lines.join('\n');
+}
+
+async function loadVizModule(loadVizFn) {
+  try {
+    return typeof loadVizFn === 'function' ? await loadVizFn() : await import('../lib/viz/index.js');
+  } catch (error) {
+    throw new CliError('viz_unavailable', `Visualization engine unavailable: ${error?.message || error}`, {
+      nextSteps: ['Ensure lib/viz/index.js is installed in this AnyMux checkout or runtime.'],
+      exitCode: 1,
+    });
+  }
+}
+
+async function cmdViz({ args, client, serverId, json, writeOut, env, pid, cwd, platform, scriptPath, loadViz }) {
+  const sub = args.shift();
+  if (!sub) usageError(['viz']);
+  assertLocalOnly(`viz ${sub}`, serverId, ['Visualization commands run locally; drop --server or pass `--server local`.']);
+
+  if (sub === 'guide') {
+    rejectUnknownOptions(args, ['viz', 'guide']);
+    const pos = rest(args);
+    if (pos.length > 1) usageError(['viz', 'guide']);
+    const type = pos[0] || null;
+    const viz = await loadVizModule(loadViz);
+    let result;
+    try {
+      result = await viz.guideViz(type);
+    } catch (error) {
+      if (error instanceof CliError) throw error;
+      throw new CliError('invalid_argument', error?.message || `Unknown visualization type: ${type}`, {
+        data: { type },
+        nextSteps: ['Run `anymux viz guide --json` to list all supported types.'],
+        exitCode: 2,
+      });
+    }
+    if (!result) {
+      throw new CliError('invalid_argument', `Unknown visualization type: ${type}`, {
+        data: { type },
+        nextSteps: ['Run `anymux viz guide --json` to list all supported types.'],
+        exitCode: 2,
+      });
+    }
+    writeOut(formatCliSuccess(result, { json, formatText: formatVizGuideText }));
+    return;
+  }
+
+  if (sub === 'extract') {
+    const repo = takeOption(args, ['--repo', '-C']);
+    const scope = takeOption(args, ['--scope']);
+    const entry = takeOption(args, ['--entry']);
+    const diff = takeOption(args, ['--diff']);
+    const maxFilesRaw = takeOption(args, ['--max-files']);
+    rejectUnknownOptions(args, ['viz', 'extract']);
+    if (rest(args).length > 0) usageError(['viz', 'extract']);
+    let maxFiles = null;
+    if (maxFilesRaw !== null) {
+      const parsed = Number(maxFilesRaw);
+      if (!Number.isInteger(parsed) || parsed <= 0 || String(parsed) !== String(maxFilesRaw).trim()) {
+        throw new CliError('invalid_argument', '--max-files must be a positive integer', { exitCode: 2 });
+      }
+      maxFiles = parsed;
+    }
+    const repoRoot = absolutePath(repo || '.', cwd);
+    const viz = await loadVizModule(loadViz);
+    let result;
+    try {
+      result = await viz.extractViz({
+        repoRoot,
+        ...(scope ? { scope } : {}),
+        ...(entry ? { entry } : {}),
+        ...(diff ? { diff } : {}),
+        ...(maxFiles !== null ? { maxFiles } : {}),
+      });
+    } catch (error) {
+      if (error instanceof CliError) throw error;
+      const msg = error?.message || String(error || 'Repository extraction failed');
+      const nextSteps = [];
+      if (diff || /\b(diff|revision|git)\b/i.test(msg)) {
+        nextSteps.push('Verify the git diff range exists in the repository (for example `HEAD~1..HEAD`).');
+      }
+      if (scope || entry || /\b(escape|outside|symlink|scope|entry)\b/i.test(msg)) {
+        nextSteps.push('Ensure `--scope` and `--entry` stay inside `--repo`.');
+      }
+      if (!nextSteps.length) {
+        nextSteps.push('Verify `--repo` points to a readable directory and retry.');
+      }
+      throw new CliError('viz_extract_failed', msg, {
+        data: {
+          repoRoot,
+          ...(scope ? { scope } : {}),
+          ...(entry ? { entry } : {}),
+          ...(diff ? { diff } : {}),
+          ...(error?.code ? { causeCode: String(error.code) } : {}),
+        },
+        nextSteps,
+        exitCode: 1,
+      });
+    }
+    writeOut(formatCliSuccess(result, { json, formatText: formatVizExtractText }));
+    return;
+  }
+
+  if (sub === 'check') {
+    const repoRootOpt = takeOption(args, ['--repo-root', '--repo', '-C']);
+    rejectUnknownOptions(args, ['viz', 'check']);
+    const pos = rest(args);
+    if (pos.length !== 1) usageError(['viz', 'check']);
+    const spec = readVizJsonInput(pos[0], cwd);
+    const repoRoot = repoRootOpt ? absolutePath(repoRootOpt, cwd) : undefined;
+    const viz = await loadVizModule(loadViz);
+    const result = await viz.checkViz(spec, repoRoot ? { repoRoot } : {});
+    if (!result?.ok) {
+      throw new CliError('viz_check_failed', formatVizCheckErrorSummary(result), {
+        data: result,
+        nextSteps: collectVizHints(result),
+        exitCode: 1,
+      });
+    }
+    writeOut(formatCliSuccess(result, {
+      json,
+      warnings: formatVizWarnings(result.warnings),
+      formatText: formatVizCheckText,
+    }));
+    return;
+  }
+
+  if (sub === 'build') {
+    const outOpt = takeOption(args, ['-o', '--out']);
+    const repoRootOpt = takeOption(args, ['--repo-root', '--repo', '-C']);
+    const open = takeOption(args, ['--open'], { flag: true });
+    const background = takeOption(args, ['--background', '-b'], { flag: true });
+    const explicitPane = takeOption(args, ['--pane', '-t']);
+    const replaces = takeOption(args, ['--replaces']);
+    rejectUnknownOptions(args, ['viz', 'build']);
+    const pos = rest(args);
+    if (pos.length !== 1) usageError(['viz', 'build']);
+    const spec = readVizJsonInput(pos[0], cwd);
+    const repoRoot = repoRootOpt ? absolutePath(repoRootOpt, cwd) : undefined;
+    const draftCwd = repoRoot || cwd;
+    const resolvedOut = await resolveVizOutputPath({ outOpt, spec, irFile: pos[0], client, cwd, draftCwd, platform });
+    const viz = await loadVizModule(loadViz);
+    const built = await viz.buildViz(spec, {
+      ...(repoRoot ? { repoRoot } : {}),
+      outputPath: resolvedOut.outputPath,
+    });
+    if (!built?.ok) {
+      const checkData = built?.check || built;
+      throw new CliError('viz_build_failed', formatVizCheckErrorSummary(checkData), {
+        data: built,
+        nextSteps: collectVizHints(checkData),
+        exitCode: 1,
+      });
+    }
+    const finalOutputPath = built.outputPath || resolvedOut.outputPath;
+    let opened = null;
+    if (open || background) {
+      opened = await openFileInDock({
+        targetPath: resolvedOut.openPath || finalOutputPath,
+        background,
+        replaces,
+        explicitPane,
+        client,
+        env,
+        pid,
+        cwd,
+        scriptPath,
+      });
+    }
+    const payload = {
+      kind: built.kind || spec.type || 'diagram',
+      outputPath: finalOutputPath,
+      pathSource: resolvedOut.source,
+      ...(typeof built.html === 'string' ? { bytes: Buffer.byteLength(built.html, 'utf8') } : {}),
+      ...(built.check?.stats ? { stats: built.check.stats } : {}),
+      ...(built.provenance || built.check?.provenance ? { provenance: built.provenance || built.check.provenance } : {}),
+      ...(opened ? { opened } : {}),
+    };
+    writeOut(formatCliSuccess(payload, {
+      json,
+      warnings: formatVizWarnings(built.check?.warnings),
+      formatText: (d) => {
+        const base = `built ${d.kind} -> ${d.outputPath}${d.bytes ? ` (${(d.bytes / 1024).toFixed(1)} KB)` : ''}`;
+        if (d.opened) {
+          return `${base}\nrequested ${d.opened.path || d.outputPath} (side panel, window ${d.opened.windowId || ''}${d.opened.paneId ? `, pane ${d.opened.paneId}` : ''})`;
+        }
+        return base;
+      },
+    }));
+    return;
+  }
+
+  if (sub === 'export') {
+    const outOpt = takeOption(args, ['-o', '--out']);
+    const theme = takeOption(args, ['--theme']) || 'auto';
+    const formatOpt = takeOption(args, ['--format']);
+    rejectUnknownOptions(args, ['viz', 'export']);
+    const pos = rest(args);
+    if (pos.length !== 1 || !outOpt) usageError(['viz', 'export']);
+    if (!['auto', 'light', 'dark'].includes(theme)) {
+      throw new CliError('invalid_argument', '--theme must be auto|light|dark', { exitCode: 2 });
+    }
+    const outputPath = absolutePath(outOpt, cwd);
+    const format = String(formatOpt || extname(outputPath).slice(1)).toLowerCase();
+    if (format !== 'svg' && format !== 'png') {
+      throw new CliError('invalid_argument', 'Output file must end with .svg or .png (or pass --format svg|png)', { exitCode: 2 });
+    }
+    const rawInput = readVizTextInput(pos[0], cwd);
+    const input = (/\.html?$/i.test(pos[0]) || rawInput.trimStart().startsWith('<'))
+      ? rawInput
+      : (() => {
+        let parsed;
+        try {
+          parsed = JSON.parse(rawInput);
+        } catch (error) {
+          throw new CliError('invalid_argument', `Invalid JSON in "${pos[0]}": ${error?.message || error}`, {
+            data: { file: pos[0] },
+            exitCode: 2,
+          });
+        }
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new CliError('invalid_argument', `Visualization input in "${pos[0]}" must be HTML or a JSON object`, {
+            data: { file: pos[0] },
+            exitCode: 2,
+          });
+        }
+        return parsed;
+      })();
+    mkdirSync(dirname(outputPath), { recursive: true });
+    const viz = await loadVizModule(loadViz);
+    const result = await viz.exportViz(input, { format, theme, outputPath });
+    if (!result?.ok) {
+      throw new CliError(result?.code || 'viz_export_failed', result?.message || result?.error || 'Export failed', {
+        data: result,
+        nextSteps: result?.hint ? [result.hint] : [],
+        exitCode: 1,
+      });
+    }
+    const payload = {
+      format: result.format || format,
+      theme,
+      outputPath: result.outputPath || outputPath,
+      ...(result.content != null ? { bytes: Buffer.byteLength(result.content) } : {}),
+    };
+    writeOut(formatCliSuccess(payload, {
+      json,
+      formatText: (d) => `exported ${d.format.toUpperCase()} (${d.theme}) -> ${d.outputPath}`,
+    }));
+    return;
+  }
+
+  usageError(['viz']);
 }
 
 async function cmdSplit({ args, client, serverId, json, writeOut, env, cwd, execTmux }) {
@@ -1915,6 +2489,21 @@ export async function runCli(argv, deps = {}) {
         return 0;
       case 'doc':
         await cmdDoc({ args: restArgs, client, json: jsonFlag, writeOut, cwd, platform });
+        return 0;
+      case 'viz':
+        await cmdViz({
+          args: restArgs,
+          client,
+          serverId,
+          json: jsonFlag,
+          writeOut,
+          env,
+          pid,
+          cwd,
+          platform,
+          scriptPath,
+          loadViz: deps.loadViz,
+        });
         return 0;
       case 'git':
         await cmdGit({ args: restArgs, client, json: jsonFlag, writeOut, env, pid, cwd, scriptPath });

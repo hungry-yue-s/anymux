@@ -4465,13 +4465,29 @@ var FilePreview = (function () {
     loading.textContent = '加载中…';
     body.appendChild(loading);
     modal.appendChild(body);
+    var tabServerId = (savedTab.source && savedTab.source.serverId) || (contextKey ? contextKey.split('\u0000')[0] : 'local');
+    var contextInst = contextKey ? (contextKey.split('\u0000')[1] || null) : null;
+    var tabSource = savedTab.source
+      ? Object.assign({}, savedTab.source)
+      : { serverId: tabServerId, paneId: savedTab.paneId || null };
+    var tabWs = window.AppShell && typeof window.AppShell.workspace === 'function'
+      ? window.AppShell.workspace(tabServerId)
+      : null;
+    var tabInstance = (tabSource && typeof tabSource.instanceId === 'string' && tabSource.instanceId)
+      || (_pendingPresentationInstance && _pendingPresentationInstance.serverId === tabServerId && _pendingPresentationInstance.instanceId)
+      || (typeof savedTab.serverInstance === 'string' && savedTab.serverInstance)
+      || (tabWs && typeof tabWs.instanceId === 'string' && tabWs.instanceId)
+      || (contextInst && contextInst !== '' ? contextInst : null)
+      || null;
+    if (tabInstance && !tabSource.instanceId) tabSource.instanceId = tabInstance;
     return {
       id: id,
       path: savedTab.path,
       modal: modal,
       currentFile: null,
       paneId: savedTab.paneId || null,
-      source: savedTab.source || { serverId: contextKey.split('\u0000')[0], paneId: savedTab.paneId || null },
+      source: tabSource,
+      serverInstance: tabInstance,
       dirContext: null,
       placementButton: null,
       maximizeButton: null,
@@ -5138,7 +5154,49 @@ var FilePreview = (function () {
       }
     });
 
+    body.__fpInitialInstances = _captureInitialServerInstances(title);
     return body;
+  }
+
+  var _pendingPresentationInstance = null;
+  function _captureInitialServerInstances(title) {
+    var map = Object.create(null);
+    var shell = window.AppShell;
+    if (shell && typeof shell.workspace === 'function') {
+      var activeId = _activeServerId();
+      var candidates = ['local'];
+      if (activeId && candidates.indexOf(activeId) === -1) candidates.push(activeId);
+      if (typeof shell.servers === 'function') {
+        try {
+          var list = shell.servers() || [];
+          for (var i = 0; i < list.length; i++) {
+            var sid = list[i] && list[i].id;
+            if (sid && candidates.indexOf(sid) === -1) candidates.push(sid);
+          }
+        } catch (_) { /* ignore */ }
+      }
+      for (var c = 0; c < candidates.length; c++) {
+        try {
+          var ws = shell.workspace(candidates[c]);
+          if (ws && typeof ws.instanceId === 'string' && ws.instanceId) {
+            map[candidates[c]] = ws.instanceId;
+          }
+        } catch (_) { /* ignore */ }
+      }
+    }
+    if (_pendingPresentationInstance && _pendingPresentationInstance.serverId && _pendingPresentationInstance.instanceId) {
+      map[_pendingPresentationInstance.serverId] = _pendingPresentationInstance.instanceId;
+    }
+    if (title && Array.isArray(_dockTabs)) {
+      for (var d = 0; d < _dockTabs.length; d++) {
+        var dt = _dockTabs[d];
+        if (dt && dt.hydrating && dt.path === title && typeof dt.serverInstance === 'string' && dt.serverInstance) {
+          var dtServerId = (dt.source && dt.source.serverId) || _activeServerId(dt.source);
+          map[dtServerId] = dt.serverInstance;
+        }
+      }
+    }
+    return map;
   }
 
   function _btn(text, label, onclick) {
@@ -5622,7 +5680,9 @@ var FilePreview = (function () {
   function _prepareMermaid(container) {
     var svg = container.querySelector('svg');
     if (!svg) return false;
-    _adaptMermaidPalette(svg);
+    if (!container.hasAttribute('data-fp-beautiful-mermaid')) {
+      _adaptMermaidPalette(svg);
+    }
     var viewBox = (svg.getAttribute('viewBox') || '').trim().split(/[ ,]+/).map(Number);
     var width = viewBox.length === 4 && viewBox[2] > 0 ? viewBox[2]
       : parseFloat(svg.getAttribute('width')) || 800;
@@ -6236,10 +6296,15 @@ var FilePreview = (function () {
 
   function _refreshMermaidTheme() {
     _dockCache.forEach(function (entry) { entry.needsThemeSync = true; });
+    if (window.AnymuxBeautifulMermaid && typeof window.AnymuxBeautifulMermaid.syncThemeVars === 'function') {
+      window.AnymuxBeautifulMermaid.syncThemeVars(document);
+    }
     if (!window.mermaid || typeof window.mermaid.render !== 'function') {
       return Promise.resolve([]);
     }
-    var embeds = Array.prototype.slice.call(document.querySelectorAll('.fp-mermaid-embed'));
+    var embeds = Array.prototype.slice.call(document.querySelectorAll('.fp-mermaid-embed')).filter(function (container) {
+      return !container.hasAttribute('data-fp-beautiful-mermaid');
+    });
     if (embeds.length === 0) return Promise.resolve([]);
 
     var generation = ++_mermaidThemeGeneration;
@@ -11181,21 +11246,11 @@ var FilePreview = (function () {
       return readyPromise;
     }
 
-    function pump() {
-      if (running || !wrap.__fpMarkdownLive || queue.length === 0) return;
-      running = true;
-      ensureReady()
+    function renderWithCdnMermaid(block) {
+      return ensureReady()
         .then(function (live) {
-          if (!live || !wrap.__fpMarkdownLive || queue.length === 0) {
-            running = false;
-            return;
-          }
-          var block = queue.shift();
-          if (!block || !block.parentElement || !wrap.contains(block)) {
-            running = false;
-            pump();
-            return;
-          }
+          if (!live || !wrap.__fpMarkdownLive) return;
+          if (!block || !block.parentElement || !wrap.contains(block)) return;
           var code = block.textContent;
           var idx = diagramSeq++;
           var container = document.createElement('div');
@@ -11225,15 +11280,52 @@ var FilePreview = (function () {
               box.appendChild(msg);
               box.appendChild(p);
               container.replaceWith(box);
-            })
-            .finally(function () {
-              running = false;
-              if (wrap.__fpMarkdownLive) pump();
             });
         })
-        .catch(function () {
-          running = false;
+        .catch(function () {});
+    }
+
+    function pump() {
+      if (running || !wrap.__fpMarkdownLive || queue.length === 0) return;
+      var block = queue.shift();
+      if (!block || !block.parentElement || !wrap.contains(block)) {
+        pump();
+        return;
+      }
+      running = true;
+      var code = block.textContent;
+      var bm = window.AnymuxBeautifulMermaid;
+      var task;
+      if (bm && typeof bm.isSupported === 'function' && typeof bm.render === 'function' && bm.isSupported(code)) {
+        var ready = typeof bm.ensureLoaded === 'function' ? bm.ensureLoaded(_loadScript) : Promise.resolve(true);
+        task = Promise.resolve(ready).then(function (loaded) {
+          if (!wrap.__fpMarkdownLive) return;
+          if (!block || !block.parentElement || !wrap.contains(block)) return;
+          if (loaded) {
+            var svg = bm.render(code);
+            if (typeof svg === 'string' && svg) {
+              var idx = diagramSeq++;
+              var container = document.createElement('div');
+              container.className = 'mermaid';
+              container.__fpMermaidSource = code;
+              container.setAttribute('data-fp-beautiful-mermaid', '1');
+              container.setAttribute('data-fp-export-name', 'mermaid-diagram-' + (idx + 1) + '.png');
+              block.parentElement.replaceWith(container);
+              container.innerHTML = svg;
+              _prepareMermaid(container);
+              _installMermaidInteractions(container);
+              return;
+            }
+          }
+          return renderWithCdnMermaid(block);
         });
+      } else {
+        task = renderWithCdnMermaid(block);
+      }
+      Promise.resolve(task).finally(function () {
+        running = false;
+        if (wrap.__fpMarkdownLive) pump();
+      });
     }
 
     function enqueue(block) {
@@ -14476,6 +14568,30 @@ var FilePreview = (function () {
   }
 
   function _decorate(body, file, source) {
+    if (body && file && file.absPath && window.PanelPresentation && typeof window.PanelPresentation.registerContext === 'function') {
+      _initPresentationBridgeHandlers();
+      var presFrame = body.querySelector('.fp-html-wrap iframe');
+      if (presFrame) {
+        var presSource = source || _currentSource;
+        var presPaneId = presSource ? presSource.paneId : _currentPaneId;
+        var presServerId = _activeServerId(presSource);
+        var initialInstances = body.__fpInitialInstances || null;
+        var presModal = body.closest ? body.closest('.fp-modal') : null;
+        var ownerTab = Array.isArray(_dockTabs) ? _dockTabs.find(function (t) {
+          return t && !t.block && ((presModal && t.modal === presModal) || (t.hydrating && t.path === file.absPath));
+        }) : null;
+        var presInstance = (presSource && typeof presSource.instanceId === 'string' && presSource.instanceId)
+          || (initialInstances && typeof initialInstances[presServerId] === 'string' && initialInstances[presServerId])
+          || (ownerTab && typeof ownerTab.serverInstance === 'string' && ownerTab.serverInstance)
+          || null;
+        window.PanelPresentation.registerContext(presFrame, {
+          filePath: file.absPath,
+          paneId: presPaneId,
+          source: presSource,
+          serverInstance: presInstance,
+        });
+      }
+    }
     if (!_decorators.length || !body) return;
     var modal = body.closest ? body.closest('.fp-modal') : null;
     if (!modal) return;
@@ -15483,6 +15599,98 @@ var FilePreview = (function () {
     window.addEventListener('resize', _handleDockViewportChange);
     window.addEventListener('orientationchange', _handleDockViewportChange);
     window.addEventListener('anymux:mobile-viewport-changed', _handleDockViewportChange);
+    _initPresentationBridgeHandlers();
+  }
+
+  var _presentationBridgeWired = false;
+  function _initPresentationBridgeHandlers() {
+    if (_presentationBridgeWired) return;
+    if (!window.PanelPresentation || typeof window.PanelPresentation.setActionHandlers !== 'function') return;
+    _presentationBridgeWired = true;
+    window.PanelPresentation.setActionHandlers({
+      openSource: function (resolvedPath, ctx, opts) {
+        var sid = (ctx.source && ctx.source.serverId) || _activeServerId(ctx.source);
+        var nextSource = ctx.serverInstance
+          ? Object.assign({ serverId: sid, paneId: ctx.paneId }, ctx.source || {}, { instanceId: ctx.serverInstance })
+          : ctx.source;
+        var prevPending = _pendingPresentationInstance;
+        _pendingPresentationInstance = ctx.serverInstance ? { serverId: sid, instanceId: ctx.serverInstance } : null;
+        try {
+          openFile(resolvedPath, ctx.paneId, {
+            lineRef: opts && opts.lineRef != null ? opts.lineRef : null,
+            source: nextSource,
+          });
+        } finally {
+          _pendingPresentationInstance = prevPending;
+        }
+      },
+      openSibling: function (resolvedPath, ctx, opts) {
+        var fragment = opts && opts.fragment ? opts.fragment : null;
+        var sid = (ctx.source && ctx.source.serverId) || _activeServerId(ctx.source);
+        var nextSource = ctx.serverInstance
+          ? Object.assign({ serverId: sid, paneId: ctx.paneId }, ctx.source || {}, { instanceId: ctx.serverInstance })
+          : ctx.source;
+        var prevPending = _pendingPresentationInstance;
+        _pendingPresentationInstance = ctx.serverInstance ? { serverId: sid, instanceId: ctx.serverInstance } : null;
+        var opened;
+        try {
+          opened = openDocked(resolvedPath, ctx.paneId, {
+            activate: true,
+            fragment: fragment,
+            source: nextSource,
+          });
+        } finally {
+          _pendingPresentationInstance = prevPending;
+        }
+        return Promise.resolve(opened).then(function (status) {
+          if (status === 'busy' || status === 'unavailable') {
+            var prev2 = _pendingPresentationInstance;
+            _pendingPresentationInstance = ctx.serverInstance ? { serverId: sid, instanceId: ctx.serverInstance } : null;
+            try {
+              return openFile(resolvedPath, ctx.paneId, {
+                markdownFragment: fragment,
+                source: nextSource,
+              });
+            } finally {
+              _pendingPresentationInstance = prev2;
+            }
+          }
+          return status;
+        });
+      },
+      prefillTerminal: function (text, ctx) {
+        var serverId = (ctx.source && ctx.source.serverId) || _activeServerId(ctx.source);
+        var api = window.Blocks && window.Blocks.ui && typeof window.Blocks.ui.client === 'function'
+          ? window.Blocks.ui.client(serverId)
+          : null;
+        var notify = function (msg, isError) {
+          if (window.Blocks && window.Blocks.ui && typeof window.Blocks.ui.toast === 'function') {
+            window.Blocks.ui.toast(msg, { error: !!isError });
+          }
+        };
+        var replyBody = { paneId: ctx.paneId, text: text };
+        if (ctx && typeof ctx.serverInstance === 'string' && ctx.serverInstance) {
+          replyBody.serverInstance = ctx.serverInstance;
+        }
+        var req = api
+          ? api.send('POST', '/api/agent-docs/reply', replyBody)
+          : fetch(_machine(ctx.source) + '/api/agent-docs/reply', {
+              method: 'POST',
+              headers: Object.assign({ 'Content-Type': 'application/json' }, typeof Auth !== 'undefined' ? Auth.headers() : {}),
+              body: JSON.stringify(replyBody),
+              cache: 'no-store',
+            }).then(function (r) {
+              if (!r || !r.ok) return Promise.reject(new Error('请求失败'));
+              return r.json();
+            });
+        Promise.resolve(req).then(function () {
+          notify('已填入终端，确认后按回车发送', false);
+        }, function (err) {
+          var msg = (err && typeof err.message === 'string' && err.message.trim()) ? err.message.trim() : '请稍后重试';
+          notify('没能填入窗格：' + msg, true);
+        });
+      },
+    });
   }
 
   function applyServerWindow(serverId, instanceId, windowId, winState) {

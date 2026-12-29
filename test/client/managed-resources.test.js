@@ -24,7 +24,7 @@ describe('managed-resources destructive confirmations', () => {
           })),
           skills: [
             ...['universal', 'codex', 'claude', 'qoder', 'dsh', 'gemini'].map((target) => ({
-              name: 'agent-docs', target, path: '/skills/' + target + '/agent-docs', status: 'managed',
+              name: 'anymux-view', target, path: '/skills/' + target + '/anymux-view', status: 'managed',
             })),
             ...['universal', 'codex', 'claude', 'qoder', 'dsh', 'gemini'].map((target) => ({
               name: 'anymux', target, path: '/skills/' + target + '/anymux', status: 'managed',
@@ -54,12 +54,13 @@ describe('managed-resources destructive confirmations', () => {
     expect(win.showConfirm).toHaveBeenCalledTimes(1);
     expect(win.Api.post).not.toHaveBeenCalled();
 
-    // 2. 从全部 Agent 移除 (agent-docs)
-    const docsRemoveBtn = root.querySelector('[data-name="agent-docs"][data-target="all"][data-managed="docs-uninstall"]');
+    // 2. 从全部 Agent 移除 (anymux-view)
+    const docsRemoveBtn = root.querySelector('[data-name="anymux-view"][data-target="all"][data-managed="docs-uninstall"]');
     expect(docsRemoveBtn).not.toBeNull();
     docsRemoveBtn.click();
     await new Promise((r) => setTimeout(r, 10));
     expect(win.showConfirm).toHaveBeenCalledTimes(2);
+    expect(win.showConfirm.mock.calls[1][0].message).toContain('anymux-view');
     expect(win.Api.post).not.toHaveBeenCalled();
 
     // 3. 全部移除 (hooks)

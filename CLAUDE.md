@@ -206,7 +206,7 @@ Git、浏览器等工具 block 与文件共用这个分窗（同一个标签条�
 - 来源栏使用来源服务器工作区中的 pane `label`、真实 `index`（tmux `pane_index`）和 `command`，显示与 tmux 边框一致的 `[标签] 序号:应用名`；无标签时省略方括号，缺失序号时不从 `%ID` 或数组下标推算，不向用户显示内部 pane ID。
 - 同文件标签收到明确的打开请求时，更新来源窗格、回复目标和持久化信息，保留正文、滚动位置及焦点。旧来源的异步文档信息不得覆盖新来源。文档扫描发现多个同项目窗格时，不把第一个当作作者；候选只在同一个窗口时可加入该窗口侧栏，但不提供猜测的回复目标，候选跨窗口时等明确打开请求。没有明确窗格的扫描事件不能覆盖已有明确来源。
 
-完整说明见 [docs/agent-docs.md](docs/agent-docs.md)。Agent 写的长文档在终端旁的分窗里打开，用户边看边对话；适用于 Claude、Codex、Qoder、DeepSeek Harness 等任何会写文件的 agent。
+完整说明见 [docs/anymux-view.md](docs/anymux-view.md)（兼容入口 [docs/agent-docs.md](docs/agent-docs.md)）。Agent 写的长文档、交互图表（`anymux viz`）与按需讲解页在终端旁的分窗里打开，用户边看边对话；适用于 Claude、Codex、Qoder、DeepSeek Harness 等任何会写文件的 agent。
 
 - 预览提醒和通知历史按服务器、tmux 实例、窗口、类型和完整路径合并：同仓库 Git 只保留最近一次提交入口，同文件只保留一条并更新查看位置；旧重复记录在恢复时合并。同一提交重放不重新提醒，文件重新打开可更新提醒；较早的异步打开不能把后到的文件提醒标成已读。不同 worktree 路径分别保留。
 
@@ -221,4 +221,4 @@ Git、浏览器等工具 block 与文件共用这个分窗（同一个标签条�
 - **skill 自己的文档目录不动。** superpowers 的 `docs/superpowers/…`、`.superpowers/sdd/…/progress.md` 原样打开，不移动、不加面板元数据；只有 `.anymux/docs/` 草稿读 front matter 里的 `anymux:` 建议。
 - **草稿不进 git，也不碰项目文件。** `anymux doc path` 只往仓库自己的 `info/exclude` 加 `/.anymux/`（linked worktree 用共享的那份），不改 `.gitignore`；项目在预览根外时放到应用数据目录；不在预览根之外写任何东西。
 - **往窗格填字从不回车。** `/api/agent-docs/reply` 只填一行（`send-keys -l`，拒绝控制字符和以 `-` 开头的文本；窗格在复制模式时拒绝，否则按键会变成复制模式的命令），只接受页面的同源请求。agent 可能正显示权限菜单，回车可能答错，由用户在终端里发送。
-- **全局指令只改带标记的一段。** 管理中心写入各 agent 的 `CLAUDE.md` / `AGENTS.md` 时只增删 `<!-- >>> anymux agent-docs >>> -->` 标记之间的内容，改前备份；标记损坏就报错、不覆盖。规则里的命令是 `node "<仓库>/bin/anymux.mjs"`，因为安装脚本不把 `anymux` 放进 PATH。
+- **全局指令只改带标记的一段。** 管理中心写入各 agent 的 `CLAUDE.md` / `AGENTS.md` 时只增删 `<!-- >>> anymux anymux-view >>> -->`（兼容原地迁移旧标记 `<!-- >>> anymux agent-docs >>> -->`）之间的内容，改前备份；标记损坏或新旧混杂就报错、不覆盖。规则里的命令是 `node "<仓库>/bin/anymux.mjs"`，因为安装脚本不把 `anymux` 放进 PATH。

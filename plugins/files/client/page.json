@@ -7,6 +7,7 @@
   ],
   "body": [
     { "order": 160, "script": "/js/panel-presentation.js" },
+    { "order": 161, "script": "/js/beautiful-mermaid-adapter.js" },
     { "order": 170, "script": "/js/file-preview.js?v=52" },
     { "order": 190, "script": "/js/file-blocks.js" },
     { "order": 404, "script": "/js/files-commands.js" }

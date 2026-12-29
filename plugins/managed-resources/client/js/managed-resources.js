@@ -108,7 +108,7 @@
     if (action === 'docs-uninstall' && target.dataset.target === 'all') {
       return {
         title: '从全部 Agent 移除',
-        message: '将从全部已托管 Agent 移除 agent-docs 技能与全局指令规则。',
+        message: '将从全部已托管 Agent 移除 anymux-view 技能与全局指令规则。',
         confirmText: '全部移除',
         danger: true,
       };
@@ -251,11 +251,11 @@
   const ruleStates = { managed: '已安装', outdated: '可更新', conflict: '标记异常', not_installed: '未安装' };
 
   /**
-   * The agent-docs skill (across 6 targets) and its marked global instructions
+   * The anymux-view skill (across 6 targets) and its marked global instructions
    * rule (across 4 supported instruction files: Codex, Claude, Qoder, DSH).
    */
   function docsSection(resources) {
-    const skills = resources.skills.filter((skill) => skill.name === 'agent-docs');
+    const skills = resources.skills.filter((skill) => skill.name === 'anymux-view');
     const rules = resources.instructions || [];
     if (!skills.length && !rules.length) return '';
     const ruleByTarget = Object.fromEntries(rules.map((r) => [r.target, r]));
@@ -288,7 +288,7 @@
         + badge('规则 ' + (ruleStates[rule.status] || rule.status), statusTone(rule.status)) + '</div>'
         + '<small class="mono">' + esc(skill.path) + '</small>'
         + '<small class="mono">' + esc(rule.path) + '</small></div>'
-        + button(label, done ? 'docs-uninstall' : 'docs-install', 'data-name="agent-docs" data-target="' + esc(rule.target) + '"' + (pairedBlocked(rule.target) ? ' disabled' : ''), done ? 'danger' : '') + '</div>';
+        + button(label, done ? 'docs-uninstall' : 'docs-install', 'data-name="anymux-view" data-target="' + esc(rule.target) + '"' + (pairedBlocked(rule.target) ? ' disabled' : ''), done ? 'danger' : '') + '</div>';
     }).join('');
 
     const extraRows = skillOnlyTargets.map((target) => {
@@ -298,16 +298,16 @@
         + '<div class="managed-skill-head"><strong>' + esc(agentName(target)) + '</strong>'
         + badge(skillStates[skill.status] || skill.status, statusTone(skill.status)) + '</div>'
         + '<small class="mono">' + esc(skill.path) + '</small></div>'
-        + button(skillActionLabel(skill.status), skillActionName(skill.status), 'data-name="agent-docs" data-target="' + esc(target) + '"' + (skill.status === 'conflict' ? ' disabled' : ''), skillActionVariant(skill.status)) + '</div>';
+        + button(skillActionLabel(skill.status), skillActionName(skill.status), 'data-name="anymux-view" data-target="' + esc(target) + '"' + (skill.status === 'conflict' ? ' disabled' : ''), skillActionVariant(skill.status)) + '</div>';
     }).join('');
 
-    return '<div class="section"><div class="section-head"><h3>Agent 文档分窗与主题适配</h3></div><div class="ms-card managed-card">'
-      + '<p>管理右侧分窗文档、HTML 主题适配与全局常驻规则（写入前自动备份，新会话生效）。</p>'
+    return '<div class="section"><div class="section-head"><h3>Anymux 视图与可视化（文档 · 图表 · 主题适配）</h3></div><div class="ms-card managed-card">'
+      + '<p>管理右侧分窗文档、10 类交互架构图、结构化讲解页、HTML 主题适配与全局常驻规则（写入前自动备份，自动迁移旧版 agent-docs，新会话生效）。</p>'
       + (resources.cli ? '<p class="managed-skill-meta">命令：<span class="mono">' + esc(resources.cli) + '</span></p>' : '')
       + '<div class="managed-actions">' + button(
         allInstalled ? '从全部 Agent 移除' : '为全部 Agent 安装 / 更新',
         allInstalled ? 'docs-uninstall' : 'docs-install',
-        'data-name="agent-docs" data-target="all"' + (anyBlocked ? ' disabled' : ''),
+        'data-name="anymux-view" data-target="all"' + (anyBlocked ? ' disabled' : ''),
         allInstalled ? 'danger' : '',
       ) + '</div>'
       + pairedRows + extraRows + '</div></div>';
@@ -376,7 +376,7 @@
 
   async function runDocs(action, target) {
     const verb = action === 'docs-install' ? 'install' : 'uninstall';
-    await global.Api.post(api + '/skills/agent-docs/' + target + '/' + verb);
+    await global.Api.post(api + '/skills/anymux-view/' + target + '/' + verb);
     await global.Api.post(api + '/instructions/' + target + '/' + verb);
   }
 

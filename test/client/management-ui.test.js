@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import { loadSlots } from '../helpers/slots.js';
 
-it('offers unified agent-docs card (4 paired + 2 skill-only) and anymux card with outdated/conflict handling', async () => {
+it('offers unified anymux-view card (4 paired + 2 skill-only) and anymux card with outdated/conflict handling', async () => {
   const dom = new JSDOM('<div id="root"></div>', { runScripts: 'outside-only', url: 'http://localhost' });
   const win = dom.window;
   let installed = false;
@@ -19,9 +19,9 @@ it('offers unified agent-docs card (4 paired + 2 skill-only) and anymux card wit
       })),
       skills: [
         ...['universal', 'codex', 'claude', 'qoder', 'dsh', 'gemini'].map((target) => ({
-          name: 'agent-docs',
+          name: 'anymux-view',
           target,
-          path: '/skills/' + target + '/agent-docs',
+          path: '/skills/' + target + '/anymux-view',
           status: installed ? 'managed' : 'not_installed',
         })),
         ...['universal', 'codex', 'claude', 'qoder', 'dsh', 'gemini'].map((target) => ({
@@ -33,7 +33,7 @@ it('offers unified agent-docs card (4 paired + 2 skill-only) and anymux card wit
       ],
     }),
     post: vi.fn(async (path) => {
-      if (path.startsWith('/api/managed-resources/skills/agent-docs/')) installed = true;
+      if (path.startsWith('/api/managed-resources/skills/anymux-view/')) installed = true;
       if (path === '/api/managed-resources/skills/anymux/codex/install') anymuxCodexStatus = 'managed';
     }),
   };
@@ -43,7 +43,7 @@ it('offers unified agent-docs card (4 paired + 2 skill-only) and anymux card wit
 
   // Only the two unified skill cards appear (no standalone presentation card) and no redundant intro blurb
   expect(root.querySelector('.intro p')).toBeNull();
-  expect(root.textContent).toContain('Agent 文档分窗与主题适配');
+  expect(root.textContent).toContain('Anymux 视图与可视化（文档 · 图表 · 主题适配）');
   expect(root.textContent).toContain('AnyMux 技能');
   expect(root.textContent).not.toContain('信息呈现网页');
 
@@ -51,12 +51,12 @@ it('offers unified agent-docs card (4 paired + 2 skill-only) and anymux card wit
   const reads = () => win.Api.get.mock.calls.filter(([path]) => path === '/api/managed-resources').length;
   expect(reads()).toBe(1);
 
-  // Paired bulk action triggers /skills/agent-docs/all/install then /instructions/all/install
-  const docsAllBtn = root.querySelector('[data-name="agent-docs"][data-target="all"][data-managed="docs-install"]');
+  // Paired bulk action triggers /skills/anymux-view/all/install then /instructions/all/install
+  const docsAllBtn = root.querySelector('[data-name="anymux-view"][data-target="all"][data-managed="docs-install"]');
   expect(docsAllBtn).not.toBeNull();
   docsAllBtn.click();
-  await vi.waitFor(() => expect(root.querySelector('[data-name="agent-docs"][data-target="all"]').textContent).toBe('从全部 Agent 移除'));
-  expect(win.Api.post).toHaveBeenCalledWith('/api/managed-resources/skills/agent-docs/all/install');
+  await vi.waitFor(() => expect(root.querySelector('[data-name="anymux-view"][data-target="all"]').textContent).toBe('从全部 Agent 移除'));
+  expect(win.Api.post).toHaveBeenCalledWith('/api/managed-resources/skills/anymux-view/all/install');
   expect(win.Api.post).toHaveBeenCalledWith('/api/managed-resources/instructions/all/install');
 
   // Outdated skill button renders 更新 (not disabled) and posts skill-install
@@ -68,9 +68,9 @@ it('offers unified agent-docs card (4 paired + 2 skill-only) and anymux card wit
 
   // Failure refreshes real state back onto page
   win.Api.post.mockImplementation(async () => { installed = false; throw new Error('Filesystem unavailable'); });
-  root.querySelector('[data-name="agent-docs"][data-target="all"]').click();
+  root.querySelector('[data-name="anymux-view"][data-target="all"]').click();
   await vi.waitFor(() => expect(root.querySelector('#managed-feedback').textContent).toBe('Filesystem unavailable'));
-  expect(root.querySelector('[data-name="agent-docs"][data-target="all"]').textContent).toBe('为全部 Agent 安装 / 更新');
+  expect(root.querySelector('[data-name="anymux-view"][data-target="all"]').textContent).toBe('为全部 Agent 安装 / 更新');
   dom.window.close();
 });
 
@@ -105,7 +105,7 @@ it('installs a plugin from the management page and disables buttons for conflict
       instructions: [{ target: 'codex', path: '/rules/codex', status: 'not_installed' }],
       skills: [
         { name: 'anymux', target: 'codex', path: '/skills/anymux', status: 'conflict' },
-        { name: 'agent-docs', target: 'codex', path: '/skills/agent-docs', status: 'conflict' },
+        { name: 'anymux-view', target: 'codex', path: '/skills/anymux-view', status: 'conflict' },
       ],
     }),
     post: vi.fn(async () => { installed = true; return { installed: true }; }),
@@ -116,8 +116,8 @@ it('installs a plugin from the management page and disables buttons for conflict
   expect(root.querySelector('[data-managed="plugin-install"]').disabled).toBeFalsy();
   expect(root.querySelector('[data-name="anymux"][data-target="codex"]').disabled).toBe(true);
   expect(root.querySelector('[data-name="anymux"][data-target="all"]').disabled).toBe(true);
-  expect(root.querySelector('[data-name="agent-docs"][data-target="codex"]').disabled).toBe(true);
-  expect(root.querySelector('[data-name="agent-docs"][data-target="all"]').disabled).toBe(true);
+  expect(root.querySelector('[data-name="anymux-view"][data-target="codex"]').disabled).toBe(true);
+  expect(root.querySelector('[data-name="anymux-view"][data-target="all"]').disabled).toBe(true);
   root.querySelector('[data-managed="plugin-install"]').click();
   await vi.waitFor(() => expect(root.querySelector('[data-managed="plugin-disable"]')).not.toBeNull());
   expect(win.Api.post).toHaveBeenCalledWith('/api/plugins/tmux-agent/install');

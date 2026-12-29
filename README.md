@@ -94,7 +94,7 @@
 
 方案和设计会在右侧自动打开，不抢键盘焦点；划词就能加批注或引用回终端——**只填字，不替你回车**。切到内置 Git 工作台，直接看多分支拓扑图与 Diff。
 
-[Agent 文档分窗 →](docs/agent-docs.md) · [文件预览 →](docs/file-preview.md)
+[Anymux 视图与可视化 →](docs/anymux-view.md) · [文件预览 →](docs/file-preview.md)
 
 </td>
 <td width="54%" valign="middle">
@@ -249,7 +249,7 @@ git submodule update --init --recursive
 ./scripts/install-service.sh install          # 加 TLS_AUTO=1 开启局域网 HTTPS
 ```
 
-按需安装 Agent 通知 hooks 与内置 skills（`anymux` + `agent-docs`），也可在**设置 → 管理中心**可视化管理：
+按需安装 Agent 通知 hooks 与内置 skills（`anymux` + `anymux-view`），也可在**设置 → 管理中心**可视化管理：
 
 ```bash
 node scripts/install-agent-hooks.js all
@@ -345,7 +345,7 @@ DHCP 更换 IP 会导致浏览器 origin 变化并丢失登录态。项目提供
 | [架构：Hub 与 Node](docs/architecture.md) | `/n/:serverId` 转发、SFTP 配对、SSH 隧道、固定证书与改名兼容 |
 | [原生工作台设计](docs/local-workbench-design.md) | 空间工作台契约与多路复用传输 |
 | [管理中心](docs/management.md) | 托管 tmux、会话保护、`tmux-agent` HTTP MCP 与 skills |
-| [Agent 文档分窗](docs/agent-docs.md) | 侧栏文档自动发现、划词批注与 `git show` 预览 |
+| [Anymux 视图与可视化](docs/anymux-view.md) | 侧栏文档、10 类 `anymux viz` 交互图表、按需讲解页、划词批注与 `git show` 预览 |
 | [Agent 自动提示](docs/agent-notifications.md) | 生命周期 hook 安装、token 与去重规则 |
 | [服务安装与会话恢复](docs/service-install.md) | systemd / launchd、TLS、vendored tmux 与 `tmux-resurrect` |
 

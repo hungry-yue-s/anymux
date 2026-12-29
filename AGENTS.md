@@ -13,7 +13,7 @@
 
 ## 文档放置
 
-写给人看的长内容（方案、设计、调研、评审、计划）按下表放，细则见 [skills/agent-docs](skills/agent-docs/SKILL.md)。表里没有的类型先写草稿，定稿后按 skill 的规则决定或先问用户。
+写给人看的长内容（方案、设计、调研、评审、计划）按下表放，细则见 [skills/anymux-view](skills/anymux-view/SKILL.md)（`--reference docs`）。表里没有的类型先写草稿，定稿后按 skill 的规则决定或先问用户。
 
 | 类型 | 位置 | 放进项目 |
 |---|---|---|

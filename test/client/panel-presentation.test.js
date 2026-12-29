@@ -1,11 +1,14 @@
 import { repoPath } from '../../lib/paths.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 
 const engine = readFileSync('plugins/files/client/js/panel-presentation.js', 'utf8');
 const themes = readFileSync('plugins/ui/client/js/theme.js', 'utf8');
-const example = readFileSync(repoPath('skills/agent-docs/assets/example.html'), 'utf8');
+const examplePath = existsSync(repoPath('skills/anymux-view/assets/example.html'))
+  ? repoPath('skills/anymux-view/assets/example.html')
+  : repoPath('skills/agent-docs/assets/example.html');
+const example = readFileSync(examplePath, 'utf8');
 const html = '<!doctype html><meta name="anymux-presentation" content="1">'
   + '<input value="initial"><details open><summary>Details</summary>Content</details>'
   + '<script>window.runs = (window.runs || 0) + 1;</script>';
@@ -77,7 +80,11 @@ describe('panel presentation protocol', () => {
     win.Theme.setTransparency(50);
     const exported = child(engine.snapshot(frame), win);
     expect(exported.PanelPresentation.getTheme().appearance).toEqual({ material: 'solid', transparency: 0, glassIntensity: 0 });
+    expect(exported.PanelPresentation.getTheme().capabilities).toEqual([]);
     expect(exported.document.documentElement.style.getPropertyValue('--pp-page-bg')).toBe(engine.getTheme().tokens['--pp-bg']);
+    const preparedSnapshot = child(engine.prepare(html, frame), win);
+    expect(preparedSnapshot.PanelPresentation.getTheme().appearance).toEqual({ material: 'solid', transparency: 0, glassIntensity: 0 });
+    expect(preparedSnapshot.PanelPresentation.getTheme().capabilities).toEqual([]);
   });
 
   it('keeps ordinary browser docks opaque even with stored native preferences', () => {
@@ -174,7 +181,7 @@ describe('panel presentation protocol', () => {
     const exported = child(engine.snapshot(frame), win);
     expect(exported.PanelPresentation.getTheme().themeId).toBe('misty-ink');
     expect(frame.__panelPresentationSource).toBe(html);
-    expect(Object.keys(engine.getTheme()).sort()).toEqual(['appearance', 'colorScheme', 'themeId', 'tokens', 'type', 'version']);
+    expect(Object.keys(engine.getTheme()).sort()).toEqual(['appearance', 'capabilities', 'colorScheme', 'themeId', 'tokens', 'type', 'version']);
     expect(Object.values(engine.getTheme().tokens).every((value) => /^#[\da-f]{6}$/i.test(value))).toBe(true);
   });
 

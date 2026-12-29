@@ -32,7 +32,7 @@ describe('bundled skills registry and capability gating', () => {
     const topics = await listBundledSkills();
     expect(topics.map((t) => t.name)).toEqual([
       'anymux',
-      'agent-docs',
+      'anymux-view',
     ]);
 
     const anymuxTopic = topics.find((t) => t.name === 'anymux');
@@ -53,15 +53,36 @@ describe('bundled skills registry and capability gating', () => {
     expect(orch.mode).toBe('reference');
     expect(orch.data.markdown).toContain('anymux worker start'.replace('anymux', 'ANYMUX'));
 
-    const docsTopic = topics.find((t) => t.name === 'agent-docs');
-    expect(docsTopic.hasGuide).toBe(false);
-    expect(docsTopic.references).toEqual(['html-theme', 'markdown-syntax']);
+    const viewTopic = topics.find((t) => t.name === 'anymux-view');
+    expect(viewTopic.hasGuide).toBe(true);
+    expect(viewTopic.references).toEqual(['diagrams', 'docs', 'explainer', 'markdown']);
 
-    const mdSyntax = await getBundledSkill({ name: 'agent-docs', reference: 'markdown-syntax' });
-    expect(mdSyntax.mode).toBe('reference');
-    expect(mdSyntax.data.reference).toBe('markdown-syntax');
-    expect(mdSyntax.data.markdown).toContain('[!warning]');
-    expect(mdSyntax.data.markdown).toContain('```mermaid');
+    const viewGuide = await getBundledSkill({ name: 'anymux-view', verified: true, enabledCapabilities: new Set(['markdown']) });
+    expect(viewGuide.mode).toBe('guide');
+    expect(viewGuide.data.markdown).toContain('Tier 1');
+    expect(viewGuide.data.markdown).toContain('Tier 2');
+    expect(viewGuide.data.markdown).toContain('viz build');
+    expect(viewGuide.data.markdown).toContain('anymux-view --reference markdown');
+
+    const viewGuideNoMd = await getBundledSkill({ name: 'anymux-view', verified: true, enabledCapabilities: new Set() });
+    expect(viewGuideNoMd.data.markdown).not.toContain('anymux-view --reference markdown');
+
+    const mdRef = await getBundledSkill({ name: 'anymux-view', reference: 'markdown' });
+    expect(mdRef.mode).toBe('reference');
+    expect(mdRef.data.reference).toBe('markdown');
+    expect(mdRef.data.markdown).toContain('[!warning]');
+    expect(mdRef.data.markdown).toContain('beautiful-mermaid');
+    expect(mdRef.data.markdown).toContain('```mermaid');
+
+    const diagRef = await getBundledSkill({ name: 'anymux-view', reference: 'diagrams' });
+    expect(diagRef.mode).toBe('reference');
+    expect(diagRef.data.markdown).toContain('architecture');
+    expect(diagRef.data.markdown).toContain('GitNexus');
+
+    const expRef = await getBundledSkill({ name: 'anymux-view', reference: 'explainer' });
+    expect(expRef.mode).toBe('reference');
+    expect(expRef.data.markdown).toContain('anymux-presentation');
+    expect(expRef.data.markdown).toContain('PanelPresentation');
   });
 
   it('filters plugin-capability blocks when host capabilities are verified', async () => {
@@ -139,14 +160,14 @@ describe('bundled skills registry and capability gating', () => {
       enabledCapabilities: new Set(['markdown']),
       verified: true,
     });
-    expect(guideWithMarkdown.data.markdown).toContain('agent-docs --reference markdown-syntax');
+    expect(guideWithMarkdown.data.markdown).toContain('anymux-view --reference markdown');
 
     const guideWithoutMarkdown = await getBundledSkill({
       name: 'anymux',
       enabledCapabilities: limited,
       verified: true,
     });
-    expect(guideWithoutMarkdown.data.markdown).not.toContain('agent-docs --reference markdown-syntax');
+    expect(guideWithoutMarkdown.data.markdown).not.toContain('anymux-view --reference markdown');
     expect(guideWithoutMarkdown.data.markdown).not.toContain('<!-- plugin-capability:');
   });
 
@@ -170,10 +191,31 @@ describe('bundled skills registry and capability gating', () => {
     expect(aliasOrchDisabled.warnings).toContain('skill_alias_deprecated:anymux-orchestration->anymux');
     expect(aliasOrchDisabled.warnings).toContain('host_capability_disabled:orchestration');
 
+    const aliasDocs = await getBundledSkill({ name: 'agent-docs', verified: true, enabledCapabilities: new Set(['markdown']) });
+    expect(aliasDocs.mode).toBe('guide');
+    expect(aliasDocs.data.name).toBe('anymux-view');
+    expect(aliasDocs.warnings).toContain('skill_alias_deprecated:agent-docs->anymux-view');
+
+    const aliasDocsHtml = await getBundledSkill({ name: 'agent-docs', reference: 'html-theme', verified: true, enabledCapabilities: new Set() });
+    expect(aliasDocsHtml.mode).toBe('reference');
+    expect(aliasDocsHtml.data.name).toBe('anymux-view');
+    expect(aliasDocsHtml.data.reference).toBe('explainer');
+    expect(aliasDocsHtml.data.markdown).toContain('--pp-bg');
+    expect(aliasDocsHtml.warnings).toContain('skill_alias_deprecated:agent-docs->anymux-view');
+    expect(aliasDocsHtml.warnings).toContain('reference_alias_deprecated:html-theme->explainer');
+
+    const aliasDocsMd = await getBundledSkill({ name: 'agent-docs', reference: 'markdown-syntax', verified: true, enabledCapabilities: new Set() });
+    expect(aliasDocsMd.mode).toBe('reference');
+    expect(aliasDocsMd.data.reference).toBe('markdown');
+    expect(aliasDocsMd.data.markdown).toContain('[!warning]');
+    expect(aliasDocsMd.warnings).toContain('reference_alias_deprecated:markdown-syntax->markdown');
+
     const aliasPres = await getBundledSkill({ name: 'anymux-presentation', verified: true, enabledCapabilities: new Set() });
     expect(aliasPres.mode).toBe('reference');
-    expect(aliasPres.data.reference).toBe('html-theme');
+    expect(aliasPres.data.name).toBe('anymux-view');
+    expect(aliasPres.data.reference).toBe('explainer');
     expect(aliasPres.data.markdown).toContain('--pp-bg');
+    expect(aliasPres.warnings).toContain('skill_alias_deprecated:anymux-presentation->anymux-view');
 
     const aliasExplicitRef = await getBundledSkill({ name: 'anymux-cli', reference: 'worktrees', verified: true, enabledCapabilities: new Set(['worktrees']) });
     expect(aliasExplicitRef.data.reference).toBe('worktrees');
@@ -205,29 +247,34 @@ describe('conflict-safe skill installation and ManagedResources registration', (
     expect(await readlink(join(home, '.agents', 'skills', 'anymux'))).toBe(repoPath('skills', 'anymux'));
     expect(await readlink(join(home, '.gemini', 'skills', 'anymux'))).toBe(repoPath('skills', 'anymux'));
 
-    // Conflict protection: personal directory on agent-docs is never overwritten,
-    // and its owned deprecated alias (anymux-presentation) stays intact until successor succeeds.
-    const personalDocs = join(home, '.codex', 'skills', 'agent-docs');
-    await mkdir(personalDocs, { recursive: true });
-    await writeFile(join(personalDocs, 'SKILL.md'), 'personal docs skill');
+    // Conflict protection: personal directory on anymux-view is never overwritten,
+    // and its owned deprecated aliases (agent-docs, anymux-presentation) stay intact until successor succeeds.
+    const personalView = join(home, '.codex', 'skills', 'anymux-view');
+    await mkdir(personalView, { recursive: true });
+    await writeFile(join(personalView, 'SKILL.md'), 'personal view skill');
 
+    const ownedLegacyDocsCodex = join(home, '.codex', 'skills', 'agent-docs');
+    await symlink(repoPath('skills', 'agent-docs'), ownedLegacyDocsCodex, 'dir');
     const ownedLegacyPres = join(home, '.codex', 'skills', 'anymux-presentation');
     await symlink(repoPath('skills', 'anymux-presentation'), ownedLegacyPres, 'dir');
 
-    // Owned deprecated alias for anymux under claude gets cleaned after ensuring canonical link
+    // Owned deprecated aliases under claude get cleaned after ensuring canonical links
     const ownedLegacyCli = join(home, '.claude', 'skills', 'anymux-cli');
     await symlink(repoPath('skills', 'anymux-cli'), ownedLegacyCli, 'dir');
+    const ownedLegacyDocsClaude = join(home, '.claude', 'skills', 'agent-docs');
+    await symlink(repoPath('skills', 'agent-docs'), ownedLegacyDocsClaude, 'dir');
 
     const second = await installBundledSkills({
       agents: 'all',
       update: true,
       userHome: home,
     });
-    const conflictEntry = second.results.find((r) => r.name === 'agent-docs' && r.target === 'codex');
+    const conflictEntry = second.results.find((r) => r.name === 'anymux-view' && r.target === 'codex');
     expect(conflictEntry.status).toBe('conflict');
-    expect(second.warnings.some((w) => w.includes('conflict:codex:agent-docs'))).toBe(true);
-    expect(await readFile(join(personalDocs, 'SKILL.md'), 'utf8')).toBe('personal docs skill');
-    // Conflict on agent-docs must preserve anymux-presentation untouched
+    expect(second.warnings.some((w) => w.includes('conflict:codex:anymux-view'))).toBe(true);
+    expect(await readFile(join(personalView, 'SKILL.md'), 'utf8')).toBe('personal view skill');
+    // Conflict on anymux-view must preserve legacy agent-docs and anymux-presentation untouched
+    expect((await lstat(ownedLegacyDocsCodex)).isSymbolicLink()).toBe(true);
     expect((await lstat(ownedLegacyPres)).isSymbolicLink()).toBe(true);
 
     const updatedClaude = second.results.find((r) => r.name === 'anymux' && r.target === 'claude');
@@ -235,12 +282,20 @@ describe('conflict-safe skill installation and ManagedResources registration', (
     expect(updatedClaude.removedLegacy).toEqual([ownedLegacyCli]);
     await expect(lstat(ownedLegacyCli)).rejects.toMatchObject({ code: 'ENOENT' });
 
+    const migratedViewClaude = second.results.find((r) => r.name === 'anymux-view' && r.target === 'claude');
+    expect(migratedViewClaude.status).toBe('updated');
+    expect(migratedViewClaude.removedLegacy).toEqual([ownedLegacyDocsClaude]);
+    expect(await readlink(join(home, '.claude', 'skills', 'anymux-view'))).toBe(repoPath('skills', 'anymux-view'));
+    await expect(lstat(ownedLegacyDocsClaude)).rejects.toMatchObject({ code: 'ENOENT' });
+
     const unchangedUniversal = second.results.find((r) => r.name === 'anymux' && r.target === 'universal');
     expect(unchangedUniversal.status).toBe('unchanged');
 
     // Deprecated skill names are rejected on install/update with actionable replacement hint
     await expect(installBundledSkills({ names: ['anymux-cli'], userHome: home }))
       .rejects.toMatchObject({ code: 'skill_deprecated', exitCode: 2 });
+    await expect(installBundledSkills({ names: ['agent-docs'], userHome: home }))
+      .rejects.toMatchObject({ code: 'skill_deprecated', exitCode: 2, data: { name: 'agent-docs', successor: 'anymux-view' } });
   });
 
   it('registers 2 canonical skills across all 6 targets and 4 instruction targets in ManagedResources', async () => {

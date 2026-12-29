@@ -58,22 +58,24 @@ ANYMUX gate create --title "Deploy" --question "Proceed?" --options "yes,no"
 Load full orchestration patterns (`mail ask/reply`, `@all`/`@idle`/`server:<id>/...`, `worker join --dir right|bottom`, `team create`, `approve`/`sleep`/`resume`) with `ANYMUX skills get anymux --reference orchestration`.
 <!-- /plugin-capability -->
 
-## 4. File Preview, URLs & Commit Diff
+## 4. File Preview, Visualization, URLs & Commit Diff
 
 ```text
 ANYMUX doc path <topic> [--html]
 ANYMUX open --dock <file[#heading]> [--pane %N] [--replaces <old>] [--json]
 ANYMUX open --background <file> [--pane %N] [--json]
 ANYMUX open <https://...> [--pane %N] [--json]
+ANYMUX viz guide [type] [--json]
+ANYMUX viz build <ir.json> --repo-root <dir> --open [--pane %N] [--json]
 ANYMUX git show [commit] --background --repo <dir> [--pane %N] [--json]
 ```
 
 - `http(s)://` URLs open via `open-url` (browser block/URL open), not `--dock`.
-- Follow the `agent-docs` skill for long-form writing rules, draft placement, project placement prompts, and HTML `--pp-*` theme integration.
-- When `open --dock` or `git show` fails with `preview_source_ambiguous` or `preview_source_untrusted`, pick your pane from `error.data` / `nextSteps` and retry once with `--pane %N`.
+- Follow the `anymux-view` skill for 3-tier side-panel presentation: Tier 1 rich Markdown & draft placement (`--reference docs`), Tier 2 deterministic interactive diagrams (`--reference diagrams`), and Tier 3 on-demand Explainers / HTML `--pp-*` theme + Bridge v2 integration (`--reference explainer`).
+- When `open --dock`, `viz build --open`, or `git show` fails with `preview_source_ambiguous` or `preview_source_untrusted`, pick your pane from `error.data` / `nextSteps` and retry once with `--pane %N`.
 
 <!-- plugin-capability: markdown -->
-- When writing user-facing Markdown documents inside Anymux, use native readability syntaxes (`> [!tip|warning][+-]`, `<details><summary>`, `==highlight==`, footnotes, task checkboxes, Mermaid, KaTeX, wikilinks) and avoid raw HTML/JSX layout tags in ordinary docs; load `ANYMUX skills get agent-docs --reference markdown-syntax`.
+- When writing user-facing Markdown documents inside Anymux, use native readability syntaxes (`> [!tip|warning][+-]`, `<details><summary>`, `==highlight==`, footnotes, task checkboxes, offline theme-native Mermaid, KaTeX, wikilinks) and avoid raw HTML/JSX layout tags in ordinary docs; load `ANYMUX skills get anymux-view --reference markdown`.
 <!-- /plugin-capability -->
 
 ## 5. Error Handling & Safety

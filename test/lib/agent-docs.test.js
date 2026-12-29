@@ -501,16 +501,22 @@ describe('agent documents API', () => {
     return { root, project, app: server, typed, events, setInstance: (v) => { liveInstance = v; } };
   }
 
-  it('gives the CLI a draft path and the page the document kind and proposal', async () => {
-    const { project, app } = await setup();
+  it('gives the CLI a draft path and the page the document kind, trusted projectRoot, and proposal', async () => {
+    const { root, project, app } = await setup();
     let res = await request(app).post('/api/agent-docs/draft').send({ cwd: project.native, name: '方案' });
     expect(res.body.data).toMatchObject({ path: project.api + '/.anymux/docs/方案.md', inProject: true });
     await writeFile(res.body.data.nativePath, '---\nanymux:\n  status: proposed\n  target: docs/x.md\n---\n# 方案\n');
     res = await request(app).get('/api/agent-docs/info').query({ path: project.api + '/.anymux/docs/方案.md' });
     expect(res.body.data.doc).toMatchObject({ kind: 'draft', label: '草稿', proposal: { status: 'proposed', target: 'docs/x.md' } });
+    expect(res.body.data.projectRoot).toBe(project.api);
     await writeFile(join(project.native, 'README.md'), '# r');
     res = await request(app).get('/api/agent-docs/info').query({ path: project.api + '/README.md' });
     expect(res.body.data.doc).toBeNull();
+    expect(res.body.data.projectRoot).toBe(project.api);
+    await writeFile(join(root.native, 'loose.html'), '<h1>loose</h1>');
+    res = await request(app).get('/api/agent-docs/info').query({ path: root.api + '/loose.html' });
+    expect(res.body.data.doc).toBeNull();
+    expect(res.body.data.projectRoot).toBeNull();
     res = await request(app).get('/api/agent-docs/info').query({ path: project.api + '/missing.md' });
     expect(res.status).toBe(404);
   });

@@ -74,11 +74,16 @@ for (const relative of [
   'app/skills/anymux/references/orchestration.md',
   'app/skills/anymux/references/panel-admin.md',
   'app/skills/anymux/references/tmux-mcp.md',
-  'app/skills/agent-docs/SKILL.md',
-  'app/skills/agent-docs/instructions.md',
-  'app/skills/agent-docs/references/html-theme.md',
-  'app/skills/agent-docs/references/markdown-syntax.md',
-  'app/skills/agent-docs/assets/example.html',
+  'app/skills/anymux-view/SKILL.md',
+  'app/skills/anymux-view/guide.md',
+  'app/skills/anymux-view/instructions.md',
+  'app/skills/anymux-view/references/docs.md',
+  'app/skills/anymux-view/references/markdown.md',
+  'app/skills/anymux-view/references/diagrams.md',
+  'app/skills/anymux-view/references/explainer.md',
+  'app/skills/anymux-view/assets/example.html',
+  'app/lib/viz/index.js',
+  'app/plugins/markdown/client/vendor/markdown/beautiful-mermaid.bundle.js',
 ]) {
   assert(fs.existsSync(path.join(root, relative)), `Missing bundled component: ${relative}`);
 }
@@ -88,24 +93,51 @@ const actualArch = execFileSync(path.join(root, 'bin/node'), ['-p', 'process.arc
 assert.equal(actualArch, arch);
 const tmuxVersion = execFileSync(path.join(root, 'bin/tmux'), ['-V'], { encoding: 'utf8' }).trim();
 execFileSync(path.join(root, 'bin/node'), ['--check', path.join(root, 'app/bin/panel.js')]);
+const cliEnv = { ...process.env, ANYMUX_CONFIG_DIR: path.join(root, '.missing-config') };
+const cliEntry = path.join(root, 'app/bin/anymux.mjs');
 const anymuxGuideOut = execFileSync(
   path.join(root, 'bin/node'),
-  [path.join(root, 'app/bin/anymux.mjs'), 'skills', 'get', 'anymux'],
-  { encoding: 'utf8', env: { ...process.env, ANYMUX_CONFIG_DIR: path.join(root, '.missing-config') } },
+  [cliEntry, 'skills', 'get', 'anymux'],
+  { encoding: 'utf8', env: cliEnv },
 );
 assert(anymuxGuideOut.includes('AnyMux Guide'), 'Bundled CLI failed to read anymux skill guide');
-const htmlThemeOut = execFileSync(
+const viewGuideOut = execFileSync(
   path.join(root, 'bin/node'),
-  [path.join(root, 'app/bin/anymux.mjs'), 'skills', 'get', 'agent-docs', '--reference', 'html-theme'],
-  { encoding: 'utf8', env: { ...process.env, ANYMUX_CONFIG_DIR: path.join(root, '.missing-config') } },
+  [cliEntry, 'skills', 'get', 'anymux-view'],
+  { encoding: 'utf8', env: cliEnv },
 );
-assert(htmlThemeOut.includes('anymux-presentation'), 'Bundled CLI failed to read agent-docs html-theme reference');
-const markdownSyntaxOut = execFileSync(
+assert(viewGuideOut.includes('anymux-view') && viewGuideOut.includes('viz build'), 'Bundled CLI failed to read anymux-view skill guide');
+const diagramsOut = execFileSync(
   path.join(root, 'bin/node'),
-  [path.join(root, 'app/bin/anymux.mjs'), 'skills', 'get', 'agent-docs', '--reference', 'markdown-syntax'],
-  { encoding: 'utf8', env: { ...process.env, ANYMUX_CONFIG_DIR: path.join(root, '.missing-config') } },
+  [cliEntry, 'skills', 'get', 'anymux-view', '--reference', 'diagrams'],
+  { encoding: 'utf8', env: cliEnv },
 );
-assert(markdownSyntaxOut.includes('Callout') && markdownSyntaxOut.includes('[!tip]'), 'Bundled CLI failed to read agent-docs markdown-syntax reference');
+assert(diagramsOut.includes('architecture') && diagramsOut.includes('viz check'), 'Bundled CLI failed to read anymux-view diagrams reference');
+const explainerOut = execFileSync(
+  path.join(root, 'bin/node'),
+  [cliEntry, 'skills', 'get', 'anymux-view', '--reference', 'explainer'],
+  { encoding: 'utf8', env: cliEnv },
+);
+assert(explainerOut.includes('anymux-presentation') && explainerOut.includes('PanelPresentation'), 'Bundled CLI failed to read anymux-view explainer reference');
+const legacyHtmlThemeOut = execFileSync(
+  path.join(root, 'bin/node'),
+  [cliEntry, 'skills', 'get', 'agent-docs', '--reference', 'html-theme'],
+  { encoding: 'utf8', env: cliEnv },
+);
+assert(legacyHtmlThemeOut.includes('anymux-presentation'), 'Bundled CLI failed legacy agent-docs --reference html-theme alias');
+const legacyMarkdownOut = execFileSync(
+  path.join(root, 'bin/node'),
+  [cliEntry, 'skills', 'get', 'agent-docs', '--reference', 'markdown-syntax'],
+  { encoding: 'utf8', env: cliEnv },
+);
+assert(legacyMarkdownOut.includes('Callout') && legacyMarkdownOut.includes('[!tip]'), 'Bundled CLI failed legacy agent-docs --reference markdown-syntax alias');
+const vizGuideJson = JSON.parse(execFileSync(
+  path.join(root, 'bin/node'),
+  [cliEntry, 'viz', 'guide', 'architecture', '--json'],
+  { encoding: 'utf8', env: cliEnv },
+));
+assert.equal(vizGuideJson.ok, true, 'Bundled CLI viz guide architecture --json returned ok !== true');
+assert.equal(vizGuideJson.data?.type, 'architecture', 'Bundled CLI viz guide architecture --json returned unexpected type');
 const require = createRequire(path.join(root, 'app/package.json'));
 const pty = require('node-pty');
 await new Promise((resolve, reject) => {

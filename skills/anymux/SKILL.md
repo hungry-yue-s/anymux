@@ -8,8 +8,8 @@ description: >-
   mentions AnyMux, `$anymux`, `$anymux-cli`, `$anymux-orchestration`,
   `$tmux-agent`, asks to spawn or coordinate tmux subagents, manage panes or
   worktrees, route via `--server <id>`, or maintain the panel installation.
-  For writing long documents or themed HTML reports in the side panel, use
-  `agent-docs`.
+  For writing long documents, deterministic interactive diagrams (`anymux viz`),
+  or themed HTML pages in the side panel, use `anymux-view`.
 ---
 
 # AnyMux
@@ -40,4 +40,4 @@ ANYMUX skills get anymux --reference <name>
 ```
 
 Available references: `orchestration`, `worktrees`, `rich-panes`, `browser`, `automations`, `sessions`, `remote-servers`, `tmux-mcp`, `panel-admin`.
-For writing Markdown documents (use `agent-docs --reference markdown-syntax` for rich readability syntaxes), HTML reports (`--pp-*` theme integration), or `git show` delivery cards, use the `agent-docs` skill.
+For writing Markdown documents (`anymux-view --reference markdown`), deterministic 10-type interactive diagrams (`anymux-view --reference diagrams`), on-demand Explainers / `--pp-*` HTML theme integration (`anymux-view --reference explainer`), or `git show` delivery cards (`anymux-view --reference docs`), use the `anymux-view` skill.

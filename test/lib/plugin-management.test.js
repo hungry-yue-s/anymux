@@ -102,24 +102,25 @@ describe('project-managed resources', () => {
       execProcess: vi.fn(async () => ({ stdout: 'tmux test' })) });
     await resources.load();
     const app = express(); app.use('/api/managed-resources', createManagedResourcesRouter(resources));
-    const url = '/api/managed-resources/skills/agent-docs/';
+    const url = '/api/managed-resources/skills/anymux-view/';
+    expect((await request(app).post('/api/managed-resources/skills/agent-docs/codex/install')).status).toBe(400);
     expect((await request(app).post('/api/managed-resources/skills/anymux-presentation/codex/install')).status).toBe(400);
     expect((await request(app).post(url + 'all/install').set('Origin', 'https://other.test')).status).toBe(403);
     expect((await request(app).post(url + 'codex/install')).status).toBe(200);
     expect((await request(app).post(url + 'all/install')).status).toBe(200);
-    const agentDocsStates = (await resources.status()).skills.filter((s) => s.name === 'agent-docs');
-    expect(agentDocsStates).toHaveLength(6);
-    expect(agentDocsStates.map((s) => s.status)).toEqual(['managed', 'managed', 'managed', 'managed', 'managed', 'managed']);
+    const viewStates = (await resources.status()).skills.filter((s) => s.name === 'anymux-view');
+    expect(viewStates).toHaveLength(6);
+    expect(viewStates.map((s) => s.status)).toEqual(['managed', 'managed', 'managed', 'managed', 'managed', 'managed']);
     expect((await request(app).post(url + 'all/uninstall')).status).toBe(200);
-    const personal = resources.skillPath('agent-docs', 'claude');
+    const personal = resources.skillPath('anymux-view', 'claude');
     await mkdir(personal); await writeFile(join(personal, 'SKILL.md'), 'personal design');
     expect((await request(app).post(url + 'all/install')).status).toBe(409);
-    await expect(lstat(resources.skillPath('agent-docs', 'codex'))).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(lstat(resources.skillPath('anymux-view', 'codex'))).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await readFile(join(personal, 'SKILL.md'), 'utf8')).toBe('personal design');
     expect((await request(app).post(url + '__proto__/install')).status).toBe(400);
   });
 
-  it('writes the agent-docs rule into every agent\'s global instructions, keeping what else is there', async () => {
+  it('writes the anymux-view rule into every agent\'s global instructions and migrates legacy agent-docs markers with backups', async () => {
     const home = await temp();
     const resources = new ManagedResources({ userHome: home, configDir: join(home, 'config'), projectDir: REPO_ROOT,
       env: { DSH_HOME: join(home, 'harness') }, execProcess: vi.fn(async () => ({ stdout: 'tmux test' })) });
@@ -137,7 +138,7 @@ describe('project-managed resources', () => {
       ['dsh', join(home, 'harness', 'AGENTS.md'), 'not_installed'],
     ]);
     expect(before.cli).toBe('node "' + join(REPO_ROOT, 'bin', 'anymux.mjs').replace(/\\/g, '/') + '"');
-    expect(resources.skillPath('agent-docs', 'dsh')).toBe(join(home, 'harness', 'skills', 'agent-docs'));
+    expect(resources.skillPath('anymux-view', 'dsh')).toBe(join(home, 'harness', 'skills', 'anymux-view'));
     expect((await request(app).post('/api/managed-resources/instructions/universal/install')).status).toBe(400);
     expect((await request(app).post('/api/managed-resources/instructions/gemini/install')).status).toBe(400);
 
@@ -145,33 +146,58 @@ describe('project-managed resources', () => {
     expect((await request(app).post('/api/managed-resources/instructions/all/install')).status).toBe(200);
     expect((await resources.status()).instructions.every((rule) => rule.status === 'managed')).toBe(true);
     const mine = await readFile(claude, 'utf8');
-    expect(mine.startsWith('# Mine\r\n\r\nKeep this.\r\n\r\n<!-- >>> anymux agent-docs >>> -->\r\n')).toBe(true);
+    expect(mine.startsWith('# Mine\r\n\r\nKeep this.\r\n\r\n<!-- >>> anymux anymux-view >>> -->\r\n')).toBe(true);
     expect(mine).toContain(before.cli + ' doc path');
+    expect(mine).toContain(before.cli + ' viz build');
     expect(mine).not.toContain('{{anymux}}');
 
-    // An older rule is replaced where it is, and installing twice changes nothing.
+    // An older current-marker rule is replaced where it is, and installing twice changes nothing.
     const codex = join(home, '.codex', 'AGENTS.md');
     const current = await readFile(codex, 'utf8');
-    await writeFile(codex, 'top\n\n' + current.replace(/## Anymux 文档分窗[\s\S]*?(?=<!-- <<<)/, 'old rule\n') + '\nbottom\n');
+    await writeFile(codex, 'top\n\n' + current.replace(/## Anymux 视图与分窗[\s\S]*?(?=<!-- <<<)/, 'old rule\n') + '\nbottom\n');
     expect((await resources.status()).instructions.find((rule) => rule.target === 'codex').status).toBe('outdated');
     await request(app).post('/api/managed-resources/instructions/codex/install').expect(200);
     const updated = await readFile(codex, 'utf8');
-    expect(updated.startsWith('top\n\n<!-- >>> anymux agent-docs >>> -->\n## Anymux 文档分窗')).toBe(true);
-    expect(updated.endsWith('<!-- <<< anymux agent-docs <<< -->\n\nbottom\n')).toBe(true);
+    expect(updated.startsWith('top\n\n<!-- >>> anymux anymux-view >>> -->\n## Anymux 视图与分窗')).toBe(true);
+    expect(updated.endsWith('<!-- <<< anymux anymux-view <<< -->\n\nbottom\n')).toBe(true);
     expect((await resources.changeInstructions('codex', true)).results[0].backup).toBeNull();
+
+    // Legacy agent-docs markers are detected as outdated, backed up, and upgraded in-place to anymux-view markers.
+    const legacyContent = 'top\n\n<!-- >>> anymux agent-docs >>> -->\n## Anymux 文档分窗\nold body\n<!-- <<< anymux agent-docs <<< -->\n\nbottom\n';
+    await writeFile(codex, legacyContent);
+    expect((await resources.status()).instructions.find((rule) => rule.target === 'codex').status).toBe('outdated');
+    const migrated = await resources.changeInstructions('codex', true);
+    expect(migrated.results[0].backup).toBeTruthy();
+    expect(await readFile(migrated.results[0].backup, 'utf8')).toBe(legacyContent);
+    const afterMigration = await readFile(codex, 'utf8');
+    expect(afterMigration.startsWith('top\n\n<!-- >>> anymux anymux-view >>> -->\n## Anymux 视图与分窗')).toBe(true);
+    expect(afterMigration.endsWith('<!-- <<< anymux anymux-view <<< -->\n\nbottom\n')).toBe(true);
+    expect(afterMigration).not.toContain('anymux agent-docs');
+    expect((await resources.status()).instructions.find((rule) => rule.target === 'codex').status).toBe('managed');
+
+    // Uninstalling also cleans legacy agent-docs markers cleanly.
+    const qoder = join(home, '.qoder', 'AGENTS.md');
+    await writeFile(qoder, '<!-- >>> anymux agent-docs >>> -->\nonly legacy\n<!-- <<< anymux agent-docs <<< -->\n');
+    expect((await resources.status()).instructions.find((rule) => rule.target === 'qoder').status).toBe('outdated');
 
     // Removing takes only the block; a file the rule alone made goes away.
     await request(app).post('/api/managed-resources/instructions/all/uninstall').expect(200);
     expect(await readFile(claude, 'utf8')).toBe('# Mine\r\n\r\nKeep this.\r\n');
     expect(await readFile(codex, 'utf8')).toBe('top\n\nbottom\n');
-    await expect(lstat(join(home, '.qoder', 'AGENTS.md'))).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(lstat(qoder)).rejects.toMatchObject({ code: 'ENOENT' });
 
-    // Broken markers are left for the person to fix.
-    await writeFile(claude, '<!-- >>> anymux agent-docs >>> -->\nhalf\n');
-    expect((await resources.status()).instructions.find((rule) => rule.target === 'claude').status).toBe('conflict');
-    expect((await request(app).post('/api/managed-resources/instructions/all/install')).status).toBe(400);
-    expect(await readFile(claude, 'utf8')).toBe('<!-- >>> anymux agent-docs >>> -->\nhalf\n');
-    await expect(lstat(join(home, '.qoder', 'AGENTS.md'))).rejects.toMatchObject({ code: 'ENOENT' });
+    // Broken current markers, broken legacy markers, and mixed markers are all reported as conflict and left untouched.
+    for (const malformed of [
+      '<!-- >>> anymux anymux-view >>> -->\nhalf\n',
+      '<!-- >>> anymux agent-docs >>> -->\nhalf\n',
+      '<!-- >>> anymux agent-docs >>> -->\na\n<!-- <<< anymux agent-docs <<< -->\n<!-- >>> anymux anymux-view >>> -->\nb\n<!-- <<< anymux anymux-view <<< -->\n',
+    ]) {
+      await writeFile(claude, malformed);
+      expect((await resources.status()).instructions.find((rule) => rule.target === 'claude').status).toBe('conflict');
+      expect((await request(app).post('/api/managed-resources/instructions/all/install')).status).toBe(400);
+      expect(await readFile(claude, 'utf8')).toBe(malformed);
+      await expect(lstat(qoder)).rejects.toMatchObject({ code: 'ENOENT' });
+    }
     expect((await request(app).post('/api/managed-resources/instructions/__proto__/install')).status).toBe(400);
   });
 
@@ -287,27 +313,30 @@ describe('project-managed resources', () => {
     const oldPanel = join(home, '.claude', 'skills', 'tmux-panel');
     const oldCli = join(home, '.claude', 'skills', 'anymux-cli');
     const foreign = join(home, '.codex', 'skills', 'tmux-panel');
+    const oldDocs = join(home, '.codex', 'skills', 'agent-docs');
     const oldPres = join(home, '.codex', 'skills', 'panel-presentation');
     await mkdir(join(oldPanel, '..'), { recursive: true });
     await symlink(join(REPO_ROOT, 'skills', 'tmux-panel'), oldPanel, 'dir');
     await symlink(join(REPO_ROOT, 'skills', 'anymux-cli'), oldCli, 'dir');
     await mkdir(join(foreign, '..'), { recursive: true });
     await symlink(join(home, 'elsewhere', 'tmux-panel'), foreign, 'dir');
+    await symlink(join(REPO_ROOT, 'skills', 'agent-docs'), oldDocs, 'dir');
     await symlink(join(REPO_ROOT, 'skills', 'panel-presentation'), oldPres, 'dir');
 
     const anymuxClaude = resources.skillPath('anymux', 'claude');
-    const docsCodex = resources.skillPath('agent-docs', 'codex');
+    const viewCodex = resources.skillPath('anymux-view', 'codex');
     const touched = await resources.relinkMovedSkills();
-    expect(touched).toEqual([anymuxClaude, docsCodex]);
+    expect(touched).toEqual([anymuxClaude, viewCodex]);
     await expect(lstat(oldPanel)).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(lstat(oldCli)).rejects.toMatchObject({ code: 'ENOENT' });
+    await expect(lstat(oldDocs)).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(lstat(oldPres)).rejects.toMatchObject({ code: 'ENOENT' });
     expect(await readlink(anymuxClaude)).toBe(repoPath('skills', 'anymux'));
-    expect(await readlink(docsCodex)).toBe(repoPath('skills', 'agent-docs'));
+    expect(await readlink(viewCodex)).toBe(repoPath('skills', 'anymux-view'));
     // Someone else's link under the old name stays, and unused targets are not mass-installed.
     expect(await readlink(foreign)).toBe(join(home, 'elsewhere', 'tmux-panel'));
     await expect(lstat(resources.skillPath('anymux', 'codex'))).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(lstat(resources.skillPath('anymux', 'gemini'))).rejects.toMatchObject({ code: 'ENOENT' });
-    expect((await resources.status()).skills.find((s) => s.name === 'agent-docs' && s.target === 'codex').status).toBe('managed');
+    expect((await resources.status()).skills.find((s) => s.name === 'anymux-view' && s.target === 'codex').status).toBe('managed');
   });
 });

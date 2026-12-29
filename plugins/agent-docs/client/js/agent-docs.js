@@ -15,6 +15,8 @@
 
   var KIND_HINTS = {
     draft: '草稿，不进 git',
+    diagram: '交互图表，不进 git',
+    explainer: '一页讲解，不进 git',
     spec: 'superpowers 设计',
     plan: 'superpowers 计划',
     progress: 'superpowers 执行进度',
@@ -277,6 +279,20 @@
     api.get('/api/agent-docs/info', { path: file.absPath, paneId: context.paneId }).then(function (info) {
       if (!bar.isConnected && !modal.contains(bar)) return;
       if (bar.getAttribute('data-request') !== requested) return;
+      if (info && typeof info.projectRoot === 'string' && info.projectRoot
+        && window.PanelPresentation && typeof window.PanelPresentation.registerContext === 'function') {
+        var presFrame = body && typeof body.querySelector === 'function'
+          ? body.querySelector('.fp-html-wrap iframe')
+          : null;
+        if (presFrame) {
+          window.PanelPresentation.registerContext(presFrame, {
+            filePath: file.absPath,
+            projectRoot: info.projectRoot,
+            paneId: context.paneId,
+            source: context.source,
+          });
+        }
+      }
       render(bar, info, context);
     }, function () {
       // Source identity does not depend on agent metadata or Node version.

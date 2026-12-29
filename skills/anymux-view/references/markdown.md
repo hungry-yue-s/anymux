@@ -1,11 +1,11 @@
 # Markdown 富语法与可读性指南
 
-在 Anymux 内为用户撰写方案、调研、评审、计划或排障文档时，右侧分窗原生支持以下富语法。合理选用能让长文更易扫读，也方便用户直接在面板中勾选、批注、跳转与编辑。
+在 Anymux 内为用户撰写方案、调研、评审、计划或排障文档（Tier 1）时，右侧分窗原生支持以下富语法。合理选用能让长文更易扫读，也方便用户直接在面板中勾选、批注、跳转与编辑。
 
 ## 1. 结构与导航
 
 - **标题大纲与跳转**：`#` / `##` / `###` 自动生成顶部大纲栏与宽屏侧边缩略导航；可用 `anymux open --dock <file>#标题` 或文内 `[[#标题]]` 直达对应小节。也支持自定义 HTML 锚点（`<a id="...">` / `<a name="...">`，预览时映射为安全锚点，不污染页面 `id`）、`#user-content-...` 前缀链接以及 `#top` 返回顶部。
-- **YAML Frontmatter**：文首 `--- ... ---` 包含 `>= 3` 个字段时自动折叠为顶部元数据胶囊；草稿拟放进项目时可写 `anymux:` 字段触发面板顶部操作提示栏（见 `agent-docs` 主文档）。
+- **YAML Frontmatter**：文首 `--- ... ---` 包含 `>= 3` 个字段时自动折叠为顶部元数据胶囊；草稿拟放进项目时可写 `anymux:` 字段触发面板顶部操作提示栏（见 `anymux skills get anymux-view --reference docs`）。
 
 ```markdown
 ---
@@ -61,7 +61,10 @@ scope: markdown-preview
 
 ## 4. 图表、代码与公式
 
-- **Mermaid 与 SVG**：```` ```mermaid ```` 自动适配当前 Anymux 明暗/自定义主题，支持缩放拖拽与 PNG 导出；```` ```svg ```` 与 `.svg` 文件经过安全净化并支持缩放看源码。用图比文字更清楚时再画。
+- **离线主题原生 Mermaid（`beautiful-mermaid`）与 SVG**：
+  - ```` ```mermaid ```` 优先由内置离线 **`beautiful-mermaid`** 引擎同步渲染（支持 `flowchart`/`graph`、`stateDiagram`、`sequenceDiagram`、`classDiagram`、`erDiagram`、`xychart`），直接绑定 Anymux 实时 CSS 主题变量，切换 12 套明暗/磨砂主题瞬时同步零重绘；其余图类（如 `gantt`、`pie`、`mindmap`）无缝回退标准 Mermaid，并保留缩放拖拽、灯箱全屏与 PNG 导出工具栏。
+  - ```` ```svg ```` 与 `.svg` 文件经过安全净化并支持缩放看源码。
+  - 当图表节点复杂、需要点击源码证据（`SRC`）、上下游依赖追踪（Reach/Route）、PR Diff 标记或跨图下钻时，升级到 Tier 2：`anymux skills get anymux-view --reference diagrams`。
 - **带语言标记的代码围栏**：自带语言栏、复制按钮与自动换行切换；超过 40 行自动折叠，适合放较长示例但不淹没正文。
 - **宽表格**：GFM 表格自动包裹横向滚动容器，宽对比表不会撑破侧栏版面。
 - **KaTeX 与图片灯箱**：支持行内公式 `$E = mc^2$` 与 GitHub 风格 `` $`a_1 + a_2`$ ``、块级公式 `$$...$$` 与 ```` ```math ```` 围栏块（离线未加载 KaTeX 时回退为普通代码块/文本）。栅格图片点击可打开放大 / 白底灯箱；位于 `<a href>` 内的徽章/链接图与 `<kbd>` 内的图标不会触发灯箱，点击徽章直接跳转链接。

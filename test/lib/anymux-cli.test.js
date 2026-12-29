@@ -287,7 +287,19 @@ describe('declarative specs, multi-server auth isolation, and CLI execution', ()
 
     const skList = await runner.run(['skills', 'list', '--json']);
     expect(skList.code).toBe(0);
-    expect(JSON.parse(skList.stdout).data.topics.map((t) => t.name)).toEqual(['anymux', 'agent-docs']);
+    expect(JSON.parse(skList.stdout).data.topics.map((t) => t.name)).toEqual(['anymux', 'anymux-view']);
+
+    const skAliasDocs = await runner.run(['skills', 'get', 'agent-docs', '--reference', 'html-theme', '--json']);
+    expect(skAliasDocs.code).toBe(0);
+    const skAliasDocsBody = JSON.parse(skAliasDocs.stdout);
+    expect(skAliasDocsBody.data.name).toBe('anymux-view');
+    expect(skAliasDocsBody.data.reference).toBe('explainer');
+    expect(skAliasDocsBody.warnings).toContain('skill_alias_deprecated:agent-docs->anymux-view');
+    expect(skAliasDocsBody.warnings).toContain('reference_alias_deprecated:html-theme->explainer');
+
+    const skDeprecatedDocsInstall = await runner.run(['skills', 'install', 'agent-docs', '--json']);
+    expect(skDeprecatedDocsInstall.code).toBe(2);
+    expect(JSON.parse(skDeprecatedDocsInstall.stdout).error.code).toBe('skill_deprecated');
 
     const skAliasText = await runner.run(['skills', 'get', 'anymux-cli']);
     expect(skAliasText.code).toBe(0);
