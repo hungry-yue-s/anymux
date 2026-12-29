@@ -1,5 +1,9 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import {
+  isDaemonServerCommand,
+  isExplicitWaitOrTimerCommand,
+} from '../../lib/agent-hooks/lifecycle-rules.js';
+import {
   AGENT_STATES,
   STATUS_PRIORITY,
   DONE_FRESH_MS,
@@ -1415,6 +1419,342 @@ describe('agent-status core detection and fusion', () => {
       status: 'done',
       toolName: '',
       toolDetail: '',
+    });
+  });
+
+  it('filters long-lived daemon server commands from Antigravity READY screens while preserving timers, finite commands, and footer-only fallbacks', () => {
+    const now = 11_000_000;
+
+    // 1. Direct classifier checks: timers/waits are never daemons
+    for (const waitCmd of [
+      '25m timer',
+      '25m timer running',
+      '5m timer running',
+      'cron */5 * * * *',
+      'sleep 60',
+      'countdown 10m',
+      'remind me in 5m',
+      'alarm 08:00',
+      '30分钟倒计时',
+      '定时巡检',
+    ]) {
+      expect(isExplicitWaitOrTimerCommand(waitCmd), waitCmd).toBe(true);
+      expect(isDaemonServerCommand(waitCmd), waitCmd).toBe(false);
+    }
+
+    // 2. Direct classifier checks: long-lived daemon servers / tunnels / tail -f (including variants & wrappers)
+    for (const daemonCmd of [
+      'node scripts/serve.mjs',
+      'node scripts/serve.mjs running',
+      'node scripts/serve.mjs --port 8123 running',
+      'cd web && PORT=8123 node scripts/serve.mjs',
+      'nohup node server.js > /tmp/dev.log 2>&1 &',
+      'node server.js',
+      'python3 server.py',
+      'python3 manage.py runserver',
+      'python3 manage.py runserver 0.0.0.0:8000',
+      'php artisan serve',
+      'php artisan serve --port=8080',
+      'node ./dev-server.ts',
+      'sh scripts/preview_server.sh',
+      'go run ./cmd/server.go',
+      'node http-server.mjs',
+      'node static_server.cjs',
+      'npm run dev',
+      'npm start',
+      'pnpm dev',
+      'pnpm --filter web dev',
+      'pnpm --filter @app/web run preview',
+      'pnpm --filter web exec vite',
+      'yarn start',
+      'bun run serve',
+      'deno task dev',
+      'npm run preview',
+      'npm run storybook',
+      'vite --port 5173',
+      'next dev',
+      'next start',
+      'nuxt dev',
+      'astro dev',
+      'svelte-kit dev',
+      'webpack-dev-server',
+      'http-server -p 8080',
+      'live-server',
+      'browser-sync start',
+      'caddy run',
+      'nginx -g "daemon off;"',
+      'uvicorn app:app --reload',
+      'uv run uvicorn app:app',
+      'gunicorn app:app',
+      'flask run',
+      'poetry run flask run',
+      'rails s',
+      'rails server',
+      'bundle exec rails s',
+      'php -S 127.0.0.1:8000',
+      'jekyll serve',
+      'hugo server',
+      'mkdocs serve',
+      'storybook dev',
+      'nodemon app.js',
+      'ts-node-dev src/index.ts',
+      'ngrok http 3000',
+      'cloudflared tunnel run',
+      'frpc -c frpc.toml',
+      'localtunnel --port 3000',
+      'python3 -m http.server 8123',
+      'python -m http.server',
+      'npx serve dist',
+      'npx http-server',
+      'npx live-server',
+      'npx vite',
+      'esbuild src/app.js --bundle --serve=8000',
+      'tail -f logs/app.log',
+      'tail -n 100 -F server.log',
+    ]) {
+      expect(isDaemonServerCommand(daemonCmd), daemonCmd).toBe(true);
+    }
+
+    // 3. Direct classifier checks: finite commands, non-execution flags, non-command positions, and `npm run watch` must NOT match
+    for (const finiteCmd of [
+      '',
+      'npm test',
+      'npm run build',
+      'npm run watch',
+      'npm install vite',
+      'npx vitest run',
+      'npx vitest run test/server.js',
+      'vite build',
+      'npx vite build',
+      'npx vite --mode production build',
+      'next build',
+      'storybook build',
+      'npm run build-storybook',
+      'node scripts/capture.mjs',
+      'node -e "console.log(\'serve.mjs\')"',
+      'node --eval="console.log(\'serve.mjs\')"',
+      'node --check scripts/serve.mjs',
+      'git commit -m "fix server.js"',
+      'git diff scripts/serve.mjs',
+      'grep serve.mjs',
+      'go test ./server.go',
+      'cat vite.config.ts',
+      'rm -rf .vite',
+      'nginx -t',
+      'caddy validate',
+      'caddy fmt',
+      'python3 manage.py migrate',
+      'php artisan migrate',
+      'pytest',
+      'pytest tests/test_server.py',
+      'cargo build',
+      'curl http://localhost:8123',
+      'tail -n 100 logs/app.log',
+    ]) {
+      expect(isDaemonServerCommand(finiteCmd), finiteCmd).toBe(false);
+    }
+
+    // O(n) trailing `running` stripping does not suffer quadratic backtracking on huge whitespace inputs
+    const hugeWhitespace = `node scripts/capture.mjs${' '.repeat(50_000)}x`;
+    const t0 = Date.now();
+    expect(isDaemonServerCommand(hugeWhitespace)).toBe(false);
+    expect(Date.now() - t0).toBeLessThan(500);
+
+    // 4. Real %11 reproduction: READY screen with only `node scripts/serve.mjs running` + `bg 1` -> idle, stays done under fusion
+    const pane11Screen = detectAgentFromScreen([
+      'Swarm Done. 预览页已就绪。',
+      '────────────────────────────────────────',
+      '>',
+      '────────────────────────────────────────',
+      '  ● [23:55:14] node scripts/serve.mjs running',
+      '────────────────────────────────────────',
+      '● READY [AUTO] ╱ Gemini 4 Neon (XHigh) ╱ xingju-tree (dev_yuebiao)  │  ctx ██████▒··· 66.0% · 5h 90%(3h) · bg 1',
+    ].join('\n'), 'antigravity');
+    expect(pane11Screen).toMatchObject({
+      status: 'idle',
+      source: 'screen',
+      contextPct: 66,
+    });
+    expect(pane11Screen.backgroundCommands).toBeUndefined();
+
+    const pane11Fused = fusePaneAgentStatus({
+      pane: { id: '%11', command: 'agy', title: 'agy xingju-tree', path: '/repo/xingju-tree', windowId: '@1' },
+      processMatch: { agentType: 'antigravity', pid: 1101, command: 'agy' },
+      hookState: {
+        status: 'done',
+        mainStatus: 'done',
+        agentType: 'antigravity',
+        updatedAt: now - 5_000,
+      },
+      screenMatch: pane11Screen,
+      now,
+    });
+    expect(pane11Fused).toMatchObject({
+      status: 'done',
+      mainStatus: 'done',
+      workingMode: '',
+      heldByChildWork: false,
+      backgroundCommands: [],
+    });
+
+    // Stale persisted monitoring hook from before daemon filtering also settles back to done once READY screen returns idle
+    const staleMonitoringSettled = fusePaneAgentStatus({
+      pane: { id: '%11', command: 'agy', title: 'agy xingju-tree', path: '/repo/xingju-tree', windowId: '@1' },
+      processMatch: { agentType: 'antigravity', pid: 1101, command: 'agy' },
+      hookState: {
+        status: 'monitoring',
+        mainStatus: 'done',
+        heldByChildWork: true,
+        workingMode: 'monitoring',
+        backgroundCommands: ['node scripts/serve.mjs'],
+        agentType: 'antigravity',
+        updatedAt: now - 20_000,
+      },
+      screenMatch: pane11Screen,
+      now,
+    });
+    expect(staleMonitoringSettled).toMatchObject({
+      status: 'done',
+      source: 'screen',
+      workingMode: '',
+      backgroundCommands: [],
+    });
+
+    // 5. Mixed screen (daemon + timer) keeps monitoring with only the non-daemon timer line
+    const mixedScreen = detectAgentFromScreen([
+      '已启动预览并设置倒计时。',
+      '>',
+      '  ● [23:55:14] node scripts/serve.mjs running',
+      '  ● [23:56:00] 25m timer running',
+      '● READY [AUTO] ╱ Gemini 4 Neon (XHigh) ╱ xingju-tree  │  ctx 42.0% · bg 2',
+    ].join('\n'), 'antigravity');
+    expect(mixedScreen).toMatchObject({
+      status: 'monitoring',
+      source: 'screen',
+      backgroundCommands: ['25m timer running'],
+      footerBgCount: 2,
+    });
+
+    // 5b. `bg 2` with only 1 visible daemon line (2nd task scrolled off) MUST stay monitoring, NOT falsely drop to idle
+    const hiddenSecondTaskScreen = detectAgentFromScreen([
+      '已启动预览，另一后台任务仍在运行。',
+      '>',
+      '  ● [23:55:14] node scripts/serve.mjs running',
+      '● READY [AUTO] ╱ Gemini 4 Neon (XHigh) ╱ xingju-tree  │  ctx 42.0% · bg 2',
+    ].join('\n'), 'antigravity');
+    expect(hiddenSecondTaskScreen).toMatchObject({
+      status: 'monitoring',
+      source: 'screen',
+      footerBgCount: 2,
+    });
+    const hiddenSecondTaskFused = fusePaneAgentStatus({
+      pane: { id: '%11b', command: 'agy', title: 'agy', path: '/repo', windowId: '@1' },
+      processMatch: { agentType: 'antigravity', pid: 1102, command: 'agy' },
+      hookState: {
+        status: 'done',
+        mainStatus: 'done',
+        daemonBackgroundCommands: ['node scripts/serve.mjs'],
+        daemonBackgroundCount: 1,
+        agentType: 'antigravity',
+        updatedAt: now - 5_000,
+      },
+      screenMatch: hiddenSecondTaskScreen,
+      now,
+    });
+    expect(hiddenSecondTaskFused).toMatchObject({
+      status: 'monitoring',
+      source: 'screen',
+    });
+
+    // 6. Custom IsDaemon: true command (`node scripts/custom-preview.mjs`) keeps `done` under hook + screen fusion
+    const customDaemonScreen = detectAgentFromScreen([
+      'Preview ready.',
+      '>',
+      '  ● [23:55:14] node scripts/custom-preview.mjs running',
+      '● READY [AUTO] ╱ Gemini 4 Neon (XHigh) ╱ repo  │  ctx 30.0% · bg 1',
+    ].join('\n'), 'antigravity');
+    expect(customDaemonScreen).toMatchObject({
+      status: 'monitoring',
+      backgroundCommands: ['node scripts/custom-preview.mjs running'],
+      footerBgCount: 1,
+    });
+    const customDaemonFused = fusePaneAgentStatus({
+      pane: { id: '%12', command: 'agy', title: 'agy', path: '/repo', windowId: '@1' },
+      processMatch: { agentType: 'antigravity', pid: 1103, command: 'agy' },
+      hookState: {
+        status: 'done',
+        mainStatus: 'done',
+        daemonBackgroundCommands: ['node scripts/custom-preview.mjs'],
+        daemonBackgroundCount: 1,
+        agentType: 'antigravity',
+        updatedAt: now - 5_000,
+      },
+      screenMatch: customDaemonScreen,
+      now,
+    });
+    expect(customDaemonFused).toMatchObject({
+      status: 'done',
+      source: 'hook',
+      workingMode: '',
+      backgroundCommands: [],
+    });
+
+    // Footer-only `bg 1` when hook already registered 1 daemon keeps `done`; an unregistered finite task still upgrades to monitoring
+    const footerOnlyScreen = detectAgentFromScreen([
+      'Waiting on background task.',
+      '>',
+      '● READY [AUTO] ╱ Gemini 4 Neon (XHigh) ╱ repo  │  ctx 30.0% · bg 1',
+    ].join('\n'), 'antigravity');
+    expect(footerOnlyScreen).toMatchObject({
+      status: 'monitoring',
+      source: 'screen',
+      footerBgCount: 1,
+    });
+    expect(fusePaneAgentStatus({
+      pane: { id: '%12b', command: 'agy', title: 'agy', path: '/repo', windowId: '@1' },
+      processMatch: { agentType: 'antigravity', pid: 1104, command: 'agy' },
+      hookState: {
+        status: 'done',
+        mainStatus: 'done',
+        daemonBackgroundCommands: ['node scripts/custom-preview.mjs'],
+        daemonBackgroundCount: 1,
+        agentType: 'antigravity',
+        updatedAt: now - 5_000,
+      },
+      screenMatch: footerOnlyScreen,
+      now,
+    })).toMatchObject({ status: 'done', source: 'hook', workingMode: '' });
+
+    // 7. Finite background command on READY screen still upgrades to monitoring even if pane also has a registered daemon
+    const finiteBgScreen = detectAgentFromScreen([
+      '后台跑测试中。',
+      '>',
+      '  ● [14:01:50] npm test running',
+      '● READY [AUTO] ╱ Gemini 4 Neon (XHigh) ╱ repo  │  ctx 30.0% · bg 1',
+    ].join('\n'), 'antigravity');
+    expect(finiteBgScreen).toMatchObject({
+      status: 'monitoring',
+      source: 'screen',
+      backgroundCommands: ['npm test running'],
+      footerBgCount: 1,
+    });
+    expect(fusePaneAgentStatus({
+      pane: { id: '%12c', command: 'agy', title: 'agy', path: '/repo', windowId: '@1' },
+      processMatch: { agentType: 'antigravity', pid: 1105, command: 'agy' },
+      hookState: {
+        status: 'done',
+        mainStatus: 'done',
+        daemonBackgroundCommands: ['node scripts/custom-preview.mjs'],
+        daemonBackgroundCount: 1,
+        agentType: 'antigravity',
+        updatedAt: now - 5_000,
+      },
+      screenMatch: finiteBgScreen,
+      now,
+    })).toMatchObject({
+      status: 'monitoring',
+      source: 'screen',
+      backgroundCommands: ['npm test running'],
     });
   });
 });

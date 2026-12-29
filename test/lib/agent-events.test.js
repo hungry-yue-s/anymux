@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import express from 'express';
 import http from 'node:http';
 import { AgentEventService, PERSIST_DEBOUNCE_MS, agentEventDedupeKey, createAgentEventService, extractTmuxServerPid, normalizeAgentEvent } from '../../lib/agent-events.js';
+import { detectAgentFromScreen, fusePaneAgentStatus } from '../../lib/agent-status.js';
 import { createAgentEventsRouter } from '../../lib/api/agent-events.js';
 import { apply as applyAgentEventsPlugin, createTmuxEventValidator, pruneSessionPaneMap } from '../../plugins/agent-events/index.js';
 
@@ -1112,14 +1113,14 @@ describe('agent events API', () => {
     service.ingest({ agent: 'antigravity', event: 'PostToolUse', paneId: '%71', conversationId: 'root-1', stepIdx: 4, toolCall: { id: 'call-p', name: 'ask_permission' } });
     expect(service.getPaneState('%71').status).toBe('working');
 
-    // Background run_command + Stop(fullyIdle=false) -> folds to monitoring
+    // Finite background run_command + Stop(fullyIdle=false) -> folds to monitoring
     service.ingest({
       agent: 'antigravity',
       event: 'PreToolUse',
       paneId: '%71',
       conversationId: 'root-1',
       stepIdx: 5,
-      toolCall: { id: 'cmd-1', name: 'run_command', args: { CommandLine: 'npm run dev', IsDaemon: true } },
+      toolCall: { id: 'cmd-1', name: 'run_command', args: { CommandLine: 'npm test' } },
     });
     service.ingest({
       agent: 'antigravity',
@@ -1133,7 +1134,7 @@ describe('agent events API', () => {
       mainStatus: 'done',
       heldByChildWork: true,
       workingMode: 'monitoring',
-      backgroundCommands: ['npm run dev'],
+      backgroundCommands: ['npm test'],
     });
 
     // swarm_wait holds working even when Stop reports fullyIdle=true, and child Stop records helpersIdleAt
@@ -1289,7 +1290,7 @@ describe('agent events API', () => {
         tmuxServerPid: '501',
         serverInstance: '501:1699999000',
         last_assistant_message: 'Watcher active',
-        background_tasks: [{ id: 'sh-1', type: 'shell', status: 'running', command: 'npm run dev' }],
+        background_tasks: [{ id: 'sh-1', type: 'shell', status: 'running', command: 'npm run watch' }],
       });
       svc1.ingest({
         agent: 'antigravity',
@@ -1322,7 +1323,7 @@ describe('agent events API', () => {
         prompt: 'Keep card data across restarts',
         lastMessage: 'Watcher active',
         model: 'claude-opus-4-6',
-        backgroundCommands: ['npm run dev'],
+        backgroundCommands: ['npm run watch'],
       });
       expect(svc2.getPaneState('%13')).toMatchObject({
         status: 'permission',
@@ -2417,6 +2418,716 @@ describe('agent events API', () => {
         toolName: 'Read',
         toolDetail: '',
       });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('ignores Antigravity daemon run_command and Claude daemon background_tasks while preserving timers, crons, and finite commands', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'anymux-daemon-filter-'));
+    const filePath = join(dir, 'agent-states.json');
+    try {
+      let now = 1_770_000_000_000;
+      const store = makeStore();
+      const service = new AgentEventService({ notificationStore: store, now: () => now, filePath, persistDebounceMs: 0 });
+
+      // 1. normalizeAgentEvent marks IsDaemon / daemon command strings only on run_command, never on schedule
+      expect(normalizeAgentEvent({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        toolCall: { name: 'run_command', args: { CommandLine: 'node scripts/custom.mjs', IsDaemon: true } },
+      }).isDaemonCommand).toBe(true);
+      expect(normalizeAgentEvent({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        toolCall: { name: 'run_command', args: { CommandLine: 'node scripts/serve.mjs' } },
+      }).isDaemonCommand).toBe(true);
+      expect(normalizeAgentEvent({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        toolCall: { name: 'run_command', args: { CommandLine: 'npm test' } },
+      }).isDaemonCommand).toBe(false);
+      expect(normalizeAgentEvent({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        toolCall: { name: 'schedule', args: { DurationSeconds: 300, Prompt: 'Check dev server', IsDaemon: true } },
+      }).isDaemonCommand).toBe(false);
+
+      // 2. Antigravity run_command with IsDaemon: true -> Stop(fullyIdle=false) settles cleanly to done (not monitoring/working)
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreInvocation',
+        paneId: '%81',
+        conversationId: 'conv-daemon-1',
+        lastUserInput: 'Start preview server',
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%81',
+        conversationId: 'conv-daemon-1',
+        stepIdx: 1,
+        toolCall: { id: 'cmd-daemon-1', name: 'run_command', args: { CommandLine: 'node scripts/custom-preview.mjs', IsDaemon: true } },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PostToolUse',
+        paneId: '%81',
+        conversationId: 'conv-daemon-1',
+        stepIdx: 1,
+        toolCall: { id: 'cmd-daemon-1', name: 'run_command' },
+      });
+      const daemonDone1 = service.ingest({
+        agent: 'antigravity',
+        event: 'Stop',
+        paneId: '%81',
+        conversationId: 'conv-daemon-1',
+        fullyIdle: false,
+        last_assistant_message: 'Preview server started',
+      });
+      expect(daemonDone1.heldByChildWork).toBeUndefined();
+      expect(daemonDone1.notification).not.toBeNull();
+      expect(service.getPaneState('%81')).toMatchObject({
+        status: 'done',
+        state: 'agent_stopped',
+        mainStatus: 'done',
+        heldByChildWork: false,
+        workingMode: '',
+        backgroundCommands: [],
+        daemonBackgroundCommands: ['node scripts/custom-preview.mjs'],
+        daemonBackgroundCount: 1,
+        toolName: '',
+        toolDetail: '',
+        lastMessage: 'Preview server started',
+      });
+
+      // Custom IsDaemon: true command stays `done` when fused with READY screen displaying that command
+      const customScreen = detectAgentFromScreen([
+        'Preview server started',
+        '>',
+        '  ● [23:55:14] node scripts/custom-preview.mjs running',
+        '● READY [AUTO] ╱ Gemini 4 Neon (XHigh) ╱ repo  │  ctx 40.0% · bg 1',
+      ].join('\n'), 'antigravity');
+      expect(fusePaneAgentStatus({
+        pane: { id: '%81', command: 'agy', title: 'agy', path: '/repo', windowId: '@8' },
+        processMatch: { agentType: 'antigravity', pid: 8101, command: 'agy' },
+        hookState: service.getPaneState('%81'),
+        screenMatch: customScreen,
+        now: now + 3_000,
+      })).toMatchObject({
+        status: 'done',
+        workingMode: '',
+        backgroundCommands: [],
+      });
+
+      // Persist & reload keeps daemon awareness and labels across turns when daemon stays alive in background
+      expect(service.flush()).toBe(true);
+      const reloaded = new AgentEventService({ notificationStore: store, now: () => now + 5_000, filePath });
+      expect(reloaded.getPaneState('%81')).toMatchObject({
+        daemonBackgroundCommands: ['node scripts/custom-preview.mjs'],
+        daemonBackgroundCount: 1,
+      });
+      reloaded.ingest({
+        agent: 'antigravity',
+        event: 'PreInvocation',
+        paneId: '%81',
+        conversationId: 'conv-daemon-1',
+        lastUserInput: 'Follow-up tweak',
+      });
+      reloaded.ingest({
+        agent: 'antigravity',
+        event: 'Stop',
+        paneId: '%81',
+        conversationId: 'conv-daemon-1',
+        fullyIdle: false,
+        last_assistant_message: 'Tweaked styles',
+      });
+      expect(reloaded.getPaneState('%81')).toMatchObject({
+        status: 'done',
+        mainStatus: 'done',
+        heldByChildWork: false,
+        workingMode: '',
+        backgroundCommands: [],
+      });
+
+      // 3. Antigravity run_command with `node scripts/serve.mjs` (even without IsDaemon) + Stop(fullyIdle=false) settles to done
+      now += 10_000;
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreInvocation',
+        paneId: '%82',
+        conversationId: 'conv-serve',
+        lastUserInput: 'Serve static preview',
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%82',
+        conversationId: 'conv-serve',
+        stepIdx: 2,
+        toolCall: { id: 'cmd-serve', name: 'run_command', args: { CommandLine: 'node scripts/serve.mjs' } },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'Stop',
+        paneId: '%82',
+        conversationId: 'conv-serve',
+        fullyIdle: false,
+      });
+      expect(service.getPaneState('%82')).toMatchObject({
+        status: 'done',
+        mainStatus: 'done',
+        heldByChildWork: false,
+        workingMode: '',
+        backgroundCommands: [],
+        toolName: '',
+        toolDetail: '',
+      });
+
+      // 3b. Path A (full real Swarm flow): swarm(add) -> worker edit -> lead swarm_wait + Stop(fullyIdle=false) ->
+      // worker swarm_wait + Stop -> lead PreInvocation -> swarm(kill) -> serve.mjs + PostToolUse -> Stop(fullyIdle=false) => done!
+      now += 10_000;
+      const pane11ReadyScreen = detectAgentFromScreen([
+        '预览服务已启动',
+        '>',
+        '  ● [23:55:14] node scripts/serve.mjs running',
+        '● READY [AUTO] ╱ Gemini 4 Neon (XHigh) ╱ xingju-tree  │  ctx 66.0% · bg 1',
+      ].join('\n'), 'antigravity');
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreInvocation',
+        paneId: '%11',
+        conversationId: 'conv-pane11',
+        lastUserInput: 'Build and preview',
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%11',
+        conversationId: 'conv-pane11',
+        toolCall: { name: 'swarm', args: { action: 'add', name: 'builder' } },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%11',
+        conversationId: 'conv-pane11-worker',
+        parentConversationId: 'conv-pane11',
+        toolCall: { name: 'edit_file', args: { Path: '/repo/app.js' } },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%11',
+        conversationId: 'conv-pane11',
+        toolCall: { name: 'swarm_wait', args: { since: 1 } },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PostToolUse',
+        paneId: '%11',
+        conversationId: 'conv-pane11',
+        toolCall: { name: 'swarm_wait' },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'Stop',
+        paneId: '%11',
+        conversationId: 'conv-pane11',
+        fullyIdle: false,
+      });
+      expect(service.getPaneState('%11')).toMatchObject({ status: 'working', heldByChildWork: true });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%11',
+        conversationId: 'conv-pane11-worker',
+        parentConversationId: 'conv-pane11',
+        toolCall: { name: 'swarm_wait', args: { since: 2 } },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PostToolUse',
+        paneId: '%11',
+        conversationId: 'conv-pane11-worker',
+        parentConversationId: 'conv-pane11',
+        toolCall: { name: 'swarm_wait' },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'Stop',
+        paneId: '%11',
+        conversationId: 'conv-pane11-worker',
+        parentConversationId: 'conv-pane11',
+      });
+      now += 1_000;
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreInvocation',
+        paneId: '%11',
+        conversationId: 'conv-pane11',
+        lastUserInput: 'Worker done',
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%11',
+        conversationId: 'conv-pane11',
+        toolCall: { name: 'swarm', args: { action: 'kill', name: 'builder' } },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PostToolUse',
+        paneId: '%11',
+        conversationId: 'conv-pane11',
+        toolCall: { name: 'swarm' },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%11',
+        conversationId: 'conv-pane11',
+        toolCall: { name: 'read_board', args: {} },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%11',
+        conversationId: 'conv-pane11',
+        stepIdx: 8,
+        toolCall: { id: 'cmd-p11', name: 'run_command', args: { CommandLine: 'node scripts/serve.mjs', IsDaemon: true } },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PostToolUse',
+        paneId: '%11',
+        conversationId: 'conv-pane11',
+        stepIdx: 8,
+        toolCall: { id: 'cmd-p11', name: 'run_command' },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'Stop',
+        paneId: '%11',
+        conversationId: 'conv-pane11',
+        fullyIdle: false,
+        last_assistant_message: '预览服务已启动',
+      });
+      expect(service.getPaneState('%11')).toMatchObject({
+        status: 'done',
+        mainStatus: 'done',
+        heldByChildWork: false,
+        workingMode: '',
+        subagentCount: 0,
+        backgroundCommands: [],
+        toolName: '',
+        toolDetail: '',
+        lastMessage: '预览服务已启动',
+      });
+      expect(fusePaneAgentStatus({
+        pane: { id: '%11', command: 'agy', title: 'agy xingju-tree', path: '/repo', windowId: '@1' },
+        processMatch: { agentType: 'antigravity', pid: 1101, command: 'agy' },
+        hookState: service.getPaneState('%11'),
+        screenMatch: pane11ReadyScreen,
+        now: now + 300_000,
+      })).toMatchObject({ status: 'done', workingMode: '', heldByChildWork: false });
+
+      // 3c. Path B (invoke_subagent): child Stop -> lead PreInvocation -> serve.mjs + PostToolUse -> Stop(fullyIdle=false) => done!
+      now += 10_000;
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreInvocation',
+        paneId: '%11b',
+        conversationId: 'conv-p11b',
+        lastUserInput: 'Delegate then serve',
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%11b',
+        conversationId: 'conv-p11b',
+        toolCall: { name: 'invoke_subagent', args: { Role: 'helper' } },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%11b',
+        conversationId: 'conv-p11b-child',
+        parentConversationId: 'conv-p11b',
+        toolCall: { name: 'read_file', args: { Path: '/repo/a.js' } },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'Stop',
+        paneId: '%11b',
+        conversationId: 'conv-p11b-child',
+        parentConversationId: 'conv-p11b',
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreInvocation',
+        paneId: '%11b',
+        conversationId: 'conv-p11b',
+        lastUserInput: 'Start server now',
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%11b',
+        conversationId: 'conv-p11b',
+        stepIdx: 5,
+        toolCall: { id: 'cmd-p11b', name: 'run_command', args: { CommandLine: 'node scripts/serve.mjs', IsDaemon: true } },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PostToolUse',
+        paneId: '%11b',
+        conversationId: 'conv-p11b',
+        stepIdx: 5,
+        toolCall: { id: 'cmd-p11b', name: 'run_command' },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'Stop',
+        paneId: '%11b',
+        conversationId: 'conv-p11b',
+        fullyIdle: false,
+      });
+      expect(service.getPaneState('%11b')).toMatchObject({
+        status: 'done',
+        mainStatus: 'done',
+        heldByChildWork: false,
+        workingMode: '',
+        subagentCount: 0,
+      });
+      expect(fusePaneAgentStatus({
+        pane: { id: '%11b', command: 'agy', title: 'agy', path: '/repo', windowId: '@1' },
+        processMatch: { agentType: 'antigravity', pid: 1102, command: 'agy' },
+        hookState: service.getPaneState('%11b'),
+        screenMatch: pane11ReadyScreen,
+        now: now + 300_000,
+      })).toMatchObject({ status: 'done', workingMode: '', heldByChildWork: false });
+
+      // 3d. Coexistence protection: daemon + live subagent AND daemon + swarm_wait keep `working` on Stop(fullyIdle=false)
+      now += 10_000;
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreInvocation',
+        paneId: '%83a',
+        conversationId: 'conv-coexist',
+        lastUserInput: 'Serve and spawn helper',
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%83a',
+        conversationId: 'conv-coexist',
+        stepIdx: 1,
+        toolCall: { id: 'cmd-coexist', name: 'run_command', args: { CommandLine: 'node scripts/serve.mjs', IsDaemon: true } },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PostToolUse',
+        paneId: '%83a',
+        conversationId: 'conv-coexist',
+        stepIdx: 1,
+        toolCall: { id: 'cmd-coexist', name: 'run_command' },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%83a',
+        conversationId: 'conv-coexist-sub',
+        parentConversationId: 'conv-coexist',
+        toolCall: { name: 'edit_file', args: { Path: '/repo/x.js' } },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'Stop',
+        paneId: '%83a',
+        conversationId: 'conv-coexist',
+        fullyIdle: false,
+      });
+      expect(service.getPaneState('%83a')).toMatchObject({
+        status: 'working',
+        mainStatus: 'done',
+        heldByChildWork: true,
+        subagentCount: 1,
+      });
+      // Daemon + swarm_wait also keeps working even after child stops
+      service.ingest({
+        agent: 'antigravity',
+        event: 'Stop',
+        paneId: '%83a',
+        conversationId: 'conv-coexist-sub',
+        parentConversationId: 'conv-coexist',
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%83a',
+        conversationId: 'conv-coexist',
+        toolCall: { name: 'swarm_wait', args: { since: 10 } },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PostToolUse',
+        paneId: '%83a',
+        conversationId: 'conv-coexist',
+        toolCall: { name: 'swarm_wait' },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'Stop',
+        paneId: '%83a',
+        conversationId: 'conv-coexist',
+        fullyIdle: false,
+      });
+      expect(service.getPaneState('%83a')).toMatchObject({
+        status: 'working',
+        mainStatus: 'done',
+        heldByChildWork: true,
+      });
+
+      // 3e. Non-daemon test mentioning server.js (`npx vitest run test/server.js`) stays tracked as finite monitoring (not ghost daemon)
+      now += 10_000;
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreInvocation',
+        paneId: '%83b',
+        conversationId: 'conv-vitest',
+        lastUserInput: 'Run server tests',
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%83b',
+        conversationId: 'conv-vitest',
+        stepIdx: 1,
+        toolCall: { id: 'cmd-vt', name: 'run_command', args: { CommandLine: 'npx vitest run test/server.js' } },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'Stop',
+        paneId: '%83b',
+        conversationId: 'conv-vitest',
+        fullyIdle: false,
+      });
+      expect(service.getPaneState('%83b')).toMatchObject({
+        status: 'monitoring',
+        mainStatus: 'done',
+        heldByChildWork: true,
+        backgroundCommands: ['npx vitest run test/server.js'],
+        daemonBackgroundCount: 0,
+      });
+
+      // 4. Coexisting daemon + finite run_command or schedule timer STILL folds into monitoring with only non-daemon items
+      now += 10_000;
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreInvocation',
+        paneId: '%83',
+        conversationId: 'conv-mix',
+        lastUserInput: 'Serve and test',
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%83',
+        conversationId: 'conv-mix',
+        stepIdx: 1,
+        toolCall: { id: 'cmd-bg-daemon', name: 'run_command', args: { CommandLine: 'node scripts/serve.mjs', IsDaemon: true } },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%83',
+        conversationId: 'conv-mix',
+        stepIdx: 2,
+        toolCall: { id: 'cmd-bg-finite', name: 'run_command', args: { CommandLine: 'node scripts/capture.mjs' } },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'Stop',
+        paneId: '%83',
+        conversationId: 'conv-mix',
+        fullyIdle: false,
+      });
+      expect(service.getPaneState('%83')).toMatchObject({
+        status: 'monitoring',
+        mainStatus: 'done',
+        heldByChildWork: true,
+        workingMode: 'monitoring',
+        backgroundCommands: ['node scripts/capture.mjs'],
+      });
+
+      // Once finite command finishes and only daemon remains -> Stop(fullyIdle=false) settles cleanly to done
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PostToolUse',
+        paneId: '%83',
+        conversationId: 'conv-mix',
+        stepIdx: 2,
+        toolCall: { id: 'cmd-bg-finite', name: 'run_command' },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'Stop',
+        paneId: '%83',
+        conversationId: 'conv-mix',
+        fullyIdle: false,
+      });
+      expect(service.getPaneState('%83')).toMatchObject({
+        status: 'done',
+        mainStatus: 'done',
+        heldByChildWork: false,
+        workingMode: '',
+        backgroundCommands: [],
+      });
+
+      // Schedule timer with active daemon still folds into monitoring
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%83',
+        conversationId: 'conv-mix',
+        stepIdx: 3,
+        toolCall: { id: 'sched-mix', name: 'schedule', args: { DurationSeconds: 1500, Prompt: 'Check status' } },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PostToolUse',
+        paneId: '%83',
+        conversationId: 'conv-mix',
+        stepIdx: 3,
+        toolCall: { id: 'sched-mix', name: 'schedule' },
+      });
+      service.ingest({
+        agent: 'antigravity',
+        event: 'Stop',
+        paneId: '%83',
+        conversationId: 'conv-mix',
+        fullyIdle: false,
+      });
+      expect(service.getPaneState('%83')).toMatchObject({
+        status: 'monitoring',
+        mainStatus: 'done',
+        heldByChildWork: true,
+        workingMode: 'monitoring',
+        backgroundCommands: ['25m timer'],
+      });
+
+      // 5. Claude background_tasks filters is_daemon: true / vite / serve.mjs, while keeping npm run watch and cron tasks
+      now += 10_000;
+      service.ingest({ agent: 'claude', event: 'UserPromptSubmit', paneId: '%84', prompt: 'Start dev server' });
+      const claudeDaemonOnly = service.ingest({
+        agent: 'claude',
+        event: 'Stop',
+        paneId: '%84',
+        last_assistant_message: 'Dev server ready',
+        background_tasks: [
+          { id: 'bg-d1', type: 'shell', status: 'running', command: 'custom-daemon', is_daemon: true },
+          { id: 'bg-d2', type: 'shell', status: 'running', command: 'vite --port 5173' },
+          { id: 'bg-d3', type: 'shell', status: 'running', command: 'node scripts/serve.mjs' },
+        ],
+      });
+      expect(claudeDaemonOnly.heldByChildWork).toBeUndefined();
+      expect(claudeDaemonOnly.notification).not.toBeNull();
+      expect(service.getPaneState('%84')).toMatchObject({
+        status: 'done',
+        mainStatus: 'done',
+        heldByChildWork: false,
+        workingMode: '',
+        backgroundCommands: [],
+      });
+
+      // Claude background_tasks with both vite (filtered) and npm run watch (retained) -> monitoring with only npm run watch
+      now += 10_000;
+      service.ingest({ agent: 'claude', event: 'UserPromptSubmit', paneId: '%85', prompt: 'Watch tests' });
+      const claudeKeepWatch = service.ingest({
+        agent: 'claude',
+        event: 'Stop',
+        paneId: '%85',
+        background_tasks: [
+          { id: 'bg-vite', type: 'shell', status: 'running', command: 'vite' },
+          { id: 'bg-flag', type: 'shell', status: 'running', command: 'custom-bg', isDaemon: true },
+          { id: 'bg-watch', type: 'shell', status: 'running', command: 'npm run watch' },
+        ],
+      });
+      expect(claudeKeepWatch.heldByChildWork).toBe(true);
+      expect(service.getPaneState('%85')).toMatchObject({
+        status: 'monitoring',
+        mainStatus: 'done',
+        heldByChildWork: true,
+        workingMode: 'monitoring',
+        backgroundCommands: ['npm run watch'],
+      });
+
+      // Claude cron task is never filtered out even if is_daemon or server-like text is present
+      now += 10_000;
+      service.ingest({ agent: 'claude', event: 'UserPromptSubmit', paneId: '%86', prompt: 'Poll health' });
+      service.ingest({
+        agent: 'claude',
+        event: 'Stop',
+        paneId: '%86',
+        background_tasks: [
+          { id: 'bg-cron', type: 'cron', status: 'running', is_daemon: true, command: '*/5 * * * * check vite' },
+        ],
+      });
+      expect(service.getPaneState('%86')).toMatchObject({
+        status: 'monitoring',
+        mainStatus: 'done',
+        heldByChildWork: true,
+        workingMode: 'monitoring',
+        backgroundCommands: ['*/5 * * * * check vite'],
+      });
+
+      // 6. daemonBackgroundTasks is capped at 32 entries live & on reload, and preserves backward compatibility with legacy string arrays
+      now += 10_000;
+      service.ingest({ agent: 'antigravity', event: 'PreInvocation', paneId: '%87', conversationId: 'conv-cap', lastUserInput: 'Cap test' });
+      for (let i = 0; i < 36; i += 1) {
+        service.ingest({
+          agent: 'antigravity',
+          event: 'PreToolUse',
+          paneId: '%87',
+          conversationId: 'conv-cap',
+          stepIdx: i + 1,
+          toolCall: { id: `daemon-${i}`, name: 'run_command', args: { CommandLine: `node scripts/custom-${i}.mjs`, IsDaemon: true } },
+        });
+      }
+      expect(service.getPaneState('%87').daemonBackgroundCount).toBe(32);
+      // Re-ingesting an already-present key does NOT evict another entry
+      service.ingest({
+        agent: 'antigravity',
+        event: 'PreToolUse',
+        paneId: '%87',
+        conversationId: 'conv-cap',
+        stepIdx: 100,
+        toolCall: { id: 'daemon-35', name: 'run_command', args: { CommandLine: 'node scripts/custom-35.mjs', IsDaemon: true } },
+      });
+      expect(service.getPaneState('%87').daemonBackgroundCount).toBe(32);
+      expect(service.getPaneState('%87').daemonBackgroundCommands).toContain('node scripts/custom-4.mjs');
+
+      writeFileSync(filePath, JSON.stringify({
+        version: 1,
+        savedAt: now + 1_000,
+        panes: {
+          '%88': {
+            paneId: '%88',
+            agentType: 'antigravity',
+            source: 'antigravity',
+            origin: 'hook',
+            state: 'agent_stopped',
+            status: 'done',
+            mainStatus: 'done',
+            event: 'agent_stop',
+            daemonBackgroundTasks: Array.from({ length: 40 }, (_, i) => `agy-cmd:legacy-${i}`),
+            updatedAt: now + 1_000,
+          },
+        },
+      }), 'utf8');
+      const cappedReload = new AgentEventService({ now: () => now + 2_000, filePath });
+      expect(cappedReload.getPaneState('%88').daemonBackgroundCount).toBe(32);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
