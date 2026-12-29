@@ -677,7 +677,8 @@ describe('native window transparency', () => {
     const workbenchCss = readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
 
     expect(workbenchCss).toMatch(/\.seam-cockpit-wing\s*\{[^}]*perspective:\s*1100px/);
-    expect(workbenchCss).not.toMatch(/\.seam-wing-group\s*\{[^}]*transform-style:\s*preserve-3d/);
+    expect(workbenchCss).toMatch(/\.seam-wing-group\s*\{[^}]*transform-style:\s*preserve-3d/);
+    expect(workbenchCss).toMatch(/\.seam-edge-drawer\s+\.seam-wing-group\s*\{[^}]*transform-style:\s*flat/);
     expect(workbenchCss).toContain('transform: rotateY(-8deg);');
     expect(workbenchCss).toContain('transform: rotateY(8deg);');
     expect(workbenchCss).toMatch(/\.seam-wing-card:is\(:hover, :focus-within\)\s*\{[^}]*z-index:\s*6/);

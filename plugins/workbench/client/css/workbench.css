@@ -2465,7 +2465,7 @@ html[data-backdrop-active] .seam-stage-ghost.is-native-chrome .seam-stage-ghost-
 .seam-cockpit-layout.wing-left .seam-cockpit-wing,
 .seam-cockpit-wing.wing-side-left { padding: 2px 0 10px 4px; }
 
-.seam-wing-group { flex: none; display: flex; flex-direction: column; gap: 8px; }
+.seam-wing-group { flex: none; display: flex; flex-direction: column; gap: 8px; transform-style: preserve-3d; }
 .seam-wing-gap-rule {
   height: 1px;
   margin: 6px 0;
@@ -3335,6 +3335,7 @@ html[data-color-scheme="light"] .seam-deck-back {
 .seam-cockpit-layout.wing-left .seam-wing-add-slot,
 .seam-cockpit-wing.wing-side-left .seam-wing-add-slot { transform-origin: left center; transform: rotateY(8deg); }
 .seam-edge-drawer :is(.seam-wing-card, .seam-wing-group-wrap, .seam-wing-add-slot) { transform: none !important; }
+.seam-edge-drawer .seam-wing-group { transform-style: flat; }
 .seam-wing-add-rail { flex: 0 0 28px; width: 28px; align-self: stretch; margin-left: 4px; border-radius: 10px; }
 .seam-cockpit-layout.wing-left .seam-wing-add-rail { margin-left: 0; margin-right: 4px; }
 .seam-edge-add {
