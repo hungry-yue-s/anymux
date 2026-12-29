@@ -1389,6 +1389,7 @@
     var findBackPushed = false;
     function closeFindBar(closeOpts) {
       cancelFindTimer();
+      shell.classList.remove('has-md-find-open');
       if (findBarEl) {
         findBarEl.hidden = true;
         clearFindHighlights();
@@ -1436,7 +1437,11 @@
           '<button type="button" class="fp-md-find-btn" data-act="prev" aria-label="上一个">↑</button>' +
           '<button type="button" class="fp-md-find-btn" data-act="next" aria-label="下一个">↓</button>' +
           '<button type="button" class="fp-md-find-btn" data-act="close" aria-label="关闭查找">✕</button>';
-        shell.appendChild(findBarEl);
+        if (wrap && wrap.parentNode === shell) {
+          shell.insertBefore(findBarEl, wrap);
+        } else {
+          shell.appendChild(findBarEl);
+        }
 
         findInputEl = findBarEl.querySelector('.fp-md-find-input');
         findCountEl = findBarEl.querySelector('.fp-md-find-count');
@@ -1474,6 +1479,7 @@
         });
       }
       findBarEl.hidden = false;
+      shell.classList.add('has-md-find-open');
       if (!findBackPushed && window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
         findBackPushed = Boolean(window.AnymuxBackStack.push({
           id: 'md-find-bar',

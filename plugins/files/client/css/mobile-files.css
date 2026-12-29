@@ -76,7 +76,7 @@
   .fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer .fp-header {
     min-height:52px; gap:6px;
     padding:4px max(10px,env(safe-area-inset-right, 0px)) 4px max(12px,env(safe-area-inset-left, 0px));
-    padding-top:max(4px,env(safe-area-inset-top, 0px));
+    padding-top:4px;
     background:var(--fp-panel);
   }
   .fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer .fp-title {
@@ -105,7 +105,7 @@
   .fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer-closing .fp-header {
     min-height:52px; gap:6px;
     padding:4px max(10px,env(safe-area-inset-right, 0px)) 4px max(12px,env(safe-area-inset-left, 0px));
-    padding-top:max(4px,env(safe-area-inset-top, 0px));
+    padding-top:4px;
     background:var(--fp-panel);
   }
   .fp-overlay.fp-side.fp-dock.fp-dock-mobile-drawer-closing .fp-title {
@@ -123,6 +123,28 @@
     padding:0 6px 0 2px; gap:3px; white-space:nowrap;
   }
   .fp-header .fp-btn-more { flex:0 0 44px; min-width:44px; width:44px; }
+  .fp-header .fp-btn-refresh.is-live::after { right:8px; bottom:8px; }
+  .git-preview .fp-image-wrap { min-height:0; }
+  .fp-dock-panels { overflow:hidden; overflow:clip; }
+  .fp-dock-tabs {
+    padding-left:max(10px,env(safe-area-inset-left, 0px));
+    scroll-snap-type:x proximity;
+    -webkit-mask-image:linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 14px), transparent 100%);
+    mask-image:linear-gradient(90deg, transparent 0, #000 10px, #000 calc(100% - 14px), transparent 100%);
+  }
+  .fp-dock-tab-item { scroll-snap-align:start; }
+  html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-active]) .fp-overlay.fp-side.fp-dock:is(.fp-dock-mobile-drawer, .fp-dock-mobile-drawer-closing) :is(.fp-mobile-drawer-bar, .fp-dock-tabs) {
+    background:color-mix(in srgb, var(--fp-panel) 94%, transparent);
+    -webkit-backdrop-filter:blur(14px) saturate(1.1);
+    backdrop-filter:blur(14px) saturate(1.1);
+  }
+  @media (prefers-reduced-transparency: reduce) {
+    html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-active]) .fp-overlay.fp-side.fp-dock:is(.fp-dock-mobile-drawer, .fp-dock-mobile-drawer-closing) :is(.fp-mobile-drawer-bar, .fp-dock-tabs) {
+      background:var(--fp-panel);
+      -webkit-backdrop-filter:none;
+      backdrop-filter:none;
+    }
+  }
   .fp-body { width:100%; max-width:100%; min-width:0; overflow-x:hidden; }
 
   .fp-md-wrap {
@@ -149,11 +171,13 @@
   .fp-md-outline.fp-md-outline-in-header .fp-md-outline-top { width:auto; min-width:44px; height:44px; padding:0 10px; }
   .fp-md-outline.fp-md-outline-in-header .fp-md-outline-top-label { display:inline; }
   .fp-md-outline-popover {
+    top:var(--fp-outline-bar-h, 44px);
     left:max(8px,env(safe-area-inset-left, 0px)) !important;
     right:max(8px,env(safe-area-inset-right, 0px)) !important;
-    max-width:none; border-radius:14px;
+    max-width:none; border-radius:0 0 14px 14px;
     z-index:var(--z-fp-popover, 12700);
   }
+  .fp-md-shell.fp-outline-hosted > .fp-md-outline-popover { top:0; }
   .fp-md-outline-link { min-height:44px; padding-top:11px; padding-bottom:11px; font-size:13.5px; line-height:1.45; }
   .fp-code-wrap, .fp-xlsx-wrap, .fp-pdf-wrap { width:100%; max-width:100%; min-width:0; }
   .fp-code-wrap pre { min-width:0; padding:20px 16px calc(24px + env(safe-area-inset-bottom, 0px)); font-size:13px; }

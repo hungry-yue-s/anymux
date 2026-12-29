@@ -27,7 +27,7 @@
     if (typeof win.matchMedia === 'function') {
       try {
         if (win.matchMedia('(max-width: 767px)').matches) return true;
-        if (win.matchMedia('(pointer: coarse) and (max-height: 500px)').matches) return true;
+        if (win.matchMedia('(pointer: coarse) and (max-height: 560px) and (max-width: 1023px)').matches) return true;
       } catch (_) { /* ignore */ }
     }
     return typeof win.innerWidth === 'number' && win.innerWidth > 0 && win.innerWidth < 768;
@@ -680,6 +680,15 @@
         pop.classList.add('is-mobile-sheet');
         pop.style.left = '';
         pop.style.top = '';
+        var drawerHost = shell.closest ? shell.closest('.fp-dock.fp-dock-mobile-drawer') : null;
+        var panelsEl = drawerHost && drawerHost.querySelector ? drawerHost.querySelector('.fp-dock-panels') : null;
+        if (drawerHost && panelsEl && typeof drawerHost.getBoundingClientRect === 'function' && typeof panelsEl.getBoundingClientRect === 'function') {
+          var dRect = drawerHost.getBoundingClientRect();
+          var pRect = panelsEl.getBoundingClientRect();
+          if (dRect.height > 0 && pRect.height > 0 && dRect.bottom > pRect.bottom) {
+            pop.style.setProperty('--fp-drawer-footer-h', Math.ceil(dRect.bottom - pRect.bottom) + 'px');
+          }
+        }
         syncMobileBadgeVisibility();
         var bs = win && win.AnymuxBackStack;
         if (bs && typeof bs.push === 'function') {

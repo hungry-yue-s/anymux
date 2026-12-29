@@ -10,6 +10,7 @@
   var _recycleTimer = null;
   var _recycleFromHref = '';
   var _suspendRecycleDepth = 0;
+  var _pendingDrain = null;
   var _enabledOverride = null;
 
   function isEnabled() {
@@ -43,10 +44,71 @@
     }
   }
 
+  function clearDrain() {
+    if (!_pendingDrain) return;
+    if (_pendingDrain.timer !== null) {
+      clearTimeout(_pendingDrain.timer);
+    }
+    _pendingDrain = null;
+  }
+
   function cancelPendingRecycle() {
     clearRecycleTimer();
     _pendingRecycle = 0;
     _recycleFromHref = '';
+  }
+
+  function drainBeforeNavigation(fn) {
+    if (typeof fn !== 'function') return;
+    if (_recycleFromHref && currentHref() !== _recycleFromHref) {
+      cancelPendingRecycle();
+    }
+    if (_pendingRecycle <= 1 || isAndroidBridge() || !global.history || typeof global.history.go !== 'function') {
+      fn();
+      return;
+    }
+    var extra = _pendingRecycle - 1;
+    clearRecycleTimer();
+    _pendingRecycle = 1;
+    var finished = false;
+    function finish(fromTimeout) {
+      if (finished) return;
+      finished = true;
+      if (_pendingDrain && _pendingDrain.finish === finish) {
+        clearDrain();
+      }
+      if (fromTimeout) {
+        decrementSuppress(1);
+      }
+      try {
+        fn();
+      } finally {
+        if (_pendingRecycle > 0 && _suspendRecycleDepth === 0 && _recycleTimer === null) {
+          _recycleTimer = setTimeout(flushPendingRecycle, 0);
+        }
+      }
+    }
+    if (_pendingDrain) {
+      var prevFinish = _pendingDrain.finish;
+      clearDrain();
+      var prevFn = finish;
+      finish = function (fromTimeout) {
+        prevFinish(fromTimeout);
+        prevFn(false);
+      };
+    }
+    bumpSuppress(1);
+    var fallbackTimer = setTimeout(function () {
+      finish(true);
+    }, 60);
+    _pendingDrain = { finish: finish, timer: fallbackTimer };
+    try {
+      global.history.go(-extra);
+    } catch (_err) {
+      decrementSuppress(1);
+      clearDrain();
+      finish(false);
+    }
   }
 
   function consumeOnePendingRecycle() {
@@ -215,7 +277,7 @@
   }
 
   function remove(id, opts) {
-    if (!isEnabled() || typeof id !== 'string' || !id) {
+    if (typeof id !== 'string' || !id) {
       return false;
     }
     var idx = -1;
@@ -239,7 +301,7 @@
   }
 
   function removeMatching(predicate, opts) {
-    if (!isEnabled() || typeof predicate !== 'function') {
+    if (typeof predicate !== 'function') {
       return 0;
     }
     var options = opts || {};
@@ -298,9 +360,14 @@
   function onPopstate(event) {
     if (_suppressPopCount > 0) {
       decrementSuppress(1);
+      if (_pendingDrain) {
+        var drain = _pendingDrain;
+        clearDrain();
+        drain.finish(false);
+      }
       return;
     }
-    if (!isEnabled() || _stack.length === 0) return;
+    if (_stack.length === 0) return;
 
     var top = _stack[_stack.length - 1];
     if (!top.hasSentinel) return;
@@ -325,6 +392,7 @@
     removeMatching: removeMatching,
     handleBack: handleBack,
     consumePendingSentinel: consumePendingSentinel,
+    drainBeforeNavigation: drainBeforeNavigation,
     suspendRecycle: suspendRecycle,
     resumeRecycle: resumeRecycle,
     depth: function () {
@@ -348,6 +416,7 @@
       _stack = [];
       _suppressPopCount = 0;
       clearSuppressTimer();
+      clearDrain();
       cancelPendingRecycle();
       _suspendRecycleDepth = 0;
     },

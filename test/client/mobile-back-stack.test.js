@@ -413,3 +413,73 @@ describe('AnymuxBackStack _pendingRecycle multi-sentinel accounting (A-SHELL-6)'
     expect(stack.consumePendingSentinel()).toBe(false);
   });
 });
+
+describe('AnymuxBackStack W3-CODEX-L6 cleanup after widen & L5 drainBeforeNavigation', () => {
+  it('cleans up stack entries on remove/removeMatching/onPopstate even after isEnabled() turns false (W3-CODEX-L6)', async () => {
+    const { stack } = setup({ mobile: true });
+    const onBack = vi.fn();
+
+    expect(stack.push({ id: 'mobile-sheet', level: 2, onBack })).toBe(true);
+    expect(stack.push({ id: 'mobile-detail', level: 3 })).toBe(true);
+    expect(stack.depth()).toBe(2);
+
+    // Viewport widens above mobile threshold -> handleBack() is disabled, but cleanup/remove MUST still succeed
+    stack._setEnabledForTest(false);
+    expect(stack.remove('mobile-detail')).toBe(true);
+    expect(stack.depth()).toBe(1);
+
+    expect(stack.removeMatching((entry) => entry.id === 'mobile-sheet')).toBe(1);
+    expect(stack.depth()).toBe(0);
+
+    // Also onPopstate cleans top entry cleanly while disabled
+    stack._setEnabledForTest(true);
+    expect(stack.push({ id: 'sheet-pop', level: 2, onBack })).toBe(true);
+    stack._setEnabledForTest(false);
+    win.dispatchEvent(new win.PopStateEvent('popstate', { state: null }));
+    expect(onBack).toHaveBeenCalledWith({ id: 'sheet-pop', source: 'popstate' });
+    expect(stack.depth()).toBe(0);
+  });
+
+  it('drainBeforeNavigation runs synchronously for <=1 sentinel and unwinds >1 sentinels via history.go before invoking fn', async () => {
+    const { stack } = setup({ mobile: true });
+    const goSpy = vi.spyOn(win.history, 'go').mockImplementation(() => {});
+
+    // 0 pending -> synchronous
+    let syncCalls = 0;
+    stack.drainBeforeNavigation(() => { syncCalls++; });
+    expect(syncCalls).toBe(1);
+    expect(goSpy).not.toHaveBeenCalled();
+
+    // 1 pending -> synchronous, leaves single sentinel for consumePendingSentinel()
+    stack.push({ id: 'single-layer', level: 1 });
+    expect(stack.remove('single-layer')).toBe(true);
+    let oneCalls = 0;
+    stack.drainBeforeNavigation(() => { oneCalls++; });
+    expect(oneCalls).toBe(1);
+    expect(goSpy).not.toHaveBeenCalled();
+    expect(stack.consumePendingSentinel()).toBe(true);
+
+    // 2 pending -> unwinds extra = 1 via history.go(-1) and invokes fn after popstate (leaving 1 sentinel if needed)
+    stack.push({ id: 'layer-a', level: 1 });
+    stack.push({ id: 'layer-b', level: 2 });
+    expect(stack.removeMatching(() => true)).toBe(2);
+    let multiCalls = 0;
+    stack.drainBeforeNavigation(() => { multiCalls++; });
+    expect(goSpy).toHaveBeenCalledWith(-1);
+    expect(multiCalls).toBe(0);
+
+    win.dispatchEvent(new win.PopStateEvent('popstate', { state: null }));
+    expect(multiCalls).toBe(1);
+    expect(stack.consumePendingSentinel()).toBe(true);
+
+    // Fallback timeout fires cleanly in JSDOM when history.go produces no popstate
+    stack.push({ id: 'layer-c', level: 1 });
+    stack.push({ id: 'layer-d', level: 2 });
+    expect(stack.removeMatching(() => true)).toBe(2);
+    let timeoutCalls = 0;
+    stack.drainBeforeNavigation(() => { timeoutCalls++; });
+    expect(timeoutCalls).toBe(0);
+    await new Promise((resolve) => win.setTimeout(resolve, 90));
+    expect(timeoutCalls).toBe(1);
+  });
+});

@@ -3681,4 +3681,196 @@ describe('mobile file-preview audit fixes (A-GIT-6, A-GIT-8, A-GIT-9, A-GIT-11, 
       vi.useRealTimers();
     }
   });
+
+  it('saves outgoing dock tab before activating target tab (W3-CODEX-L3)', async () => {
+    const dom = new JSDOM(
+      '<!doctype html><body><div class="ms-app mode-terminal"><main class="ms-main"><div class="terminal-view"></div></main></div></body>',
+      { url: 'https://panel.test/' }
+    );
+    const win = dom.window;
+    const doc = win.document;
+    Object.defineProperty(win, 'innerWidth', { value: 1440, configurable: true });
+    const fetchMock = vi.fn(async (url) => {
+      const parsed = new URL(String(url), 'https://panel.test/');
+      const p = parsed.searchParams.get('path') || '/tmp/a.md';
+      if (parsed.pathname === '/api/files/info') {
+        return {
+          status: 200,
+          json: async () => ({ success: true, data: { absPath: p, isText: true, isMarkdown: false, size: 16, mtimeMs: 1 } }),
+        };
+      }
+      if (parsed.pathname === '/api/files/content') {
+        return {
+          status: 200,
+          json: async () => ({ success: true, data: { content: 'body:' + p, language: null } }),
+        };
+      }
+      throw new Error('Unexpected fetch: ' + url);
+    });
+    new Function('window', 'document', 'fetch', source)(win, doc, fetchMock);
+    const preview = win.FilePreview;
+    preview.switchDockContext('local', '@0', INSTANCE);
+
+    await preview.openDocked('/tmp/tab-a.md', '%1');
+    await flush();
+    await preview.openDocked('/tmp/tab-b.md', '%2');
+    await flush();
+
+    const tabsBefore = preview.listDockTabs();
+    expect(tabsBefore).toHaveLength(2);
+    const tabA = tabsBefore.find((t) => t.path === '/tmp/tab-a.md');
+    const tabB = tabsBefore.find((t) => t.path === '/tmp/tab-b.md');
+    expect(doc.querySelector('.fp-dock-tab-item.active .fp-dock-tab').textContent).toContain('tab-b.md');
+
+    // Switch back from B -> A, then A -> B: neither tab metadata nor panel DOM may be cross-saved
+    preview.openDockTab(tabA.tabId);
+    await flush();
+    let tabsAfterA = preview.listDockTabs();
+    expect(tabsAfterA.find((t) => t.tabId === tabA.tabId)).toMatchObject({ path: '/tmp/tab-a.md', paneId: '%1' });
+    expect(tabsAfterA.find((t) => t.tabId === tabB.tabId)).toMatchObject({ path: '/tmp/tab-b.md', paneId: '%2' });
+    expect(doc.querySelector('.fp-dock-tab-item.active .fp-dock-tab').textContent).toContain('tab-a.md');
+
+    preview.openDockTab(tabB.tabId);
+    await flush();
+    let tabsAfterB = preview.listDockTabs();
+    expect(tabsAfterB.find((t) => t.tabId === tabA.tabId)).toMatchObject({ path: '/tmp/tab-a.md', paneId: '%1' });
+    expect(tabsAfterB.find((t) => t.tabId === tabB.tabId)).toMatchObject({ path: '/tmp/tab-b.md', paneId: '%2' });
+    expect(doc.querySelector('.fp-dock-tab-item.active .fp-dock-tab').textContent).toContain('tab-b.md');
+
+    const activeBody = doc.querySelector('.fp-dock-panels .fp-modal:not([hidden]) .fp-body');
+    expect(activeBody.textContent).toContain('body:/tmp/tab-b.md');
+
+    preview.closeDocked();
+    win.close();
+  });
+
+  it('scopes auto-refresh hold checks and async refresh commits strictly to the active dock tab (W3-CODEX-L4)', async () => {
+    const dom = new JSDOM(
+      '<!doctype html><body><div class="ms-app mode-terminal"><main class="ms-main"><div class="terminal-view"></div></main></div></body>',
+      { url: 'https://panel.test/' }
+    );
+    const win = dom.window;
+    const doc = win.document;
+    Object.defineProperty(win, 'innerWidth', { value: 1440, configurable: true });
+    Object.defineProperty(doc, 'hidden', { get: () => false, configurable: true });
+
+    let liveMtime = 100;
+    let liveBody = 'v1';
+    let deferLiveInfo = null;
+    const fetchMock = vi.fn((url) => {
+      const parsed = new URL(String(url), 'https://panel.test/');
+      const p = parsed.searchParams.get('path') || '';
+      if (parsed.pathname === '/api/files/info') {
+        if (p === '/tmp/tab-b.txt' && deferLiveInfo) return deferLiveInfo;
+        return Promise.resolve({
+          status: 200,
+          json: async () => ({ success: true, data: { absPath: p, isText: true, isMarkdown: false, size: 8, mtimeMs: p === '/tmp/tab-b.txt' ? liveMtime : 10 } }),
+        });
+      }
+      if (parsed.pathname === '/api/files/content') {
+        return Promise.resolve({
+          status: 200,
+          json: async () => ({ success: true, data: { content: p === '/tmp/tab-b.txt' ? liveBody : 'STATIC_TAB_A', language: null } }),
+        });
+      }
+      throw new Error('Unexpected fetch: ' + url);
+    });
+    new Function('window', 'document', 'fetch', source)(win, doc, fetchMock);
+    const preview = win.FilePreview;
+    preview.switchDockContext('local', '@0', INSTANCE);
+
+    await preview.openDocked('/tmp/tab-a.txt', '%1');
+    await flush();
+
+    // Place a held editor marker inside Tab A's modal BEFORE opening Tab B so Tab A stays attached & hidden
+    const tabAModal = doc.querySelector('.fp-dock-panels .fp-modal');
+    expect(tabAModal).toBeTruthy();
+    const holdEl = doc.createElement('div');
+    holdEl.className = 'fp-md-editor';
+    holdEl.setAttribute('data-fp-hold-refresh', '1');
+    tabAModal.querySelector('.fp-body').appendChild(holdEl);
+
+    await preview.openDocked('/tmp/tab-b.txt', '%1');
+    await flush();
+
+    const tabs = preview.listDockTabs();
+    const tabA = tabs.find((t) => t.path === '/tmp/tab-a.txt');
+    const hiddenModal = [...doc.querySelectorAll('.fp-dock-panels .fp-modal')].find((m) => m.hidden);
+    expect(hiddenModal).toBe(tabAModal);
+
+    // Active Tab B MUST NOT be blocked by hidden Tab A's hold element
+    expect(preview._test.canAutoRefresh()).toBe(true);
+    liveMtime = 200;
+    liveBody = 'v2-refreshed';
+    expect(await preview._test.refreshCurrent(false)).toBe(true);
+    await flush();
+    const activeModalAfterRefresh = doc.querySelector('.fp-dock-panels .fp-modal:not([hidden])');
+    expect(activeModalAfterRefresh.querySelector('.fp-body').textContent).toContain('v2-refreshed');
+    expect(hiddenModal.querySelector('.fp-body').textContent).toContain('STATIC_TAB_A');
+    expect(hiddenModal.querySelector('.fp-md-editor')).not.toBeNull();
+
+    // In-flight Tab B refresh finishing after user switches to Tab A MUST NOT overwrite Tab A
+    let resolveDeferred;
+    deferLiveInfo = new Promise((res) => { resolveDeferred = res; });
+    liveMtime = 300;
+    liveBody = 'v3-stale-after-switch';
+    const pendingRefresh = preview._test.refreshCurrent(false);
+    preview.openDockTab(tabA.tabId);
+    resolveDeferred({
+      status: 200,
+      json: async () => ({ success: true, data: { absPath: '/tmp/tab-b.txt', isText: true, isMarkdown: false, size: 20, mtimeMs: liveMtime } }),
+    });
+    await pendingRefresh;
+    await flush();
+
+    const currentVisible = doc.querySelector('.fp-dock-panels .fp-modal:not([hidden])');
+    expect(currentVisible.querySelector('.fp-body').textContent).toContain('STATIC_TAB_A');
+    expect(currentVisible.querySelector('.fp-body').textContent).not.toContain('v3-stale-after-switch');
+
+    preview.closeDocked();
+    win.close();
+  });
+
+  it('clamps .fp-colfilter-pop within visualViewport and safe-area bounds on mobile resize (W3-CODEX-V22)', async () => {
+    const live = createLivePreview({ visible: true });
+    const win = live.dom.window;
+    const doc = win.document;
+    Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
+
+    const vvListeners = new Map();
+    const vv = {
+      width: 390,
+      height: 360,
+      offsetTop: 10,
+      offsetLeft: 0,
+      addEventListener: vi.fn((type, fn) => {
+        if (!vvListeners.has(type)) vvListeners.set(type, new Set());
+        vvListeners.get(type).add(fn);
+      }),
+      removeEventListener: vi.fn((type, fn) => {
+        vvListeners.get(type)?.delete(fn);
+      }),
+    };
+    Object.defineProperty(win, 'visualViewport', { value: vv, configurable: true });
+
+    await live.preview.openFile('/tmp/live.csv', '%1');
+    await flush();
+
+    const btn = doc.querySelector('.fp-colfilter-btn');
+    btn.getBoundingClientRect = () => ({ left: 320, right: 360, top: 310, bottom: 344, width: 40, height: 34 });
+    btn.click();
+
+    const pop = doc.querySelector('.fp-colfilter-pop');
+    expect(pop).not.toBeNull();
+    expect(parseFloat(pop.style.left)).toBeLessThanOrEqual(390 - 220);
+    expect(parseFloat(pop.style.maxHeight)).toBeLessThanOrEqual(360);
+
+    // Shrinking visualViewport (soft keyboard up) reclamps maxHeight cleanly
+    vv.height = 240;
+    vvListeners.get('resize')?.forEach((fn) => fn());
+    expect(parseFloat(pop.style.maxHeight)).toBeLessThanOrEqual(240);
+
+    live.preview.close();
+    win.close();
+  });
 });

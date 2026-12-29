@@ -2954,6 +2954,8 @@
       headJumpPill.addEventListener('click', function () { jumpToHead(); });
       logPane.append(log, headJumpPill);
 
+      var stickyHeader = el('div', 'git-history-sticky-head');
+
       if (historyAnchor) {
         var anchorBar = el('div', 'git-log-anchor');
         anchorBar.appendChild(el('span', 'git-log-anchor-label', '仅显示 ' + historyAnchor.slice(0, 7) + ' 及更早提交'));
@@ -2963,13 +2965,15 @@
           setSavedCommit(null);
           loadHistory();
         }, { className: 'blk-btn-ghost blk-btn-small' }));
-        log.appendChild(anchorBar);
+        stickyHeader.appendChild(anchorBar);
       }
 
-      if (logRef || historyServerSearch) {
+      if (logRef || historyServerSearch || (logScope && logScope !== 'all')) {
         var scopeBanner = el('div', 'git-log-scope-bar');
         var scopeParts = [];
         if (logRef) scopeParts.push('分支：' + logRef);
+        else if (logScope === 'current') scopeParts.push('范围：仅当前分支');
+        else if (logScope === 'local') scopeParts.push('范围：仅本地分支');
         if (historyServerSearch) scopeParts.push('搜索：' + historyServerSearch);
         scopeBanner.appendChild(el('span', 'git-log-anchor-label', scopeParts.join(' · ')));
         scopeBanner.appendChild(button('重置', function () {
@@ -2981,7 +2985,7 @@
           historyJson = '';
           loadHistory();
         }, { className: 'blk-btn-ghost blk-btn-small' }));
-        log.appendChild(scopeBanner);
+        stickyHeader.appendChild(scopeBanner);
       }
 
       if (historySearchOpen) {
@@ -3009,7 +3013,7 @@
         });
         var clearSearch = iconButton('close', '关闭搜索', function () { toggleLogSearch(); }, 'blk-btn-small');
         searchBar.append(searchInp, clearSearch);
-        log.appendChild(searchBar);
+        stickyHeader.appendChild(searchBar);
       }
 
       if (compareMode) {
@@ -3027,7 +3031,7 @@
           }, { className: 'blk-btn-ghost blk-btn-small' }));
         }
         cmpBar.appendChild(button('退出', function () { toggleCompareMode(); }, { className: 'blk-btn-ghost blk-btn-small' }));
-        log.appendChild(cmpBar);
+        stickyHeader.appendChild(cmpBar);
       }
 
       var detail = el('div', 'git-log-detail');
@@ -3037,7 +3041,8 @@
       var listTop = previousLog ? previousLog.scrollTop : 0;
       var detailTop = previousDetail ? previousDetail.scrollTop : 0;
       var detailLeft = previousDetail ? previousDetail.scrollLeft : 0;
-      var openHash = previousDetail && previousDetail.__openCommit;
+      var hadOpenCommit = previousDetail ? previousDetail.__openCommit : null;
+      var openHash = hadOpenCommit;
       if (!compareMode && openHash && data.rows.some(function (row) { return row.commit && row.commit.hash === openHash; })) {
         detail = previousDetail;
       } else {
@@ -3046,6 +3051,12 @@
           previousDetail.__commit = null;
           stopLazyDiffs();
           disposePreviews(previousDetail);
+        }
+        if (!compareMode && (hadOpenCommit || (activeTab === 'history' && mobileDetailOpen))) {
+          if (!pendingCommit && hadOpenCommit && savedCommit === hadOpenCommit) {
+            setSavedCommit(null);
+          }
+          closeMobileDetail();
         }
       }
 
@@ -3066,7 +3077,10 @@
           pill.title = lh.label;
           laneHead.appendChild(pill);
         });
-        log.appendChild(laneHead);
+        stickyHeader.appendChild(laneHead);
+      }
+      if (stickyHeader.childElementCount > 0) {
+        log.appendChild(stickyHeader);
       }
 
       function getLineage(hash) {
@@ -3187,10 +3201,18 @@
           return;
         }
         var topInset = 0;
-        var searchBarEl = log.querySelector('.git-log-search');
-        if (searchBarEl) topInset += searchBarEl.offsetHeight || 0;
-        var laneHeadEl = log.querySelector('.git-lane-headers');
-        if (laneHeadEl) topInset += laneHeadEl.offsetHeight || 0;
+        var stickyHeadEl = log.querySelector('.git-history-sticky-head');
+        if (stickyHeadEl) {
+          topInset = stickyHeadEl.offsetHeight || 0;
+          if (!topInset && typeof stickyHeadEl.getBoundingClientRect === 'function') {
+            topInset = Math.round(stickyHeadEl.getBoundingClientRect().height || 0);
+          }
+        } else {
+          var searchBarEl = log.querySelector('.git-log-search');
+          if (searchBarEl) topInset += searchBarEl.offsetHeight || 0;
+          var laneHeadEl = log.querySelector('.git-lane-headers');
+          if (laneHeadEl) topInset += laneHeadEl.offsetHeight || 0;
+        }
 
         var viewTop = log.scrollTop + topInset;
         var viewBottom = log.scrollTop + log.clientHeight;
@@ -3587,6 +3609,18 @@
         var asked = detail.__commit;
         var mobileBar = buildMobileDetailBar(mobileTitle);
         var currentFileState = null;
+        var commitScrollTop = null;
+
+        function syncDetailBarHeight() {
+          var detailBar = detail.querySelector('.git-mobile-detail-bar');
+          var h = (detailBar && detailBar.offsetHeight)
+            || (detailBar && detailBar.getBoundingClientRect ? Math.round(detailBar.getBoundingClientRect().height) : 0)
+            || 0;
+          if (h > 0 && root.style) {
+            root.style.setProperty('--git-detail-bar-h', h + 'px');
+          }
+          return h;
+        }
 
         function diffIsCurrent(node) {
           return !disposed && detail.__commit === asked && detail.parentNode === historyView
@@ -3729,10 +3763,12 @@
 
         detail.__restoreMobileDetailBar = function () {
           currentFileState = null;
+          commitScrollTop = null;
           root.classList.remove('is-mobile-file-open');
           var dupBar = diffs.querySelector('.git-commit-file-bar');
           if (dupBar) dupBar.hidden = false;
           restoreMobileDetailBar();
+          syncDetailBarHeight();
         };
         detail.__syncMobileFileHeader = function () {
           var mobile = isMobileMode();
@@ -3745,32 +3781,47 @@
             root.classList.remove('is-mobile-file-open');
             restoreMobileDetailBar();
           }
+          syncDetailBarHeight();
         };
 
         function bringUp(barEl, preview) {
           var mobile = isMobileMode();
-          var detailBar = detail.querySelector('.git-mobile-detail-bar');
-          var detailBarH = (detailBar && detailBar.offsetHeight)
-            || (detailBar && detailBar.getBoundingClientRect ? Math.round(detailBar.getBoundingClientRect().height) : 0)
-            || 0;
-          if (detailBarH > 0 && root.style) {
-            root.style.setProperty('--git-detail-bar-h', detailBarH + 'px');
-          }
+          var detailBarH = syncDetailBarHeight();
           var anchorEl = mobile
             ? (preview || diffs.querySelector('.git-commit-file-diff') || diffs)
             : barEl;
           var barOffsetH = mobile ? 0 : (barEl.offsetHeight || 0);
-          detail.scrollTop += anchorEl.getBoundingClientRect().top - detail.getBoundingClientRect().top - detailBarH - 8;
-          if (preview) preview.style.height = Math.max(320, detail.clientHeight - detailBarH - barOffsetH - 28) + 'px';
+          if (mobile) {
+            detail.scrollTop = 0;
+            detail.scrollLeft = 0;
+            var anchorRect = anchorEl.getBoundingClientRect();
+            var detailRect = detail.getBoundingClientRect();
+            if (anchorRect.top > detailRect.top + detailBarH + 16) {
+              detail.scrollTop = Math.max(0, anchorRect.top - detailRect.top - detailBarH - 8);
+            }
+          } else {
+            detail.scrollTop += anchorEl.getBoundingClientRect().top - detail.getBoundingClientRect().top - detailBarH - 8;
+          }
+          if (preview) {
+            var minPreviewH = mobile ? 0 : 320;
+            if (!mobile || detail.clientHeight > 0) {
+              preview.style.height = Math.max(minPreviewH, detail.clientHeight - detailBarH - barOffsetH - 28) + 'px';
+            } else {
+              preview.style.height = '';
+            }
+          }
         }
 
         function showAll(opts) {
           closeToolMenu(opts);
+          var restoreOverviewTop = commitScrollTop;
+          commitScrollTop = null;
           currentFileState = null;
           mobileFileOpen = false;
           mobileFileCloseFn = null;
           root.classList.remove('is-mobile-file-open');
           restoreMobileDetailBar();
+          syncDetailBarHeight();
           if (mobileFilePushed && window.AnymuxBackStack && typeof window.AnymuxBackStack.remove === 'function') {
             mobileFilePushed = false;
             window.AnymuxBackStack.remove(MOBILE_FILE_BACK_ID, {
@@ -3785,6 +3836,7 @@
           disposePreviews(diffs);
           if (res.diffOmitted) {
             showAllLazily();
+            if (restoreOverviewTop != null) detail.scrollTop = restoreOverviewTop;
             return;
           }
           ui.renderDiffInto(diffs, diffText, {
@@ -3792,6 +3844,7 @@
             layout: effectiveDiffLayout(),
             emptyTitle: '没有文本改动', emptyText: '这个范围只改了二进制文件或文件权限。',
           });
+          if (restoreOverviewTop != null) detail.scrollTop = restoreOverviewTop;
         }
 
         function showAllLazily() {
@@ -3874,6 +3927,9 @@
 
         function showFile(file) {
           closeToolMenu();
+          if (commitScrollTop === null && !currentFileState) {
+            commitScrollTop = detail.scrollTop || 0;
+          }
           markFile(file);
           mobileFileOpen = true;
           mobileFileCloseFn = showAll;
@@ -3980,6 +4036,7 @@
           addRows();
         }
         detail.replaceChildren(mobileBar, card, listEl, diffs);
+        syncDetailBarHeight();
         showAll();
         detail.scrollTop = 0;
       }

@@ -933,8 +933,14 @@ mark.fp-md-find-hit.is-current {
   padding: 4px 6px;
   border: 1px solid var(--md-float-border);
   border-radius: 9px;
-  background: var(--md-float-bg);
+  background: var(--fp-panel, var(--bg-card));
   box-shadow: var(--md-float-shadow);
+}
+.fp-md-shell.fp-has-outline:not(.fp-outline-hosted) > .fp-md-find-bar {
+  top: calc(var(--fp-outline-bar-h, 35px) + 8px);
+}
+.fp-md-shell.has-md-find-open > .fp-md-wrap {
+  padding-top: 52px;
 }
 .fp-md-find-bar[hidden] { display: none; }
 .fp-md-find-input {
@@ -1123,8 +1129,8 @@ mark.fp-md-find-hit.is-current {
 .fp-md-review-rail[hidden] { display: none; }
 .fp-md-review-badge {
   position: fixed;
-  right: 14px;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 64px);
+  right: max(14px, env(safe-area-inset-right, 0px));
+  bottom: max(calc(env(safe-area-inset-bottom, 0px) + 16px), calc(100dvh - var(--mobile-viewport-height, 100dvh) - var(--mobile-viewport-top, 0px) + 12px));
   z-index: var(--z-fp-popover, 12700);
   display: inline-flex;
   align-items: center;
@@ -1144,15 +1150,18 @@ mark.fp-md-find-hit.is-current {
   -webkit-backdrop-filter: blur(var(--glass-chrome-blur, 14px)) saturate(150%);
   backdrop-filter: blur(var(--glass-chrome-blur, 14px)) saturate(150%);
 }
+.fp-dock.fp-dock-mobile-drawer .fp-md-review-badge {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 64px);
+}
 .fp-md-review-badge[hidden] { display: none !important; }
 .fp-md-float-capsule.is-mobile-docked {
   position: fixed;
-  left: 12px;
-  right: 12px;
+  left: max(12px, env(safe-area-inset-left, 0px));
+  right: max(12px, env(safe-area-inset-right, 0px));
   top: auto;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 64px);
+  bottom: max(calc(env(safe-area-inset-bottom, 0px) + 16px), calc(100dvh - var(--mobile-viewport-height, 100dvh) - var(--mobile-viewport-top, 0px) + 12px));
   width: auto;
-  max-width: calc(100vw - 24px);
+  max-width: calc(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
   display: flex;
   align-items: center;
   justify-content: space-around;
@@ -1161,6 +1170,9 @@ mark.fp-md-find-hit.is-current {
   border-radius: 12px;
   -webkit-backdrop-filter: blur(var(--glass-chrome-blur, 14px)) saturate(160%);
   backdrop-filter: blur(var(--glass-chrome-blur, 14px)) saturate(160%);
+}
+.fp-dock.fp-dock-mobile-drawer .fp-md-float-capsule.is-mobile-docked {
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 64px);
 }
 .fp-md-float-capsule.is-mobile-docked .fp-md-cap-btn {
   flex: 1 1 auto;
@@ -1173,19 +1185,35 @@ mark.fp-md-find-hit.is-current {
   left: 0;
   right: 0;
   top: auto;
-  bottom: 0;
+  bottom: max(0px, calc(100dvh - var(--mobile-viewport-height, 100dvh) - var(--mobile-viewport-top, 0px)));
   width: 100%;
   max-width: none;
+  max-height: calc(var(--mobile-viewport-height, 100dvh) - 16px);
+  overflow: hidden;
   border-left: 0;
   border-right: 0;
   border-bottom: 0;
   border-radius: 14px 14px 0 0;
-  padding: 12px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+  background: var(--fp-panel, var(--bg-card));
+  padding: 12px max(12px, env(safe-area-inset-right, 0px)) calc(12px + env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
   -webkit-backdrop-filter: blur(var(--glass-chrome-blur, 14px)) saturate(160%);
   backdrop-filter: blur(var(--glass-chrome-blur, 14px)) saturate(160%);
 }
+.fp-dock.fp-dock-mobile-drawer .fp-md-note-popover.is-mobile-sheet {
+  bottom: var(--fp-drawer-footer-h, calc(52px + env(safe-area-inset-bottom, 0px)));
+  max-height: calc(var(--mobile-viewport-height, 100dvh) - var(--fp-drawer-footer-h, calc(52px + env(safe-area-inset-bottom, 0px))) - 12px);
+  border-bottom: 1px solid var(--md-float-border);
+  padding-bottom: 12px;
+}
 .fp-md-note-popover.is-mobile-sheet textarea {
   font-size: 16px;
+  flex: 1 1 auto;
+  min-height: 48px;
+  max-height: calc(var(--mobile-viewport-height, 100dvh) - 140px);
+  overflow-y: auto;
+}
+.fp-md-note-popover.is-mobile-sheet .fp-md-note-pop-actions {
+  flex: 0 0 auto;
 }
 .fp-md-review-rail.is-mobile-expanded {
   position: fixed;
@@ -1841,9 +1869,7 @@ mark.fp-md-find-hit.is-current {
 
 /* === Liquid Glass Optical Rules (Scoped to active backdrop) === */
 html[data-backdrop-active] .fp-md-minimap-flyout,
-html[data-backdrop-active] .fp-md-find-bar,
 html[data-backdrop-active] .fp-md-float-capsule,
-html[data-backdrop-active] .fp-md-note-popover,
 html[data-backdrop-active] .fp-md-slash-menu,
 html[data-backdrop-active] .fp-md-doclink-menu,
 html[data-backdrop-active] .fp-md-edit-bubble {
@@ -1853,18 +1879,26 @@ html[data-backdrop-active] .fp-md-edit-bubble {
   backdrop-filter: blur(var(--glass-float-blur, 22px)) saturate(var(--glass-float-sat, 165%));
   box-shadow: var(--glass-float-shadow, var(--md-float-shadow));
 }
+html[data-backdrop-active] :is(.fp-md-find-bar, .fp-md-note-popover, .fp-md-note-popover.is-mobile-sheet) {
+  border-color: var(--glass-outer-stroke, var(--md-float-border));
+  background: color-mix(in srgb, var(--fp-panel, var(--bg-card)) 94%, transparent);
+  -webkit-backdrop-filter: blur(var(--glass-float-blur, 22px)) saturate(var(--glass-float-sat, 165%));
+  backdrop-filter: blur(var(--glass-float-blur, 22px)) saturate(var(--glass-float-sat, 165%));
+  box-shadow: var(--glass-float-shadow, var(--md-float-shadow));
+}
 html[data-backdrop-active] .fp-md-table-ghost-btn {
   background: var(--glass-float-bg, var(--md-float-bg));
 }
 html[data-backdrop-active][data-color-scheme="light"] .fp-md-minimap-flyout,
-html[data-backdrop-active][data-color-scheme="light"] .fp-md-find-bar,
 html[data-backdrop-active][data-color-scheme="light"] .fp-md-float-capsule,
-html[data-backdrop-active][data-color-scheme="light"] .fp-md-note-popover,
 html[data-backdrop-active][data-color-scheme="light"] .fp-md-slash-menu,
 html[data-backdrop-active][data-color-scheme="light"] .fp-md-doclink-menu,
 html[data-backdrop-active][data-color-scheme="light"] .fp-md-edit-bubble,
 html[data-backdrop-active][data-color-scheme="light"] .fp-md-table-ghost-btn {
   background: color-mix(in srgb, var(--fp-panel, var(--bg-card)) 88%, transparent);
+}
+html[data-backdrop-active][data-color-scheme="light"] :is(.fp-md-find-bar, .fp-md-note-popover, .fp-md-note-popover.is-mobile-sheet) {
+  background: color-mix(in srgb, var(--fp-panel, var(--bg-card)) 95%, transparent);
 }
 
 /* === Native Transparency & Wallpaper Optical Rules === */
@@ -2129,10 +2163,28 @@ html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="
 }
 
 /* === Mobile Touch Targets & iOS Zoom Protection === */
-@media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
+@media (max-width: 767px), (pointer: coarse) and (max-height: 560px) and (max-width: 1023px) {
+  .fp-md-wrap {
+    padding-left: max(var(--md-pad-x), env(safe-area-inset-left, 0px), calc((100% - var(--md-measure)) / 2));
+    padding-right: max(var(--md-pad-x), env(safe-area-inset-right, 0px), calc((100% - var(--md-measure)) / 2));
+    padding-bottom: calc(48px + env(safe-area-inset-bottom, 0px));
+  }
+  .fp-md-shell.has-md-find-open > .fp-md-wrap {
+    padding-top: 24px;
+  }
+  .fp-md-source-view {
+    padding: 18px max(22px, env(safe-area-inset-right, 0px)) calc(24px + env(safe-area-inset-bottom, 0px)) max(22px, env(safe-area-inset-left, 0px));
+  }
   .fp-md-find-bar {
-    left: 8px;
-    right: 8px;
+    position: relative;
+    top: auto;
+    left: auto;
+    right: auto;
+    flex: 0 0 auto;
+    margin: 6px max(8px, env(safe-area-inset-right, 0px)) 2px max(8px, env(safe-area-inset-left, 0px));
+  }
+  .fp-md-shell.fp-has-outline:not(.fp-outline-hosted) > .fp-md-find-bar {
+    top: auto;
   }
   .fp-md-find-input {
     flex: 1 1 auto;
@@ -2191,35 +2243,52 @@ html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="
     text-align: center;
   }
   .fp-md-float-capsule {
-    left: 12px !important;
-    right: 12px !important;
+    left: max(12px, env(safe-area-inset-left, 0px)) !important;
+    right: max(12px, env(safe-area-inset-right, 0px)) !important;
     top: auto !important;
-    bottom: calc(env(safe-area-inset-bottom, 0px) + 64px);
+    bottom: max(calc(env(safe-area-inset-bottom, 0px) + 16px), calc(100dvh - var(--mobile-viewport-height, 100dvh) - var(--mobile-viewport-top, 0px) + 12px));
     width: auto;
-    max-width: calc(100vw - 24px);
+    max-width: calc(100vw - 24px - env(safe-area-inset-left, 0px) - env(safe-area-inset-right, 0px));
     justify-content: space-around;
+  }
+  .fp-dock.fp-dock-mobile-drawer .fp-md-float-capsule {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 64px);
   }
   .fp-md-note-popover {
     left: 0 !important;
     right: 0 !important;
     top: auto !important;
-    bottom: 0;
+    bottom: max(0px, calc(100dvh - var(--mobile-viewport-height, 100dvh) - var(--mobile-viewport-top, 0px)));
     width: 100%;
     max-width: none;
+    max-height: calc(var(--mobile-viewport-height, 100dvh) - 16px);
+    overflow: hidden;
     border-radius: 14px 14px 0 0;
-    padding: 12px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+    padding: 12px max(12px, env(safe-area-inset-right, 0px)) calc(12px + env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+  }
+  .fp-dock.fp-dock-mobile-drawer .fp-md-note-popover {
+    bottom: var(--fp-drawer-footer-h, calc(52px + env(safe-area-inset-bottom, 0px)));
+    max-height: calc(var(--mobile-viewport-height, 100dvh) - var(--fp-drawer-footer-h, calc(52px + env(safe-area-inset-bottom, 0px))) - 12px);
+    padding-bottom: 12px;
   }
   .fp-md-editor-host {
-    padding: 16px 14px 64px;
+    padding: 16px max(14px, env(safe-area-inset-right, 0px)) calc(64px + env(safe-area-inset-bottom, 0px)) max(14px, env(safe-area-inset-left, 0px));
   }
   .fp-md-img-dialog {
     padding: 0;
+    top: var(--mobile-viewport-top, 0px);
+    bottom: auto;
+    height: var(--mobile-viewport-height, 100dvh);
   }
   .fp-md-img-dialog-panel {
     width: 100vw;
-    height: 100dvh;
+    height: var(--mobile-viewport-height, 100dvh);
     border-radius: 0;
     border: 0;
+    padding: max(12px, env(safe-area-inset-top, 0px)) max(12px, env(safe-area-inset-right, 0px)) max(12px, env(safe-area-inset-bottom, 0px)) max(12px, env(safe-area-inset-left, 0px));
+  }
+  .fp-md-img-controls .fp-md-cap-btn {
+    min-height: 44px;
   }
 }
 

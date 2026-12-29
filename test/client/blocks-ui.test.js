@@ -670,4 +670,54 @@ describe('BlockHost & inline diff review note regressions', () => {
       dom.window.close();
     }
   });
+
+  it('measures --fp-drawer-footer-h when mobile note bar opens inside mobile dock drawer and enforces Wave 3 CSS visual contracts (W3-CODEX-V1/V4/V5/V6/V7/V8/V11/V12/V15, W3-VIS-1/2/3/4)', () => {
+    const css = fs.readFileSync('plugins/ui/client/css/blocks.css', 'utf8');
+    // W3-CODEX-V1 & W3-VIS-1: opaque/95% frosted mobile detail bar & default icon color
+    expect(css).toMatch(/html:is\(\[data-backdrop-active\], \[data-native-transparency\], \[data-wallpaper-active\]\) \.git-block\.is-mobile-master-detail\.is-mobile-detail-open \.git-mobile-detail-bar[\s\S]*?95%/);
+    expect(css).toMatch(/\.git-mobile-file-more-btn\s*\{[^}]*color:\s*var\(--b-text\);/);
+    // W3-CODEX-V2: hide commit card & file list behind mobile single-file view
+    expect(css).toMatch(/\.git-block\.is-mobile-master-detail\.is-mobile-file-open \.git-commit-card,\s*\.git-block\.is-mobile-master-detail\.is-mobile-file-open \.git-commit-files,\s*\.git-block\.is-mobile-master-detail\.is-mobile-file-open \.git-commit-file-bar\s*\{\s*display:\s*none;/);
+    // W3-CODEX-V3 & V14 & W3-VIS-3: sticky history wrapper
+    expect(css).toMatch(/\.git-history-sticky-head\s*\{[^}]*position:\s*sticky;[^}]*top:\s*0;/);
+    // W3-CODEX-V4 & V5 & V15 & W3-VIS-4
+    expect(css).toMatch(/\.git-block\.is-mobile-master-detail\.is-mobile-detail-open \.blk-diff-filehead\s*\{\s*top:\s*var\(--git-detail-bar-h,\s*48px\);/);
+    expect(css).toMatch(/\.git-block \.blk-hunk\s*\{\s*overflow:\s*clip;\s*\}/);
+    expect(css).toMatch(/html\[data-color-scheme="light"\] \.blk-hunk :is\(\.hljs-comment, \.hljs-quote\)/);
+    // W3-CODEX-V6 & V7 & V8 & W3-VIS-2: shared portrait + coarse-landscape media query & drawer note lift
+    expect(css).toMatch(/@media \(max-width:\s*767px\),\s*\(pointer:\s*coarse\) and \(max-height:\s*560px\) and \(max-width:\s*1023px\)/);
+    expect(css).toMatch(/\.fp-dock\.fp-dock-mobile-drawer \.blk-diff-note-editor\.is-mobile-note-bar\s*\{[^}]*bottom:\s*var\(--fp-drawer-footer-h/);
+    // W3-CODEX-V11 & V12: Kanban tabs & single-column DB browse on mobile/coarse-landscape
+    expect(css).toMatch(/\.blk-board\.blk-mobile-compact \.blk-board-mobile-tabs:not\(\[hidden\]\)\s*\{\s*display:\s*flex;/);
+    expect(css).toMatch(/\.blk-db\.blk-mobile-compact \.blk-db-browse\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);/);
+
+    // Verify openInlineNoteEditor measures drawer footer height onto --fp-drawer-footer-h
+    const dom = new JSDOM(
+      '<!doctype html><body><div class="fp-dock fp-dock-mobile-drawer"><div class="fp-dock-panels"><div id="box"></div></div><div class="fp-mobile-drawer-bar"></div></div></body>',
+      { url: 'https://panel.test/', runScripts: 'outside-only' }
+    );
+    try {
+      const win = dom.window;
+      win.MobileUI = { isMobile: () => true };
+      win.ReviewNotes = { addNote: () => ({ id: 'n1' }), listNotes: () => [], removeNote: () => {}, injectToTerminal: async () => true };
+      win.eval(fs.readFileSync('plugins/ui/client/js/blocks-kit.js', 'utf8'));
+      const drawer = win.document.querySelector('.fp-dock-mobile-drawer');
+      const panels = win.document.querySelector('.fp-dock-panels');
+      drawer.getBoundingClientRect = () => ({ top: 0, bottom: 800, left: 0, right: 390, width: 390, height: 800 });
+      panels.getBoundingClientRect = () => ({ top: 52, bottom: 744, left: 0, right: 390, width: 390, height: 692 });
+
+      const box = win.document.getElementById('box');
+      win.Blocks.ui.renderDiffInto(
+        box,
+        'diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,1 +1,2 @@\n line1\n+line2\n',
+        { reviewScope: 'mobile:drawer' },
+      );
+      box.querySelector('.blk-line.is-add .blk-ln').click();
+      const editor = box.querySelector('.blk-diff-note-editor.is-mobile-note-bar');
+      expect(editor).not.toBeNull();
+      expect(editor.style.getPropertyValue('--fp-drawer-footer-h')).toBe('56px');
+    } finally {
+      dom.window.close();
+    }
+  });
 });

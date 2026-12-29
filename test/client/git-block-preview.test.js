@@ -3197,4 +3197,100 @@ describe('mobile Git preview audit fixes & B-GIT-1 Option 1 step-by-step navigat
     expect(desktopBar.querySelector('button[aria-label="打开磁盘上的这个文件"]')).not.toBeNull();
     expect(context.frame().querySelector('.git-mobile-detail-bar').classList.contains('is-morphed')).toBe(false);
   });
+
+  it('captures commitScrollTop on showFile, resets scrollTop in bringUp, drops 320px floor on mobile preview, and restores commitScrollTop on showAll across dock hide/show (W3-CODEX-V2, L2, V7)', async () => {
+    const { win } = setupMobileDock();
+    await win.FilePreview.openDocked('/repo/README.md', '%1');
+    win.BlockHost.open('git', { path: '/repo' });
+    await settled();
+
+    const frame = win.BlockHost._test.instances()[0].frame;
+    const histBtn = [...frame.querySelectorAll('button')].find((b) => b.textContent.trim() === '历史');
+    histBtn.click();
+    await settled();
+    frame.querySelector('.git-log-row.has-commit').click();
+    await settled();
+
+    const detail = frame.querySelector('.git-log-detail');
+    detail.scrollTop = 180;
+
+    const notesRow = [...frame.querySelectorAll('.git-commit-file-list .git-file')].find((r) => r.textContent.includes('notes.md'));
+    notesRow.click();
+    await settled();
+
+    const gitRoot = frame.querySelector('.git-block');
+    expect(gitRoot.classList.contains('is-mobile-master-detail')).toBe(true);
+    expect(gitRoot.classList.contains('is-mobile-file-open')).toBe(true);
+    expect(detail.scrollTop).toBe(0);
+
+    // Switch to Preview mode and verify .git-preview drops fixed 320px floor on mobile
+    const detailBar = frame.querySelector('.git-mobile-detail-bar');
+    const previewModeBtn = [...detailBar.querySelectorAll('.git-mobile-mode-switch .blk-btn')].find((b) => b.textContent.trim() === '预览');
+    previewModeBtn.click();
+    await settled();
+    const previewBox = frame.querySelector('.git-commit-diffs .git-preview');
+    expect(previewBox.style.minHeight).not.toBe('320px');
+    expect(parseFloat(previewBox.style.height || '0')).toBeLessThan(320);
+
+    // Simulate dock hide/show before returning to commit overview
+    frame.hidden = true;
+    win.BlockHost._test.instances()[0].impl.onHide?.();
+    frame.hidden = false;
+    win.BlockHost._test.instances()[0].impl.onShow?.();
+    await settled();
+
+    // Return via 全部文件 restores overview commitScrollTop = 180
+    detailBar.querySelector('.git-mobile-all-files-btn').click();
+    expect(gitRoot.classList.contains('is-mobile-file-open')).toBe(false);
+    expect(detail.scrollTop).toBe(180);
+  });
+
+  it('unwinds mobile detail/file state and Git BackStack entries when open commit disappears on history refresh (W3-CODEX-L1, V3/V14)', async () => {
+    let showCommits = true;
+    const { win } = setupMobileDock({
+      '/api/git/log': async () => ({
+        rows: showCommits ? [{
+          graph: '* ',
+          commit: { hash: COMMIT, short: 'c1c1c1c', refs: ['HEAD -> main'], subject: 'second', author: 'T', date: 'now' },
+        }] : [{
+          graph: '* ',
+          commit: { hash: '9999999999999999999999999999999999999999', short: '9999999', refs: [], subject: 'other', author: 'T', date: 'now' },
+        }],
+      }),
+    });
+    await win.FilePreview.openDocked('/repo/README.md', '%1');
+    win.BlockHost.open('git', { path: '/repo' });
+    await settled();
+
+    const frame = win.BlockHost._test.instances()[0].frame;
+    const histBtn = [...frame.querySelectorAll('button')].find((b) => b.textContent.trim() === '历史');
+    histBtn.click();
+    await settled();
+    frame.querySelector('.git-log-row.has-commit').click();
+    await settled();
+    frame.querySelector('.git-commit-file-list .git-file').click();
+    await settled();
+
+    const gitRoot = frame.querySelector('.git-block');
+    expect(gitRoot.classList.contains('is-mobile-detail-open')).toBe(true);
+    expect(gitRoot.classList.contains('is-mobile-file-open')).toBe(true);
+    expect(win.AnymuxBackStack.list().some((e) => e.id.startsWith('git-mobile-detail:'))).toBe(true);
+    expect(win.AnymuxBackStack.list().some((e) => e.id.startsWith('git-mobile-file:'))).toBe(true);
+
+    // Open search inside history header and reload with open commit vanished
+    showCommits = false;
+    frame.querySelector('.git-search-toggle').click();
+    const stickyHead = frame.querySelector('.git-history-sticky-head');
+    expect(stickyHead).not.toBeNull();
+    const searchInput = stickyHead.querySelector('.git-log-search-input');
+    expect(searchInput).not.toBeNull();
+    searchInput.value = 'other';
+    searchInput.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
+    await settled();
+
+    expect(gitRoot.classList.contains('is-mobile-detail-open')).toBe(false);
+    expect(gitRoot.classList.contains('is-mobile-file-open')).toBe(false);
+    expect(frame.querySelector('.git-mobile-detail-bar.is-morphed')).toBeNull();
+    expect(win.AnymuxBackStack.list().map((e) => e.id)).toEqual(['fp-mobile-drawer']);
+  });
 });

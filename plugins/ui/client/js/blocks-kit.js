@@ -1284,6 +1284,17 @@ var Blocks = (function () {
       } else {
         hCtx.rows.appendChild(editor);
       }
+      if (mobile) {
+        var drawerHost = editor.closest ? editor.closest('.fp-dock.fp-dock-mobile-drawer') : null;
+        var panelsEl = drawerHost && drawerHost.querySelector ? drawerHost.querySelector('.fp-dock-panels') : null;
+        if (drawerHost && panelsEl && typeof drawerHost.getBoundingClientRect === 'function' && typeof panelsEl.getBoundingClientRect === 'function') {
+          var dRect = drawerHost.getBoundingClientRect();
+          var pRect = panelsEl.getBoundingClientRect();
+          if (dRect.height > 0 && pRect.height > 0 && dRect.bottom > pRect.bottom) {
+            editor.style.setProperty('--fp-drawer-footer-h', Math.ceil(dRect.bottom - pRect.bottom) + 'px');
+          }
+        }
+      }
       if (mobile && typeof window !== 'undefined' && window.AnymuxBackStack && typeof window.AnymuxBackStack.push === 'function') {
         window.AnymuxBackStack.push({
           id: NOTE_BACK_ID,

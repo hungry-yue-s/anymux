@@ -45,7 +45,7 @@
     if (typeof window.matchMedia === 'function') {
       try {
         if (window.matchMedia('(max-width: 767px)').matches) return true;
-        if (window.matchMedia('(pointer: coarse) and (max-height: 500px)').matches) return true;
+        if (window.matchMedia('(pointer: coarse) and (max-height: 560px) and (max-width: 1023px)').matches) return true;
       } catch (_) { /* ignore */ }
     }
     return typeof window.innerWidth === 'number' && window.innerWidth > 0 && window.innerWidth < 768;

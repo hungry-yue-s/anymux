@@ -853,11 +853,11 @@ html[data-native-transparency] .fp-md-wrap th { background: color-mix(in srgb, v
 html:is([data-native-transparency], [data-wallpaper-active]) .fp-md-outline {
   background: transparent;
 }
-html:is([data-native-transparency], [data-wallpaper-active]) .fp-md-outline-popover {
+html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-active]) .fp-md-outline-popover {
   border-color: var(--glass-outer-stroke, var(--fp-line));
-  background: var(--glass-float-sheen), var(--glass-float-bg, var(--ui-surface-raised, var(--fp-panel)));
-  -webkit-backdrop-filter: blur(var(--glass-float-blur, 14px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
-  backdrop-filter: blur(var(--glass-float-blur, 14px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
+  background: var(--glass-float-sheen, none), color-mix(in srgb, var(--ui-surface-raised, var(--workspace-panel, var(--fp-panel))) 95%, transparent);
+  -webkit-backdrop-filter: blur(var(--glass-float-blur, 16px)) saturate(var(--glass-float-sat, 175%)) brightness(var(--glass-float-bright, 1.04));
+  backdrop-filter: blur(var(--glass-float-blur, 16px)) saturate(var(--glass-float-sat, 175%)) brightness(var(--glass-float-bright, 1.04));
   box-shadow: var(--glass-float-shadow), var(--glass-scroll-specular);
 }
 html[data-backdrop-active] :is(.fp-menu, .fp-colfilter-pop, .fp-share-box, .fp-chooser-box) {
@@ -879,10 +879,21 @@ html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-acti
   background: var(--glass-card-sheen), color-mix(in srgb, var(--fp-panel) 78%, transparent);
 }
 html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-active]) .fp-mobile-edge-handle.is-empty {
-  background: color-mix(in srgb, var(--fp-panel) 54%, transparent);
+  background: color-mix(in srgb, var(--fp-panel) 90%, transparent);
+  color: var(--fp-text);
 }
 html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] .fp-mobile-edge-handle.is-empty {
-  background: color-mix(in srgb, var(--fp-panel) 68%, transparent);
+  background: color-mix(in srgb, var(--fp-panel) 94%, transparent);
+  color: var(--fp-text);
+}
+html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-active]) .fp-mobile-edge-handle.is-empty.is-idle {
+  opacity: 1;
+  background: color-mix(in srgb, var(--fp-panel) 90%, transparent);
+  border-color: color-mix(in srgb, var(--glass-outer-stroke, var(--fp-line)) 62%, transparent);
+  box-shadow: none;
+}
+html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] .fp-mobile-edge-handle.is-empty.is-idle {
+  background: color-mix(in srgb, var(--fp-panel) 94%, transparent);
 }
 html:is([data-backdrop-active], [data-native-transparency], [data-wallpaper-active]) .fp-mobile-edge-handle.has-unread {
   border-color: color-mix(in srgb, var(--fp-accent) 62%, var(--glass-outer-stroke, var(--fp-line)));

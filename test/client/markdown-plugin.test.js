@@ -2997,4 +2997,28 @@ describe('Slice 3C mobile Markdown preview/review/editor & file-blocks rework', 
 
     preview.closeDocked();
   });
+
+  it('enforces Wave 3 visual/safe-area/glass CSS contracts across files & markdown mobile sheets (W3-CODEX-V13/V16/V17/V18/V19, W3-VIS-6/7/8/10)', () => {
+    const editorialCss = readFileSync(resolve('plugins/markdown/client/css/markdown-editorial.css'), 'utf8');
+    const mobileFilesCss = readFileSync(resolve('plugins/files/client/css/mobile-files.css'), 'utf8');
+    const filesCss = readFileSync(resolve('plugins/files/client/css/files.css'), 'utf8');
+    const workspaceCss = readFileSync(resolve('plugins/files/client/css/file-preview-workspace.css'), 'utf8');
+    const blocksCss = readFileSync(resolve('plugins/ui/client/css/blocks.css'), 'utf8');
+
+    // W3-CODEX-V16: idle empty edge handle does not dim panel/icon via whole-element opacity
+    expect(filesCss).toMatch(/\.fp-mobile-edge-handle\.is-empty\.is-idle\s*\{[^}]*opacity:\s*1;/);
+    expect(workspaceCss).toMatch(/\.fp-mobile-edge-handle\.is-empty\s*\{[^}]*94%/);
+    // W3-CODEX-V17: no duplicate safe-area-inset-top inside drawer header below drawer-bar
+    expect(mobileFilesCss).not.toMatch(/\.fp-overlay\.fp-side\.fp-dock\.fp-dock-mobile-drawer(?:-closing)? \.fp-header\s*\{[^}]*env\(safe-area-inset-top/);
+    // W3-CODEX-V13 & V18 & W3-VIS-7: mobile find bar in-flow before wrap + lightbox safe-area + shared coarse landscape query
+    expect(editorialCss).toMatch(/@media \(max-width:\s*767px\),\s*\(pointer:\s*coarse\) and \(max-height:\s*560px\) and \(max-width:\s*1023px\)/);
+    expect(editorialCss).toMatch(/\.fp-md-shell\.has-md-find-open > \.fp-md-wrap\s*\{\s*padding-top:\s*24px;\s*\}/);
+    expect(editorialCss).toMatch(/\.fp-md-img-dialog-panel\s*\{[\s\S]*?env\(safe-area-inset-top/);
+    // W3-CODEX-V19: toast lifts when mobile review badge / docked capsule visible
+    expect(blocksCss).toMatch(/body:has\(\.fp-md-review-badge:not\(\[hidden\]\), \.fp-md-float-capsule\.is-mobile-docked:not\(\[hidden\]\)\) \.ms-toast/);
+    // W3-VIS-6, W3-VIS-8, W3-VIS-10
+    expect(mobileFilesCss).toMatch(/\.fp-dock-panels\s*\{\s*overflow:\s*hidden;\s*overflow:\s*clip;\s*\}/);
+    expect(mobileFilesCss).toMatch(/\.fp-md-outline-popover\s*\{\s*top:\s*var\(--fp-outline-bar-h,\s*44px\);/);
+    expect(mobileFilesCss).toMatch(/\.fp-header \.fp-btn-refresh\.is-live::after\s*\{\s*right:\s*8px;\s*bottom:\s*8px;\s*\}/);
+  });
 });
