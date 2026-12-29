@@ -184,7 +184,7 @@
     -webkit-backdrop-filter:blur(var(--glass-chrome-blur,16px)) saturate(var(--glass-chrome-sat,165%)) brightness(var(--glass-chrome-bright,1.05));
   }
   html[data-wallpaper-active][data-color-scheme="light"] .ms-app .mobile-header::before {
-    background:linear-gradient(180deg,rgba(255,255,255,.34),transparent),color-mix(in srgb,var(--workspace-sidebar) var(--anymux-mobile-chrome-alpha,80%),transparent);
+    background:linear-gradient(180deg,rgba(255,255,255,.34),transparent),color-mix(in srgb,var(--workspace-sidebar) var(--anymux-mobile-chrome-alpha,88%),transparent);
   }
   html[data-native-transparency] .ms-app .mobile-header {
     background:color-mix(in srgb,var(--workspace-sidebar) 86%,transparent);
@@ -193,7 +193,7 @@
     border-color:var(--glass-hairline);
   }
   html[data-native-transparency][data-color-scheme="light"] .ms-app .mobile-header {
-    background:color-mix(in srgb,var(--workspace-sidebar) 82%,transparent);
+    background:color-mix(in srgb,var(--workspace-sidebar) 88%,transparent);
   }
   html[data-wallpaper-active] .mobile-host-pill,
   html[data-wallpaper-active] .ms-mobile-sheet-nav button,

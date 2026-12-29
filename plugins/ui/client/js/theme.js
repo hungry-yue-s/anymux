@@ -1728,7 +1728,7 @@ var Theme = (function () {
     root.style.setProperty('--anymux-wp-noise-opacity', (optical.noiseOpacity / 100).toFixed(3));
     root.style.setProperty('--anymux-sidebar-alpha', optical.sidebarTint + '%');
     var isLightScheme = compiled.colorScheme === 'light';
-    var mobileChromeFloor = optical.blurRadius > 0 ? (isLightScheme ? 80 : 86) : (isLightScheme ? 88 : 90);
+    var mobileChromeFloor = optical.blurRadius > 0 ? (isLightScheme ? 88 : 86) : 90;
     root.style.setProperty('--anymux-mobile-chrome-alpha', Math.max(optical.sidebarTint, mobileChromeFloor) + '%');
     root.style.setProperty('--anymux-sidebar-blur', (optical.blurRadius > 0 ? Math.max(16, Math.round(optical.blurRadius * 0.85)) : 0) + 'px');
     root.style.setProperty('--anymux-float-blur', (optical.blurRadius > 0 ? Math.max(22, Math.min(40, Math.round(optical.blurRadius * 1.35))) : 0) + 'px');

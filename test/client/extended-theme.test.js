@@ -1392,14 +1392,14 @@ describe('wallpapers, glass engine, auto scheme, custom themes & typography', ()
     expect(root.hasAttribute('data-wallpaper-active')).toBe(true);
     expect(win.document.getElementById('anymux-wallpaper-backdrop')?.hidden).toBe(false);
 
-    // W3-CODEX-V24: mobile chrome alpha respects raised minimum floor (86% blur dark / 80% blur light; 90%/88% unblurred)
+    // W3-CODEX-V24: mobile chrome alpha respects raised minimum floor (86% blur dark / 88% blur light; 90% unblurred)
     expect(root.style.getPropertyValue('--anymux-mobile-chrome-alpha')).toBe('86%');
     Theme.setSurface({ mode: 'wallpaper', wallpaperId: wallpapers[0].id, sidebarTint: 30, blurRadius: 0 });
     expect(root.style.getPropertyValue('--anymux-mobile-chrome-alpha')).toBe('90%');
     Theme.apply('misty-ink');
-    expect(root.style.getPropertyValue('--anymux-mobile-chrome-alpha')).toBe('88%');
+    expect(root.style.getPropertyValue('--anymux-mobile-chrome-alpha')).toBe('90%');
     Theme.setSurface({ mode: 'wallpaper', wallpaperId: wallpapers[0].id, sidebarTint: 30, blurRadius: 16 });
-    expect(root.style.getPropertyValue('--anymux-mobile-chrome-alpha')).toBe('80%');
+    expect(root.style.getPropertyValue('--anymux-mobile-chrome-alpha')).toBe('88%');
     Theme.apply('aurora-starlight');
 
     // Cross matchMedia breakpoint from desktop -> mobile: configure mobile as solid (no wallpaper)
@@ -1424,7 +1424,7 @@ describe('wallpapers, glass engine, auto scheme, custom themes & typography', ()
     expect(root.hasAttribute('data-wallpaper-active')).toBe(false);
     expect(win.document.getElementById('anymux-wallpaper-backdrop')?.hidden).toBe(true);
 
-    // Verify all built-in dark & light themes satisfy >= 4.5:1 WCAG contrast on mobile chrome over custom #ffffff & #000000 wallpapers
+    // Verify all built-in dark & light themes satisfy >= 4.5:1 WCAG contrast on mobile chrome across gradient bands and wallpaper tints (0% and 20%)
     const hexToRgb = (h) => [1, 3, 5].map((off) => parseInt(h.slice(off, off + 2), 16));
     const channelLum = (c) => {
       const s = c / 255;
@@ -1439,33 +1439,44 @@ describe('wallpapers, glass engine, auto scheme, custom themes & typography', ()
     const mixRgb = (a, b, t) => a.map((v, i) => Math.round(v * (1 - t) + b[i] * t));
 
     for (const entry of Theme.getThemeList()) {
-      Theme.apply(entry.id);
-      Theme.setSurface({
-        mode: 'wallpaper',
-        webPreset: 'clear',
-        wallpaperSource: 'custom',
-        wallpaperId: 'wp-0123456789abcdef.png',
-        terminalTint: 20,
-        sidebarTint: 20,
-        blurRadius: 16,
-      });
-      const alphaPct = parseFloat(root.style.getPropertyValue('--anymux-mobile-chrome-alpha'));
-      const alpha = alphaPct / 100;
-      const isLight = Theme.getColorScheme() === 'light';
-      const sidebarRgb = hexToRgb(root.style.getPropertyValue('--workspace-sidebar').trim());
-      const accentRgb = hexToRgb(root.style.getPropertyValue('--workspace-accent').trim());
-      const textRgb = hexToRgb(root.style.getPropertyValue('--workspace-text').trim());
-      const overlayWhiteAlpha = isLight ? 0.34 : 0.055;
-      const overWhite = mixRgb(mixRgb([255, 255, 255], sidebarRgb, alpha), [255, 255, 255], overlayWhiteAlpha);
-      const overBlack = mixRgb(mixRgb([0, 0, 0], sidebarRgb, alpha), [255, 255, 255], overlayWhiteAlpha);
-      expect(contrastRatio(accentRgb, overWhite), `${entry.id} accent over #ffffff`).toBeGreaterThanOrEqual(4.5);
-      expect(contrastRatio(accentRgb, overBlack), `${entry.id} accent over #000000`).toBeGreaterThanOrEqual(4.5);
-      expect(contrastRatio(textRgb, overWhite), `${entry.id} text over #ffffff`).toBeGreaterThanOrEqual(4.5);
-      expect(contrastRatio(textRgb, overBlack), `${entry.id} text over #000000`).toBeGreaterThanOrEqual(4.5);
+      for (const tint of [0, 20]) {
+        Theme.apply(entry.id);
+        Theme.setWallpaper(wallpapers[0].id);
+        Theme.setSurface({
+          mode: 'wallpaper',
+          webPreset: 'custom',
+          wallpaperId: wallpapers[0].id,
+          terminalTint: tint,
+          sidebarTint: 20,
+          blurRadius: 16,
+        });
+        expect(root.hasAttribute('data-wallpaper-active'), `${entry.id} tint=${tint} active`).toBe(true);
+        expect(Theme.getEffectiveSurface().blurRadius, `${entry.id} tint=${tint} blur`).toBe(16);
+
+        const alphaPct = parseFloat(root.style.getPropertyValue('--anymux-mobile-chrome-alpha'));
+        const alpha = alphaPct / 100;
+        const isLight = Theme.getColorScheme() === 'light';
+        const sidebarRgb = hexToRgb(root.style.getPropertyValue('--workspace-sidebar').trim());
+        const bgRgb = hexToRgb(root.style.getPropertyValue('--bg-primary').trim());
+        const accentRgb = hexToRgb(root.style.getPropertyValue('--workspace-accent').trim());
+        const textRgb = hexToRgb(root.style.getPropertyValue('--workspace-text').trim());
+        const topHighlightAlpha = isLight ? 0.34 : 0.055;
+        const whiteWall = mixRgb([255, 255, 255], bgRgb, tint / 100);
+        const blackWall = mixRgb([0, 0, 0], bgRgb, tint / 100);
+
+        for (const bandOverlay of [topHighlightAlpha, 0]) {
+          const overWhite = mixRgb(mixRgb(whiteWall, sidebarRgb, alpha), [255, 255, 255], bandOverlay);
+          const overBlack = mixRgb(mixRgb(blackWall, sidebarRgb, alpha), [255, 255, 255], bandOverlay);
+          expect(contrastRatio(accentRgb, overWhite), `${entry.id} tint=${tint} overlay=${bandOverlay} accent over #fff`).toBeGreaterThanOrEqual(4.5);
+          expect(contrastRatio(accentRgb, overBlack), `${entry.id} tint=${tint} overlay=${bandOverlay} accent over #000`).toBeGreaterThanOrEqual(4.5);
+          expect(contrastRatio(textRgb, overWhite), `${entry.id} tint=${tint} overlay=${bandOverlay} text over #fff`).toBeGreaterThanOrEqual(4.5);
+          expect(contrastRatio(textRgb, overBlack), `${entry.id} tint=${tint} overlay=${bandOverlay} text over #000`).toBeGreaterThanOrEqual(4.5);
+        }
+      }
     }
 
     const mobileCss = readFileSync('plugins/ui/client/css/mobile.css', 'utf8');
     expect(mobileCss).toContain('--anymux-mobile-chrome-alpha,86%');
-    expect(mobileCss).toContain('--anymux-mobile-chrome-alpha,80%');
+    expect(mobileCss).toContain('--anymux-mobile-chrome-alpha,88%');
   });
 });
