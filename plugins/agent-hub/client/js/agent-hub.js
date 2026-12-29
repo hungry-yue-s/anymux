@@ -345,19 +345,40 @@ var AgentHub = (function () {
       };
     }));
 
+    var codexAuth = hub.codexAuth && hub.codexAuth.present ? hub.codexAuth : null;
+    var unstoredLocalLogin = Boolean(
+      codexAuth && codexAuth.authKind === 'chatgpt' && !codexAuth.matchedAccountId && accounts.length > 0 && codexOfficial
+    );
+    var quotaProfileId = codexQuotaEntry && codexQuotaEntry.activeProfile && codexQuotaEntry.activeProfile.id;
+
     var codexOfficialFallback = codexQuotaEntry && codexQuotaEntry.status === 'ok'
       && codexQuotaEntry.activeProfile && codexQuotaEntry.activeProfile.mode === 'official'
       ? windowsFromQuotaEntry(codexQuotaEntry)
       : [];
 
-    var codexProfiles = accounts.map(function (account) {
+    var localCodexCard = unstoredLocalLogin ? [{
+      id: codexAuth.accountId ? ('codex-auth:' + codexAuth.accountId) : 'codex-auth-local',
+      name: codexAuth.name || codexAuth.email || 'OpenAI 官方',
+      detail: codexAuth.planType || (codexQuotaEntry && codexQuotaEntry.planType) || 'ChatGPT',
+      secondary: codexAuth.email && codexAuth.email !== codexAuth.name ? codexAuth.email : null,
+      kind: 'subscription',
+      current: true,
+      switchable: false,
+      lastUsedAt: codexAuth.lastRefresh || null,
+      expiresAt: codexAuth.subscriptionExpiresAt || null,
+      message: (codexQuotaEntry && codexQuotaEntry.error) || null,
+      quota: codexOfficialFallback,
+    }] : [];
+
+    var codexProfiles = localCodexCard.concat(accounts.map(function (account) {
       var usage = account.usage || {};
-      var isCurrentOfficial = Boolean(account.active && codexOfficial);
+      var isCurrentOfficial = Boolean(account.active && codexOfficial && !unstoredLocalLogin);
       var acctQuota = quotaItems(usage, ['5 小时', '7 天']);
       var hasAcctQuota = acctQuota.some(function (q) {
         return q.value && q.value.usedPercent != null && Number.isFinite(Number(q.value.usedPercent));
       });
-      var useFallback = isCurrentOfficial && !hasAcctQuota && codexOfficialFallback.length > 0;
+      var fallbackMatchesAccount = !quotaProfileId || quotaProfileId === 'codex-official' || quotaProfileId === account.id;
+      var useFallback = isCurrentOfficial && !hasAcctQuota && codexOfficialFallback.length > 0 && fallbackMatchesAccount;
       return {
         id: account.id, name: account.name,
         detail: account.authKind === 'api_key' ? 'OpenAI API Key' : (account.planType || (useFallback && codexQuotaEntry.planType) || 'ChatGPT'),
@@ -370,18 +391,29 @@ var AgentHub = (function () {
         message: useFallback ? null : (usage.error || usage.unavailable || null),
         quota: useFallback ? codexOfficialFallback : acctQuota,
       };
-    }).concat(codexProviders.filter(function (provider) {
+    })).concat(codexProviders.filter(function (provider) {
       return !(accounts.length && provider.category === 'official') && !(provider.embeddedEnterprise && groupIds.includes(provider.enterpriseModelId));
     }).map(function (provider) {
+      var isOfficialProvider = provider.category === 'official';
       var zhipuSubscription = provider.category === 'cn_official';
+      var officialHasLiveAuth = Boolean(isOfficialProvider && provider.active && !accounts.length && (codexOfficialFallback.length > 0 || codexAuth));
+      var officialName = officialHasLiveAuth
+        ? ((codexAuth && codexAuth.name) || (codexQuotaEntry && codexQuotaEntry.activeProfile && codexQuotaEntry.activeProfile.name) || provider.name)
+        : provider.name;
+      var officialDetail = officialHasLiveAuth
+        ? ((codexAuth && codexAuth.planType) || (codexQuotaEntry && codexQuotaEntry.planType) || 'OpenAI 官方订阅')
+        : (zhipuSubscription ? '智谱 Coding Plan' : (isOfficialProvider ? 'OpenAI 官方订阅' : (provider.category || '自定义接口')));
+      var officialKind = (officialHasLiveAuth && codexAuth && codexAuth.authKind === 'api_key')
+        ? 'api'
+        : (isOfficialProvider || zhipuSubscription ? 'subscription' : 'api');
       return {
-        id: provider.id, name: provider.name, detail: zhipuSubscription ? '智谱 Coding Plan' : (provider.category || '自定义接口'),
-        kind: provider.category === 'official' || zhipuSubscription ? 'subscription' : 'api',
+        id: provider.id, name: officialName, detail: officialDetail,
+        kind: officialKind,
         current: provider.active, switchable: true, switchAction: 'activate-provider', agentId: 'codex', provider: provider,
         warmupAction: zhipuSubscription, warmupTarget: 'provider', lastWarmupAt: provider.lastWarmupAt,
         lastWarmupMode: provider.lastWarmupMode, autoWarmupEnabled: Boolean(provider.autoWarmupEnabled),
-        message: provider.usage && (provider.usage.error || provider.usage.unavailable),
-        quota: quotaItems(provider.usage, ['短周期', '长周期']),
+        message: officialHasLiveAuth ? ((codexQuotaEntry && codexQuotaEntry.error) || null) : (provider.usage && (provider.usage.error || provider.usage.unavailable)),
+        quota: officialHasLiveAuth ? codexOfficialFallback : quotaItems(provider.usage, ['短周期', '长周期']),
       };
     }));
 

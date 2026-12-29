@@ -472,4 +472,43 @@ describe('AgentQuotaTelemetry frontend twin telemetry layer', () => {
     expect(CSS_SRC).toContain('min-height: 44px');
     expect(CSS_SRC).toContain('.topbar-quota-chip.is-mobile::after');
   });
+
+  it('pins unstored local codexAuth as current read-only item and marks mismatched switcher accounts switchable in popover', async () => {
+    const codexSnap = {
+      providers: {
+        codex: { provider: 'codex', name: 'Codex', status: 'ok', weekly: { id: 'weekly', label: '7d', usedPercent: 1 } },
+      },
+    };
+    const apiGet = vi.fn(async (url) => {
+      if (url.includes('/api/agent-hub')) {
+        return {
+          codexAuth: {
+            present: true,
+            authKind: 'chatgpt',
+            accountId: 'acct-new',
+            name: 'new@example.test',
+            matchedAccountId: null,
+          },
+          codexSwitcher: {
+            accounts: [{ id: 'old-1', name: 'old@example.test', active: true }],
+          },
+          ccSwitch: { providers: [] },
+        };
+      }
+      return codexSnap;
+    });
+    const w = createDom({ apiGet });
+    w.AgentQuotaTelemetry.setSnapshot('local', codexSnap);
+    w.document.querySelector('.topbar-quota-chip').click();
+    w.document.querySelector('[data-qp-toggle="codex"]').click();
+    await vi.waitFor(() => {
+      const rows = [...w.document.querySelectorAll('[data-qp-profiles="codex"] .qp-profile-row')];
+      expect(rows).toHaveLength(2);
+      expect(rows[0].textContent).toContain('new@example.test');
+      expect(rows[0].textContent).toContain('当前');
+      expect(rows[0].querySelector('[data-qp-activate]')).toBeNull();
+      expect(rows[1].textContent).toContain('old@example.test');
+      expect(rows[1].querySelector('[data-qp-activate="account"]')).not.toBeNull();
+    });
+  });
 });

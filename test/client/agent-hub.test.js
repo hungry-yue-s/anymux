@@ -1012,4 +1012,112 @@ describe('AgentHub', () => {
       vi.useRealTimers();
     }
   });
+
+  it('prevents Codex quota misattribution on mismatched activeProfile, shows unstored codexAuth card, and renders official provider quota when accounts are empty', async () => {
+    // 1. Mismatched activeProfile.id with unstored codexAuth
+    const case1 = loadHub({
+      hub: {
+        codexAuth: {
+          present: true,
+          authKind: 'chatgpt',
+          accountId: 'acct-new',
+          name: 'new@example.test',
+          email: 'new@example.test',
+          planType: 'pro',
+          matchedAccountId: null,
+        },
+        codexSwitcher: {
+          accounts: [
+            { id: 'old-1', name: 'old@example.test', authKind: 'chatgpt', active: true, usage: { error: '登录已过期' } },
+          ],
+        },
+        ccSwitch: { providers: [] },
+      },
+      quota: {
+        providers: {
+          codex: {
+            status: 'ok',
+            planType: 'pro',
+            activeProfile: { id: 'codex-auth:acct-new', name: 'new@example.test', mode: 'official' },
+            weekly: { id: 'weekly', label: '7d', usedPercent: 1, windowMinutes: 10080 },
+          },
+        },
+      },
+    });
+    case1.hub.start();
+    await new Promise((resolve) => case1.win.setTimeout(resolve, 0));
+    const cards1 = [...case1.win.document.querySelectorAll('.ah-profile-card')];
+    expect(cards1).toHaveLength(2);
+    expect(cards1[0].classList.contains('active')).toBe(true);
+    expect(cards1[0].textContent).toContain('new@example.test');
+    expect(cards1[0].textContent).toContain('1%');
+    expect(cards1[1].classList.contains('active')).toBe(false);
+    expect(cards1[1].textContent).toContain('old@example.test');
+    expect(cards1[1].textContent).not.toContain('1%');
+    expect(cards1[1].textContent).toContain('登录已过期');
+    case1.hub.stop();
+
+    // 2. Mismatched activeProfile.id even without hub.codexAuth must not stick quota onto old switcher card
+    const case2 = loadHub({
+      hub: {
+        codexSwitcher: {
+          accounts: [{ id: 'old-1', name: 'old@example.test', authKind: 'chatgpt', active: true, usage: { error: '登录已过期' } }],
+        },
+        ccSwitch: { providers: [] },
+      },
+      quota: {
+        providers: {
+          codex: {
+            status: 'ok',
+            planType: 'pro',
+            activeProfile: { id: 'codex-auth:acct-new', name: 'new@example.test', mode: 'official' },
+            weekly: { id: 'weekly', label: '7d', usedPercent: 1, windowMinutes: 10080 },
+          },
+        },
+      },
+    });
+    case2.hub.start();
+    await new Promise((resolve) => case2.win.setTimeout(resolve, 0));
+    const card2 = case2.win.document.querySelector('.ah-profile-card');
+    expect(card2.textContent).not.toContain('1%');
+    expect(card2.textContent).toContain('登录已过期');
+    case2.hub.stop();
+
+    // 3. Empty switcher accounts + active official ccSwitch provider renders real codexAuth & quota without generic unavailable hint
+    const case3 = loadHub({
+      hub: {
+        codexAuth: {
+          present: true,
+          authKind: 'chatgpt',
+          accountId: 'acct-solo',
+          name: 'solo@example.test',
+          email: 'solo@example.test',
+          planType: 'pro',
+          matchedAccountId: null,
+        },
+        codexSwitcher: { accounts: [] },
+        ccSwitch: {
+          providers: [{ id: 'codex-official', agent: 'codex', name: 'OpenAI Official', category: 'official', active: true, usage: { unavailable: '官方额度需要对应账号登录' } }],
+        },
+      },
+      quota: {
+        providers: {
+          codex: {
+            status: 'ok',
+            planType: 'pro',
+            activeProfile: { id: 'codex-auth:acct-solo', name: 'solo@example.test', mode: 'official' },
+            weekly: { id: 'weekly', label: '7d', usedPercent: 7, windowMinutes: 10080 },
+          },
+        },
+      },
+    });
+    case3.hub.start();
+    await new Promise((resolve) => case3.win.setTimeout(resolve, 0));
+    const card3 = case3.win.document.querySelector('.ah-profile-card');
+    expect(card3.textContent).toContain('solo@example.test');
+    expect(card3.textContent).toContain('pro');
+    expect(card3.textContent).toContain('7%');
+    expect(card3.textContent).not.toContain('官方额度需要对应账号登录');
+    case3.hub.stop();
+  });
 });

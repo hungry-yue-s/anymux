@@ -470,4 +470,111 @@ describe('agent-quota service & router', () => {
     expect(await reloaded.getPreferences()).toEqual({ disabledProviders: ['deepseek'] });
     await reloaded.dispose();
   });
+
+  it('immediately refreshes codex when ~/.codex/auth.json changes even inside refreshMs/missing cooldown without looping under frozen clock', async () => {
+    const dir = await tempDir();
+    await mkdir(join(dir, '.codex'), { recursive: true });
+    let nowMs = 1_700_000_000_000;
+    let codexCalls = 0;
+    let hasAuth = false;
+
+    const service = createAgentQuotaService({
+      configDir: dir,
+      home: dir,
+      providers: ['codex'],
+      refreshMs: 15 * 60_000,
+      minRefetchMs: 5 * 60_000,
+      missingSkipCooldownMs: 6 * 3600_000,
+      now: () => nowMs,
+      collectors: {
+        codex: async () => {
+          codexCalls += 1;
+          if (!hasAuth) {
+            return {
+              provider: 'codex',
+              status: 'unavailable',
+              updatedAt: nowMs,
+              activeProfile: { id: 'codex-official', name: 'OpenAI 官方', mode: 'official' },
+              usageMetadata: { failureKind: 'missing-credentials' },
+            };
+          }
+          return {
+            provider: 'codex',
+            status: 'ok',
+            updatedAt: nowMs,
+            weekly: { id: 'weekly', label: '7d', usedPercent: 2, windowMinutes: 10080, resetsAt: nowMs + 86_400_000 },
+            activeProfile: { id: 'codex-auth:new-1', name: 'new@example.test', mode: 'official' },
+          };
+        },
+      },
+    });
+
+    const first = await service.getSummary({ force: false });
+    expect(first.providers.codex.status).toBe('unavailable');
+    expect(codexCalls).toBe(1);
+
+    // Same missing auth.json within cooldown does not re-run.
+    const unchanged = await service.getSummary({ force: false });
+    expect(unchanged.providers.codex.status).toBe('unavailable');
+    expect(codexCalls).toBe(1);
+
+    // New login writes ~/.codex/auth.json while mock clock stays frozen.
+    hasAuth = true;
+    await writeFile(join(dir, '.codex', 'auth.json'), JSON.stringify({ tokens: { access_token: 'new-tok' } }));
+
+    const afterLogin = await service.getSummary({ force: false });
+    expect(afterLogin.providers.codex.status).toBe('ok');
+    expect(afterLogin.providers.codex.activeProfile.name).toBe('new@example.test');
+    expect(codexCalls).toBe(2);
+
+    // Calling again immediately with unchanged auth.json does not loop.
+    await service.getSummary({ force: false });
+    expect(codexCalls).toBe(2);
+
+    await service.dispose();
+  });
+
+  it('does not carry stale official quota cache across different official activeProfile ids', async () => {
+    const dir = await tempDir();
+    let nowMs = 1_700_000_000_000;
+    let phase = 1;
+
+    const service = createAgentQuotaService({
+      configDir: dir,
+      home: dir,
+      providers: ['codex'],
+      now: () => nowMs,
+      collectors: {
+        codex: async () => (phase === 1
+          ? {
+              provider: 'codex',
+              status: 'ok',
+              updatedAt: nowMs,
+              weekly: { id: 'weekly', label: '7d', usedPercent: 55, windowMinutes: 10080, resetsAt: nowMs + 86_400_000 },
+              activeProfile: { id: 'acct-old', name: 'old@example.test', mode: 'official' },
+            }
+          : {
+              provider: 'codex',
+              status: 'error',
+              updatedAt: nowMs,
+              error: '登录已过期',
+              activeProfile: { id: 'acct-new', name: 'new@example.test', mode: 'official' },
+              usageMetadata: { failureKind: 'network' },
+            }),
+      },
+    });
+
+    const p1 = await service.getSummary({ force: true });
+    expect(p1.providers.codex.status).toBe('ok');
+    expect(p1.providers.codex.weekly.usedPercent).toBe(55);
+
+    phase = 2;
+    nowMs += 60_000;
+    const p2 = await service.refresh({ force: true, provider: 'codex' });
+    expect(p2.providers.codex.status).toBe('error');
+    expect(p2.providers.codex.weekly).toBeNull();
+    expect(p2.providers.codex.activeProfile.id).toBe('acct-new');
+
+    await service.dispose();
+  });
 });

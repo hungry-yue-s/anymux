@@ -926,8 +926,30 @@
       var list = [];
       if (pid === 'codex') {
         var accounts = (hub && hub.codexSwitcher && hub.codexSwitcher.accounts) || [];
+        var codexProviders = ((hub && hub.ccSwitch && hub.ccSwitch.providers) || []).filter(function (p) {
+          return p.agent === 'codex';
+        });
+        var activeCodexProvider = codexProviders.find(function (p) { return p.active; });
+        var codexOfficial = !activeCodexProvider || activeCodexProvider.category === 'official';
+        var codexAuth = hub && hub.codexAuth && hub.codexAuth.present ? hub.codexAuth : null;
+        var unstoredLocalLogin = Boolean(
+          codexAuth && codexAuth.authKind === 'chatgpt' && !codexAuth.matchedAccountId && codexOfficial
+        );
+        if (unstoredLocalLogin) {
+          list.push({
+            id: codexAuth.accountId ? ('codex-auth:' + codexAuth.accountId) : 'codex-auth-local',
+            name: codexAuth.name || codexAuth.email || 'OpenAI 官方',
+            active: true,
+            action: 'readonly',
+          });
+        }
         accounts.forEach(function (a) {
-          list.push({ id: a.id, name: a.name, active: Boolean(a.active), action: 'account' });
+          list.push({
+            id: a.id,
+            name: a.name,
+            active: Boolean(a.active && codexOfficial && !unstoredLocalLogin),
+            action: 'account',
+          });
         });
       }
       var providers = (hub && hub.ccSwitch && hub.ccSwitch.providers) || [];

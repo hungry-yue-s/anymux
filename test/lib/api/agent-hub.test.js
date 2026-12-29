@@ -540,4 +540,176 @@ describe('Agent hub service', () => {
     });
   });
 
+  function fakeJwt(payload) {
+    return `eyJhbGciOiJSUzI1NiJ9.${Buffer.from(JSON.stringify(payload)).toString('base64url')}.sig`;
+  }
+
+  it('discovers new ~/.codex/auth.json login, avoids concurrent duplicate appends, and never exposes tokens', async () => {
+    const paths = await fixture();
+    const newIdToken = fakeJwt({
+      email: 'fresh@example.test',
+      'https://api.openai.com/auth': {
+        chatgpt_account_id: 'chat-new-1',
+        chatgpt_plan_type: 'pro',
+        chatgpt_subscription_active_until: '2027-02-01T00:00:00Z',
+      },
+    });
+    await writeFile(paths.codexAuthPath, JSON.stringify({
+      auth_mode: 'chatgpt',
+      OPENAI_API_KEY: null,
+      tokens: {
+        account_id: 'chat-new-1',
+        id_token: newIdToken,
+        access_token: 'secret-new-access-tok',
+        refresh_token: 'secret-new-refresh-tok',
+      },
+      last_refresh: '2026-12-29T02:24:35Z',
+    }));
+
+    const fetchImpl = vi.fn(async (_url, init) => {
+      if (init?.headers?.authorization === 'Bearer secret-new-access-tok') {
+        return {
+          ok: true,
+          json: async () => ({
+            plan_type: 'pro',
+            rate_limit: { primary_window: { used_percent: 3, limit_window_seconds: 604800, reset_at: 1900000000 } },
+          }),
+        };
+      }
+      return { ok: false, status: 401 };
+    });
+    const service = createAgentHubService({ ...paths, fetchImpl, runSQLite: vi.fn().mockResolvedValue('[]') });
+
+    const [s1, s2] = await Promise.all([service.status(), service.status()]);
+    expect(s1.codexSwitcher.accounts).toHaveLength(3);
+    expect(s2.codexSwitcher.accounts).toHaveLength(3);
+    const active = s1.codexSwitcher.accounts.find((a) => a.active);
+    expect(active).toMatchObject({
+      name: 'fresh@example.test',
+      email: 'fresh@example.test',
+      planType: 'pro',
+      accountId: 'chat-new-1',
+    });
+    expect(active.usage.primary.usedPercent).toBe(3);
+    expect(s1.codexAuth).toMatchObject({
+      present: true,
+      authKind: 'chatgpt',
+      accountId: 'chat-new-1',
+      email: 'fresh@example.test',
+      planType: 'pro',
+      matchedAccountId: active.id,
+    });
+
+    const serialized = JSON.stringify(s1);
+    expect(serialized).not.toContain('secret-new-access-tok');
+    expect(serialized).not.toContain('secret-new-refresh-tok');
+    expect(serialized).not.toContain(newIdToken);
+
+    const saved = JSON.parse(await readFile(paths.accountsPath, 'utf8'));
+    expect(saved.accounts).toHaveLength(3);
+    expect(saved.active_account_id).toBe(active.id);
+    service.dispose();
+  });
+
+  it('syncs active_account_id and rotated tokens when ~/.codex/auth.json switches back to an existing account', async () => {
+    const paths = await fixture();
+    const rotatedIdB = fakeJwt({
+      email: 'personal-updated@example.test',
+      'https://api.openai.com/auth': {
+        chatgpt_account_id: 'chat-b',
+        chatgpt_plan_type: 'pro',
+      },
+    });
+    await writeFile(paths.codexAuthPath, JSON.stringify({
+      OPENAI_API_KEY: null,
+      tokens: {
+        account_id: 'chat-b',
+        id_token: rotatedIdB,
+        access_token: 'rotated-access-b',
+        refresh_token: 'rotated-refresh-b',
+      },
+      last_refresh: '2026-12-29T03:00:00Z',
+    }));
+
+    const service = createAgentHubService({
+      ...paths,
+      fetchImpl: vi.fn().mockResolvedValue({ ok: true, json: async () => ({ plan_type: 'pro', rate_limit: {} }) }),
+      runSQLite: vi.fn().mockResolvedValue('[]'),
+    });
+
+    const status = await service.status();
+    const acctB = status.codexSwitcher.accounts.find((a) => a.id === 'acct-b');
+    expect(acctB.active).toBe(true);
+    expect(acctB.name).toBe('Personal'); // preserves custom label when name != prevEmail
+    expect(acctB.email).toBe('personal-updated@example.test');
+    expect(acctB.planType).toBe('pro');
+
+    const saved = JSON.parse(await readFile(paths.accountsPath, 'utf8'));
+    expect(saved.active_account_id).toBe('acct-b');
+    expect(saved.accounts.find((a) => a.id === 'acct-b').auth_data.access_token).toBe('rotated-access-b');
+    service.dispose();
+  });
+
+  it('preserves an unsynced new login from auth.json before switching back to an old account via activateCodex', async () => {
+    const paths = await fixture();
+    await writeFile(paths.codexAuthPath, JSON.stringify({
+      OPENAI_API_KEY: null,
+      tokens: {
+        account_id: 'chat-unsaved',
+        id_token: fakeJwt({ email: 'unsaved@example.test', 'https://api.openai.com/auth': { chatgpt_account_id: 'chat-unsaved', chatgpt_plan_type: 'plus' } }),
+        access_token: 'unsaved-access',
+        refresh_token: 'unsaved-refresh',
+      },
+    }));
+
+    const service = createAgentHubService({
+      ...paths,
+      fetchImpl: vi.fn(),
+      runSQLite: vi.fn().mockResolvedValue('[]'),
+    });
+
+    const res = await service.activateCodex('acct-a');
+    expect(res).toMatchObject({ accountId: 'acct-a', active: true, preservedNewAccount: true });
+
+    const saved = JSON.parse(await readFile(paths.accountsPath, 'utf8'));
+    expect(saved.accounts).toHaveLength(3);
+    expect(saved.active_account_id).toBe('acct-a');
+    expect(saved.accounts.some((a) => a.email === 'unsaved@example.test' && a.auth_data.access_token === 'unsaved-access')).toBe(true);
+    service.dispose();
+  });
+
+  it('does not create accounts.json when absent and exposes safe codexAuth metadata', async () => {
+    const paths = await fixture();
+    await rm(paths.accountsPath, { force: true });
+    await writeFile(paths.codexAuthPath, JSON.stringify({
+      OPENAI_API_KEY: null,
+      tokens: {
+        account_id: 'chat-only-auth',
+        id_token: fakeJwt({ email: 'solo@example.test', 'https://api.openai.com/auth': { chatgpt_account_id: 'chat-only-auth', chatgpt_plan_type: 'pro' } }),
+        access_token: 'solo-secret-token',
+        refresh_token: 'solo-refresh-token',
+      },
+    }));
+
+    const service = createAgentHubService({
+      ...paths,
+      fetchImpl: vi.fn(),
+      runSQLite: vi.fn().mockResolvedValue('[]'),
+    });
+    const status = await service.status();
+    expect(status.codexSwitcher).toEqual({ available: false, accounts: [] });
+    expect(status.codexAuth).toMatchObject({
+      present: true,
+      authKind: 'chatgpt',
+      accountId: 'chat-only-auth',
+      name: 'solo@example.test',
+      email: 'solo@example.test',
+      planType: 'pro',
+      matchedAccountId: null,
+    });
+    expect(JSON.stringify(status)).not.toContain('solo-secret-token');
+    await expect(readFile(paths.accountsPath, 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+    service.dispose();
+  });
+
 });

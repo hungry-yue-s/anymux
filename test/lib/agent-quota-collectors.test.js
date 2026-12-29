@@ -113,6 +113,62 @@ describe('active identity routing & conflict avoidance', () => {
     expect(fetchMock).not.toHaveBeenCalled();
     expect(rpcMock).not.toHaveBeenCalled();
   });
+
+  it('uses ~/.codex/auth.json identity instead of mismatched expired activeSwitcher account and demotes stale switcher to inactiveProfiles', async () => {
+    const home = await tempHome();
+    await mkdir(join(home, '.codex'), { recursive: true });
+    const idToken = `eyJhbGciOiJSUzI1NiJ9.${Buffer.from(JSON.stringify({
+      email: 'new-login@example.test',
+      'https://api.openai.com/auth': { chatgpt_account_id: 'acct-new-uuid', chatgpt_plan_type: 'pro' },
+    })).toString('base64url')}.sig`;
+    await writeFile(join(home, '.codex', 'auth.json'), JSON.stringify({
+      auth_mode: 'chatgpt',
+      tokens: { account_id: 'acct-new-uuid', id_token: idToken, access_token: 'new-access-tok' },
+    }));
+
+    const fetchMock = okFetch({
+      plan_type: 'pro',
+      rate_limit: { primary_window: { used_percent: 4, limit_window_seconds: 604800, reset_at: 1900000000 } },
+    });
+    const res = await collectCodexQuota({
+      home,
+      env: {},
+      fetchImpl: fetchMock,
+      activeIdentity: { mode: 'official' },
+      hubData: {
+        codexSwitcher: {
+          accounts: [
+            { id: 'old-active', name: 'old@example.test', email: 'old@example.test', accountId: 'acct-old-uuid', authKind: 'chatgpt', active: true, usage: { error: '登录已过期' } },
+            { id: 'older-inactive', name: 'older@example.test', email: 'older@example.test', accountId: 'acct-older-uuid', authKind: 'chatgpt', active: false, usage: { error: '登录已过期' } },
+          ],
+        },
+      },
+    });
+
+    expect(res.status).toBe('ok');
+    expect(res.planType).toBe('pro');
+    expect(res.weekly.usedPercent).toBe(4);
+    expect(res.activeProfile).toEqual({
+      id: 'codex-auth:acct-new-uuid',
+      name: 'new-login@example.test',
+      kind: 'subscription',
+      mode: 'official',
+    });
+    expect(res.inactiveProfiles.map((p) => p.id)).toEqual(['old-active', 'older-inactive']);
+
+    const errRes = await collectCodexQuota({
+      home,
+      env: {},
+      fetchImpl: okFetch({}, 401),
+      enableRpcProbe: false,
+      activeIdentity: { mode: 'official' },
+      hubData: { codexSwitcher: { accounts: [] } },
+    });
+    expect(errRes.status).toBe('error');
+    expect(errRes.error).toBe('登录已过期');
+    expect(errRes.usageMetadata.failureKind).toBe('stale-token');
+    expect(errRes.activeProfile.name).toBe('new-login@example.test');
+  });
 });
 
 describe('Claude, Antigravity, Gemini & Copilot collectors', () => {
