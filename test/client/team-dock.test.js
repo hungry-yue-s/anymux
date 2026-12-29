@@ -1301,9 +1301,85 @@ describe('orchestration-ui listener cleanup, Tab focus trap, Escape yield & loca
     await Promise.resolve();
     expect(fetchSpy.mock.calls.filter((c) => String(c[0]).includes('/api/orchestration/mail/send'))).toHaveLength(1);
 
-    resolveMail({ ok: true, text: async () => '{}' });
-    await vi.waitFor(() => expect(sheet.querySelector('.am-mobile-compose').dataset.sending).toBe('0'));
-    expect(sendBtn.disabled).toBe(false);
+    // Closing & reopening mobile sheet mid-request mounts a fresh form that stays locked via module state
     win.TeamDock.closeMobileSheet();
+    win.TeamDock.openMobileSheet({ paneId: '%94' });
+    const reopenedSheet = doc.getElementById('am-mobile-team-sheet');
+    const reopenedForm = reopenedSheet.querySelector('.am-mobile-compose');
+    const reopenedInput = reopenedForm.querySelector('.am-compose-input');
+    const reopenedBtn = reopenedForm.querySelector('button[type="submit"]');
+    expect(reopenedForm.dataset.sending).toBe('1');
+    expect(reopenedInput.disabled).toBe(true);
+    expect(reopenedBtn.disabled).toBe(true);
+    reopenedForm.dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    expect(fetchSpy.mock.calls.filter((c) => String(c[0]).includes('/api/orchestration/mail/send'))).toHaveLength(1);
+
+    resolveMail({ ok: true, text: async () => '{}' });
+    await vi.waitFor(() => expect(reopenedForm.dataset.sending).toBe('0'));
+    expect(reopenedInput.disabled).toBe(false);
+    expect(reopenedBtn.disabled).toBe(false);
+    expect(reopenedInput.value).toBe('');
+    win.TeamDock.closeMobileSheet();
+
+    // Desktop popover: passive refresh with focused input restores focus/caret without ReferenceError AND locks across rebuilds mid-request
+    Object.defineProperty(win, 'innerWidth', { get: () => 1280, configurable: true });
+    win.MobileUI.syncViewport();
+    const pill = doc.querySelector('.seam-pane[data-pane-id="%94"] .am-header-pill');
+    expect(pill).not.toBeNull();
+    pill.click();
+
+    let deskPop = doc.querySelector('.am-roster-popover');
+    expect(deskPop).not.toBeNull();
+    const deskInput = deskPop.querySelector('.am-compose-input');
+    deskInput.focus();
+    deskInput.value = 'desktop draft';
+    deskInput.dispatchEvent(new win.Event('input', { bubbles: true }));
+    deskInput.setSelectionRange(2, 7);
+
+    win.TeamDock.setSnapshot({
+      workers: [{ ...worker1, agentStatus: { status: 'running', updatedAt: 3000, reason: 'desktop-refresh' } }],
+      gates: [],
+    });
+    win.TeamDock.syncDom();
+    deskPop = doc.querySelector('.am-roster-popover');
+    const refreshedDeskInput = deskPop.querySelector('.am-compose-input');
+    expect(refreshedDeskInput).not.toBe(deskInput);
+    expect(doc.activeElement).toBe(refreshedDeskInput);
+    expect(refreshedDeskInput.value).toBe('desktop draft');
+    expect(refreshedDeskInput.selectionStart).toBe(2);
+    expect(refreshedDeskInput.selectionEnd).toBe(7);
+
+    // Desktop submit -> popover rebuild mid-request keeps rebuilt form disabled & blocks duplicate POST
+    let resolveDeskMail = null;
+    fetchSpy.mockImplementation((url) => {
+      if (String(url).includes('/api/orchestration/mail/send')) {
+        return new Promise((resolve) => { resolveDeskMail = resolve; });
+      }
+      return Promise.resolve({ ok: true, text: async () => '{}' });
+    });
+    fetchSpy.mockClear();
+    deskPop.querySelector('form.am-compose').dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    expect(fetchSpy.mock.calls.filter((c) => String(c[0]).includes('/api/orchestration/mail/send'))).toHaveLength(1);
+
+    win.TeamDock.setSnapshot({
+      workers: [{ ...worker1, agentStatus: { status: 'running', updatedAt: 4000, reason: 'desktop-refresh-2' } }],
+      gates: [],
+    });
+    win.TeamDock.syncDom();
+    const rebuiltDeskForm = doc.querySelector('.am-roster-popover form.am-compose');
+    expect(rebuiltDeskForm.dataset.sending).toBe('1');
+    expect(rebuiltDeskForm.querySelector('.am-compose-input').disabled).toBe(true);
+    expect(rebuiltDeskForm.querySelector('button[type="submit"]').disabled).toBe(true);
+    rebuiltDeskForm.dispatchEvent(new win.Event('submit', { bubbles: true, cancelable: true }));
+    await Promise.resolve();
+    expect(fetchSpy.mock.calls.filter((c) => String(c[0]).includes('/api/orchestration/mail/send'))).toHaveLength(1);
+
+    resolveDeskMail({ ok: true, text: async () => '{}' });
+    await vi.waitFor(() => expect(rebuiltDeskForm.dataset.sending).toBe('0'));
+    expect(rebuiltDeskForm.querySelector('.am-compose-input').value).toBe('');
+    doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(doc.querySelector('.am-roster-popover')).toBeNull();
   });
 });

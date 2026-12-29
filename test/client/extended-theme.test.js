@@ -1392,14 +1392,14 @@ describe('wallpapers, glass engine, auto scheme, custom themes & typography', ()
     expect(root.hasAttribute('data-wallpaper-active')).toBe(true);
     expect(win.document.getElementById('anymux-wallpaper-backdrop')?.hidden).toBe(false);
 
-    // W3-CODEX-V24: mobile chrome alpha respects raised minimum floor (66% blur dark / 72% blur light; 80%/84% unblurred)
-    expect(root.style.getPropertyValue('--anymux-mobile-chrome-alpha')).toBe('66%');
+    // W3-CODEX-V24: mobile chrome alpha respects raised minimum floor (86% blur dark / 80% blur light; 90%/88% unblurred)
+    expect(root.style.getPropertyValue('--anymux-mobile-chrome-alpha')).toBe('86%');
     Theme.setSurface({ mode: 'wallpaper', wallpaperId: wallpapers[0].id, sidebarTint: 30, blurRadius: 0 });
-    expect(root.style.getPropertyValue('--anymux-mobile-chrome-alpha')).toBe('80%');
+    expect(root.style.getPropertyValue('--anymux-mobile-chrome-alpha')).toBe('90%');
     Theme.apply('misty-ink');
-    expect(root.style.getPropertyValue('--anymux-mobile-chrome-alpha')).toBe('84%');
+    expect(root.style.getPropertyValue('--anymux-mobile-chrome-alpha')).toBe('88%');
     Theme.setSurface({ mode: 'wallpaper', wallpaperId: wallpapers[0].id, sidebarTint: 30, blurRadius: 16 });
-    expect(root.style.getPropertyValue('--anymux-mobile-chrome-alpha')).toBe('72%');
+    expect(root.style.getPropertyValue('--anymux-mobile-chrome-alpha')).toBe('80%');
     Theme.apply('aurora-starlight');
 
     // Cross matchMedia breakpoint from desktop -> mobile: configure mobile as solid (no wallpaper)
@@ -1424,8 +1424,48 @@ describe('wallpapers, glass engine, auto scheme, custom themes & typography', ()
     expect(root.hasAttribute('data-wallpaper-active')).toBe(false);
     expect(win.document.getElementById('anymux-wallpaper-backdrop')?.hidden).toBe(true);
 
+    // Verify all built-in dark & light themes satisfy >= 4.5:1 WCAG contrast on mobile chrome over custom #ffffff & #000000 wallpapers
+    const hexToRgb = (h) => [1, 3, 5].map((off) => parseInt(h.slice(off, off + 2), 16));
+    const channelLum = (c) => {
+      const s = c / 255;
+      return s <= 0.04045 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+    };
+    const luminance = (rgbArr) => 0.2126 * channelLum(rgbArr[0]) + 0.7152 * channelLum(rgbArr[1]) + 0.0722 * channelLum(rgbArr[2]);
+    const contrastRatio = (a, b) => {
+      const la = luminance(a);
+      const lb = luminance(b);
+      return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
+    };
+    const mixRgb = (a, b, t) => a.map((v, i) => Math.round(v * (1 - t) + b[i] * t));
+
+    for (const entry of Theme.getThemeList()) {
+      Theme.apply(entry.id);
+      Theme.setSurface({
+        mode: 'wallpaper',
+        webPreset: 'clear',
+        wallpaperSource: 'custom',
+        wallpaperId: 'wp-0123456789abcdef.png',
+        terminalTint: 20,
+        sidebarTint: 20,
+        blurRadius: 16,
+      });
+      const alphaPct = parseFloat(root.style.getPropertyValue('--anymux-mobile-chrome-alpha'));
+      const alpha = alphaPct / 100;
+      const isLight = Theme.getColorScheme() === 'light';
+      const sidebarRgb = hexToRgb(root.style.getPropertyValue('--workspace-sidebar').trim());
+      const accentRgb = hexToRgb(root.style.getPropertyValue('--workspace-accent').trim());
+      const textRgb = hexToRgb(root.style.getPropertyValue('--workspace-text').trim());
+      const overlayWhiteAlpha = isLight ? 0.34 : 0.055;
+      const overWhite = mixRgb(mixRgb([255, 255, 255], sidebarRgb, alpha), [255, 255, 255], overlayWhiteAlpha);
+      const overBlack = mixRgb(mixRgb([0, 0, 0], sidebarRgb, alpha), [255, 255, 255], overlayWhiteAlpha);
+      expect(contrastRatio(accentRgb, overWhite), `${entry.id} accent over #ffffff`).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(accentRgb, overBlack), `${entry.id} accent over #000000`).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(textRgb, overWhite), `${entry.id} text over #ffffff`).toBeGreaterThanOrEqual(4.5);
+      expect(contrastRatio(textRgb, overBlack), `${entry.id} text over #000000`).toBeGreaterThanOrEqual(4.5);
+    }
+
     const mobileCss = readFileSync('plugins/ui/client/css/mobile.css', 'utf8');
-    expect(mobileCss).toContain('--anymux-mobile-chrome-alpha,72%');
-    expect(mobileCss).toContain('--anymux-mobile-chrome-alpha,78%');
+    expect(mobileCss).toContain('--anymux-mobile-chrome-alpha,86%');
+    expect(mobileCss).toContain('--anymux-mobile-chrome-alpha,80%');
   });
 });

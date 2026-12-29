@@ -48,9 +48,12 @@
     activePendingIndexByPane: new Map(),
     composeTargetByPane: new Map(),
     composeDraftByPane: new Map(),
+    sendingMailByPane: new Map(),
     questionDraftByWorker: new Map(),
     refreshError: '',
   };
+
+  var _sendMailSeq = 0;
 
   var MOBILE_SHEET_BACK_ID = 'team-dock-mobile-sheet';
 
@@ -1032,10 +1035,11 @@
     }
     if (pillEl) positionPopover(pop, pillEl);
     if (prevScrollTop > 0) list.scrollTop = prevScrollTop;
-    if (prevWasFocused) {
-      input.focus({ preventScroll: true });
-      if (prevSelStart != null && prevSelEnd != null && typeof input.setSelectionRange === 'function') {
-        try { input.setSelectionRange(prevSelStart, prevSelEnd); } catch {}
+    var composeInput = compose.querySelector('.am-compose-input');
+    if (prevWasFocused && composeInput && !composeInput.disabled) {
+      composeInput.focus({ preventScroll: true });
+      if (prevSelStart != null && prevSelEnd != null && typeof composeInput.setSelectionRange === 'function') {
+        try { composeInput.setSelectionRange(prevSelStart, prevSelEnd); } catch {}
       }
     }
   }
@@ -1298,10 +1302,33 @@
 
   function syncComposeSubmitState(composeForm) {
     if (!composeForm) return;
+    var activePaneId = composeForm.dataset.paneId || '';
+    var sending = Boolean(activePaneId && state.sendingMailByPane.has(activePaneId));
+    composeForm.dataset.sending = sending ? '1' : '0';
     var selEl = composeForm.querySelector('.am-compose-select');
+    var inputEl = composeForm.querySelector('.am-compose-input');
     var btn = composeForm.querySelector('button[type="submit"]');
-    if (!btn) return;
-    btn.disabled = Boolean(composeForm.dataset.sending === '1' || (selEl && !selEl.value));
+    if (inputEl) inputEl.disabled = sending;
+    if (btn) btn.disabled = Boolean(sending || (selEl && !selEl.value));
+  }
+
+  function syncMountedComposeForms(paneId) {
+    if (!doc) return;
+    doc.querySelectorAll('form.am-compose').forEach(function (form) {
+      if ((form.dataset.paneId || '') === paneId) {
+        syncComposeSubmitState(form);
+      }
+    });
+  }
+
+  function clearMountedComposeInputs(paneId) {
+    if (!doc) return;
+    doc.querySelectorAll('form.am-compose').forEach(function (form) {
+      if ((form.dataset.paneId || '') === paneId) {
+        var inp = form.querySelector('.am-compose-input');
+        if (inp) inp.value = '';
+      }
+    });
   }
 
   function syncComposeSelectOptions(sel, workers, paneId) {
@@ -1391,36 +1418,36 @@
     compose.addEventListener('submit', function (e) {
       e.preventDefault();
       var target = sel.value;
-      if (!target || compose.dataset.sending === '1' || sendBtn.disabled) return;
       var activePaneId = compose.dataset.paneId || paneId;
+      if (!target || state.sendingMailByPane.has(activePaneId) || sendBtn.disabled) return;
       var rawDraft = input.value;
       var text = rawDraft.trim();
       if (!text) return;
       state.composeDraftByPane.set(activePaneId, rawDraft);
-      compose.dataset.sending = '1';
-      input.disabled = true;
+      var sendToken = ++_sendMailSeq;
+      state.sendingMailByPane.set(activePaneId, sendToken);
+      syncMountedComposeForms(activePaneId);
       var fromPaneId = options.allowNonPercentFromPane
         ? activePaneId
         : (activePaneId && activePaneId.charAt(0) === '%' ? activePaneId : undefined);
-      withBusyBtn(sendBtn, function () {
+      Promise.resolve().then(function () {
         return performAction('send-mail', {
           to: target,
           fromPaneId: fromPaneId,
           body: text,
-        }).then(function () {
-          state.composeDraftByPane.set(activePaneId, '');
-          if (input.isConnected) input.value = '';
-        }).finally(function () {
-          compose.dataset.sending = '0';
         });
+      }).then(function () {
+        state.composeDraftByPane.set(activePaneId, '');
+        clearMountedComposeInputs(activePaneId);
       }).catch(function (err) {
         state.composeDraftByPane.set(activePaneId, rawDraft);
         if (input.isConnected && !input.value) input.value = rawDraft;
         notifyActionError(err);
       }).finally(function () {
-        compose.dataset.sending = '0';
-        if (input.isConnected) input.disabled = false;
-        syncComposeSubmitState(compose);
+        if (state.sendingMailByPane.get(activePaneId) === sendToken) {
+          state.sendingMailByPane.delete(activePaneId);
+        }
+        syncMountedComposeForms(activePaneId);
       });
     });
 

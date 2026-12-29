@@ -616,5 +616,43 @@ describe('roaming-settings.js progressive 4-step wizard', () => {
     await vi.waitFor(() => expect(view.querySelector('[data-roam-mobile-hero-slot="1"]').textContent).toContain('HTTPS 已连接'));
     expect(view.querySelector('[data-roam-mobile-ca-guide]').open).toBe(true);
     expect(win.document.activeElement).toBe(view.querySelector('[data-roam-mobile-ca-guide] > summary'));
+
+    // Unchanged allowlistSlot skips .innerHTML rewrite across failing refresh, keeping focused allow-cidr button intact
+    const allowRefreshStatus = {
+      ...nextStatus,
+      network: { primaryIp: '203.0.113.5', allLanIps: ['203.0.113.5'], directUrl: 'https://203.0.113.5:7681/', primaryIpAllowed: false, suggestedCidrs: ['203.0.113.0/24'] },
+    };
+    win.Api.get = vi.fn((path) => (path === '/api/roaming/status' ? Promise.resolve(allowRefreshStatus) : Promise.resolve({})));
+    view.querySelector('[data-roam-action="refresh"]').click();
+    await vi.waitFor(() => expect(view.querySelector('[data-roam-allowlist-slot="1"] [data-roam-action="allow-cidr"]')).not.toBeNull());
+    const allowBtn = view.querySelector('[data-roam-allowlist-slot="1"] [data-roam-action="allow-cidr"]');
+    allowBtn.focus();
+    expect(win.document.activeElement).toBe(allowBtn);
+
+    let settleAllowFail = null;
+    win.Api.get = vi.fn((path) => (path === '/api/roaming/status'
+      ? new Promise((_r, reject) => { settleAllowFail = () => reject(new Error('allowlist refresh fail')); })
+      : Promise.resolve({})));
+    view.querySelector('[data-roam-action="refresh"]').click();
+    expect(view.querySelector('[data-roam-allowlist-slot="1"] [data-roam-action="allow-cidr"]')).toBe(allowBtn);
+    expect(win.document.activeElement).toBe(allowBtn);
+    settleAllowFail();
+    await vi.waitFor(() => expect(view.querySelector('[data-roam-error-banner="1"]')?.textContent).toContain('allowlist refresh fail'));
+    expect(view.querySelector('[data-roam-allowlist-slot="1"] [data-roam-action="allow-cidr"]')).toBe(allowBtn);
+    expect(win.document.activeElement).toBe(allowBtn);
+
+    // Step 4 [data-roam-action="run-check"] focus stays in Step 4 across full renderInto() instead of jumping to mobile hero's run-check
+    const step4Toggle = view.querySelector('[data-roam-step="4"] [data-roam-toggle="4"]');
+    step4Toggle.click();
+    const step4RunCheck = view.querySelector('[data-roam-step="4"] [data-roam-action="run-check"]');
+    expect(step4RunCheck).not.toBeNull();
+    step4RunCheck.focus();
+    expect(win.document.activeElement).toBe(step4RunCheck);
+
+    win.Api.get = vi.fn((path) => (path === '/api/roaming/status' ? Promise.resolve({ ...allowRefreshStatus, pairingUri: 'anymux://updated' }) : Promise.resolve({})));
+    view.querySelector('[data-roam-action="refresh"]').click();
+    await vi.waitFor(() => expect(view.querySelector('[data-roam-step="4"] [data-roam-action="run-check"]')).not.toBe(step4RunCheck));
+    expect(win.document.activeElement).toBe(view.querySelector('[data-roam-step="4"] [data-roam-action="run-check"]'));
+    expect(win.document.activeElement).not.toBe(view.querySelector('[data-roam-mobile-hero-slot="1"] [data-roam-action="run-check"]'));
   });
 });

@@ -525,21 +525,48 @@
     }
   }
 
+  function cssAttrVal(val) {
+    return String(val || '').replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+  }
+
+  function roamingScopePrefix(container, active) {
+    if (!container || !active || container.matches('[data-roam-mobile-hero-slot],[data-roam-allowlist-slot],[data-roam-status-slot],[data-roam-error-slot]')) {
+      return '';
+    }
+    var hero = active.closest && active.closest('[data-roam-mobile-hero-slot="1"]');
+    if (hero && container.contains(hero)) return '[data-roam-mobile-hero-slot="1"] ';
+    var allow = active.closest && active.closest('[data-roam-allowlist-slot="1"]');
+    if (allow && container.contains(allow)) return '[data-roam-allowlist-slot="1"] ';
+    var step = active.closest && active.closest('[data-roam-step]');
+    if (step && container.contains(step)) {
+      return '[data-roam-step="' + cssAttrVal(step.dataset.roamStep) + '"] ';
+    }
+    return '';
+  }
+
   function activeRoamingFocusSelector(container) {
     var doc = global.document;
     var active = doc && doc.activeElement;
     if (!container || !active || !container.contains(active)) return null;
+    var prefix = roamingScopePrefix(container, active);
     if (active.matches && active.matches('[data-roam-mobile-ca-guide] > summary')) {
-      return '[data-roam-mobile-ca-guide] > summary';
+      return prefix + '[data-roam-mobile-ca-guide] > summary';
     }
     if (active.matches && active.matches('.roaming-host-wizard-summary')) {
       return '.roaming-host-wizard-summary';
     }
     if (active.dataset && active.dataset.roamAction) {
-      return '[data-roam-action="' + active.dataset.roamAction + '"]';
+      var sel = prefix + '[data-roam-action="' + cssAttrVal(active.dataset.roamAction) + '"]';
+      if (active.dataset.roamCidr) {
+        sel += '[data-roam-cidr="' + cssAttrVal(active.dataset.roamCidr) + '"]';
+      }
+      return sel;
     }
     if (active.dataset && active.dataset.roamPlatform) {
-      return '[data-roam-platform="' + active.dataset.roamPlatform + '"]';
+      return prefix + '[data-roam-platform="' + cssAttrVal(active.dataset.roamPlatform) + '"]';
+    }
+    if (active.dataset && active.dataset.roamToggle) {
+      return '[data-roam-toggle="' + cssAttrVal(active.dataset.roamToggle) + '"]';
     }
     return null;
   }
@@ -552,6 +579,17 @@
     }
   }
 
+  function patchHtmlSlot(slot, nextHtml, nextSig, onAfterWrite) {
+    if (!slot) return;
+    var sig = nextSig !== undefined ? nextSig : nextHtml;
+    if (slot.dataset.slotSig === sig) return;
+    var restoreSelector = activeRoamingFocusSelector(slot);
+    slot.dataset.slotSig = sig;
+    slot.innerHTML = nextHtml;
+    if (onAfterWrite) onAfterWrite();
+    restoreRoamingFocus(slot, restoreSelector);
+  }
+
   function patchRefreshInPlace(host) {
     if (!host || !state.status) return false;
     var root = host.querySelector('.roam-root');
@@ -562,25 +600,18 @@
     var refreshBtn = host.querySelector('[data-roam-action="refresh"]');
     if (refreshBtn) refreshBtn.disabled = Boolean(state.loading);
 
-    var errorSlot = host.querySelector('[data-roam-error-slot="1"]');
-    if (errorSlot) errorSlot.innerHTML = renderErrorBanner();
-
-    var statusSlot = host.querySelector('[data-roam-status-slot="1"]');
-    if (statusSlot) statusSlot.innerHTML = renderStatusStrip(state.status);
-
-    var allowlistSlot = host.querySelector('[data-roam-allowlist-slot="1"]');
-    if (allowlistSlot) allowlistSlot.innerHTML = renderAllowlistBanner(state.status);
+    patchHtmlSlot(host.querySelector('[data-roam-error-slot="1"]'), renderErrorBanner());
+    patchHtmlSlot(host.querySelector('[data-roam-status-slot="1"]'), renderStatusStrip(state.status));
+    patchHtmlSlot(host.querySelector('[data-roam-allowlist-slot="1"]'), renderAllowlistBanner(state.status));
 
     var mobileHeroSlot = host.querySelector('[data-roam-mobile-hero-slot="1"]');
     if (mobileHeroSlot) {
-      var nextHeroSig = renderMobileHero(state.status, { forSig: true });
-      if (mobileHeroSlot.dataset.heroSig !== nextHeroSig) {
-        var restoreSelector = activeRoamingFocusSelector(mobileHeroSlot);
-        mobileHeroSlot.dataset.heroSig = nextHeroSig;
-        mobileHeroSlot.innerHTML = renderMobileHero(state.status);
-        bindMobileCaGuideToggle(host);
-        restoreRoamingFocus(mobileHeroSlot, restoreSelector);
-      }
+      patchHtmlSlot(
+        mobileHeroSlot,
+        renderMobileHero(state.status),
+        renderMobileHero(state.status, { forSig: true }),
+        function () { bindMobileCaGuideToggle(host); },
+      );
     }
 
     var latencyEl = host.querySelector('[data-roam-latency="1"]');
@@ -648,9 +679,15 @@
         });
       }
       bindMobileCaGuideToggle(host);
+      var initialErrorSlot = host.querySelector('[data-roam-error-slot="1"]');
+      if (initialErrorSlot) initialErrorSlot.dataset.slotSig = renderErrorBanner();
+      var initialStatusSlot = host.querySelector('[data-roam-status-slot="1"]');
+      if (initialStatusSlot) initialStatusSlot.dataset.slotSig = renderStatusStrip(s);
+      var initialAllowSlot = host.querySelector('[data-roam-allowlist-slot="1"]');
+      if (initialAllowSlot) initialAllowSlot.dataset.slotSig = renderAllowlistBanner(s);
       var initialHeroSlot = host.querySelector('[data-roam-mobile-hero-slot="1"]');
       if (initialHeroSlot) {
-        initialHeroSlot.dataset.heroSig = renderMobileHero(s, { forSig: true });
+        initialHeroSlot.dataset.slotSig = renderMobileHero(s, { forSig: true });
       }
       var mobEnabled = host.querySelector('#roam-duck-enabled');
       var mobDomain = host.querySelector('#roam-duck-domain');
@@ -680,6 +717,12 @@
     state.rendered.duckDomain = nextDomain ? nextDomain.value : '';
     state.rendered.allowCidrs = nextCidrs ? nextCidrs.value : '';
     state.rendered.pagesUrl = nextPages ? nextPages.value : '';
+    var desktopErrorSlot = host.querySelector('[data-roam-error-slot="1"]');
+    if (desktopErrorSlot) desktopErrorSlot.dataset.slotSig = renderErrorBanner();
+    var desktopStatusSlot = host.querySelector('[data-roam-status-slot="1"]');
+    if (desktopStatusSlot) desktopStatusSlot.dataset.slotSig = renderStatusStrip(s);
+    var desktopAllowSlot = host.querySelector('[data-roam-allowlist-slot="1"]');
+    if (desktopAllowSlot) desktopAllowSlot.dataset.slotSig = renderAllowlistBanner(s);
     restoreRoamingFocus(host, restoreFocusSel);
     if (scrollHost && prevScrollTop > 0) scrollHost.scrollTop = prevScrollTop;
   }
