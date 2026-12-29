@@ -8,6 +8,7 @@ import { join } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { AgentEventService, extractTmuxServerPid } from '../../lib/agent-events.js';
+import { agentHookFamily } from '../../lib/agent-status.js';
 import { createAgentEventsRouter } from '../../lib/api/agent-events.js';
 import { drainSpoolFile } from '../../lib/agent-hooks/spool.js';
 import { resolveHookPaneAttribution } from '../../lib/agent-hooks/pane-resolver.js';
@@ -23,6 +24,17 @@ export const name = 'agent-events';
 export const inject = ['http'];
 
 export const SESSION_PANE_MAP_MAX = 500;
+export const RECENT_PANE_SWAP_TTL_MS = 5_000;
+
+const SWAP_START_EVENTS = new Set([
+  'sessionstart',
+  'session_start',
+  'userpromptsubmit',
+  'user_prompt_submit',
+  'preinvocation',
+  'pre_invocation',
+  'beforeagent',
+]);
 
 export function pruneSessionPaneMap(sessionPaneMap, livePanes = [], maxEntries = SESSION_PANE_MAP_MAX) {
   if (!(sessionPaneMap instanceof Map)) return;
@@ -182,6 +194,16 @@ function boundAntigravitySession(boundMap, paneId) {
   return sig.slice('antigravity\0'.length);
 }
 
+function isSwapStartBody(body) {
+  const rawEvent = firstNonEmptyString(
+    body?.event,
+    body?.hook_event_name,
+    body?.hookEventName,
+    body?.type,
+  ).toLowerCase();
+  return SWAP_START_EVENTS.has(rawEvent);
+}
+
 export function apply(ctx, options = {}) {
   const service = options.service || new AgentEventService({
     filePath: typeof options.statePath === 'string' ? options.statePath : null,
@@ -194,10 +216,12 @@ export function apply(ctx, options = {}) {
   let workspaceService = null;
   let statusMonitor = null;
   let controlTerminalsSvc = null;
+  const now = typeof options.now === 'function' ? options.now : () => Date.now();
   const contextHintTracker = new WindowContextHintTracker();
   const boundPaneAgents = new Map();
   const hydratedPaneSessions = new Map();
   const inFlightHydrations = new Map();
+  const recentPaneSwaps = new Map();
   let hydrationEpoch = 0;
   const sessionPaneMap = new Map();
   const validator = createTmuxEventValidator({
@@ -209,6 +233,7 @@ export function apply(ctx, options = {}) {
     hydrationEpoch += 1;
     hydratedPaneSessions.clear();
     inFlightHydrations.clear();
+    recentPaneSwaps.clear();
   };
 
   const hydratePaneBinding = async (paneId, livePanes = []) => {
@@ -280,19 +305,33 @@ export function apply(ctx, options = {}) {
     if (check?.ignore) return check;
     const livePanes = statusMonitor?.getLivePaneDescriptors?.() || [];
     pruneSessionPaneMap(sessionPaneMap, livePanes);
+    const currentNow = now();
+    const livePaneById = new Map();
     if (livePanes.length > 0) {
-      const liveIds = new Set(livePanes.map((p) => p?.paneId).filter(Boolean));
+      for (const pane of livePanes) {
+        if (pane?.paneId) livePaneById.set(pane.paneId, pane);
+      }
       for (const paneId of boundPaneAgents.keys()) {
-        if (!liveIds.has(paneId)) boundPaneAgents.delete(paneId);
+        if (!livePaneById.has(paneId)) boundPaneAgents.delete(paneId);
       }
       for (const paneId of hydratedPaneSessions.keys()) {
-        if (!liveIds.has(paneId)) hydratedPaneSessions.delete(paneId);
+        if (!livePaneById.has(paneId)) hydratedPaneSessions.delete(paneId);
+      }
+    }
+    for (const [paneId, swap] of recentPaneSwaps.entries()) {
+      const expired = !swap || currentNow < swap.at || (currentNow - swap.at) > RECENT_PANE_SWAP_TTL_MS;
+      const paneMissing = livePanes.length > 0 && !livePaneById.has(paneId);
+      const livePane = livePaneById.get(paneId);
+      const caughtUp = Boolean(livePane && swap?.family && agentHookFamily(livePane.agentType) === swap.family);
+      if (expired || paneMissing || caughtUp) {
+        recentPaneSwaps.delete(paneId);
       }
     }
 
     const tmuxInfo = (body?.tmux && typeof body.tmux === 'object') ? body.tmux : {};
     const incomingPaneId = firstNonEmptyString(body?.paneId, body?.pane_id, tmuxInfo.paneId, tmuxInfo.pane_id);
     const incomingAgent = canonicalAgentType(firstNonEmptyString(body?.agent, body?.source, body?.cli));
+    const incomingFamily = agentHookFamily(incomingAgent || firstNonEmptyString(body?.agent, body?.source, body?.cli));
     const incomingSessionId = firstNonEmptyString(
       body?.session_id,
       body?.sessionId,
@@ -302,8 +341,57 @@ export function apply(ctx, options = {}) {
       body?.threadId,
     );
     const hadCallerMainHint = Boolean(body?.knownMainConversationId || body?.paneMainConversationId);
-    const extraPatch = hadCallerMainHint ? { knownMainConversationId: '', paneMainConversationId: '' } : {};
+    const hadCallerTrustedFlag = Boolean(
+      body && typeof body === 'object' && Object.prototype.hasOwnProperty.call(body, 'trustedPaneAgentMatch'),
+    );
+    const extraPatch = {};
+    if (hadCallerMainHint) {
+      extraPatch.knownMainConversationId = '';
+      extraPatch.paneMainConversationId = '';
+    }
+    if (hadCallerTrustedFlag) {
+      extraPatch.trustedPaneAgentMatch = false;
+    }
     let bodyForAttribution = body;
+
+    const resolveIgnoredAttribution = (attrPatch, existingIncomingState = undefined) => {
+      if (!attrPatch?.ignore) return { blocked: false, patch: attrPatch, swapped: false };
+      const activeSwap = incomingPaneId ? recentPaneSwaps.get(incomingPaneId) : null;
+      if (
+        activeSwap
+        && incomingFamily
+        && activeSwap.family === incomingFamily
+        && currentNow >= activeSwap.at
+        && (currentNow - activeSwap.at) <= RECENT_PANE_SWAP_TTL_MS
+      ) {
+        return { blocked: false, patch: null, swapped: true };
+      }
+      const incomingState = existingIncomingState !== undefined
+        ? existingIncomingState
+        : (incomingPaneId ? service.getPaneState(incomingPaneId) : null);
+      if (incomingState?.mainStatus === 'session_ended' && incomingFamily && isSwapStartBody(body)) {
+        if (incomingPaneId) {
+          recentPaneSwaps.set(incomingPaneId, { family: incomingFamily, at: currentNow });
+        }
+        return { blocked: false, patch: null, swapped: true };
+      }
+      return {
+        blocked: true,
+        result: { ignore: true, reason: attrPatch.reason || 'foreign_agent_subprocess' },
+        swapped: false,
+      };
+    };
+
+    const markTrustedIfLiveFamilyMatches = (targetPaneId, swapped) => {
+      if (swapped) {
+        extraPatch.trustedPaneAgentMatch = true;
+        return;
+      }
+      const targetLivePane = targetPaneId ? livePaneById.get(targetPaneId) : null;
+      if (targetLivePane && incomingFamily && agentHookFamily(targetLivePane.agentType) === incomingFamily) {
+        extraPatch.trustedPaneAgentMatch = true;
+      }
+    };
 
     if (incomingAgent === 'antigravity') {
       const incomingState = incomingPaneId ? service.getPaneState(incomingPaneId) : null;
@@ -354,8 +442,12 @@ export function apply(ctx, options = {}) {
         }
       }
 
-      const attrPatch = livePanes.length ? resolveHookPaneAttribution(bodyForAttribution, livePanes, sessionPaneMap) : null;
+      const rawAttrPatch = livePanes.length ? resolveHookPaneAttribution(bodyForAttribution, livePanes, sessionPaneMap) : null;
+      const attrResolution = resolveIgnoredAttribution(rawAttrPatch, incomingState);
+      if (attrResolution.blocked) return attrResolution.result;
+      const attrPatch = attrResolution.patch;
       const targetPaneId = attrPatch?.paneId || incomingPaneId;
+      markTrustedIfLiveFamilyMatches(targetPaneId, attrResolution.swapped);
       const targetState = targetPaneId ? service.getPaneState(targetPaneId) : null;
       let targetMainId = '';
       if (!targetState?.mainConversationId && targetPaneId) {
@@ -377,8 +469,13 @@ export function apply(ctx, options = {}) {
       return Object.keys(mergedPatch).length ? { ignore: false, patch: mergedPatch } : check;
     }
 
-    const attrPatch = livePanes.length ? resolveHookPaneAttribution(bodyForAttribution, livePanes, sessionPaneMap) : null;
-    if (!attrPatch && !hadCallerMainHint) return check;
+    const rawAttrPatch = livePanes.length ? resolveHookPaneAttribution(bodyForAttribution, livePanes, sessionPaneMap) : null;
+    const attrResolution = resolveIgnoredAttribution(rawAttrPatch);
+    if (attrResolution.blocked) return attrResolution.result;
+    const attrPatch = attrResolution.patch;
+    const targetPaneId = attrPatch?.paneId || incomingPaneId;
+    markTrustedIfLiveFamilyMatches(targetPaneId, attrResolution.swapped);
+    if (!attrPatch && Object.keys(extraPatch).length === 0) return check;
     return {
       ignore: false,
       patch: { ...(check?.patch || {}), ...(attrPatch || {}), ...extraPatch },

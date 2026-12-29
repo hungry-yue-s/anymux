@@ -10,6 +10,7 @@ import {
   rankAgentStatus,
   isShellCommand,
   normalizeAgentType,
+  agentHookFamily,
   matchAgentFromCommand,
   matchAgentFromCommandLine,
   resolveAppKind,
@@ -1755,6 +1756,375 @@ describe('agent-status core detection and fusion', () => {
       status: 'monitoring',
       source: 'screen',
       backgroundCommands: ['npm test running'],
+    });
+  });
+
+  it('detects active Antigravity subagents on READY screens without false positives, isolates foreign hooks, and enforces live subagents floor', () => {
+    const now = 12_000_000;
+
+    // 1. Real %94 screen: READY footer + nested-paren Swarm Worker Working line + `· sub 4/6`
+    const pane94Screen = detectAgentFromScreen([
+      'Swarm workers running in parallel.',
+      '────────────────────────────────────────',
+      '>',
+      '────────────────────────────────────────',
+      '  ● Agent(worker: Swarm Worker (viz-core)) Working · 2s',
+      '  ● Agent(worker: Swarm Worker (viz-render)) Working · 5s',
+      '────────────────────────────────────────',
+      '● READY [AUTO] ╱ Gemini 4 Neon (XHigh) ╱ anymux (master)  │  ctx ██████▒··· 66.0% · sub 4/6',
+    ].join('\n'), 'antigravity');
+    expect(pane94Screen).toMatchObject({
+      status: 'working',
+      source: 'screen',
+      model: 'Gemini 4 Neon',
+      contextPct: 66,
+      heldByChildWork: true,
+      mainStatus: 'done',
+      subagentCount: 4,
+    });
+
+    // Active line only (no sub fraction in footer) for Working / Running / Waiting / Needs you
+    for (const verb of ['Working · 3s', 'Running', 'Waiting · 1s', 'Needs you']) {
+      const lineOnly = detectAgentFromScreen([
+        '>',
+        `  ● Agent(worker: Swarm Worker (verifier)) ${verb}`,
+        '● READY [AUTO] ╱ Gemini 4 Neon (XHigh) ╱ anymux  │  ctx 40.0%',
+      ].join('\n'), 'antigravity');
+      expect(lineOnly, verb).toMatchObject({
+        status: 'working',
+        heldByChildWork: true,
+        mainStatus: 'done',
+        subagentCount: 1,
+      });
+    }
+
+    // Footer `· sub 2/5` only (rows scrolled off) also returns working + heldByChildWork
+    const footerOnlySub = detectAgentFromScreen([
+      '>',
+      '● READY [AUTO] ╱ Gemini 4 Neon (XHigh) ╱ anymux  │  ctx 40.0% · sub 2/5',
+    ].join('\n'), 'antigravity');
+    expect(footerOnlySub).toMatchObject({
+      status: 'working',
+      heldByChildWork: true,
+      mainStatus: 'done',
+      subagentCount: 2,
+    });
+
+    // Negative checks: Done/Stopped/Idle lines, `· sub 0/6`, and %11 cumulative `· sub 118` MUST remain idle
+    const zeroSubScreen = detectAgentFromScreen([
+      '>',
+      '  ● Agent(worker: Swarm Worker (viz-core)) Done · 12s',
+      '  ● Agent(worker: Swarm Worker (verifier)) Stopped · 5s',
+      '  ● Agent(worker: Swarm Worker (idle-w)) Idle',
+      '● READY [AUTO] ╱ Gemini 4 Neon (XHigh) ╱ anymux  │  ctx 66.0% · sub 0/6',
+    ].join('\n'), 'antigravity');
+    expect(zeroSubScreen).toMatchObject({ status: 'idle', source: 'screen' });
+    expect(zeroSubScreen.heldByChildWork).toBeUndefined();
+
+    const cumulativeSubScreen = detectAgentFromScreen([
+      'Swarm Done.',
+      '>',
+      '● READY [AUTO] ╱ Gemini 4 Neon (XHigh) ╱ xingju-tree  │  ctx 66.0% · sub 118',
+    ].join('\n'), 'antigravity');
+    expect(cumulativeSubScreen).toMatchObject({ status: 'idle', source: 'screen' });
+    expect(cumulativeSubScreen.heldByChildWork).toBeUndefined();
+
+    // P0 ReDoS regression: 100-char non-active Done line must stay linear-time (<50ms) and return idle
+    const longDoneStart = Date.now();
+    const longDoneScreen = detectAgentFromScreen([
+      '>',
+      `  ● Agent(worker: Swarm Worker (${'a'.repeat(100)})) Done · 12s`,
+      '● READY [AUTO] ╱ Gemini 4 Neon (XHigh) ╱ anymux  │  ctx 40.0%',
+    ].join('\n'), 'antigravity');
+    expect(Date.now() - longDoneStart).toBeLessThan(50);
+    expect(longDoneScreen).toMatchObject({ status: 'idle', source: 'screen' });
+    expect(longDoneScreen.heldByChildWork).toBeUndefined();
+
+    // P2-5: malformed denominator `sub 1/0` must not falsely trigger working
+    const zeroDenomScreen = detectAgentFromScreen([
+      '>',
+      '● READY [AUTO] ╱ Gemini 4 Neon (XHigh) ╱ anymux  │  ctx 40.0% · sub 1/0',
+    ].join('\n'), 'antigravity');
+    expect(zeroDenomScreen).toMatchObject({ status: 'idle', source: 'screen' });
+
+    // P1-4: chat body above `>` prompt quoting `● Agent(...) Working · 2s` MUST NOT trigger working
+    const quotedBodyWithZeroSub = detectAgentFromScreen([
+      '现场日志里看到这一行：',
+      '  ● Agent(worker: Swarm Worker (viz-core)) Working · 2s',
+      '────────────────────────────────────────',
+      '>',
+      '────────────────────────────────────────',
+      '● READY [AUTO] ╱ Gemini 4 Neon (XHigh) ╱ anymux  │  ctx 66.0% · sub 0/6',
+    ].join('\n'), 'antigravity');
+    expect(quotedBodyWithZeroSub).toMatchObject({ status: 'idle', source: 'screen' });
+    expect(quotedBodyWithZeroSub.heldByChildWork).toBeUndefined();
+
+    const quotedBodyNoFooterSub = detectAgentFromScreen([
+      '现场日志里看到这一行：',
+      '  ● Agent(worker: Swarm Worker (viz-core)) Working · 2s',
+      '────────────────────────────────────────',
+      '❯',
+      '────────────────────────────────────────',
+      '● READY [AUTO] ╱ Gemini 4 Neon (XHigh) ╱ anymux  │  ctx 66.0%',
+    ].join('\n'), 'antigravity');
+    expect(quotedBodyNoFooterSub).toMatchObject({ status: 'idle', source: 'screen' });
+    expect(quotedBodyNoFooterSub.heldByChildWork).toBeUndefined();
+
+    // Even without a `>` prompt line visible, explicit `· sub 0/6` in footer wins over stale body line
+    const noPromptExplicitZero = detectAgentFromScreen([
+      '  ● Agent(worker: Swarm Worker (viz-core)) Working · 2s',
+      '● READY [AUTO] ╱ Gemini 4 Neon (XHigh) ╱ anymux  │  ctx 66.0% · sub 0/6',
+    ].join('\n'), 'antigravity');
+    expect(noPromptExplicitZero).toMatchObject({ status: 'idle', source: 'screen' });
+    expect(noPromptExplicitZero.heldByChildWork).toBeUndefined();
+
+    // P1-1: agentHookFamily maps UI variants to shared hook families without changing normalizeAgentType
+    expect(normalizeAgentType('claude-agent-teams')).toBe('claude-agent-teams');
+    expect(normalizeAgentType('openclaude')).toBe('openclaude');
+    expect(normalizeAgentType('qoder-cn')).toBe('qoder-cn');
+    expect(normalizeAgentType('opencode2')).toBe('opencode2');
+    expect(agentHookFamily('claude-agent-teams')).toBe('claude');
+    expect(agentHookFamily('openclaude')).toBe('claude');
+    expect(agentHookFamily('qoder-cn')).toBe('qoder');
+    expect(agentHookFamily('opencode2')).toBe('opencode');
+    expect(agentHookFamily('agy')).toBe('antigravity');
+
+    const teamFused = fusePaneAgentStatus({
+      pane: { id: '%94t', command: 'node', title: 'Claude Agent Teams', path: '/repo', windowId: '@12' },
+      processMatch: { agentType: 'claude-agent-teams', pid: 9410, command: 'node' },
+      hookState: {
+        agentType: 'claude',
+        status: 'working',
+        mainStatus: 'working',
+        model: 'claude-opus-4-5',
+        prompt: 'Team coordination',
+        toolName: 'Read',
+        updatedAt: now - 100,
+      },
+      now,
+    });
+    expect(teamFused).toMatchObject({
+      agentType: 'claude-agent-teams',
+      status: 'working',
+      source: 'hook',
+      model: 'claude-opus-4-5',
+      prompt: 'Team coordination',
+      toolName: 'Read',
+    });
+
+    const qoderCnFused = fusePaneAgentStatus({
+      pane: { id: '%94q', command: 'qoderclicn', title: 'qoder-cn', path: '/repo', windowId: '@12' },
+      processMatch: { agentType: 'qoder-cn', pid: 9411, command: 'qoderclicn' },
+      hookState: {
+        agentType: 'qoder',
+        status: 'working',
+        mainStatus: 'working',
+        prompt: 'Qoder CN task',
+        toolName: 'Edit',
+        updatedAt: now - 100,
+      },
+      now,
+    });
+    expect(qoderCnFused).toMatchObject({
+      agentType: 'qoder-cn',
+      status: 'working',
+      source: 'hook',
+      prompt: 'Qoder CN task',
+      toolName: 'Edit',
+    });
+
+    // 2. Foreign hook isolation: live antigravity process ignores poisoned codex hook (model/prompt/session_ended)
+    const poisonedCodexHook = {
+      agentType: 'codex',
+      source: 'codex',
+      origin: 'hook',
+      status: 'idle',
+      mainStatus: 'session_ended',
+      model: 'gpt-6.3-astra',
+      prompt: 'codex review --base 3419d49b',
+      toolName: 'exec_command',
+      toolDetail: 'git diff',
+      updatedAt: now - 200,
+    };
+    const recoveredPane94 = fusePaneAgentStatus({
+      pane: { id: '%94', command: 'agy', title: 'agy anymux', path: '/repo', windowId: '@12' },
+      processMatch: { agentType: 'antigravity', pid: 9401, command: 'agy' },
+      hookState: poisonedCodexHook,
+      screenMatch: pane94Screen,
+      prevStatus: {
+        agentType: 'codex',
+        status: 'idle',
+        model: 'gpt-6.3-astra',
+        prompt: 'codex review --base 3419d49b',
+      },
+      now,
+    });
+    expect(recoveredPane94).toMatchObject({
+      agentType: 'antigravity',
+      status: 'working',
+      source: 'screen',
+      mainStatus: 'done',
+      heldByChildWork: true,
+      subagentCount: 4,
+      model: 'Gemini 4 Neon',
+      shortModel: 'gemini-4',
+      prompt: '',
+      toolName: '',
+      toolDetail: '',
+    });
+
+    // Foreign hook isolated even when READY screen is idle (no gpt-6.3-astra or session_ended leakage),
+    // and P2-1: when screen transitions from `sub 4/6` back to `READY · sub 0/6` (idle), subagentCount resets to 0.
+    const idleIsolated = fusePaneAgentStatus({
+      pane: { id: '%94b', command: 'agy', title: 'agy anymux', path: '/repo', windowId: '@12' },
+      processMatch: { agentType: 'antigravity', pid: 9402, command: 'agy' },
+      hookState: poisonedCodexHook,
+      screenMatch: zeroSubScreen,
+      prevStatus: recoveredPane94,
+      now: now + 2_000,
+    });
+    expect(idleIsolated).toMatchObject({
+      agentType: 'antigravity',
+      status: 'done',
+      mainStatus: 'done',
+      model: 'Gemini 4 Neon',
+      prompt: '',
+      subagentCount: 0,
+      subagents: [],
+    });
+
+    const settledIdleIsolated = fusePaneAgentStatus({
+      pane: { id: '%94b', command: 'agy', title: 'agy anymux', path: '/repo', windowId: '@12' },
+      processMatch: { agentType: 'antigravity', pid: 9402, command: 'agy' },
+      hookState: poisonedCodexHook,
+      screenMatch: zeroSubScreen,
+      prevStatus: { ...idleIsolated, unread: false },
+      now: now + 4_000,
+    });
+    expect(settledIdleIsolated).toMatchObject({
+      agentType: 'antigravity',
+      status: 'idle',
+      mainStatus: 'idle',
+      model: 'Gemini 4 Neon',
+      prompt: '',
+      subagentCount: 0,
+      subagents: [],
+    });
+
+    // 3. Screen active-subagent promotion lifts fresh done/idle/session_ended hooks and clears stale toolName/toolDetail
+    const liftedFromDoneHook = fusePaneAgentStatus({
+      pane: { id: '%94c', command: 'agy', title: '✓ agy ready', path: '/repo', windowId: '@12' },
+      processMatch: { agentType: 'antigravity', pid: 9403, command: 'agy' },
+      hookState: {
+        agentType: 'antigravity',
+        status: 'done',
+        mainStatus: 'done',
+        toolName: 'edit_file',
+        toolDetail: '编辑 stale.js',
+        updatedAt: now - 300,
+      },
+      screenMatch: pane94Screen,
+      now,
+    });
+    expect(liftedFromDoneHook).toMatchObject({
+      status: 'working',
+      source: 'screen',
+      heldByChildWork: true,
+      mainStatus: 'done',
+      subagentCount: 4,
+      toolName: '',
+      toolDetail: '',
+    });
+
+    const liftedFromSessionEndedHook = fusePaneAgentStatus({
+      pane: { id: '%94d', command: 'agy', title: '✓ agy ready', path: '/repo', windowId: '@12' },
+      processMatch: { agentType: 'antigravity', pid: 9404, command: 'agy' },
+      hookState: {
+        agentType: 'antigravity',
+        status: 'session_ended',
+        mainStatus: 'session_ended',
+        toolName: 'read_file',
+        updatedAt: now - 300,
+      },
+      screenMatch: pane94Screen,
+      now,
+    });
+    expect(liftedFromSessionEndedHook).toMatchObject({
+      status: 'working',
+      source: 'screen',
+      heldByChildWork: true,
+      mainStatus: 'done',
+      subagentCount: 4,
+      toolName: '',
+      toolDetail: '',
+    });
+
+    // 4. Live subagents floor: never falls to idle/done while live subagents exist; heals session_ended -> done & clears main tool
+    const liveWorkerFloor = fusePaneAgentStatus({
+      pane: { id: '%94e', command: 'agy', title: 'agy', path: '/repo', windowId: '@12' },
+      processMatch: { agentType: 'antigravity', pid: 9405, command: 'agy' },
+      hookState: {
+        agentType: 'antigravity',
+        status: 'idle',
+        mainStatus: 'session_ended',
+        toolName: 'run_command',
+        toolDetail: 'npm test',
+        subagents: [{ id: 'w-verifier', name: 'verifier', state: 'working', status: 'working' }],
+        updatedAt: now - 300,
+      },
+      screenMatch: zeroSubScreen,
+      now,
+    });
+    expect(liveWorkerFloor).toMatchObject({
+      status: 'working',
+      heldByChildWork: true,
+      mainStatus: 'done',
+      subagentCount: 1,
+      toolName: '',
+      toolDetail: '',
+    });
+
+    // Waiting live subagent elevates to permission (not idle/done)
+    const waitingWorkerFloor = fusePaneAgentStatus({
+      pane: { id: '%94f', command: 'agy', title: 'agy', path: '/repo', windowId: '@12' },
+      processMatch: { agentType: 'antigravity', pid: 9406, command: 'agy' },
+      hookState: {
+        agentType: 'antigravity',
+        status: 'done',
+        mainStatus: 'done',
+        toolName: 'edit_file',
+        subagents: [{ id: 'w-ask', name: 'helper', state: 'waiting', status: 'waiting' }],
+        updatedAt: now - 300,
+      },
+      screenMatch: zeroSubScreen,
+      now,
+    });
+    expect(waitingWorkerFloor).toMatchObject({
+      status: 'permission',
+      heldByChildWork: true,
+      mainStatus: 'done',
+      subagentCount: 1,
+      toolName: '',
+      toolDetail: '',
+    });
+
+    // Finished subagents (state: done/idle) do NOT falsely keep pane working
+    const settledSubagents = fusePaneAgentStatus({
+      pane: { id: '%94g', command: 'agy', title: 'agy', path: '/repo', windowId: '@12' },
+      processMatch: { agentType: 'antigravity', pid: 9407, command: 'agy' },
+      hookState: {
+        agentType: 'antigravity',
+        status: 'done',
+        mainStatus: 'done',
+        subagents: [{ id: 'w-done', state: 'done' }, { id: 'w-idle', state: 'idle' }],
+        updatedAt: now - 300,
+      },
+      screenMatch: zeroSubScreen,
+      now,
+    });
+    expect(settledSubagents).toMatchObject({
+      status: 'done',
+      heldByChildWork: false,
     });
   });
 });

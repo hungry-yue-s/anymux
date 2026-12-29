@@ -3132,4 +3132,554 @@ describe('agent events API', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('blocks foreign-agent subprocess hooks at plugin validation layer while allowing same-pane agent swap after session_ended', async () => {
+    const tmpHome = mkdtempSync(join(tmpdir(), 'anymux-foreign-plugin-home-'));
+    const configDir = mkdtempSync(join(tmpdir(), 'anymux-foreign-plugin-cfg-'));
+    const emitted = [];
+    const setOptionCalls = [];
+    const paneOpts = {
+      '%94': { '@anymux_agent_type': 'antigravity', '@anymux_agent_session': 'agy-main-94' },
+      '%95': { '@anymux_agent_type': 'codex', '@anymux_agent_session': 'codex-main-95' },
+    };
+    let mountedRouter = null;
+    let livePanes = [
+      {
+        paneId: '%94',
+        agentType: 'antigravity',
+        sessionName: 'Dev',
+        windowId: '@12',
+        windowIndex: 2,
+        windowName: 'Archify',
+        path: '/repo',
+        sessionAgentId: 'agy-main-94',
+      },
+      {
+        paneId: '%95',
+        agentType: 'codex',
+        sessionName: 'Dev',
+        windowId: '@13',
+        windowIndex: 3,
+        windowName: 'CodexHost',
+        path: '/repo-other',
+        sessionAgentId: 'codex-main-95',
+      },
+    ];
+
+    const fakeTmux = {
+      getServerInstance: vi.fn(async () => '64933:1700000000'),
+      run: vi.fn(async (args) => {
+        if (args[0] === 'display-message') {
+          const paneId = args[3];
+          const o = paneOpts[paneId] || {};
+          return `${o['@anymux_agent_type'] || ''}\t${o['@anymux_agent_session'] || ''}\n`;
+        }
+        if (args[0] === 'set-option') {
+          setOptionCalls.push(args);
+          let cur = [];
+          for (const tok of [...args, ';']) {
+            if (tok === ';') {
+              if (cur[0] === 'set-option' && cur[1] === '-p' && cur[2] === '-u' && cur[3] === '-t') {
+                if (paneOpts[cur[4]]) delete paneOpts[cur[4]][cur[5]];
+              } else if (cur[0] === 'set-option' && cur[1] === '-p' && cur[2] === '-t') {
+                paneOpts[cur[3]] = paneOpts[cur[3]] || {};
+                paneOpts[cur[3]][cur[4]] = cur[5];
+              }
+              cur = [];
+            } else cur.push(tok);
+          }
+          return '';
+        }
+        return '';
+      }),
+    };
+
+    let pluginNow = 500_000;
+    const service = new AgentEventService({ now: () => pluginNow });
+    const ctx = {
+      http: { mount: (_path, router) => { mountedRouter = router; } },
+      inject: (deps, fn) => {
+        if (deps.includes('tmux')) fn({ tmux: fakeTmux, effect: () => {} });
+        if (deps.includes('status')) {
+          fn({
+            status: { getLivePaneDescriptors: () => livePanes },
+            effect: () => {},
+          });
+        }
+        if (deps.includes('launch')) fn({ launch: { configDir }, effect: () => {} });
+      },
+      on: () => {},
+      emit: (name, payload) => emitted.push({ name, payload }),
+      provide: () => {},
+    };
+
+    applyAgentEventsPlugin(ctx, { home: tmpHome, service, now: () => pluginNow });
+    const app = express();
+    app.use(express.json());
+    app.use('/api/agent-events', mountedRouter);
+    const { server, port } = await new Promise((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve({ server: s, port: s.address().port }));
+    });
+
+    try {
+      // Seed active agy state on %94
+      await request(port, 'POST', '/api/agent-events', {
+        agent: 'antigravity',
+        event: 'PreInvocation',
+        paneId: '%94',
+        tmuxServerPid: '64933',
+        conversationId: 'agy-main-94',
+        model: 'Gemini 4 Neon',
+        lastUserInput: 'Coordinate swarm',
+        cwd: '/repo',
+      });
+      await vi.waitFor(() => expect(service.getPaneState('%94')?.status).toBe('working'));
+      setOptionCalls.length = 0;
+      emitted.length = 0;
+
+      // 1. Nested `codex review` inside %94 is ignored across all lifecycle events (even with spoofed trustedPaneAgentMatch); binding & state stay intact
+      for (const body of [
+        { agent: 'codex', event: 'SessionStart', paneId: '%94', tmuxServerPid: '64933', session_id: 'codex-rev-1', model: 'gpt-6.3-astra', cwd: '/repo', trustedPaneAgentMatch: true },
+        { agent: 'codex', event: 'UserPromptSubmit', paneId: '%94', tmuxServerPid: '64933', session_id: 'codex-rev-1', prompt: 'codex review --base 3419d49b', model: 'gpt-6.3-astra', cwd: '/repo', trustedPaneAgentMatch: true },
+        { agent: 'codex', event: 'Stop', paneId: '%94', tmuxServerPid: '64933', session_id: 'codex-rev-1', cwd: '/repo' },
+        { agent: 'codex', event: 'SessionEnd', paneId: '%94', tmuxServerPid: '64933', session_id: 'codex-rev-1', cwd: '/repo' },
+      ]) {
+        const res = await request(port, 'POST', '/api/agent-events', body);
+        expect(res.status).toBe(200);
+        expect(res.body.data).toMatchObject({ ignored: true, reason: 'foreign_agent_subprocess' });
+      }
+      expect(service.getPaneState('%94')).toMatchObject({
+        agentType: 'antigravity',
+        status: 'working',
+        mainStatus: 'working',
+        model: 'Gemini 4 Neon',
+        prompt: 'Coordinate swarm',
+      });
+      expect(paneOpts['%94']).toEqual({
+        '@anymux_agent_type': 'antigravity',
+        '@anymux_agent_session': 'agy-main-94',
+      });
+      expect(setOptionCalls).toHaveLength(0);
+      expect(emitted.filter((e) => e.name === 'status/agent-state')).toHaveLength(0);
+
+      // 2. Reverse direction: nested antigravity hook targeting live codex pane %95 is also blocked
+      const nestedAgy = await request(port, 'POST', '/api/agent-events', {
+        agent: 'antigravity',
+        event: 'SessionStart',
+        paneId: '%95',
+        tmuxServerPid: '64933',
+        conversationId: 'agy-nested-95',
+        cwd: '/repo-other',
+      });
+      expect(nestedAgy.status).toBe(200);
+      expect(nestedAgy.body.data).toMatchObject({ ignored: true, reason: 'foreign_agent_subprocess' });
+      expect(paneOpts['%95']['@anymux_agent_type']).toBe('codex');
+
+      // 3. Scene D: After agy on %94 exits normally (SessionEnd -> mainStatus: 'session_ended'),
+      //    stray codex SessionEnd/Stop cannot trigger a swap, while SessionStart -> UserPromptSubmit -> PreToolUse
+      //    all pass within the 5s recentPaneSwaps grace window (even before livePanes updates),
+      //    clearing old agy model/prompt and still blocking a third foreign agent (claude).
+      await request(port, 'POST', '/api/agent-events', {
+        agent: 'antigravity',
+        event: 'SessionEnd',
+        paneId: '%94',
+        tmuxServerPid: '64933',
+        conversationId: 'agy-main-94',
+        cwd: '/repo',
+      });
+      expect(service.getPaneState('%94')?.mainStatus).toBe('session_ended');
+
+      for (const strayEvent of ['SessionEnd', 'Stop']) {
+        const stray = await request(port, 'POST', '/api/agent-events', {
+          agent: 'codex',
+          event: strayEvent,
+          paneId: '%94',
+          tmuxServerPid: '64933',
+          session_id: 'codex-stray',
+          cwd: '/repo',
+        });
+        expect(stray.body.data, strayEvent).toMatchObject({ ignored: true, reason: 'foreign_agent_subprocess' });
+      }
+
+      pluginNow += 300;
+      const newCodex = await request(port, 'POST', '/api/agent-events', {
+        agent: 'codex',
+        event: 'SessionStart',
+        paneId: '%94',
+        tmuxServerPid: '64933',
+        session_id: 'codex-fresh-94',
+        cwd: '/repo',
+      });
+      expect(newCodex.status).toBe(200);
+      expect(newCodex.body.data.ignored).toBeUndefined();
+      expect(service.getPaneState('%94')).toMatchObject({
+        agentType: 'codex',
+        status: 'idle',
+        mainStatus: 'idle',
+        reason: '',
+        model: '',
+        prompt: '',
+        sessionId: 'codex-fresh-94',
+      });
+      await vi.waitFor(() => expect(paneOpts['%94']['@anymux_agent_type']).toBe('codex'));
+      expect(paneOpts['%94']['@anymux_agent_session']).toBe('codex-fresh-94');
+
+      // Immediately following UserPromptSubmit and PreToolUse still pass before livePanes refreshes
+      pluginNow += 400;
+      const codexPrompt = await request(port, 'POST', '/api/agent-events', {
+        agent: 'codex',
+        event: 'UserPromptSubmit',
+        paneId: '%94',
+        tmuxServerPid: '64933',
+        session_id: 'codex-fresh-94',
+        model: 'gpt-6.3-astra',
+        prompt: 'Audit hooks',
+        cwd: '/repo',
+      });
+      expect(codexPrompt.status).toBe(200);
+      expect(codexPrompt.body.data.ignored).toBeUndefined();
+      expect(service.getPaneState('%94')).toMatchObject({
+        agentType: 'codex',
+        status: 'working',
+        model: 'gpt-6.3-astra',
+        prompt: 'Audit hooks',
+      });
+
+      pluginNow += 300;
+      const codexTool = await request(port, 'POST', '/api/agent-events', {
+        agent: 'codex',
+        event: 'PreToolUse',
+        paneId: '%94',
+        tmuxServerPid: '64933',
+        session_id: 'codex-fresh-94',
+        tool_name: 'exec_command',
+        cwd: '/repo',
+      });
+      expect(codexTool.status).toBe(200);
+      expect(codexTool.body.data.ignored).toBeUndefined();
+      expect(service.getPaneState('%94')).toMatchObject({
+        agentType: 'codex',
+        status: 'working',
+        toolName: 'exec_command',
+      });
+
+      // Third foreign agent (claude) during codex's swap window is still blocked
+      const foreignClaude = await request(port, 'POST', '/api/agent-events', {
+        agent: 'claude',
+        event: 'SessionStart',
+        paneId: '%94',
+        tmuxServerPid: '64933',
+        session_id: 'claude-intruder',
+        cwd: '/repo',
+      });
+      expect(foreignClaude.body.data).toMatchObject({ ignored: true, reason: 'foreign_agent_subprocess' });
+
+      // 4. Ctrl-C / kill -9 without SessionEnd: host pane %95 has protected active codex state (working + subagent),
+      //    user kills it without SessionEnd and starts antigravity; once monitor refreshes livePanes to antigravity,
+      //    trustedPaneAgentMatch bypasses ingest defense-in-depth and clears stale codex state cleanly.
+      await request(port, 'POST', '/api/agent-events', {
+        agent: 'codex',
+        event: 'UserPromptSubmit',
+        paneId: '%95',
+        tmuxServerPid: '64933',
+        session_id: 'codex-main-95',
+        model: 'gpt-6.3-astra',
+        prompt: 'Old codex task',
+        cwd: '/repo-other',
+      });
+      await request(port, 'POST', '/api/agent-events', {
+        agent: 'codex',
+        event: 'SubagentStart',
+        paneId: '%95',
+        tmuxServerPid: '64933',
+        session_id: 'codex-main-95',
+        agent_id: 'codex-sub-95',
+        cwd: '/repo-other',
+      });
+      expect(service.getPaneState('%95')).toMatchObject({
+        agentType: 'codex',
+        status: 'working',
+        subagentCount: 1,
+        model: 'gpt-6.3-astra',
+        prompt: 'Old codex task',
+      });
+
+      // Monitor poll refreshes %95 live process to antigravity (no SessionEnd was ever sent for codex)
+      pluginNow += 2_500;
+      livePanes = [
+        ...livePanes.filter((p) => p.paneId !== '%95'),
+        {
+          paneId: '%95',
+          agentType: 'antigravity',
+          sessionName: 'Dev',
+          windowId: '@13',
+          windowIndex: 3,
+          windowName: 'AgyAfterKill',
+          path: '/repo-other',
+          sessionAgentId: '',
+        },
+      ];
+
+      const agyAfterKill = await request(port, 'POST', '/api/agent-events', {
+        agent: 'antigravity',
+        event: 'PreInvocation',
+        paneId: '%95',
+        tmuxServerPid: '64933',
+        conversationId: 'agy-fresh-95',
+        lastUserInput: 'Fresh agy turn after kill',
+        cwd: '/repo-other',
+      });
+      expect(agyAfterKill.status).toBe(200);
+      expect(agyAfterKill.body.data.ignored).toBeUndefined();
+      expect(service.getPaneState('%95')).toMatchObject({
+        agentType: 'antigravity',
+        status: 'working',
+        mainStatus: 'working',
+        subagentCount: 0,
+        model: '',
+        prompt: 'Fresh agy turn after kill',
+        toolName: '',
+        toolDetail: '',
+        sessionId: 'agy-fresh-95',
+      });
+    } finally {
+      server.closeIdleConnections?.();
+      await new Promise((resolve) => server.close(resolve));
+      rmSync(tmpHome, { recursive: true, force: true });
+      rmSync(configDir, { recursive: true, force: true });
+    }
+  });
+
+  it('defends active/child-protected panes from foreign hooks in service.ingest, allows same-family variants, and fully self-heals foreign-poisoned Antigravity panes', () => {
+    let now = 600_000;
+    const store = makeStore();
+    const service = new AgentEventService({ notificationStore: store, now: () => now });
+
+    // 1. Active Antigravity pane with live swarm worker rejects foreign codex hooks directly in ingest()
+    service.ingest({
+      agent: 'antigravity',
+      event: 'PreInvocation',
+      paneId: '%94',
+      conversationId: 'agy-root-94',
+      model: 'Gemini 4 Neon',
+      lastUserInput: 'Fix swarm',
+    });
+    service.ingest({
+      agent: 'antigravity',
+      event: 'PreToolUse',
+      paneId: '%94',
+      conversationId: 'agy-worker-verifier',
+      parentConversationId: 'agy-root-94',
+      agent_name: 'verifier',
+      toolCall: { name: 'run_command', args: { CommandLine: 'codex review --base 3419d49b' } },
+    });
+    service.ingest({
+      agent: 'antigravity',
+      event: 'Stop',
+      paneId: '%94',
+      conversationId: 'agy-root-94',
+      fullyIdle: false,
+    });
+    expect(service.getPaneState('%94')).toMatchObject({
+      agentType: 'antigravity',
+      status: 'working',
+      mainStatus: 'done',
+      heldByChildWork: true,
+      subagentCount: 1,
+    });
+
+    for (const ev of [
+      { agent: 'codex', event: 'SessionStart', paneId: '%94', session_id: 'c1', model: 'gpt-6.3-astra' },
+      { agent: 'codex', event: 'UserPromptSubmit', paneId: '%94', session_id: 'c1', prompt: 'review', model: 'gpt-6.3-astra' },
+      { agent: 'codex', event: 'SessionEnd', paneId: '%94', session_id: 'c1' },
+      { agent: 'claude', event: 'UserPromptSubmit', paneId: '%94', session_id: 'cl1', prompt: 'claude -p check' },
+    ]) {
+      const res = service.ingest(ev);
+      expect(res).toMatchObject({
+        ignored: true,
+        reason: 'foreign_agent_subprocess',
+        duplicate: false,
+        notification: null,
+      });
+    }
+    expect(service.getPaneState('%94')).toMatchObject({
+      agentType: 'antigravity',
+      status: 'working',
+      mainStatus: 'done',
+      heldByChildWork: true,
+      model: 'Gemini 4 Neon',
+      prompt: 'Fix swarm',
+      subagentCount: 1,
+    });
+
+    // 1b. Same-family variants (claude-agent-teams <-> claude, qoder-cn <-> qoder) are never blocked as foreign
+    service.ingest({ agent: 'claude-agent-teams', event: 'UserPromptSubmit', paneId: '%94t', prompt: 'Team work' });
+    const teamTool = service.ingest({ agent: 'claude', event: 'PreToolUse', paneId: '%94t', tool_name: 'Read' });
+    expect(teamTool.ignored).toBeUndefined();
+    expect(service.getPaneState('%94t')).toMatchObject({ status: 'working', toolName: 'Read' });
+
+    service.ingest({ agent: 'qoder-cn', event: 'UserPromptSubmit', paneId: '%94q', prompt: 'Qoder CN work' });
+    const qoderTool = service.ingest({ agent: 'qoder', event: 'PreToolUse', paneId: '%94q', tool_name: 'Edit' });
+    expect(qoderTool.ignored).toBeUndefined();
+    expect(service.getPaneState('%94q')).toMatchObject({ status: 'working', toolName: 'Edit' });
+
+    // 2. Host pane in permission or monitoring or swarmWaitParked also blocks foreign hooks
+    service.ingest({ agent: 'claude', event: 'PermissionRequest', paneId: '%96', toolName: 'Bash' });
+    expect(service.ingest({ agent: 'codex', event: 'SessionStart', paneId: '%96' })).toMatchObject({
+      ignored: true,
+      reason: 'foreign_agent_subprocess',
+    });
+    expect(service.getPaneState('%96')).toMatchObject({ agentType: 'claude', status: 'permission' });
+
+    // 3. Antigravity child active event self-heals a pane poisoned by a full codex lifecycle (session_ended AND done/idle),
+    //    clearing poisoned model, prompt, lastMessage, reason, toolName, toolDetail
+    service.ingest({
+      agent: 'codex',
+      event: 'SessionStart',
+      paneId: '%97',
+      session_id: 'poison-codex',
+      model: 'gpt-6.3-astra',
+    });
+    service.ingest({
+      agent: 'codex',
+      event: 'UserPromptSubmit',
+      paneId: '%97',
+      session_id: 'poison-codex',
+      model: 'gpt-6.3-astra',
+      prompt: 'codex review --base 3419d49b',
+    });
+    service.ingest({
+      agent: 'codex',
+      event: 'Stop',
+      paneId: '%97',
+      session_id: 'poison-codex',
+      last_assistant_message: 'Codex review complete',
+      reason: 'codex stopped',
+    });
+    service.ingest({
+      agent: 'codex',
+      event: 'SessionEnd',
+      paneId: '%97',
+      session_id: 'poison-codex',
+    });
+    expect(service.getPaneState('%97')).toMatchObject({
+      agentType: 'codex',
+      mainStatus: 'session_ended',
+      model: 'gpt-6.3-astra',
+      prompt: 'codex review --base 3419d49b',
+      lastMessage: 'Codex review complete',
+    });
+
+    now += 1_000;
+    service.ingest({
+      agent: 'antigravity',
+      event: 'PreToolUse',
+      paneId: '%97',
+      conversationId: 'agy-child-1',
+      rootConversationId: 'agy-root-97',
+      agent_name: 'viz-core',
+      toolCall: { name: 'edit_file', args: { Path: '/repo/viz.js' } },
+    });
+    expect(service.getPaneState('%97')).toMatchObject({
+      agentType: 'antigravity',
+      status: 'working',
+      mainStatus: 'done',
+      heldByChildWork: true,
+      model: '',
+      prompt: '',
+      lastMessage: '',
+      reason: '',
+      subagentCount: 1,
+      toolName: '',
+      toolDetail: '',
+    });
+
+    // Foreign-poisoned pane left in done/idle (not session_ended) also self-heals on active Antigravity child event
+    service.ingest({
+      agent: 'codex',
+      event: 'UserPromptSubmit',
+      paneId: '%97b',
+      model: 'gpt-6.3-astra',
+      prompt: 'codex residual prompt',
+    });
+    service.ingest({
+      agent: 'codex',
+      event: 'Stop',
+      paneId: '%97b',
+      last_assistant_message: 'codex residual message',
+    });
+    service.ingest({
+      agent: 'antigravity',
+      event: 'PreToolUse',
+      paneId: '%97b',
+      conversationId: 'agy-child-97b',
+      rootConversationId: 'agy-root-97b',
+      toolCall: { name: 'read_file', args: { Path: '/repo/a.js' } },
+    });
+    expect(service.getPaneState('%97b')).toMatchObject({
+      agentType: 'antigravity',
+      status: 'working',
+      mainStatus: 'done',
+      heldByChildWork: true,
+      model: '',
+      prompt: '',
+      lastMessage: '',
+      reason: '',
+      subagentCount: 1,
+    });
+
+    // Same-agent antigravity session_ended also self-heals while preserving its valid model,
+    // and isChildTerminal heals mainStatus='session_ended' -> 'done' when another sibling subagent survives (P2-2).
+    service.ingest({
+      agent: 'antigravity',
+      event: 'PreInvocation',
+      paneId: '%98',
+      conversationId: 'agy-root-98',
+      model: 'Gemini 4 Neon',
+      lastUserInput: 'Build UI',
+    });
+    service.ingest({
+      agent: 'antigravity',
+      event: 'SessionEnd',
+      paneId: '%98',
+      conversationId: 'agy-root-98',
+    });
+    expect(service.getPaneState('%98')?.mainStatus).toBe('session_ended');
+
+    now += 1_000;
+    service.ingest({
+      agent: 'antigravity',
+      event: 'PreToolUse',
+      paneId: '%98',
+      conversationId: 'agy-child-98',
+      parentConversationId: 'agy-root-98',
+      toolCall: { name: 'read_file', args: { Path: '/repo/ui.js' } },
+    });
+    expect(service.getPaneState('%98')).toMatchObject({
+      agentType: 'antigravity',
+      status: 'working',
+      mainStatus: 'done',
+      heldByChildWork: true,
+      model: 'Gemini 4 Neon',
+      subagentCount: 1,
+    });
+
+    // Seed two surviving children on a persisted session_ended pane; when one stops, surviving sibling keeps working
+    const pane98b = service._paneStates.get('%98');
+    pane98b.mainStatus = 'session_ended';
+    pane98b.subagents.set('agy-child-98-b', { state: 'working', startedAt: now, updatedAt: now });
+    service.ingest({
+      agent: 'antigravity',
+      event: 'Stop',
+      paneId: '%98',
+      conversationId: 'agy-child-98',
+      parentConversationId: 'agy-root-98',
+    });
+    expect(service.getPaneState('%98')).toMatchObject({
+      status: 'working',
+      mainStatus: 'done',
+      heldByChildWork: true,
+      subagentCount: 1,
+    });
+  });
 });
