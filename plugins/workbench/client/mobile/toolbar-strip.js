@@ -559,10 +559,14 @@ export function openFallbackPasteSheet({
     : '×';
   head.append(title, closeBtn);
 
+  const body = doc.createElement('div');
+  body.className = 'wb-paste-sheet-body';
+
   const textarea = doc.createElement('textarea');
   textarea.className = 'wb-paste-input';
   textarea.rows = 3;
   textarea.placeholder = '长按此处粘贴文本…';
+  body.append(textarea);
 
   const actions = doc.createElement('div');
   actions.className = 'wb-paste-sheet-actions';
@@ -576,7 +580,7 @@ export function openFallbackPasteSheet({
   sendBtn.textContent = '发送';
   actions.append(cancelBtn, sendBtn);
 
-  card.append(head, textarea, actions);
+  card.append(head, body, actions);
   sheet.append(card);
 
   let closed = false;

@@ -687,4 +687,139 @@ describe('mobile.css & mobile-terminal.css layout, touch targets, shadow, and gl
     winListeners.orientationchange?.();
     expect(container.style.maxHeight).toBe('');
   });
+
+  it('W3-CODEX-L7: legacy terminal overlay tap clears inputmode=none synchronously, reopens keyboard after dismissal, keeps links & focusin sentinel intact', () => {
+    const { win, host, textarea, term } = bootLegacyDeck();
+    Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
+    Object.defineProperty(win, 'innerHeight', { value: 844, configurable: true });
+    const viewport = new win.EventTarget();
+    viewport.height = 844;
+    viewport.offsetTop = 0;
+    win.visualViewport = viewport;
+    win.eval(mobileUiSource);
+
+    const restoreDraftBeforeFocus = vi.fn();
+    term._imeController = { restoreDraftBeforeFocus, resetBuffer: vi.fn() };
+    const cleanup = win._createFabPanel(host);
+    cleanups.push(cleanup);
+
+    // Mount real legacy overlay touch/click block from terminal.js
+    const overlay = win.document.createElement('div');
+    overlay.className = 'terminal-touch-overlay';
+    host.appendChild(overlay);
+    let hitResult = null;
+    const activateHit = vi.fn();
+    win.FilePreview = {
+      hitTest: () => hitResult,
+      activateHit,
+    };
+    win.state.panes = [{ id: '%1', command: 'zsh' }];
+    const touchBlock = terminalSource.slice(
+      terminalSource.indexOf('  var ts = {'),
+      terminalSource.indexOf('  // ResizeObserver for auto-fit'),
+    );
+    const installOverlay = new Function(
+      'overlay', 'term', 'longPress', 'sel', 'FilePreview', 'state',
+      'LONG_PRESS_MS', 'LONG_PRESS_MOVE_TOLERANCE', 'FLING_IDLE_CANCEL_MS', 'FLING_START_V',
+      '_stopFling', '_enterSelectionMode', '_extendSelection', '_exitSelectionMode',
+      '_isMobileTerminal', '_setFontOffset', 'fitAddon', '_syncTerminalSize', 'terminalState',
+      '_cellMetrics', '_sendWheelLines', 'vSamples', '_trackVelocity', '_windowVelocity', '_startFling',
+      '_touchToCell', '_getLineText', '_resolvePreviewPaneId', 'switchPaneByDirection',
+      '_focusLegacyTerminal', 'MOBILE_MIN_FONT_SIZE', 'MOBILE_BASE_FONT_SIZE', 'DESKTOP_BASE_FONT_SIZE',
+      touchBlock,
+    );
+    installOverlay(
+      overlay, term, { timer: null, active: false }, { dragging: false }, win.FilePreview, win.state,
+      500, 10, 100, 0.08,
+      vi.fn(), vi.fn(), vi.fn(), vi.fn(),
+      () => true, vi.fn(), { fit: vi.fn() }, vi.fn(), win.terminalState,
+      () => ({ w: 8, h: 16 }), vi.fn(() => true), [], vi.fn(), () => 0, vi.fn(),
+      () => ({ col: 2, row: 2 }), () => 'https://example.com plain', () => Promise.resolve('%1'), vi.fn(),
+      win._focusLegacyTerminal, 11, 13, 14,
+    );
+
+    // 1. Dismiss keyboard via system viewport shrink->expand (MobileUI sets inputmode=none)
+    textarea.focus();
+    viewport.height = 420;
+    viewport.dispatchEvent(new win.Event('resize'));
+    expect(win.document.documentElement.classList.contains('mobile-keyboard-open')).toBe(true);
+    viewport.height = 844;
+    viewport.dispatchEvent(new win.Event('resize'));
+    expect(textarea.getAttribute('inputmode')).toBe('none');
+    expect(win.document.activeElement).not.toBe(textarea);
+
+    // 2. Tap a link -> activates link WITHOUT clearing inputmode=none or focusing textarea
+    hitResult = { kind: 'web', href: 'https://example.com' };
+    const touchEv = (type, touches, changedTouches = touches) => {
+      const ev = new win.Event(type, { bubbles: true, cancelable: true });
+      Object.defineProperty(ev, 'touches', { value: touches });
+      Object.defineProperty(ev, 'changedTouches', { value: changedTouches });
+      return ev;
+    };
+    overlay.dispatchEvent(touchEv('touchstart', [{ clientX: 20, clientY: 20 }]));
+    overlay.dispatchEvent(touchEv('touchend', [], [{ clientX: 20, clientY: 20 }]));
+    expect(activateHit).toHaveBeenCalledTimes(1);
+    expect(term.focus).not.toHaveBeenCalled();
+    expect(textarea.getAttribute('inputmode')).toBe('none');
+
+    // 3. Dismiss via panel button too, open fab-drawer, then tap plain terminal text:
+    //    clears inputmode=none, restores draft, calls synchronous term.focus(), and closes drawer via focusin sentinel
+    hitResult = null;
+    host.querySelector('.wb-mobile-kbd-dismiss').click();
+    expect(textarea.getAttribute('inputmode')).toBe('none');
+    host.querySelector('.fab-tool').click();
+    expect(host.querySelector('#terminal-key-drawer').classList.contains('open')).toBe(true);
+
+    const blurSpy = vi.spyOn(textarea, 'blur');
+    term.focus.mockClear();
+    restoreDraftBeforeFocus.mockClear();
+    overlay.dispatchEvent(touchEv('touchstart', [{ clientX: 80, clientY: 80 }]));
+    overlay.dispatchEvent(touchEv('touchend', [], [{ clientX: 80, clientY: 80 }]));
+    expect(textarea.hasAttribute('inputmode')).toBe(false);
+    expect(restoreDraftBeforeFocus).toHaveBeenCalledOnce();
+    expect(term.focus).toHaveBeenCalledTimes(1);
+    expect(win.document.activeElement).toBe(textarea);
+    expect(host.querySelector('#terminal-key-drawer').classList.contains('open')).toBe(false);
+
+    // Compatibility click follow-up must NOT blur an already-focused textarea before iOS opens IME
+    blurSpy.mockClear();
+    overlay.dispatchEvent(new win.MouseEvent('click', { bubbles: true, cancelable: true }));
+    expect(blurSpy).not.toHaveBeenCalled();
+    expect(textarea.hasAttribute('inputmode')).toBe(false);
+    expect(win.document.activeElement).toBe(textarea);
+  });
+
+  it('W3-CODEX-V13 & W3-CODEX-V24: legacy mobile paste sheet scrolls body above keyboard and controls preserve contrast in glass modes', async () => {
+    const { win, host } = bootLegacyDeck();
+    Object.defineProperty(win.navigator, 'clipboard', {
+      value: { readText: vi.fn().mockRejectedValue(new Error('denied')) },
+      configurable: true,
+    });
+    const cleanup = win._createFabPanel(host);
+    cleanups.push(cleanup);
+
+    host.querySelector('[data-terminal-key="paste"]').click();
+    await vi.waitFor(() => {
+      expect(win.document.querySelector('.mobile-paste-sheet')).not.toBeNull();
+    });
+    const sheet = win.document.querySelector('.mobile-paste-sheet');
+    expect(sheet).not.toBeNull();
+    const body = sheet.querySelector('.mobile-paste-body');
+    expect(body).not.toBeNull();
+    expect(body.querySelector('.mobile-paste-textarea')).not.toBeNull();
+    expect(sheet.children[0].classList.contains('mobile-paste-head')).toBe(true);
+    expect(sheet.children[1]).toBe(body);
+    expect(sheet.children[2].classList.contains('mobile-paste-actions')).toBe(true);
+
+    expect(mobileTerminalCss).toMatch(/\.mobile-paste-overlay\s*\{[^}]*top:\s*var\(--mobile-viewport-top,\s*0px\);[^}]*height:\s*var\(--mobile-viewport-height,\s*100dvh\);/);
+    expect(mobileTerminalCss).toMatch(/\.mobile-paste-sheet\s*\{[^}]*max-height:\s*100%;[^}]*overflow:\s*hidden;/);
+    expect(mobileTerminalCss).toMatch(/\.mobile-paste-body\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/);
+    expect(mobileTerminalCss).toContain('html.mobile-keyboard-open .mobile-paste-sheet');
+
+    // W3-CODEX-V24: wallpaper & native glass contrast floor on .mobile-terminal-controls
+    expect(mobileTerminalCss).toMatch(/html\[data-wallpaper-active\] \.mobile-terminal-controls\s*\{[^}]*78%,\s*transparent\)/);
+    expect(mobileTerminalCss).toMatch(/html\[data-wallpaper-active\]\[data-color-scheme="light"\] \.mobile-terminal-controls\s*\{[^}]*84%,/);
+    expect(mobileTerminalCss).toMatch(/html\[data-native-transparency\] \.mobile-terminal-controls\s*\{[^}]*82%,\s*transparent\)[^}]*backdrop-filter:/);
+    expect(mobileTerminalCss).toMatch(/html\[data-native-transparency\]\[data-color-scheme="light"\] \.mobile-terminal-controls\s*\{[^}]*86%,/);
+  });
 });

@@ -1263,13 +1263,28 @@ export function createWorkbench(global, options = {}) {
       const nextCmd = typeof detail.cmd === 'string' ? detail.cmd : null;
       syncSceneIndicators(nextCmd, detail.sceneId || null, { forceDrawerSync: true });
     };
+    let lastMobileState = mobile();
+    let lastViewportHeightState = null;
     const onMobileViewportChanged = (event) => {
       if (mounted !== owner) return;
       const detail = event?.detail || {};
+      const nextMobile = typeof detail.mobile === 'boolean' ? detail.mobile : mobile();
+      const nextHeight = typeof detail.viewportHeight === 'number' ? detail.viewportHeight : null;
+      const breakpointChanged = nextMobile !== lastMobileState;
+      const heightChanged = nextHeight !== null && nextHeight !== lastViewportHeightState;
+      lastMobileState = nextMobile;
+      if (nextHeight !== null) lastViewportHeightState = nextHeight;
+      if (breakpointChanged || heightChanged) {
+        placeToolbar(owner);
+        owner.session?.syncViewportBreakpoint?.();
+      }
       const lift = (detail.mobile && detail.keyboardOpen)
         ? Math.max(0, (Number(detail.expandedHeight) || 0) - (Number(detail.viewportHeight) || 0))
         : 0;
       owner.session?.applyMobileKeyboardLift?.(lift);
+      if (breakpointChanged || heightChanged) {
+        owner.session?.fit?.(nextMobile ? { resizeSettleMs: 200 } : undefined);
+      }
     };
     const onRemoteStageViewUpdated = (event) => {
       const detail = event?.detail || {};
@@ -2255,7 +2270,13 @@ export function createWorkbench(global, options = {}) {
       owner.message = element('div', 'wb-window-message', '正在准备原生终端…'); owner.message.setAttribute('role', 'status');
       owner.root.append(owner.toolbar, owner.notice, owner.terminal, owner.message); installTools(owner);
       clearNonStageChildren(container); container.append(owner.root); doc.body.classList.add('terminal-active'); placeToolbar(owner);
-      owner.resize = () => { if (mounted === owner) { placeToolbar(owner); owner.session?.fit(mobile() ? { resizeSettleMs: 200 } : undefined); } };
+      owner.resize = () => {
+        if (mounted !== owner) return;
+        global.MobileUI?.syncViewport?.();
+        placeToolbar(owner);
+        owner.session?.syncViewportBreakpoint?.();
+        owner.session?.fit(mobile() ? { resizeSettleMs: 200 } : undefined);
+      };
       owner.onOnline = () => {
         if (mounted !== owner || doc.hidden) return;
         owner.session?.recoverConnection?.({ forceImmediate: true });

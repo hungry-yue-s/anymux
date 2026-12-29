@@ -44,6 +44,9 @@ import {
   createTrackpadScrubber,
   openFallbackPasteSheet,
 } from '../../plugins/workbench/client/mobile/toolbar-strip.js';
+import {
+  createPaneSearchController,
+} from '../../plugins/workbench/client/terminal/search.js';
 import { createWorkbench } from '../../plugins/workbench/client/index.js';
 import { SeamWindowSession } from '../../plugins/workbench/client/seam-window-session.js';
 
@@ -1843,6 +1846,121 @@ describe('wave 3 sticky encoding fixes, expanded smart keys, and toolbar strip',
     expect(host.querySelector('#workbench-key-drawer').classList.contains('open')).toBe(false);
     expect(win.AnymuxBackStack.has('fab-drawer')).toBe(false);
     expect(toasts.at(-1)).toBe('当前窗格已关闭，已切换到 DevShell');
+
+    api.unmount();
+    dom.window.close();
+  });
+
+  it('W3-CODEX-V10 & W3-VIS-9: avoids .wb-pane-search orphan wrapping at 375/390px and offsets .seam-pane-takeover cleanly while search is open', () => {
+    const dom = new JSDOM('<div class="seam-viewport"><div class="seam-pane"><div class="seam-pane-takeover is-overlay"></div></div></div>');
+    const win = dom.window;
+    const viewport = win.document.querySelector('.seam-viewport');
+    const paneEl = win.document.querySelector('.seam-pane');
+    const ctrl = createPaneSearchController({
+      entry: {
+        el: paneEl,
+        term: { getSelection: () => '', focus: vi.fn(), loadAddon: vi.fn() },
+      },
+      globalObj: win,
+    });
+
+    ctrl.open();
+    const bar = paneEl.querySelector('.wb-pane-search');
+    Object.defineProperty(bar, 'offsetHeight', { value: 108, configurable: true });
+    ctrl.open();
+    expect(paneEl.classList.contains('is-search-open')).toBe(true);
+    expect(viewport.classList.contains('is-pane-search-open')).toBe(true);
+    expect(paneEl.style.getPropertyValue('--wb-search-offset')).toBe('108px');
+    expect(bar.querySelector('.wb-pane-search-btn.is-case')).not.toBeNull();
+    expect(bar.querySelector('.wb-pane-search-btn.is-regex')).not.toBeNull();
+    expect(bar.querySelector('.wb-pane-search-btn.is-prev')).not.toBeNull();
+    expect(bar.querySelector('.wb-pane-search-btn.is-next')).not.toBeNull();
+    expect(bar.querySelector('.wb-pane-search-btn.is-close')).not.toBeNull();
+
+    ctrl.close();
+    expect(paneEl.classList.contains('is-search-open')).toBe(false);
+    expect(viewport.classList.contains('is-pane-search-open')).toBe(false);
+    expect(paneEl.style.getPropertyValue('--wb-search-offset')).toBe('');
+    ctrl.dispose();
+
+    const wbCss = readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
+    expect(wbCss).toContain('.seam-pane:is(.is-search-open, :has(> .wb-pane-search:not([hidden]))) > :is(.seam-pane-takeover.is-overlay, .seam-pane-takeover.is-chip)');
+    expect(wbCss).toContain('top: calc(14px + var(--wb-search-offset, 112px));');
+    expect(wbCss).toContain('flex: 1 1 90px;');
+    expect(wbCss).toContain('min-width: 80px;');
+    expect(wbCss).toMatch(/@media \(max-width: 480px\)\s*\{\s*\.wb-pane-search\s*\{[\s\S]*display:\s*grid;[\s\S]*grid-row:\s*2;/);
+    dom.window.close();
+  });
+
+  it('W3-CODEX-V13 & W3-VIS-12: keeps Workbench paste actions scrollable above keyboard and handles anymux:mobile-viewport-changed breakpoint transition', async () => {
+    const wbCss = readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
+    expect(wbCss).toMatch(/\.wb-paste-sheet\s*\{[^}]*top:\s*var\(--mobile-viewport-top,\s*0px\);[^}]*height:\s*var\(--mobile-viewport-height,\s*100dvh\);/);
+    expect(wbCss).toMatch(/\.wb-paste-sheet-card\s*\{[^}]*max-height:\s*100%;[^}]*overflow:\s*hidden;/);
+    expect(wbCss).toMatch(/\.wb-paste-sheet-body\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/);
+
+    const dom = new JSDOM('<header class="mobile-header"></header><div id="ms-top-actions"></div><main id="host"></main>', {
+      url: 'https://panel.test',
+    });
+    const win = dom.window;
+    const pasteHost = win.document.createElement('div');
+    win.document.body.append(pasteHost);
+    const sheet = openFallbackPasteSheet({ container: pasteHost, doc: win.document });
+    expect(sheet.el.querySelector('.wb-paste-sheet-body .wb-paste-input')).not.toBeNull();
+    sheet.close();
+
+    // Breakpoint transition via anymux:mobile-viewport-changed updates .wb-mobile and calls syncViewportBreakpoint + fit
+    let isMob = false;
+    win.MobileUI = { isMobile: () => isMob, syncViewport: vi.fn() };
+    win.Api = {
+      nodeUrl: (server, path) => '/n/' + server + path,
+      workspaceUrl: (server, path) => '/n/' + server + '/api/workspace' + path,
+      get: vi.fn(async () => ({ available: true, protocol: 1 })),
+      post: vi.fn(async () => ({})),
+      del: vi.fn(),
+    };
+    win.Router = { go: vi.fn() };
+
+    const sessions = [];
+    class MockSession {
+      constructor(globalObj, options) {
+        this.options = options;
+        this.target = options.target;
+        this.status = 'live';
+        this.activePaneId = '%1';
+        this.context = { ...options.target, paneId: '%1', command: 'zsh' };
+        this.term = { options: { fontSize: 14 }, textarea: globalObj.document.createElement('textarea'), getSelection: () => '' };
+        options.container.append(this.term.textarea);
+        this.ready = Promise.resolve();
+        this.syncViewportBreakpoint = vi.fn(() => true);
+        this.applyMobileKeyboardLift = vi.fn();
+        this.fit = vi.fn();
+        sessions.push(this);
+      }
+      requestContext() { return Promise.resolve(this.context); }
+      getPaneMeta() { return { command: 'zsh', cwd: '/srv/repo' }; }
+      getActivePaneModes() { return {}; }
+      setStickyModifier() {}
+      setVisible() {}
+      focus() {}
+      paste() { return true; }
+      send() { return true; }
+      dispose() {}
+    }
+
+    const host = win.document.getElementById('host');
+    const api = createWorkbench(win, { storageScope: 'test-w3-vis-12', Session: MockSession });
+    const view = await api.create({ serverId: 'dev', instanceId: '42:123', sessionId: '$1', windowId: '@1', paneId: '%1' });
+    await api.render('dev', view.id, { container: host });
+    const sess = sessions[0];
+    expect(host.querySelector('.wb-stage').classList.contains('wb-mobile')).toBe(false);
+
+    isMob = true;
+    win.dispatchEvent(new win.CustomEvent('anymux:mobile-viewport-changed', {
+      detail: { mobile: true, keyboardOpen: false, viewportHeight: 844, viewportTop: 0, expandedHeight: 844 },
+    }));
+    expect(host.querySelector('.wb-stage').classList.contains('wb-mobile')).toBe(true);
+    expect(sess.syncViewportBreakpoint).toHaveBeenCalled();
+    expect(sess.fit).toHaveBeenCalledWith({ resizeSettleMs: 200 });
 
     api.unmount();
     dom.window.close();

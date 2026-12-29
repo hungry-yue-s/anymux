@@ -6501,4 +6501,174 @@ describe('SeamWindowSession multi-pane workbench session', () => {
       vi.useRealTimers();
     }
   });
+
+  it('W3-CODEX-V9: lifts .seam-mobile-panes stacking context so live drawer, backdrop, and closing clones sit cleanly above .mobile-header', () => {
+    const wbCss = readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
+    const panesRule = wbCss.match(/\.seam-mobile-panes\s*\{[^}]*\}/)?.[0] || '';
+    expect(panesRule).not.toContain('z-index:');
+    const backdropRule = wbCss.match(/\.seam-mobile-pane-backdrop\s*\{[^}]*\}/)?.[0] || '';
+    const drawerRule = wbCss.match(/\.seam-mobile-pane-drawer\s*\{[^}]*\}/)?.[0] || '';
+    expect(backdropRule).toContain('z-index: calc(var(--z-mobile-sheet, 12500) - 1);');
+    expect(drawerRule).toContain('z-index: var(--z-mobile-sheet, 12500);');
+    expect(drawerRule).toContain('env(safe-area-inset-top, 0px)');
+  });
+
+  it('W3-CODEX-L11: patches mobile pane drawer rows in-place and preserves focused row/action button + scrollTop during passive updates', async () => {
+    const f = fixture();
+    try {
+      const doc = f.win.document;
+      const header = doc.createElement('header');
+      header.className = 'mobile-header';
+      doc.body.prepend(header);
+      f.win.MobileUI = { isMobile: () => true };
+      f.win.matchMedia = () => ({ matches: true });
+
+      let dockTabs = [{ tabId: 41, richKind: 'doc', label: 'DESIGN.md', unread: false }];
+      f.win.FilePreview = { listDockTabs: () => dockTabs };
+
+      let agentPane2Status = { status: 'working', unread: false };
+      f.win.AgentStatus = {
+        getPane: (_srv, pid) => (pid === '%2' ? agentPane2Status : { status: 'idle', unread: false }),
+      };
+
+      const session = new SeamWindowSession(f.win, { container: f.host, target });
+      await session.ready;
+      const socket = f.sockets[0];
+      socket.readyState = 1;
+      socket.onopen?.();
+      socket.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 48, windowRows: 30, sizeLease: 'owner', inputAllowed: true, parkedStage: true,
+      }) });
+      sendLayout(socket, {
+        windowCols: 48, windowRows: 30, activePaneId: '%1',
+        panes: [
+          { id: '%1', index: 0, active: true, width: 48, height: 30, command: 'zsh' },
+          { id: '%2', index: 1, active: false, width: 48, height: 30, command: 'codex', parked: true },
+        ],
+        tree: { type: 'pane', paneId: '%1', width: 48, height: 30 },
+      });
+
+      header.querySelector('.seam-mobile-pane-current').click();
+      const drawer = session.mobilePaneBar.querySelector('.seam-mobile-pane-drawer');
+      drawer.scrollTop = 300;
+
+      // 1. Focus pane %1 tab button -> passive agent update on %2 must preserve node, focus, and scrollTop
+      const pane1Tab = drawer.querySelector('.seam-mobile-pane-tab[data-pane-id="%1"]');
+      const pane1Row = pane1Tab.closest('.seam-mobile-pane-row');
+      pane1Tab.focus();
+      expect(doc.activeElement).toBe(pane1Tab);
+
+      agentPane2Status = { status: 'permission', unread: true };
+      session.panes.get('%2').el.classList.add('is-needs-you');
+      session._renderMobilePaneBar();
+      expect(drawer.querySelector('.seam-mobile-pane-tab[data-pane-id="%1"]')).toBe(pane1Tab);
+      expect(pane1Tab.closest('.seam-mobile-pane-row')).toBe(pane1Row);
+      expect(doc.activeElement).toBe(pane1Tab);
+      expect(drawer.scrollTop).toBe(300);
+
+      // 2. Focus row action button on %1 -> passive dock tab insertion must preserve action button focus and scrollTop
+      const pane1Menu = pane1Row.querySelector('.seam-mobile-pane-row-menu');
+      pane1Menu.focus();
+      expect(doc.activeElement).toBe(pane1Menu);
+
+      dockTabs = [{ tabId: 40, richKind: 'diff', label: 'Git', unread: true }, ...dockTabs];
+      f.win.dispatchEvent(new f.win.CustomEvent('anymux-dock-tabs-changed'));
+      expect(drawer.querySelector('.seam-mobile-preview-item[data-dock-tab-id="40"]')).not.toBeNull();
+      expect(doc.activeElement).toBe(pane1Menu);
+      expect(drawer.scrollTop).toBe(300);
+
+      session.dispose();
+    } finally {
+      f.close();
+    }
+  });
+
+  it('W3-VIS-12: syncs typography, mobile zoom, and terminal/viewport transforms across live desktop↔mobile breakpoint transitions', async () => {
+    const f = fixture();
+    try {
+      let mobileFlag = false;
+      let curFontSize = 15;
+      f.win.MobileUI = { isMobile: () => mobileFlag };
+      f.win.Theme = {
+        getTerminalTheme: () => ({ background: '#000' }),
+        supportsTransparency: () => true,
+        getTerminalTypography: () => ({ fontSize: mobileFlag ? 13 : 15, lineHeight: 1.2, cursorStyle: 'block', cursorBlink: true }),
+      };
+      const rafQueue = [];
+      f.win.requestAnimationFrame = (fn) => { rafQueue.push(fn); return rafQueue.length; };
+      f.win.cancelAnimationFrame = vi.fn();
+
+      const session = new SeamWindowSession(f.win, { container: f.host, target });
+      let hostW = 1000;
+      let hostH = 500;
+      Object.defineProperties(session.treeHost, {
+        clientWidth: { configurable: true, get: () => hostW },
+        clientHeight: { configurable: true, get: () => hostH },
+      });
+      await session.ready;
+      const socket = f.sockets[0];
+      socket.readyState = 1;
+      socket.onopen?.();
+      socket.onmessage({ data: JSON.stringify({
+        type: 'ready', protocol: 1, instanceId: '42:123', sessionId: '$1', windowId: '@1',
+        windowCols: 120, windowRows: 28, zoomed: false, sizeLease: 'owner', inputAllowed: true, soloClient: true,
+      }) });
+      sendLayout(socket, {
+        windowCols: 120, windowRows: 28, activePaneId: '%1',
+        panes: [
+          { id: '%1', index: 0, active: true, width: 60, height: 28, command: 'zsh' },
+          { id: '%2', index: 1, active: false, width: 59, height: 28, command: 'claude' },
+        ],
+        tree: {
+          type: 'split', dir: 'row', width: 120, height: 28,
+          children: [
+            { type: 'pane', paneId: '%1', width: 60, height: 28 },
+            { type: 'pane', paneId: '%2', width: 59, height: 28 },
+          ],
+        },
+      });
+      socket.onmessage({ data: encodeSnapshotBinary({ paneId: '%1', seq: 0, cols: 60, rows: 28, text: 'pane1' }) });
+      socket.onmessage({ data: encodeSnapshotBinary({ paneId: '%2', seq: 0, cols: 59, rows: 28, text: 'pane2' }) });
+      expect(session.status).toBe('live');
+      expect(session.fontSize).toBe(15);
+      expect(session._lastMobileMode).toBe(false);
+
+      // Shrink desktop -> mobile (1280x525 -> 390x844)
+      mobileFlag = true;
+      hostW = 390;
+      hostH = 720;
+      socket.sent.length = 0;
+      const fitSpy = vi.spyOn(session, 'fit');
+      const zoomSpy = vi.spyOn(session, '_syncMobileZoom');
+      const stageZoomSpy = vi.spyOn(session, '_syncStageZoom');
+      f.win.dispatchEvent(new f.win.Event('resize'));
+
+      expect(session._lastMobileMode).toBe(true);
+      expect(session.fontSize).toBe(13);
+      expect(session.panes.get('%1').term.options.fontSize).toBe(13);
+      expect(session.mobilePaneBar.hidden).toBe(false);
+      expect(zoomSpy).toHaveBeenCalled();
+      expect(fitSpy).toHaveBeenCalled();
+
+      // Flush post-breakpoint rAF refit
+      while (rafQueue.length) rafQueue.shift()();
+      expect(fitSpy.mock.calls.length).toBeGreaterThanOrEqual(2);
+
+      // Widen back mobile -> desktop (390x844 -> 1280x800)
+      mobileFlag = false;
+      hostW = 1280;
+      hostH = 720;
+      f.win.dispatchEvent(new f.win.Event('resize'));
+      expect(session._lastMobileMode).toBe(false);
+      expect(session.fontSize).toBe(15);
+      expect(session.mobilePaneBar.hidden).toBe(true);
+      expect(stageZoomSpy).toHaveBeenCalled();
+      expect(session.panes.get('%1').term.element.style.transform).toBe('');
+
+      session.dispose();
+    } finally {
+      f.close();
+    }
+  });
 });

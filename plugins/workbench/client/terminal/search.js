@@ -87,6 +87,8 @@ export function createPaneSearchController({ entry, globalObj = globalThis, onFo
   let searchAddon = null;
   let resultSub = null;
   let bar = null;
+  let barObserver = null;
+  let offsetRaf = 0;
   let input = null;
   let countEl = null;
   let caseBtn = null;
@@ -94,6 +96,30 @@ export function createPaneSearchController({ entry, globalObj = globalThis, onFo
   let caseSensitive = false;
   let regex = false;
   let opened = false;
+
+  const syncSearchHostState = () => {
+    const activeOpen = Boolean(opened && bar && !bar.hidden);
+    entry.el.classList?.toggle?.('is-search-open', activeOpen);
+    const viewport = entry.el.closest?.('.seam-viewport') || null;
+    if (activeOpen) {
+      const measured = Math.ceil(bar.getBoundingClientRect?.().height || bar.offsetHeight || 0);
+      if (measured > 0) {
+        entry.el.style?.setProperty?.('--wb-search-offset', measured + 'px');
+        viewport?.style?.setProperty?.('--wb-search-offset', measured + 'px');
+      } else {
+        entry.el.style?.removeProperty?.('--wb-search-offset');
+        viewport?.style?.removeProperty?.('--wb-search-offset');
+      }
+      viewport?.classList?.add?.('is-pane-search-open');
+    } else {
+      entry.el.style?.removeProperty?.('--wb-search-offset');
+      if (viewport) {
+        const anyOpen = Boolean(viewport.querySelector?.('.wb-pane-search:not([hidden])'));
+        viewport.classList?.toggle?.('is-pane-search-open', anyOpen);
+        if (!anyOpen) viewport.style?.removeProperty?.('--wb-search-offset');
+      }
+    }
+  };
 
   const ensureAddon = () => {
     if (searchAddon) return searchAddon;
@@ -165,10 +191,10 @@ export function createPaneSearchController({ entry, globalObj = globalThis, onFo
     countEl.setAttribute('aria-live', 'polite');
     countEl.setAttribute('aria-atomic', 'true');
 
-    const makeToggle = (text, title, getter, setter) => {
+    const makeToggle = (text, title, extraClass, getter, setter) => {
       const btn = doc.createElement('button');
       btn.type = 'button';
-      btn.className = 'wb-pane-search-btn';
+      btn.className = 'wb-pane-search-btn ' + extraClass;
       btn.textContent = text;
       btn.title = title;
       btn.setAttribute('aria-label', title);
@@ -184,12 +210,12 @@ export function createPaneSearchController({ entry, globalObj = globalThis, onFo
       return btn;
     };
 
-    caseBtn = makeToggle('Aa', '区分大小写', () => caseSensitive, (v) => { caseSensitive = v; });
-    regexBtn = makeToggle('.*', '正则表达式', () => regex, (v) => { regex = v; });
+    caseBtn = makeToggle('Aa', '区分大小写', 'is-case', () => caseSensitive, (v) => { caseSensitive = v; });
+    regexBtn = makeToggle('.*', '正则表达式', 'is-regex', () => regex, (v) => { regex = v; });
 
     const prevBtn = doc.createElement('button');
     prevBtn.type = 'button';
-    prevBtn.className = 'wb-pane-search-btn';
+    prevBtn.className = 'wb-pane-search-btn is-prev';
     prevBtn.textContent = '↑';
     prevBtn.title = '上一个 (Shift+Enter)';
     prevBtn.setAttribute('aria-label', '上一个匹配');
@@ -197,7 +223,7 @@ export function createPaneSearchController({ entry, globalObj = globalThis, onFo
 
     const nextBtn = doc.createElement('button');
     nextBtn.type = 'button';
-    nextBtn.className = 'wb-pane-search-btn';
+    nextBtn.className = 'wb-pane-search-btn is-next';
     nextBtn.textContent = '↓';
     nextBtn.title = '下一个 (Enter)';
     nextBtn.setAttribute('aria-label', '下一个匹配');
@@ -231,6 +257,12 @@ export function createPaneSearchController({ entry, globalObj = globalThis, onFo
 
     bar.append(input, countEl, caseBtn, regexBtn, prevBtn, nextBtn, closeBtn);
     entry.el.appendChild(bar);
+    if (!barObserver && typeof globalObj.ResizeObserver === 'function') {
+      barObserver = new globalObj.ResizeObserver(() => {
+        if (opened && bar && !bar.hidden) syncSearchHostState();
+      });
+      barObserver.observe(bar);
+    }
     return bar;
   };
 
@@ -240,6 +272,13 @@ export function createPaneSearchController({ entry, globalObj = globalThis, onFo
     buildBar();
     bar.hidden = false;
     opened = true;
+    syncSearchHostState();
+    if (!offsetRaf && typeof globalObj.requestAnimationFrame === 'function') {
+      offsetRaf = globalObj.requestAnimationFrame(() => {
+        offsetRaf = 0;
+        if (opened && bar && !bar.hidden) syncSearchHostState();
+      });
+    }
     const selected = entry.term.getSelection?.();
     if (selected && !selected.includes('\n') && selected.length <= 120 && !input.value) {
       input.value = selected;
@@ -251,8 +290,13 @@ export function createPaneSearchController({ entry, globalObj = globalThis, onFo
 
   const close = () => {
     opened = false;
+    if (offsetRaf && typeof globalObj.cancelAnimationFrame === 'function') {
+      globalObj.cancelAnimationFrame(offsetRaf);
+      offsetRaf = 0;
+    }
     if (input && doc.activeElement === input) input.blur?.();
     if (bar) bar.hidden = true;
+    syncSearchHostState();
     searchAddon?.clearDecorations?.();
     if (countEl) countEl.textContent = '';
     onFocusTerminal?.();
@@ -264,12 +308,20 @@ export function createPaneSearchController({ entry, globalObj = globalThis, onFo
   };
 
   const dispose = () => {
+    opened = false;
+    if (offsetRaf && typeof globalObj.cancelAnimationFrame === 'function') {
+      globalObj.cancelAnimationFrame(offsetRaf);
+      offsetRaf = 0;
+    }
+    barObserver?.disconnect?.();
+    barObserver = null;
     resultSub?.dispose?.();
     resultSub = null;
     searchAddon?.dispose?.();
     searchAddon = null;
     bar?.remove?.();
     bar = null;
+    syncSearchHostState();
   };
 
   return { open, close, toggle, dispose, runSearch, isOpen: () => opened && !bar?.hidden };

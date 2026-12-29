@@ -90,6 +90,31 @@ function _sendTermData(data) {
   }
 }
 
+function _prepareLegacyTerminalFocus(term, opts) {
+  if (!term) return;
+  if (window.MobileUI && typeof window.MobileUI.prepareTerminalFocus === 'function') {
+    window.MobileUI.prepareTerminalFocus(term, opts);
+    return;
+  }
+  var blurIfStale = !opts || opts.blurIfStale !== false;
+  var ta = term.textarea;
+  if (ta) {
+    if (blurIfStale && document.activeElement === ta && !document.documentElement.classList.contains('mobile-keyboard-open')) {
+      try { ta.blur(); } catch (_e) { /* ignore */ }
+    }
+    if (typeof ta.removeAttribute === 'function') ta.removeAttribute('inputmode');
+  }
+  if (term._imeController && term._imeController.restoreDraftBeforeFocus) {
+    term._imeController.restoreDraftBeforeFocus();
+  }
+}
+
+function _focusLegacyTerminal(term, opts) {
+  if (!term) return;
+  _prepareLegacyTerminalFocus(term, opts);
+  try { term.focus(); } catch (_e) { /* ignore */ }
+}
+
 
 function _createFabPanel(container) {
   var STICKY_DOUBLE_TAP_MS = 350;
@@ -410,7 +435,8 @@ function _createFabPanel(container) {
       '<div class="mobile-paste-sheet" role="dialog" aria-modal="true" aria-label="粘贴内容到终端">' +
       '<div class="mobile-paste-head"><strong>粘贴到终端</strong>' +
       '<button type="button" class="mobile-paste-close" aria-label="关闭粘贴面板">&times;</button></div>' +
-      '<textarea class="mobile-paste-textarea" rows="4" placeholder="长按此处粘贴内容…"></textarea>' +
+      '<div class="mobile-paste-body">' +
+      '<textarea class="mobile-paste-textarea" rows="4" placeholder="长按此处粘贴内容…"></textarea></div>' +
       '<div class="mobile-paste-actions">' +
       '<button type="button" class="mobile-paste-cancel">取消</button>' +
       '<button type="button" class="mobile-paste-send">发送</button></div></div>';
@@ -1015,19 +1041,7 @@ function _createFabPanel(container) {
   function focusKeyboard() {
     toggleDrawer(false);
     // Keep this synchronous in the trusted click: iOS otherwise rejects IME focus.
-    if (terminalState.term) {
-      var ta = terminalState.term.textarea;
-      if (ta) {
-        if (document.activeElement === ta && !document.documentElement.classList.contains('mobile-keyboard-open')) {
-          try { ta.blur(); } catch (_e) { /* ignore */ }
-        }
-        ta.removeAttribute('inputmode');
-      }
-      if (terminalState.term._imeController && terminalState.term._imeController.restoreDraftBeforeFocus) {
-        terminalState.term._imeController.restoreDraftBeforeFocus();
-      }
-      try { terminalState.term.focus(); } catch (_e) { /* ignore */ }
-    }
+    _focusLegacyTerminal(terminalState.term);
   }
 
   var panelDisposed = false;
@@ -3951,7 +3965,7 @@ function _mountTerminal(termContainer, nozoom) {
       // overlay could strand pointer-events:none if Chrome Android froze before
       // the old restore timer ran, which made later swipes dead.
       refocusOnClick = true;
-      term.focus();
+      _focusLegacyTerminal(term);
       return;
     }
 
@@ -3993,7 +4007,7 @@ function _mountTerminal(termContainer, nozoom) {
     if (!refocusOnClick) return;
     refocusOnClick = false;
     e.preventDefault();
-    term.focus();
+    _focusLegacyTerminal(term, { blurIfStale: false });
   });
 
   // ResizeObserver for auto-fit

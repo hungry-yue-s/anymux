@@ -94,4 +94,18 @@ describe('FabDrawer P0-7 built-in delete cloning & touchmove long-press guard', 
     await vi.advanceTimersByTimeAsync(600);
     expect(win.showConfirm).not.toHaveBeenCalled();
   });
+
+  it('W3-VIS-11: compacts drawer spacing/key heights and adds subtle bottom scroll cue under short (<=700px) viewports', () => {
+    const keypadCss = readFileSync('plugins/keypad/client/css/keypad.css', 'utf8');
+    const shortStart = keypadCss.indexOf('@media (max-height: 700px)');
+    const landscapeStart = keypadCss.indexOf('@media (pointer: coarse) and (max-height: 560px)');
+    expect(shortStart).toBeGreaterThan(-1);
+    expect(landscapeStart).toBeGreaterThan(shortStart);
+
+    const shortBlock = keypadCss.slice(shortStart, landscapeStart);
+    expect(shortBlock).toContain('#workbench-key-drawer > .fab-drawer::after');
+    expect(shortBlock).toContain('mask-image: linear-gradient(to bottom,');
+    expect(shortBlock).toMatch(/\.fab-drawer-btn[\s\S]*min-height:\s*38px;\s*height:\s*38px;/);
+    expect(shortBlock).toContain('padding: 2px 10px 14px;');
+  });
 });

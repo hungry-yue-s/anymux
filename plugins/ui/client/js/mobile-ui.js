@@ -2,15 +2,45 @@
   var landscape = global.matchMedia && global.matchMedia('(pointer: coarse) and (max-height: 560px) and (max-width: 1023px)');
   var viewportWidth = global.innerWidth;
   var expandedHeight = global.innerHeight;
+  var lastMobile = null;
   var lastKeyboardOpen = null;
   var lastViewportHeight = null;
+  var syncRaf = 0;
+
+  function schedulePostResizeSync() {
+    if (syncRaf || typeof global.requestAnimationFrame !== 'function') return;
+    syncRaf = global.requestAnimationFrame(function () {
+      syncRaf = 0;
+      if (!global.document || !global.document.documentElement) return;
+      MobileUI.syncViewport();
+    });
+  }
+
   var MobileUI = {
     isMobile: function () { return global.innerWidth < 768 || !!(landscape && landscape.matches); },
+    prepareTerminalFocus: function (term, opts) {
+      var doc = global.document;
+      var root = doc && doc.documentElement;
+      var blurIfStale = !opts || opts.blurIfStale !== false;
+      var ta = term && term.textarea ? term.textarea : term;
+      if (ta && ta.nodeType === 1) {
+        if (blurIfStale && doc.activeElement === ta && !(root && root.classList && root.classList.contains('mobile-keyboard-open'))) {
+          try { ta.blur(); } catch (_e) { /* ignore */ }
+        }
+        if (typeof ta.removeAttribute === 'function') {
+          ta.removeAttribute('inputmode');
+        }
+      }
+      if (term && term._imeController && typeof term._imeController.restoreDraftBeforeFocus === 'function') {
+        term._imeController.restoreDraftBeforeFocus();
+      }
+    },
     syncViewport: function () {
       var viewport = global.visualViewport;
       var root = global.document.documentElement;
       var mobile = MobileUI.isMobile();
-      if (root.classList.contains('mobile-layout') !== mobile) {
+      var prevMobile = root.classList.contains('mobile-layout');
+      if (prevMobile !== mobile) {
         global.document.querySelectorAll('.mobile-server-operations').forEach(function (operations) { operations.open = !mobile; });
       }
       var focused = global.document.activeElement;
@@ -19,7 +49,8 @@
       var viewportTop = (viewport && typeof viewport.offsetTop === 'number') ? viewport.offsetTop : 0;
       // Some keyboards resize both viewports, leaving innerHeight === viewport.height.
       // A width change starts a fresh baseline so rotation does not look like an IME.
-      if (viewportWidth !== global.innerWidth) {
+      var widthChanged = viewportWidth !== global.innerWidth;
+      if (widthChanged) {
         viewportWidth = global.innerWidth;
         expandedHeight = Math.max(global.innerHeight, viewportHeight);
       }
@@ -40,7 +71,8 @@
       }
       root.style.setProperty('--mobile-viewport-height', viewportHeight + 'px');
       root.style.setProperty('--mobile-viewport-top', viewportTop + 'px');
-      if (keyboardOpen !== lastKeyboardOpen || viewportHeight !== lastViewportHeight) {
+      if (mobile !== lastMobile || keyboardOpen !== lastKeyboardOpen || viewportHeight !== lastViewportHeight) {
+        lastMobile = mobile;
         lastKeyboardOpen = keyboardOpen;
         lastViewportHeight = viewportHeight;
         if (typeof global.dispatchEvent === 'function' && typeof global.CustomEvent === 'function') {
@@ -55,10 +87,17 @@
           }));
         }
       }
+      if (prevMobile !== mobile || widthChanged) {
+        schedulePostResizeSync();
+      }
     },
   };
   global.MobileUI = MobileUI;
   global.addEventListener('resize', MobileUI.syncViewport);
+  global.addEventListener('orientationchange', MobileUI.syncViewport);
+  if (landscape && typeof landscape.addEventListener === 'function') {
+    landscape.addEventListener('change', MobileUI.syncViewport);
+  }
   global.document.addEventListener('focusin', MobileUI.syncViewport);
   global.document.addEventListener('focusout', function () { global.requestAnimationFrame(MobileUI.syncViewport); });
   if (global.visualViewport) {

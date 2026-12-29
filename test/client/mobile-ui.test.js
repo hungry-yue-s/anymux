@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 
@@ -150,5 +150,59 @@ describe('mobile workspace viewport', () => {
     expect(styleCss).toContain('calc(env(safe-area-inset-top, 0px) + var(--native-titlebar-h, 0px) + var(--mobile-header-height, 48px) + 8px)');
     expect(mobileCss).toMatch(/\.modal-overlay,\s*\.ms-modal-backdrop\s*\{[\s\S]*z-index:var\(--z-mobile-dialog,14000\);[\s\S]*top:var\(--mobile-viewport-top,0px\);[\s\S]*height:var\(--mobile-viewport-height,100dvh\);/);
     expect(mobileCss).toContain('max-height:calc(var(--mobile-viewport-height,100dvh) - 24px);');
+  });
+
+  it('W3-CODEX-L7: MobileUI.prepareTerminalFocus clears inputmode=none, blurs stale textarea, and restores IME draft', () => {
+    const { root, ui } = setup();
+    const ta = win.document.querySelector('textarea');
+    ta.classList.add('xterm-helper-textarea');
+    ta.setAttribute('inputmode', 'none');
+    ta.focus();
+    const restoreDraftBeforeFocus = vi.fn();
+    const blurSpy = vi.spyOn(ta, 'blur');
+
+    ui.prepareTerminalFocus({ textarea: ta, _imeController: { restoreDraftBeforeFocus } });
+    expect(blurSpy).toHaveBeenCalledOnce();
+    expect(ta.hasAttribute('inputmode')).toBe(false);
+    expect(restoreDraftBeforeFocus).toHaveBeenCalledOnce();
+
+    // Compatibility click follow-up with blurIfStale: false preserves active focus while still clearing inputmode
+    blurSpy.mockClear();
+    ta.setAttribute('inputmode', 'none');
+    ta.focus();
+    expect(root.classList.contains('mobile-keyboard-open')).toBe(false);
+    ui.prepareTerminalFocus({ textarea: ta, _imeController: { restoreDraftBeforeFocus } }, { blurIfStale: false });
+    expect(blurSpy).not.toHaveBeenCalled();
+    expect(ta.hasAttribute('inputmode')).toBe(false);
+    expect(restoreDraftBeforeFocus).toHaveBeenCalledTimes(2);
+  });
+
+  it('W3-VIS-12: emits anymux:mobile-viewport-changed and updates --mobile-viewport-height across desktop↔mobile breakpoint transitions even at equal height', () => {
+    const { root, viewport } = setup({ width: 1280, height: 844 });
+    const changes = [];
+    win.addEventListener('anymux:mobile-viewport-changed', (e) => changes.push(e.detail));
+    expect(root.classList.contains('mobile-layout')).toBe(false);
+
+    // Shrink horizontally across breakpoint (1280x844 -> 390x844)
+    Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
+    win.dispatchEvent(new win.Event('resize'));
+    expect(root.classList.contains('mobile-layout')).toBe(true);
+    expect(root.style.getPropertyValue('--mobile-viewport-height')).toBe('844px');
+    expect(changes.at(-1)).toMatchObject({ mobile: true, viewportHeight: 844 });
+
+    // Resize from stale shorter desktop (e.g. 525 -> 844) updates --mobile-viewport-height cleanly
+    viewport.height = 525;
+    Object.defineProperty(win, 'innerWidth', { value: 1280, configurable: true });
+    Object.defineProperty(win, 'innerHeight', { value: 525, configurable: true });
+    win.dispatchEvent(new win.Event('resize'));
+    expect(root.classList.contains('mobile-layout')).toBe(false);
+
+    Object.defineProperty(win, 'innerWidth', { value: 390, configurable: true });
+    Object.defineProperty(win, 'innerHeight', { value: 844, configurable: true });
+    viewport.height = 844;
+    win.dispatchEvent(new win.Event('resize'));
+    expect(root.classList.contains('mobile-layout')).toBe(true);
+    expect(root.style.getPropertyValue('--mobile-viewport-height')).toBe('844px');
+    expect(changes.at(-1)).toMatchObject({ mobile: true, viewportHeight: 844 });
   });
 });

@@ -991,6 +991,7 @@ export class SeamWindowSession {
     this._mobilePaneDrawerClosing = null;
     this._mobilePaneDrawerOpenTimer = null;
     this._mobilePaneDrawerContentSig = null;
+    this._breakpointRefitRaf = null;
     this.cleanups = [];
     this.panes = new Map();
     this.context = null;
@@ -1185,29 +1186,16 @@ export class SeamWindowSession {
       const mobileNow = this._isMobile();
       if (this.nativeTransitions) this._clearNativeFlipRestBoxes({ cancelAnimations: true });
       if (mobileNow !== this._lastMobileMode) {
-        this._lastMobileMode = mobileNow;
-        for (const pane of this.panes.values()) {
-          const ta = pane?.term?.textarea;
-          if (!ta) continue;
-          if (mobileNow) {
-            if (doc.activeElement !== ta || !doc.documentElement?.classList?.contains('mobile-keyboard-open')) {
-              ta.setAttribute('inputmode', 'none');
-            }
-          } else {
-            ta.removeAttribute('inputmode');
-          }
-        }
-        this._switchNativeRenderer(!mobileNow && nativeTerminalAvailable(global));
-        if (!mobileNow) this._removeMobileHeaderSwitcher();
-        this._renderTree();
-        this._renderMobilePaneBar();
-        this._resetResizeGuard();
-        this._reportPaneFocus();
+        this._handleBreakpointTransition(mobileNow);
       }
       this.fit();
     };
     if (global.ResizeObserver) {
       this.resizeObserver = new global.ResizeObserver(() => {
+        const mobileNow = this._isMobile();
+        if (mobileNow !== this._lastMobileMode) {
+          this._handleBreakpointTransition(mobileNow);
+        }
         const hostW = this.treeHost?.clientWidth || 0;
         const hostH = this.treeHost?.clientHeight || 0;
         const sizeChanged = hostW !== this._lastObservedHostSize.width || hostH !== this._lastObservedHostSize.height;
@@ -7500,121 +7488,264 @@ export class SeamWindowSession {
     const drawerDirty = drawerContentSig !== this._mobilePaneDrawerContentSig || !drawer.childElementCount;
     if (drawerDirty) {
       const prevScrollTop = drawer.scrollTop;
-      const createPaneRow = (entry, { isPreviewItem = false } = {}) => {
-        const row = doc.createElement('div');
-        row.className = 'seam-mobile-pane-row';
-        const btn = doc.createElement('button');
-        btn.type = 'button';
-        const isActive = entry.paneId === this.activePaneId;
-        btn.className = 'seam-mobile-pane-tab' + (isActive ? ' is-active' : '');
-        btn.setAttribute('role', 'tab');
-        btn.setAttribute('aria-selected', String(isActive));
-        btn.dataset.paneId = entry.paneId;
-        const num = doc.createElement('span');
-        num.className = 'pane-num';
-        num.textContent = formatNum(entry);
-        const name = doc.createElement('span');
-        name.className = 'seam-mobile-pane-name';
-        name.textContent = entry.titleEl?.textContent || entry.meta?.command || ('窗格 ' + num.textContent);
-        const { icoWrap } = buildIconNode(entry);
-        if (isPreviewItem) {
-          if (icoWrap) btn.append(icoWrap, name);
-          else btn.append(name);
-        } else {
-          if (icoWrap) btn.append(num, icoWrap, name);
-          else btn.append(num, name);
-          btn.append(createMobilePerfPill(entry.paneId));
+      const activeEl = doc.activeElement;
+      let focusState = null;
+      if (activeEl && drawer.contains(activeEl)) {
+        const paneTab = activeEl.closest?.('.seam-mobile-pane-tab');
+        const paneRow = activeEl.closest?.('.seam-mobile-pane-row');
+        const previewItem = activeEl.closest?.('.seam-mobile-preview-item');
+        const previewRow = activeEl.closest?.('.seam-mobile-preview-row');
+        if (paneTab?.dataset?.paneId) {
+          focusState = { kind: 'pane-tab', id: paneTab.dataset.paneId };
+        } else if (paneRow?._seamPaneKey && activeEl.classList?.contains('seam-mobile-pane-row-menu')) {
+          focusState = { kind: 'pane-menu', id: paneRow._seamPaneKey };
+        } else if (previewItem?.dataset?.dockTabId) {
+          focusState = { kind: 'dock-tab', id: previewItem.dataset.dockTabId };
+        } else if (previewRow?._seamDockTabKey && activeEl.classList?.contains('seam-mobile-preview-close')) {
+          focusState = { kind: 'dock-close', id: previewRow._seamDockTabKey };
+        } else if (activeEl.dataset?.mobileAddKind) {
+          focusState = { kind: 'quick-add', id: activeEl.dataset.mobileAddKind };
+        } else if (activeEl.dataset?.mobilePreviewKind) {
+          focusState = { kind: 'quick-preview', id: activeEl.dataset.mobilePreviewKind };
         }
-        if (entry.el.classList.contains('is-needs-you')) {
+      }
+
+      const patchPaneRow = (row, entry, { isPreviewItem = false } = {}) => {
+        let btn;
+        let rowMenu;
+        if (!row) {
+          row = doc.createElement('div');
+          row.className = 'seam-mobile-pane-row';
+          row._seamPaneKey = entry.paneId;
+          btn = doc.createElement('button');
+          btn.type = 'button';
+          btn.className = 'seam-mobile-pane-tab';
+          btn.setAttribute('role', 'tab');
+          btn.dataset.paneId = entry.paneId;
+          const num = doc.createElement('span');
+          num.className = 'pane-num';
+          const icoWrap = doc.createElement('span');
+          icoWrap.hidden = true;
+          const name = doc.createElement('span');
+          name.className = 'seam-mobile-pane-name';
+          const perf = isPreviewItem ? null : createMobilePerfPill(entry.paneId);
           const dot = doc.createElement('span');
           dot.className = 'seam-mobile-pane-dot';
           dot.setAttribute('aria-hidden', 'true');
-          btn.append(dot);
+          dot.hidden = true;
+          if (isPreviewItem) {
+            btn.append(icoWrap, name, dot);
+          } else {
+            btn.append(num, icoWrap, name, perf, dot);
+          }
+          btn.addEventListener('click', () => {
+            this._closeMobilePaneDrawer();
+            this.selectPane(row._seamPaneKey);
+          });
+
+          rowMenu = doc.createElement('button');
+          rowMenu.type = 'button';
+          rowMenu.className = 'seam-mobile-pane-row-menu';
+          rowMenu.setAttribute('aria-label', '操作');
+          rowMenu.innerHTML = (this.global?.AnymuxIcons && typeof this.global.AnymuxIcons.svg === 'function')
+            ? this.global.AnymuxIcons.svg('ellipsis', { size: 18, className: 'icon-svg' })
+            : PANE_ICONS.more;
+          rowMenu.addEventListener('click', (event) => {
+            event.stopPropagation();
+            this._closeMobilePaneDrawer();
+            this._openPaneRailMenu(row._seamPaneKey, { anchor: rowMenu });
+          });
+
+          row.append(btn, rowMenu);
+          row._seamRefs = { btn, num, icoWrap, name, perf, dot, rowMenu, icoClass: '', icoHtml: '', icoPreview: null, isPreviewItem };
         }
-        btn.addEventListener('click', () => {
-          this._closeMobilePaneDrawer();
-          this.selectPane(entry.paneId);
-        });
+        row._seamPaneKey = entry.paneId;
+        const refs = row._seamRefs;
+        const isActive = entry.paneId === this.activePaneId;
+        refs.btn.classList.toggle('is-active', isActive);
+        const ariaSel = String(isActive);
+        if (refs.btn.getAttribute('aria-selected') !== ariaSel) refs.btn.setAttribute('aria-selected', ariaSel);
+        const numText = formatNum(entry);
+        if (refs.num.textContent !== numText) refs.num.textContent = numText;
+        const nameText = entry.titleEl?.textContent || entry.meta?.command || ('窗格 ' + numText);
+        if (refs.name.textContent !== nameText) refs.name.textContent = nameText;
 
-        const rowMenu = doc.createElement('button');
-        rowMenu.type = 'button';
-        rowMenu.className = 'seam-mobile-pane-row-menu';
-        rowMenu.setAttribute('aria-label', '操作');
-        rowMenu.innerHTML = (this.global?.AnymuxIcons && typeof this.global.AnymuxIcons.svg === 'function')
-          ? this.global.AnymuxIcons.svg('ellipsis', { size: 18, className: 'icon-svg' })
-          : PANE_ICONS.more;
-        rowMenu.addEventListener('click', (event) => {
-          event.stopPropagation();
-          this._closeMobilePaneDrawer();
-          this._openPaneRailMenu(entry.paneId, { anchor: rowMenu });
-        });
-
-        row.append(btn, rowMenu);
+        const iconSpec = buildIconSpec(entry);
+        if (!iconSpec) {
+          if (!refs.icoWrap.hidden) refs.icoWrap.hidden = true;
+        } else {
+          if (refs.icoWrap.hidden) refs.icoWrap.hidden = false;
+          if (refs.icoClass !== iconSpec.className) {
+            refs.icoWrap.className = iconSpec.className;
+            refs.icoClass = iconSpec.className;
+          }
+          if (refs.icoPreview !== iconSpec.previewIcon) {
+            if (iconSpec.previewIcon) refs.icoWrap.dataset.previewIcon = iconSpec.previewIcon;
+            else delete refs.icoWrap.dataset.previewIcon;
+            refs.icoPreview = iconSpec.previewIcon;
+          }
+          if (refs.icoHtml !== iconSpec.html) {
+            refs.icoWrap.innerHTML = iconSpec.html;
+            refs.icoHtml = iconSpec.html;
+          }
+        }
+        const needsYou = entry.el.classList.contains('is-needs-you');
+        if (refs.dot.hidden !== !needsYou) refs.dot.hidden = !needsYou;
         return row;
+      };
+
+      const patchDockRow = (row, tab) => {
+        const tabIdStr = tab.tabId != null ? String(tab.tabId) : '';
+        if (!row) {
+          row = doc.createElement('div');
+          row.className = 'seam-mobile-preview-row';
+          row._seamDockTabKey = tabIdStr;
+          const btn = doc.createElement('button');
+          btn.type = 'button';
+          btn.className = 'seam-mobile-preview-item';
+          if (tabIdStr) btn.dataset.dockTabId = tabIdStr;
+          const iconWrap = doc.createElement('span');
+          iconWrap.className = 'seam-mobile-preview-icon';
+          iconWrap.setAttribute('aria-hidden', 'true');
+          const label = doc.createElement('span');
+          label.className = 'seam-mobile-pane-name';
+          const dot = doc.createElement('span');
+          dot.className = 'seam-mobile-pane-dot';
+          dot.setAttribute('aria-hidden', 'true');
+          dot.hidden = true;
+          btn.append(iconWrap, label, dot);
+          btn.addEventListener('click', () => {
+            this._closeMobilePaneDrawer();
+            this.global.FilePreview?.openDockTab?.(row._dockTabId);
+          });
+          const closeTabBtn = doc.createElement('button');
+          closeTabBtn.type = 'button';
+          closeTabBtn.className = 'seam-mobile-preview-close';
+          closeTabBtn.setAttribute('aria-label', '关闭预览');
+          closeTabBtn.innerHTML = (this.global?.AnymuxIcons && typeof this.global.AnymuxIcons.svg === 'function')
+            ? this.global.AnymuxIcons.svg('x', { size: 'sm', className: 'icon-svg' })
+            : PANE_ICONS.close;
+          closeTabBtn.addEventListener('click', (event) => {
+            event.stopPropagation();
+            this.global.FilePreview?.closeDockTab?.(row._dockTabId);
+            this._renderMobilePaneBar();
+          });
+          row.append(btn, closeTabBtn);
+          row._seamRefs = { btn, iconWrap, label, dot, closeTabBtn, iconName: '', iconHtml: '' };
+        }
+        row._seamDockTabKey = tabIdStr;
+        row._dockTabId = tab.tabId;
+        const refs = row._seamRefs;
+        const resolvedTabKind = tab.tabKind || tab.richKind || tab.kind;
+        const { iconName, markup } = renderPreviewIconSvg(resolvedTabKind);
+        if (refs.iconName !== iconName) {
+          refs.iconWrap.dataset.previewIcon = iconName;
+          refs.iconName = iconName;
+        }
+        if (refs.iconHtml !== markup) {
+          refs.iconWrap.innerHTML = markup;
+          refs.iconHtml = markup;
+        }
+        const labelText = tab.label || tab.path || tab.payload?.url || '预览';
+        if (refs.label.textContent !== labelText) refs.label.textContent = labelText;
+        const unread = Boolean(tab.unread);
+        if (refs.dot.hidden !== !unread) refs.dot.hidden = !unread;
+        return row;
+      };
+
+      const reconcileChildren = (container, desired) => {
+        const desiredSet = new Set(desired);
+        for (const child of [...container.children]) {
+          if (!desiredSet.has(child)) child.remove();
+        }
+        let cursor = container.firstElementChild;
+        for (const node of desired) {
+          if (cursor === node) {
+            cursor = cursor.nextElementSibling;
+          } else {
+            container.insertBefore(node, cursor);
+          }
+        }
       };
 
       const triggerNewTerminal = () => {
         this._closeMobilePaneDrawer();
+        const targetPaneId = (this.activePaneId && this.panes.has(this.activePaneId)) ? this.activePaneId : activeEntry.paneId;
         if (this._parkedStageSupported) {
-          this._requestAddPane({ mode: 'standalone', kind: 'terminal', paneId: activeEntry.paneId, interactive: false });
+          this._requestAddPane({ mode: 'standalone', kind: 'terminal', paneId: targetPaneId, interactive: false });
         } else {
-          this._emitUiAction('split', { direction: 'horizontal', paneId: activeEntry.paneId, skipPicker: true });
+          this._emitUiAction('split', { direction: 'horizontal', paneId: targetPaneId, skipPicker: true });
         }
       };
 
-      const createSheetSection = (titleText, countValue, quickButtons = []) => {
-        const section = doc.createElement('div');
-        section.className = 'seam-mobile-sheet-section';
-        const head = doc.createElement('div');
-        head.className = 'seam-mobile-sheet-head';
-        const titleWrap = doc.createElement('div');
-        titleWrap.className = 'seam-mobile-sheet-title';
-        const title = doc.createElement('span');
-        title.textContent = titleText;
-        titleWrap.append(title);
-        if (countValue > 0) {
+      const ensureSheetSection = (sectionKey, titleText, countValue, quickButtons = []) => {
+        let section = drawer.querySelector(`:scope > .seam-mobile-sheet-section[data-drawer-section="${sectionKey}"]`);
+        if (!section) {
+          section = doc.createElement('div');
+          section.className = 'seam-mobile-sheet-section';
+          section.dataset.drawerSection = sectionKey;
+          const head = doc.createElement('div');
+          head.className = 'seam-mobile-sheet-head';
+          const titleWrap = doc.createElement('div');
+          titleWrap.className = 'seam-mobile-sheet-title';
+          const title = doc.createElement('span');
+          title.textContent = titleText;
           const cnt = doc.createElement('span');
           cnt.className = 'seam-mobile-sheet-count';
-          cnt.textContent = String(countValue);
-          titleWrap.append(cnt);
-        }
-        head.append(titleWrap);
-        if (quickButtons.length) {
-          const actions = doc.createElement('div');
-          actions.className = 'seam-mobile-sheet-quick-actions';
-          for (const qb of quickButtons) {
-            const btn = doc.createElement('button');
-            btn.type = 'button';
-            btn.className = 'seam-mobile-sheet-quick-btn';
-            if (qb.datasetKey) btn.dataset[qb.datasetKey] = qb.datasetVal;
-            btn.textContent = qb.label;
-            btn.addEventListener('click', qb.onClick);
-            actions.append(btn);
+          cnt.hidden = true;
+          titleWrap.append(title, cnt);
+          head.append(titleWrap);
+          if (quickButtons.length) {
+            const actions = doc.createElement('div');
+            actions.className = 'seam-mobile-sheet-quick-actions';
+            for (const qb of quickButtons) {
+              const btn = doc.createElement('button');
+              btn.type = 'button';
+              btn.className = 'seam-mobile-sheet-quick-btn';
+              if (qb.datasetKey) btn.dataset[qb.datasetKey] = qb.datasetVal;
+              btn.textContent = qb.label;
+              btn.addEventListener('click', qb.onClick);
+              actions.append(btn);
+            }
+            head.append(actions);
           }
-          head.append(actions);
+          const list = doc.createElement('div');
+          list.className = sectionKey === 'previews' ? 'seam-mobile-pane-tabs is-previews' : 'seam-mobile-pane-tabs';
+          section.append(head, list);
+          section._seamRefs = { cnt, list };
         }
-        section.append(head);
-        return section;
+        const { cnt, list } = section._seamRefs;
+        if (countValue > 0) {
+          cnt.hidden = false;
+          const nextCnt = String(countValue);
+          if (cnt.textContent !== nextCnt) cnt.textContent = nextCnt;
+        } else {
+          cnt.hidden = true;
+        }
+        return { section, list };
       };
 
-      const termSection = createSheetSection('终端', terminalEntries.length, [
+      const { section: termSection, list: tabs } = ensureSheetSection('terminals', '终端', terminalEntries.length, [
         { label: '+ 新建终端', datasetKey: 'mobileAddKind', datasetVal: 'terminal', onClick: triggerNewTerminal },
       ]);
-      const tabs = doc.createElement('div');
-      tabs.className = 'seam-mobile-pane-tabs';
-      for (const entry of terminalEntries) {
-        tabs.append(createPaneRow(entry));
+      const existingTermRows = new Map();
+      for (const el of tabs.children) {
+        if (el.classList?.contains('seam-mobile-pane-row') && el._seamPaneKey && el._seamRefs) {
+          existingTermRows.set(el._seamPaneKey, el);
+        }
       }
-      termSection.append(tabs);
+      const desiredTermRows = terminalEntries.map((entry) => patchPaneRow(existingTermRows.get(entry.paneId) || null, entry));
+      reconcileChildren(tabs, desiredTermRows);
 
-      const previewSection = createSheetSection('文档与预览', dockTabs.length + previewEntries.length, [
+      const currentPaneTarget = () => ((this.activePaneId && this.panes.has(this.activePaneId)) ? this.activePaneId : activeEntry.paneId);
+      const { section: previewSection, list: previewList } = ensureSheetSection('previews', '文档与预览', dockTabs.length + previewEntries.length, [
         {
           label: '+ 文档',
           datasetKey: 'mobilePreviewKind',
           datasetVal: 'doc',
           onClick: () => {
             this._closeMobilePaneDrawer();
-            this.onAction('mobile-open-preview', { kind: 'doc', paneId: activeEntry.paneId });
+            this.onAction('mobile-open-preview', { kind: 'doc', paneId: currentPaneTarget() });
           },
         },
         {
@@ -7623,7 +7754,7 @@ export class SeamWindowSession {
           datasetVal: 'diff',
           onClick: () => {
             this._closeMobilePaneDrawer();
-            this.onAction('mobile-open-preview', { kind: 'diff', paneId: activeEntry.paneId });
+            this.onAction('mobile-open-preview', { kind: 'diff', paneId: currentPaneTarget() });
           },
         },
         {
@@ -7632,66 +7763,68 @@ export class SeamWindowSession {
           datasetVal: 'browser',
           onClick: () => {
             this._closeMobilePaneDrawer();
-            this.onAction('mobile-open-preview', { kind: 'browser', paneId: activeEntry.paneId });
+            this.onAction('mobile-open-preview', { kind: 'browser', paneId: currentPaneTarget() });
           },
         },
       ]);
-      const previewList = doc.createElement('div');
-      previewList.className = 'seam-mobile-pane-tabs is-previews';
-      for (const tab of dockTabs) {
-        const row = doc.createElement('div');
-        row.className = 'seam-mobile-preview-row';
-        const btn = doc.createElement('button');
-        btn.type = 'button';
-        btn.className = 'seam-mobile-preview-item';
-        if (tab.tabId != null) btn.dataset.dockTabId = String(tab.tabId);
-        const iconWrap = doc.createElement('span');
-        iconWrap.className = 'seam-mobile-preview-icon';
-        iconWrap.setAttribute('aria-hidden', 'true');
-        const resolvedTabKind = tab.tabKind || tab.richKind || tab.kind;
-        const { iconName, markup } = renderPreviewIconSvg(resolvedTabKind);
-        iconWrap.dataset.previewIcon = iconName;
-        iconWrap.innerHTML = markup;
-        const label = doc.createElement('span');
-        label.className = 'seam-mobile-pane-name';
-        label.textContent = tab.label || tab.path || tab.payload?.url || '预览';
-        btn.append(iconWrap, label);
-        if (tab.unread) {
-          const dot = doc.createElement('span');
-          dot.className = 'seam-mobile-pane-dot';
-          dot.setAttribute('aria-hidden', 'true');
-          btn.append(dot);
+      const existingDockRows = new Map();
+      const existingPreviewPaneRows = new Map();
+      let existingEmptyHint = null;
+      for (const el of previewList.children) {
+        if (el.classList?.contains('seam-mobile-preview-row') && el._seamDockTabKey && el._seamRefs) {
+          existingDockRows.set(el._seamDockTabKey, el);
+        } else if (el.classList?.contains('seam-mobile-pane-row') && el._seamPaneKey && el._seamRefs) {
+          existingPreviewPaneRows.set(el._seamPaneKey, el);
+        } else if (el.classList?.contains('seam-mobile-preview-empty')) {
+          existingEmptyHint = el;
         }
-        btn.addEventListener('click', () => {
-          this._closeMobilePaneDrawer();
-          this.global.FilePreview?.openDockTab?.(tab.tabId);
-        });
-        const closeTabBtn = doc.createElement('button');
-        closeTabBtn.type = 'button';
-        closeTabBtn.className = 'seam-mobile-preview-close';
-        closeTabBtn.setAttribute('aria-label', '关闭预览');
-        closeTabBtn.innerHTML = (this.global?.AnymuxIcons && typeof this.global.AnymuxIcons.svg === 'function')
-          ? this.global.AnymuxIcons.svg('x', { size: 'sm', className: 'icon-svg' })
-          : PANE_ICONS.close;
-        closeTabBtn.addEventListener('click', (event) => {
-          event.stopPropagation();
-          this.global.FilePreview?.closeDockTab?.(tab.tabId);
-          this._renderMobilePaneBar();
-        });
-        row.append(btn, closeTabBtn);
-        previewList.append(row);
+      }
+      const desiredPreviewRows = [];
+      for (const tab of dockTabs) {
+        const key = tab.tabId != null ? String(tab.tabId) : '';
+        desiredPreviewRows.push(patchDockRow((key && existingDockRows.get(key)) || null, tab));
       }
       for (const entry of previewEntries) {
-        previewList.append(createPaneRow(entry, { isPreviewItem: true }));
+        desiredPreviewRows.push(patchPaneRow(existingPreviewPaneRows.get(entry.paneId) || null, entry, { isPreviewItem: true }));
       }
-      if (!dockTabs.length && !previewEntries.length) {
-        const emptyHint = doc.createElement('div');
-        emptyHint.className = 'seam-mobile-preview-empty';
-        emptyHint.textContent = '暂无打开的文档、Git 或网页，点上方快捷打开';
-        previewList.append(emptyHint);
+      if (!desiredPreviewRows.length) {
+        if (!existingEmptyHint) {
+          existingEmptyHint = doc.createElement('div');
+          existingEmptyHint.className = 'seam-mobile-preview-empty';
+          existingEmptyHint.textContent = '暂无打开的文档、Git 或网页，点上方快捷打开';
+        }
+        desiredPreviewRows.push(existingEmptyHint);
       }
-      previewSection.append(previewList);
-      drawer.replaceChildren(termSection, previewSection);
+      reconcileChildren(previewList, desiredPreviewRows);
+      reconcileChildren(drawer, [termSection, previewSection]);
+
+      if (focusState) {
+        let restoreTarget = null;
+        if (focusState.kind === 'pane-tab') {
+          restoreTarget = [...drawer.querySelectorAll('.seam-mobile-pane-tab')]
+            .find((el) => el.dataset?.paneId === focusState.id) || null;
+        } else if (focusState.kind === 'pane-menu') {
+          restoreTarget = [...drawer.querySelectorAll('.seam-mobile-pane-row')]
+            .find((el) => el._seamPaneKey === focusState.id)
+            ?.querySelector('.seam-mobile-pane-row-menu') || null;
+        } else if (focusState.kind === 'dock-tab') {
+          restoreTarget = [...drawer.querySelectorAll('.seam-mobile-preview-item')]
+            .find((el) => el.dataset?.dockTabId === focusState.id) || null;
+        } else if (focusState.kind === 'dock-close') {
+          restoreTarget = [...drawer.querySelectorAll('.seam-mobile-preview-row')]
+            .find((el) => el._seamDockTabKey === focusState.id)
+            ?.querySelector('.seam-mobile-preview-close') || null;
+        } else if (focusState.kind === 'quick-add') {
+          restoreTarget = [...drawer.querySelectorAll('[data-mobile-add-kind]')]
+            .find((el) => el.dataset?.mobileAddKind === focusState.id) || null;
+        } else if (focusState.kind === 'quick-preview') {
+          restoreTarget = [...drawer.querySelectorAll('[data-mobile-preview-kind]')]
+            .find((el) => el.dataset?.mobilePreviewKind === focusState.id) || null;
+        }
+        if (restoreTarget && doc.activeElement !== restoreTarget) {
+          try { restoreTarget.focus({ preventScroll: true }); } catch { restoreTarget.focus?.(); }
+        }
+      }
       drawer.scrollTop = prevScrollTop;
       this._mobilePaneDrawerContentSig = drawerContentSig;
     }
@@ -10402,6 +10535,84 @@ export class SeamWindowSession {
     };
   }
 
+  _scheduleBreakpointRefit() {
+    if (this.disposed || this._breakpointRefitRaf != null) return;
+    const raf = this.global?.requestAnimationFrame;
+    if (typeof raf !== 'function') return;
+    this._breakpointRefitRaf = raf(() => {
+      this._breakpointRefitRaf = null;
+      if (this.disposed || this.parked || !this.visible) return;
+      for (const pane of this.panes.values()) {
+        this._syncMobileViewportTransform(pane);
+      }
+      this.fit();
+    });
+  }
+
+  _handleBreakpointTransition(mobileNow) {
+    const doc = this.global.document;
+    this._lastMobileMode = mobileNow;
+    this.nativeTransitions = !mobileNow && nativeTerminalTransitionsAvailable(this.global);
+    this._switchNativeRenderer(!mobileNow && nativeTerminalAvailable(this.global));
+    const nextTypo = this.global.Theme?.getTerminalTypography?.();
+    if (nextTypo) {
+      const baseFont = nextTypo.fontSize || (mobileNow ? 13 : 14);
+      this.fontSize = Math.max(mobileNow ? 11 : 8, Math.min(22, baseFont + (this.fontDelta || 0)));
+      this.lineHeight = nextTypo.lineHeight || 1.2;
+      this.cursorStyle = nextTypo.cursorStyle || 'block';
+      this.cursorBlink = nextTypo.cursorBlink !== false;
+    }
+    for (const pane of this.panes.values()) {
+      pane.userScale = 1;
+      pane.panX = 0;
+      pane.panY = 0;
+      pane._expandedAvailH = null;
+      pane._expandedAvailW = null;
+      const ta = pane?.term?.textarea;
+      if (ta) {
+        if (mobileNow) {
+          if (doc?.activeElement !== ta || !doc?.documentElement?.classList?.contains('mobile-keyboard-open')) {
+            ta.setAttribute('inputmode', 'none');
+          }
+        } else {
+          ta.removeAttribute('inputmode');
+        }
+      }
+      if (pane.term && nextTypo) {
+        pane.term.options.fontSize = this.fontSize;
+        pane.term.options.lineHeight = this.lineHeight;
+        pane.term.options.cursorStyle = this.cursorStyle;
+        pane.term.clearTextureAtlas?.();
+      }
+    }
+    if (!mobileNow) {
+      this._closeMobilePaneDrawer();
+      this._removeMobileHeaderSwitcher();
+    }
+    this._syncInputGates();
+    this._renderTree();
+    this._renderMobilePaneBar();
+    this._resetResizeGuard();
+    this._reportPaneFocus();
+    if (this.status === 'live') {
+      if (mobileNow) this._syncMobileZoom();
+      else this._syncStageZoom();
+    }
+    for (const pane of this.panes.values()) {
+      this._syncMobileViewportTransform(pane);
+    }
+    this._scheduleBreakpointRefit();
+  }
+
+  syncViewportBreakpoint() {
+    if (this.disposed) return false;
+    const mobileNow = this._isMobile();
+    if (mobileNow === this._lastMobileMode) return false;
+    this._handleBreakpointTransition(mobileNow);
+    this.fit();
+    return true;
+  }
+
   applyMobileKeyboardLift(keyboardLiftPx = 0) {
     this._mobileKeyboardLift = Math.max(0, Number(keyboardLiftPx) || 0);
     const active = (this.activePaneId && this.panes.get(this.activePaneId)) || this.panes.values().next().value;
@@ -12329,6 +12540,11 @@ export class SeamWindowSession {
     if (this._mobilePaneDrawerOpenTimer != null) {
       this.global.clearTimeout(this._mobilePaneDrawerOpenTimer);
       this._mobilePaneDrawerOpenTimer = null;
+    }
+    if (this._breakpointRefitRaf != null) {
+      if (typeof this.global.cancelAnimationFrame === 'function') this.global.cancelAnimationFrame(this._breakpointRefitRaf);
+      else this.global.clearTimeout(this._breakpointRefitRaf);
+      this._breakpointRefitRaf = null;
     }
     this._flushClosingMobilePaneDrawer();
     flushStageGhosts(this.treeHost);
