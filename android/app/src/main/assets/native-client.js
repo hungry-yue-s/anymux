@@ -103,19 +103,35 @@
   document.addEventListener('click', function (event) {
     var link = event.target.closest && event.target.closest('a[download]');
     if (!link || !link.href || !/^(blob:|data:|https?:)/.test(link.href)) return;
-    if (/^https?:/.test(link.href)) {
-      if (new URL(link.href).origin !== location.origin) return;
+    var href = link.href;
+    var name = link.download || 'download';
+    if (/^https?:/.test(href)) {
+      var parsedUrl = new URL(href);
+      if (parsedUrl.origin !== location.origin) return;
       event.preventDefault();
-      send({ type: 'downloadUrl', url: link.href, name: link.download || 'download' });
+      var payload = { type: 'downloadUrl', url: href, name: name };
+      if (parsedUrl.pathname.indexOf('/dl/') !== 0 && window.Auth && typeof window.Auth.getToken === 'function') {
+        var token = window.Auth.getToken();
+        if (token) payload.auth = token;
+      }
+      send(payload);
       return;
     }
     event.preventDefault();
-    fetch(link.href).then(function (response) { if (!response.ok) throw new Error('无法读取文件'); return response.blob(); })
+    fetch(href).then(function (response) { if (!response.ok) throw new Error('无法读取文件'); return response.blob(); })
       .then(function (blob) {
         if (blob.size > 16 * 1024 * 1024) throw new Error('文件超过 16 MB，请在浏览器中下载');
+        var rawMime = blob.type || '';
+        var safeMime = (!rawMime || (/^text\//i.test(rawMime) && !/\.txt$/i.test(name)))
+          ? 'application/octet-stream'
+          : rawMime;
         var reader = new FileReader();
-        reader.onload = function () { send({ type: 'download', name: link.download || 'download', mime: blob.type,
-          data: String(reader.result).split(',')[1] }); };
+        reader.onload = function () {
+          var result = String(reader.result || '');
+          var comma = result.indexOf(',');
+          var data = comma >= 0 ? result.slice(comma + 1) : '';
+          send({ type: 'download', name: name, mime: safeMime, data: data });
+        };
         reader.onerror = function () { send({ type: 'notice', text: '文件读取失败，请重试' }); };
         reader.readAsDataURL(blob);
       }).catch(function (error) { send({ type: 'notice', text: error.message }); });

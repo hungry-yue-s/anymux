@@ -4237,4 +4237,16 @@ describe('mobile file-preview audit fixes (A-GIT-6, A-GIT-8, A-GIT-9, A-GIT-11, 
     preview.closeDocked();
     win.close();
   });
+
+  it('keeps "导出渲染后的 HTML" alongside "下载原文件" for Markdown previews', async () => {
+    const { dom, preview } = createLivePreview();
+    await preview.openFile('/tmp/guide.md', '%1');
+    const doc = dom.window.document;
+    openMore(dom);
+    const labels = Array.from(doc.querySelectorAll('.fp-menu .fp-menu-label')).map((el) => el.textContent);
+    expect(labels).toContain('下载原文件');
+    expect(labels).toContain('导出渲染后的 HTML');
+    preview.close();
+    dom.window.close();
+  });
 });

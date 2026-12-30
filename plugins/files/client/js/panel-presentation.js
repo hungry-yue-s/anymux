@@ -713,10 +713,12 @@
       var link = global.document.createElement('a');
       link.href = url;
       link.download = validated.filename;
-      link.rel = 'noopener';
+      link.style.display = 'none';
       global.document.body.appendChild(link);
       link.click();
-      link.remove();
+      global.setTimeout(function () {
+        try { link.remove(); } catch (_) { /* ignore */ }
+      }, 1000);
       global.setTimeout(function () {
         try { global.URL.revokeObjectURL(url); } catch (_) { /* ignore */ }
       }, 60000);

@@ -71,7 +71,7 @@ function inspectRequestPath(rawUrl) {
 }
 
 function isStaticAssetPath(pathname) {
-  if (!pathname || pathname.startsWith('/api/') || pathname.startsWith('/n/') || pathname.startsWith('/s/') || pathname.startsWith('/p/')) {
+  if (!pathname || pathname.startsWith('/api/') || pathname.startsWith('/n/') || pathname.startsWith('/s/') || pathname.startsWith('/p/') || pathname.startsWith('/dl/')) {
     return false;
   }
   return STATIC_ASSET_PREFIX_RE.test(pathname) || STATIC_ASSET_EXT_RE.test(pathname);
@@ -226,6 +226,7 @@ export default class HttpService extends Service {
           && !req.path.startsWith('/api/upload')
           && !req.path.startsWith('/api/appearance/wallpapers/')
           && !req.path.startsWith('/p/')
+          && !req.path.startsWith('/dl/')
           && compression.filter(req, res),
       }));
     }

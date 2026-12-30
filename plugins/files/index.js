@@ -10,6 +10,11 @@ import { homedir } from 'node:os';
 import { IS_WINDOWS, msysHomeRoots } from '../../lib/msys.js';
 import { createFilesRouter, createPathGuard } from '../../lib/api/files.js';
 import {
+  createDownloadTicketApiRouter,
+  createDownloadTicketStore,
+  createDownloadTicketViewerRouter,
+} from '../../lib/api/download-ticket.js';
+import {
   createHtmlPreviewApiRouter,
   createHtmlPreviewStore,
   createHtmlPreviewViewerRouter,
@@ -30,6 +35,7 @@ export function apply(ctx, config) {
   ctx.http.mount('/api/files', createFilesRouter(roots), { json: { limit: '3mb' } });
   if (!ctx.get?.('launch')?.nodeOnly) {
     const htmlPreviewStore = createHtmlPreviewStore();
+    const downloadTicketStore = createDownloadTicketStore();
     const getRemoteContext = () => {
       const registry = ctx.get?.('serverRegistry');
       const links = ctx.get?.('hubLinks');
@@ -45,10 +51,30 @@ export function apply(ctx, config) {
       allowedRoots: roots,
       getRemoteContext,
     }), { json: false });
+    ctx.http.mount('/api/download-tickets', createDownloadTicketApiRouter({
+      store: downloadTicketStore,
+      allowedRoots: roots,
+      getRemoteContext,
+      loginOnly: (req, res, next) => {
+        const fn = ctx.get?.('auth')?.loginOnly;
+        return fn ? fn(req, res, next) : next();
+      },
+    }));
+    ctx.http.mount('/dl', createDownloadTicketViewerRouter({
+      store: downloadTicketStore,
+      allowedRoots: roots,
+      getRemoteContext,
+    }), { json: false });
     ctx.effect?.(() => {
-      const timer = setInterval(() => { htmlPreviewStore.sweep(); }, 5 * 60 * 1000);
+      const timer = setInterval(() => {
+        htmlPreviewStore.sweep();
+        downloadTicketStore.sweep();
+      }, 5 * 60 * 1000);
       timer.unref?.();
-      return () => clearInterval(timer);
+      return () => {
+        clearInterval(timer);
+        downloadTicketStore.clear();
+      };
     }, 'files.htmlPreviewSweep');
   }
   ctx.provide('fileAccess', Object.freeze({ roots: Object.freeze([...roots]), pathGuard: createPathGuard(roots) }));

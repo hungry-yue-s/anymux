@@ -84,10 +84,24 @@
         }
         if (action === 'download-skill') {
           const container = host.querySelector('[data-connection="' + target.dataset.id + '"]');
-          const url = URL.createObjectURL(new Blob([container.dataset.skill], { type: 'text/markdown' }));
+          const ua = (global.navigator && global.navigator.userAgent) || '';
+          const isMobileEnv = Boolean(
+            global.TmuxAndroid
+            || /\b(?:AnymuxAndroid|TmuxPanelAndroid)\//.test(ua)
+            || /iPhone|iPad|iPod|Android|Mobile/i.test(ua)
+            || (global.MobileUI && typeof global.MobileUI.isMobile === 'function' && global.MobileUI.isMobile())
+          );
+          const mimeType = isMobileEnv ? 'application/octet-stream' : 'text/markdown';
+          const urlApi = global.URL || URL;
+          const url = urlApi.createObjectURL(new global.Blob([container.dataset.skill], { type: mimeType }));
           const link = global.document.createElement('a');
-          link.href = url; link.download = 'SKILL.md'; link.click();
-          global.setTimeout(() => { try { URL.revokeObjectURL(url); } catch (_e) {} }, 1500);
+          link.href = url;
+          link.download = 'SKILL.md';
+          link.style.display = 'none';
+          global.document.body.appendChild(link);
+          link.click();
+          global.setTimeout(() => { try { link.remove(); } catch (_e) {} }, 1000);
+          global.setTimeout(() => { try { urlApi.revokeObjectURL(url); } catch (_e) {} }, 1500);
           return;
         }
         if (action === 'plugin-uninstall') {

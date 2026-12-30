@@ -586,6 +586,27 @@ var FilePreview = (function () {
       && window.matchMedia('(pointer: coarse) and (max-height: 560px) and (max-width: 1023px)').matches);
   }
 
+  function _isAndroidApp() {
+    if (typeof window === 'undefined') return false;
+    if (window.TmuxAndroid) return true;
+    var ua = (window.navigator && window.navigator.userAgent) || '';
+    return /\b(?:AnymuxAndroid|TmuxPanelAndroid)\//.test(ua);
+  }
+
+  function _isIosDevice() {
+    if (typeof window === 'undefined' || !window.navigator) return false;
+    var nav = window.navigator;
+    var ua = nav.userAgent || '';
+    return /iPhone|iPad|iPod/i.test(ua)
+      || (nav.platform === 'MacIntel' && Number(nav.maxTouchPoints || 0) > 1);
+  }
+
+  function _isMobileDownloadEnv() {
+    if (_isMobileReader() || _isAndroidApp() || _isIosDevice()) return true;
+    var ua = (typeof window !== 'undefined' && window.navigator && window.navigator.userAgent) || '';
+    return /Android|Mobile/i.test(ua);
+  }
+
   function _canDockSideBySide() {
     var bounds = _sideWidthBounds();
     return !_isMobileReader() && window.innerWidth >= 900
@@ -5066,16 +5087,18 @@ var FilePreview = (function () {
             + '<path d="M8 12h8"/>',
           run: _copyPlainText },
     ];
-    var downloadItems = [
-        { label: '下载原文件',
-          icon: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>'
-            + '<path d="M7 10l5 5 5-5"/><path d="M12 15V3"/>',
-          run: _download },
-        { label: '导出渲染后的 HTML',
-          icon: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>'
-            + '<path d="M14 2v6h6"/><path d="M12 11v7"/><path d="m9 15 3 3 3-3"/>',
-          run: _exportHtml },
-    ];
+    var downloadItem = {
+      label: '下载原文件',
+      icon: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>'
+        + '<path d="M7 10l5 5 5-5"/><path d="M12 15V3"/>',
+      run: _download,
+    };
+    var exportHtmlItem = {
+      label: '导出渲染后的 HTML',
+      icon: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>'
+        + '<path d="M14 2v6h6"/><path d="M12 11v7"/><path d="m9 15 3 3 3-3"/>',
+      run: _exportHtml,
+    };
     // Low-frequency commands keep their original listeners/state, but share
     // one visible menu. Flatten copy/download choices so no detached submenu
     // anchor can lose its position or keyboard focus.
@@ -5131,7 +5154,8 @@ var FilePreview = (function () {
         }
         items = items.concat(copyItems, [buttonAction(btnShare)]);
         if (hasBlockItems) items.push({ divider: true });
-        items = items.concat(downloadItems);
+        items.push(downloadItem);
+        if (_canExportRenderedHtml(modal)) items.push(exportHtmlItem);
       }
       if (_isMobileReader()) items.push(buttonAction(btnClose));
       return items;
@@ -5861,10 +5885,10 @@ var FilePreview = (function () {
       var link = doc.createElement('a');
       link.href = pngUrl;
       link.download = filename;
-      link.rel = 'noopener';
+      link.style.display = 'none';
       doc.body.appendChild(link);
       link.click();
-      link.remove();
+      win.setTimeout(function () { try { link.remove(); } catch (_) {} }, 1000);
       win.setTimeout(function () { win.URL.revokeObjectURL(pngUrl); }, 60000);
     }
     function copyPng(blobPromise) {
@@ -7148,15 +7172,21 @@ var FilePreview = (function () {
     }
   }
 
+  function _canExportRenderedHtml(root) {
+    if (!_currentFile || _currentFile.isDirectory || _currentFile.isHtml
+      || _currentFile.isImage || _currentFile.isPdf || _currentFile.isVideo
+      || _currentFile.isArchive || _currentFile.isSqlite) return false;
+    var scope = root || _overlay;
+    return Boolean(scope && scope.querySelector('.fp-md-wrap, .fp-code-wrap, .fp-xlsx-wrap'));
+  }
+
   // Download the rendered preview as a self-contained .html file.
   function _exportHtml() {
     _buildStandaloneDoc().then(function (out) {
       if (!out) { _toast('当前文件无法导出渲染结果', true); return; }
-      var blobUrl = URL.createObjectURL(new Blob([out.html], { type: 'text/html;charset=utf-8' }));
-      var a = document.createElement('a');
-      a.href = blobUrl; a.download = out.filename; a.rel = 'noopener';
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(function () { URL.revokeObjectURL(blobUrl); }, 60000);
+      var BlobCtor = (typeof window !== 'undefined' && typeof window.Blob === 'function') ? window.Blob : Blob;
+      var mime = _isMobileDownloadEnv() ? 'application/octet-stream' : 'text/html;charset=utf-8';
+      _saveBlob(new BlobCtor([out.html], { type: mime }), out.filename);
     }).catch(function (err) {
       _toast('导出失败：' + _errorMessage(err), true);
     });
@@ -7419,36 +7449,182 @@ var FilePreview = (function () {
     renderList();
   }
 
+  var _downloadingKeys = new Set();
+
+  function _withDownloadParam(url) {
+    var str = String(url || '');
+    if (!str || /(?:^|[?&])download=/.test(str)) return str;
+    return str + (str.indexOf('?') >= 0 ? '&' : '?') + 'download=1';
+  }
+
+  function _saveBlob(blob, filename, opts) {
+    var BlobCtor = (typeof window !== 'undefined' && typeof window.Blob === 'function')
+      ? window.Blob
+      : (typeof Blob === 'function' ? Blob : null);
+    var urlApi = (typeof window !== 'undefined' && window.URL && typeof window.URL.createObjectURL === 'function')
+      ? window.URL
+      : URL;
+    var targetBlob = blob;
+    if (opts && opts.forceBinary && !(blob && typeof blob === 'object' && blob.type === 'application/octet-stream')) {
+      if (blob && typeof blob.slice === 'function') {
+        targetBlob = blob.slice(0, blob.size, 'application/octet-stream');
+      } else if (BlobCtor) {
+        targetBlob = new BlobCtor([blob], { type: 'application/octet-stream' });
+      }
+    }
+    var blobUrl = urlApi.createObjectURL(targetBlob);
+    var a = document.createElement('a');
+    a.href = blobUrl;
+    a.download = filename || 'download';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { try { a.remove(); } catch (_) {} }, 1000);
+    setTimeout(function () { try { urlApi.revokeObjectURL(blobUrl); } catch (_) {} }, 60000);
+  }
+
+  function _triggerDirectUrlDownload(url, filename) {
+    if (!_isAndroidApp() && _isIosDevice() && window.location) {
+      var navigate = function () {
+        if (typeof window.location.assign === 'function') window.location.assign(url);
+        else window.location.href = url;
+      };
+      if (window.AnymuxBackStack && typeof window.AnymuxBackStack.drainBeforeNavigation === 'function') {
+        window.AnymuxBackStack.drainBeforeNavigation(navigate);
+      } else {
+        navigate();
+      }
+      return;
+    }
+    var a = document.createElement('a');
+    a.href = url;
+    a.download = filename || 'download';
+    a.style.display = 'none';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () { try { a.remove(); } catch (_) {} }, 1000);
+  }
+
+  function _responseHeaderValue(headers, name) {
+    if (!headers) return '';
+    if (typeof headers.get === 'function') return String(headers.get(name) || '');
+    var lower = String(name || '').toLowerCase();
+    return String(headers[lower] || headers[name] || '');
+  }
+
+  function _requestDownloadTicket(absPath, serverId) {
+    var headers = typeof Auth !== 'undefined' ? Auth.headers() : {};
+    return fetch('/api/download-tickets', {
+      method: 'POST',
+      headers: Object.assign({ 'Content-Type': 'application/json' }, headers),
+      credentials: 'same-origin',
+      cache: 'no-store',
+      body: JSON.stringify({ path: absPath, serverId: serverId || 'local' }),
+    }).then(function (r) {
+      if (r.redirected && /\/login\.html(?:$|[?#])/.test(r.url || '')) {
+        throw new Error('登录已失效，请重新登录后再下载');
+      }
+      var hasTicketHeader = _responseHeaderValue(r.headers, 'x-anymux-download-ticket') === '1';
+      if (r.status === 404 && !hasTicketHeader) {
+        var fallbackErr = new Error('HTTP 404');
+        fallbackErr.fallbackToBlob = true;
+        throw fallbackErr;
+      }
+      if (typeof r.json === 'function') {
+        return r.json().catch(function () { return null; }).then(function (payload) {
+          if (!r.ok || !payload || !payload.success) {
+            throw new Error(_errorMessage((payload && payload.error) || ('HTTP ' + r.status)));
+          }
+          var data = payload.data;
+          if (!data || typeof data.url !== 'string' || data.url.indexOf('/dl/') !== 0) {
+            throw new Error('无效的下载链接');
+          }
+          return data;
+        });
+      }
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      throw new Error('无效的下载响应');
+    });
+  }
+
   // Fetch authenticated bytes from the page's origin and trigger a local
   // Blob download. Avoids handing the URL to the system download manager
   // (which on Android/iOS doesn't share the browser's TLS-trust nor cookies,
   // and fails with "请检查互联网连接状况" on self-signed certs).
   function _blobDownload(url, filename) {
     var headers = typeof Auth !== 'undefined' ? Auth.headers() : {};
-    return fetch(url, { headers: headers, credentials: 'same-origin' })
+    return fetch(_withDownloadParam(url), {
+      headers: headers,
+      credentials: 'same-origin',
+      cache: 'no-store',
+    })
       .then(function (r) {
-        if (!r.ok) throw new Error('HTTP ' + r.status);
+        if (r.redirected && /\/login\.html(?:$|[?#])/.test(r.url || '')) {
+          throw new Error('登录已失效，请重新登录后再下载');
+        }
+        if (!r.ok) {
+          if (typeof r.json === 'function') {
+            return r.json().catch(function () { return null; }).then(function (body) {
+              throw new Error((body && body.error) ? _errorMessage(body.error) : ('HTTP ' + r.status));
+            });
+          }
+          throw new Error('HTTP ' + r.status);
+        }
         return r.blob();
       })
       .then(function (blob) {
-        var blobUrl = URL.createObjectURL(blob);
-        var a = document.createElement('a');
-        a.href = blobUrl;
-        a.download = filename || 'download';
-        a.rel = 'noopener';
-        document.body.appendChild(a);
-        a.click();
-        a.remove();
-        setTimeout(function () { URL.revokeObjectURL(blobUrl); }, 60000);
+        _saveBlob(blob, filename, { forceBinary: true });
       });
+  }
+
+  function _downloadFile(url, filename, opts) {
+    var absPath = opts && opts.absPath ? String(opts.absPath) : '';
+    var serverId = (opts && opts.serverId) || _activeServerId();
+    var dedupeKey = absPath ? (serverId + ':' + absPath) : String(url || filename || 'download');
+    if (_downloadingKeys.has(dedupeKey)) {
+      _toast('正在准备下载，请稍候…');
+      return Promise.resolve(false);
+    }
+    _downloadingKeys.add(dedupeKey);
+    var busyTimer = setTimeout(function () {
+      busyTimer = null;
+      _toast('正在准备下载…');
+    }, 350);
+
+    var run;
+    if (_isMobileDownloadEnv() && absPath) {
+      run = _requestDownloadTicket(absPath, serverId)
+        .then(function (ticket) {
+          _triggerDirectUrlDownload(ticket.url, filename || ticket.filename);
+          return true;
+        })
+        .catch(function (err) {
+          if (err && err.fallbackToBlob) {
+            return _blobDownload(url, filename).then(function () { return true; });
+          }
+          throw err;
+        });
+    } else {
+      run = _blobDownload(url, filename).then(function () { return true; });
+    }
+
+    return run.finally(function () {
+      if (busyTimer !== null) {
+        clearTimeout(busyTimer);
+        busyTimer = null;
+      }
+      _downloadingKeys.delete(dedupeKey);
+    });
   }
 
   function _download() {
     if (!_currentFile || _currentFile.isDirectory) return;
-    _blobDownload(_currentFile.rawUrl, _currentFile.filename)
-      .catch(function (err) {
-        _toast('下载失败：' + _errorMessage(err), true);
-      });
+    _downloadFile(_currentFile.rawUrl, _currentFile.filename, {
+      absPath: _currentFile.absPath,
+      serverId: _activeServerId(),
+    }).catch(function (err) {
+      _toast('下载失败：' + _errorMessage(err), true);
+    });
   }
 
   // Text files keep their content in rawContent from the /content fetch;
@@ -7571,7 +7747,10 @@ var FilePreview = (function () {
         var url = _machine() + '/api/files/raw?path=' + encodeURIComponent(absPath)
           + (_tp ? '&' + _tp : '');
         var filename = absPath.split('/').pop();
-        _blobDownload(url, filename).catch(function (err) {
+        _downloadFile(url, filename, {
+          absPath: absPath,
+          serverId: _activeServerId(),
+        }).catch(function (err) {
           _toast('下载失败：' + _errorMessage(err), true);
         });
       });
@@ -8394,7 +8573,10 @@ var FilePreview = (function () {
     body.appendChild(wrap);
   }
 
-  function _renderPdf(body, url, filename) {
+  function _renderPdf(body, url, filename, pdfOptions) {
+    var downloadOpts = pdfOptions && pdfOptions.absPath
+      ? { absPath: pdfOptions.absPath, serverId: pdfOptions.serverId }
+      : null;
     body.innerHTML = '';
     var wrap = document.createElement('div');
     wrap.className = 'fp-pdf-wrap';
@@ -8426,9 +8608,8 @@ var FilePreview = (function () {
       downloadBtn.type = 'button';
       downloadBtn.className = 'fp-pdf-mobile-download';
       downloadBtn.textContent = '下载 PDF';
-      var downloadUrl = url + (url.indexOf('?') >= 0 ? '&' : '?') + 'download=1';
       downloadBtn.addEventListener('click', function () {
-        _blobDownload(downloadUrl, filename).catch(function (err) {
+        _downloadFile(url, filename, downloadOpts).catch(function (err) {
           _notifyFailure('下载失败：' + _errorMessage(err));
         });
       });
@@ -8514,7 +8695,7 @@ var FilePreview = (function () {
     download.type = 'button';
     download.textContent = '下载 PDF';
     download.addEventListener('click', function () {
-      _blobDownload(url + '&download=1', filename).catch(function (err) {
+      _downloadFile(url, filename, downloadOpts).catch(function (err) {
         _notifyFailure('下载失败：' + _errorMessage(err));
       });
     });
@@ -13938,8 +14119,8 @@ var FilePreview = (function () {
       download.type = 'button';
       download.textContent = '下载这个版本';
       download.addEventListener('click', function () {
-        _blobDownload(rawUrl + '&download=1', filename).catch(function (err) {
-          _notifyFailure('下载失败：' + err.message);
+        _downloadFile(rawUrl, filename).catch(function (err) {
+          _notifyFailure('下载失败：' + _errorMessage(err));
         });
       });
       wrap.appendChild(download);
@@ -13969,7 +14150,12 @@ var FilePreview = (function () {
       _renderVideo(body, source.rawUrl, filename);
       return Promise.resolve();
     }
-    if (info.isPdf) return _renderPdf(body, source.rawUrl, filename);
+    if (info.isPdf) {
+      return _renderPdf(body, source.rawUrl, filename, {
+        absPath: !source.versioned ? info.absPath : null,
+        serverId: !source.versioned ? (source.serverId || _activeServerId(options)) : null,
+      });
+    }
     if (info.isXlsx) return _renderXlsx(body, source.rawUrl, filename, isCurrent, options);
     if ((info.isArchive || info.isSqlite) && source.versioned) {
       _renderUnavailable(body, (info.isSqlite ? 'SQLite 数据库' : '压缩包') + '只能按磁盘上的文件预览。', source.rawUrl, filename);
@@ -14099,6 +14285,7 @@ var FilePreview = (function () {
       return _renderFileBody(body, described.info, {
         name: described.name,
         rawUrl: described.rawUrl,
+        serverId: described.serverId || source.serverId || _activeServerId(source),
         createHtmlPreviewSite: described.createHtmlPreviewSite || null,
         loadContent: loadContent,
         versioned: !!described.versioned,
@@ -14455,6 +14642,7 @@ var FilePreview = (function () {
           var renderPromise = _renderFileBody(renderedDraft, info, {
             name: info.absPath,
             rawUrl: rawUrl,
+            serverId: resolvedServerId,
             createHtmlPreviewSite: isHtml ? function () {
               return _createHtmlPreviewSite(info.absPath, resolvedServerId, headers);
             } : null,
@@ -14678,6 +14866,7 @@ var FilePreview = (function () {
       isXlsx: info.isXlsx,
       isMarkdown: info.isMarkdown,
       isArchive: info.isArchive,
+      isSqlite: info.isSqlite,
       previewUrl: null,
       previewGrantId: null,
       rawContent: null,
@@ -14688,6 +14877,7 @@ var FilePreview = (function () {
     var renderPromise = _renderFileBody(renderedBody, info, {
       name: info.absPath,
       rawUrl: rawUrl,
+      serverId: _activeServerId(options.source),
       createHtmlPreviewSite: isHtml ? function () {
         return _createHtmlPreviewSite(info.absPath, _activeServerId(options.source), headers);
       } : null,

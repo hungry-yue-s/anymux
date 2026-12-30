@@ -171,4 +171,81 @@ describe('Android workspace integration', () => {
     expect(win.__tmuxAndroidBack()).toBe(false);
     expect(order).toEqual(['modal:top', 'modal:first', 'ms-modal', 'workspace']);
   });
+
+  it('handles 0-byte empty Blob exports and normalizes non-.txt text MIME types to application/octet-stream', async () => {
+    const messages = setup();
+    win.fetch = vi.fn(async (url) => {
+      if (url === 'blob:https://panel.example/empty') {
+        return { ok: true, blob: async () => new win.Blob([], { type: 'text/plain' }) };
+      }
+      if (url === 'blob:https://panel.example/html') {
+        return { ok: true, blob: async () => new win.Blob(['<h1>hi</h1>'], { type: 'text/html' }) };
+      }
+      return { ok: true, blob: async () => new win.Blob(['# md'], { type: 'text/markdown' }) };
+    });
+
+    const linkEmpty = win.document.createElement('a');
+    linkEmpty.href = 'blob:https://panel.example/empty';
+    linkEmpty.download = 'empty.bin';
+    win.document.body.append(linkEmpty);
+    linkEmpty.click();
+    await vi.waitFor(() => expect(messages).toContainEqual({
+      type: 'download',
+      name: 'empty.bin',
+      mime: 'application/octet-stream',
+      data: '',
+    }));
+
+    const linkHtml = win.document.createElement('a');
+    linkHtml.href = 'blob:https://panel.example/html';
+    linkHtml.download = 'report.html';
+    win.document.body.append(linkHtml);
+    linkHtml.click();
+    await vi.waitFor(() => expect(messages).toContainEqual({
+      type: 'download',
+      name: 'report.html',
+      mime: 'application/octet-stream',
+      data: Buffer.from('<h1>hi</h1>').toString('base64'),
+    }));
+
+    const linkMd = win.document.createElement('a');
+    linkMd.href = 'blob:https://panel.example/md';
+    linkMd.download = 'SKILL.md';
+    win.document.body.append(linkMd);
+    linkMd.click();
+    await vi.waitFor(() => expect(messages).toContainEqual({
+      type: 'download',
+      name: 'SKILL.md',
+      mime: 'application/octet-stream',
+      data: Buffer.from('# md').toString('base64'),
+    }));
+  });
+
+  it('attaches optional Bearer auth on non-/dl/ same-origin HTTP downloads and omits it for /dl/ tickets', () => {
+    const messages = setup();
+    win.Auth = { getToken: () => 'tok-123' };
+
+    const rawLink = win.document.createElement('a');
+    rawLink.href = '/api/files/raw?path=%2Ftmp%2Fa.bin&download=1';
+    rawLink.download = 'a.bin';
+    win.document.body.append(rawLink);
+    rawLink.click();
+    expect(messages.at(-1)).toEqual({
+      type: 'downloadUrl',
+      url: rawLink.href,
+      name: 'a.bin',
+      auth: 'tok-123',
+    });
+
+    const ticketLink = win.document.createElement('a');
+    ticketLink.href = '/dl/abcdef0123456789abcdef0123456789/a.bin';
+    ticketLink.download = 'a.bin';
+    win.document.body.append(ticketLink);
+    ticketLink.click();
+    expect(messages.at(-1)).toEqual({
+      type: 'downloadUrl',
+      url: ticketLink.href,
+      name: 'a.bin',
+    });
+  });
 });

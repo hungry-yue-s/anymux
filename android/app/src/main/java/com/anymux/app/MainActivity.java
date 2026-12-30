@@ -95,7 +95,7 @@ public final class MainActivity extends Activity {
     private View connection, errorView, customView;
     private WebChromeClient.CustomViewCallback customViewCallback;
     private byte[] pendingBytes;
-    private String pendingUrl, nativeScript, panelThemeBg, panelThemeFg;
+    private String pendingUrl, pendingAuth, nativeScript, panelThemeBg, panelThemeFg;
     private String bundledCaFingerprint = "";
     private boolean imeVisible, sslErrorShown, hasBundledCa, scannerFromRelay;
     private ScriptHandler themeScript;
@@ -594,7 +594,7 @@ public final class MainActivity extends Activity {
             @Override public void onHideCustomView() { closeCustomView(); }
         });
         web.setDownloadListener((url, userAgent, disposition, mime, length) -> {
-            if (endpoint.contains(url) && !endpoint.isBuiltinRelay()) saveDownload(null, url, URLUtil.guessFileName(url, disposition, mime), mime);
+            if (endpoint.contains(url) && !endpoint.isBuiltinRelay()) saveDownload(null, url, null, URLUtil.guessFileName(url, disposition, mime), mime);
             else toast("请从文件预览的下载菜单保存文件");
         });
         return web;
@@ -704,11 +704,13 @@ public final class MainActivity extends Activity {
                         });
                     }
                     break;
-                case "download": saveDownload(decode(value.getString("data")), null, value.optString("name", "download"), value.optString("mime", "application/octet-stream")); break;
-                case "downloadUrl":
+                case "download": saveDownload(decode(value.getString("data")), null, null, value.optString("name", "download"), value.optString("mime", "application/octet-stream")); break;
+                case "downloadUrl": {
                     String url = value.getString("url");
-                    if (endpoint.contains(url)) saveDownload(null, url, value.optString("name", "download"), "application/octet-stream");
+                    String auth = value.optString("auth", "");
+                    if (endpoint.contains(url)) saveDownload(null, url, auth, value.optString("name", "download"), "application/octet-stream");
                     break;
+                }
                 default: break;
             }
         } catch (Exception e) { toast("这次操作未完成，请重试"); }
@@ -756,17 +758,23 @@ public final class MainActivity extends Activity {
         return bytes;
     }
 
-    private void saveDownload(byte[] bytes, String url, String name, String mime) {
+    private void saveDownload(byte[] bytes, String url, String auth, String name, String mime) {
         if (pendingBytes != null || pendingUrl != null) { toast("请先完成当前文件保存"); return; }
-        pendingBytes = bytes; pendingUrl = url;
+        pendingBytes = bytes;
+        pendingUrl = url;
+        pendingAuth = (auth == null || auth.isEmpty()) ? null : auth;
         Intent save = new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE);
-        save.setType(mime != null && mime.contains("/") ? mime.split(";")[0] : "application/octet-stream");
         String safeName = (name == null ? "" : name).replaceAll("[\\\\/\\p{Cntrl}]", "_").trim();
         if (safeName.isEmpty()) safeName = "download";
         if (safeName.length() > 160) safeName = safeName.substring(0, 160);
+        String baseMime = (mime != null && mime.contains("/")) ? mime.split(";")[0].trim().toLowerCase(Locale.ROOT) : "application/octet-stream";
+        if (baseMime.isEmpty() || (baseMime.startsWith("text/") && !safeName.toLowerCase(Locale.ROOT).endsWith(".txt"))) {
+            baseMime = "application/octet-stream";
+        }
+        save.setType(baseMime);
         save.putExtra(Intent.EXTRA_TITLE, safeName);
         try { startActivityForResult(save, SAVE_FILE); }
-        catch (Exception e) { pendingBytes = null; pendingUrl = null; toast("没有可用的文件保存位置"); }
+        catch (Exception e) { pendingBytes = null; pendingUrl = null; pendingAuth = null; toast("没有可用的文件保存位置"); }
     }
 
     @Override protected void onActivityResult(int request, int result, Intent data) {
@@ -811,33 +819,60 @@ public final class MainActivity extends Activity {
             fileChooser = null;
         }
         if (request == SAVE_FILE) {
-            byte[] bytes = pendingBytes; String url = pendingUrl;
-            pendingBytes = null; pendingUrl = null;
+            byte[] bytes = pendingBytes; String url = pendingUrl; String auth = pendingAuth;
+            pendingBytes = null; pendingUrl = null; pendingAuth = null;
             if (result != RESULT_OK || data == null || data.getData() == null) return;
             if (bytes == null && url == null) { toast("保存已中断，请重新下载"); return; }
             Uri destination = data.getData();
             PanelEndpoint source = endpoint;
             io.execute(() -> {
-                try (OutputStream out = getContentResolver().openOutputStream(destination)) {
-                    if (out == null) throw new java.io.IOException("No output");
-                    if (bytes != null) out.write(bytes);
-                    else if (url != null) downloadUrl(source, url, out);
+                try {
+                    try (OutputStream out = getContentResolver().openOutputStream(destination)) {
+                        if (out == null) throw new java.io.IOException("No output");
+                        if (bytes != null) out.write(bytes);
+                        else if (url != null) downloadUrl(source, url, auth, out);
+                    }
                     runOnUiThread(() -> toast("文件已保存"));
-                } catch (Exception e) { runOnUiThread(() -> toast("保存失败，请重试")); }
+                } catch (Exception e) {
+                    try { android.provider.DocumentsContract.deleteDocument(getContentResolver(), destination); }
+                    catch (Exception ignored) {}
+                    String errMsg = e.getMessage();
+                    String userMsg;
+                    if ("AUTH_REQUIRED".equals(errMsg)) userMsg = "登录已失效，请重新登录后重试";
+                    else if ("TICKET_GONE".equals(errMsg)) userMsg = "下载链接已失效，请重新下载";
+                    else userMsg = "保存失败，请重试";
+                    runOnUiThread(() -> toast(userMsg));
+                }
             });
         }
     }
 
-    private void downloadUrl(PanelEndpoint source, String url, OutputStream out) throws Exception {
+    private void downloadUrl(PanelEndpoint source, String url, String auth, OutputStream out) throws Exception {
         for (int redirects = 0; redirects < 5; redirects++) {
             if (!source.contains(url)) throw new java.io.IOException("Untrusted download");
             HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
             connection.setConnectTimeout(15000); connection.setReadTimeout(30000); connection.setInstanceFollowRedirects(false);
+            connection.setRequestProperty("Accept", "*/*");
+            if (auth != null && !auth.isEmpty()) {
+                connection.setRequestProperty("Authorization", "Bearer " + auth);
+            }
             String cookie = CookieManager.getInstance().getCookie(url);
             if (cookie != null) connection.setRequestProperty("Cookie", cookie);
             try {
                 int status = connection.getResponseCode();
-                if (status >= 300 && status < 400) { url = new URL(new URL(url), connection.getHeaderField("Location")).toString(); continue; }
+                if (status >= 300 && status < 400) {
+                    String location = connection.getHeaderField("Location");
+                    if (location == null || location.isEmpty()) throw new java.io.IOException("HTTP " + status);
+                    URL nextUrl = new URL(new URL(url), location);
+                    String nextPath = nextUrl.getPath();
+                    if (nextPath != null && nextPath.endsWith("/login.html")) {
+                        throw new java.io.IOException("AUTH_REQUIRED");
+                    }
+                    url = nextUrl.toString();
+                    continue;
+                }
+                if (status == 410) throw new java.io.IOException("TICKET_GONE");
+                if (status == 401 || status == 403) throw new java.io.IOException("AUTH_REQUIRED");
                 if (status < 200 || status >= 300) throw new java.io.IOException("HTTP " + status);
                 try (InputStream input = connection.getInputStream()) { byte[] buffer = new byte[32768]; int n; while ((n = input.read(buffer)) != -1) out.write(buffer, 0, n); }
                 return;

@@ -6,7 +6,7 @@ const INSTANCE = '1873:1700000000';
 
 const source = readFileSync('plugins/files/client/js/file-preview.js', 'utf8');
 
-function setup(width = 1440, native = false, { openBrowserHandler = null, isolatedPreviewPopups = false } = {}) {
+function setup(width = 1440, native = false, { openBrowserHandler = null, isolatedPreviewPopups = false, sourceTransform = null } = {}) {
   const dom = new JSDOM('<div class="ms-app mode-terminal"><main class="ms-main"><div class="terminal-view"></div></main></div>', { url: 'https://panel.test/', runScripts: 'outside-only' });
   const { window } = dom;
   Object.defineProperty(window, 'innerWidth', { value: width });
@@ -51,7 +51,8 @@ function setup(width = 1440, native = false, { openBrowserHandler = null, isolat
   }
   window.eval(readFileSync('plugins/ui/client/js/theme.js', 'utf8'));
   window.eval(readFileSync('plugins/files/client/js/panel-presentation.js', 'utf8'));
-  new Function('window', 'document', 'fetch', 'Auth', source)(window, window.document, fetch, {
+  const evalSource = typeof sourceTransform === 'function' ? sourceTransform(source) : source;
+  new Function('window', 'document', 'fetch', 'Auth', evalSource)(window, window.document, fetch, {
     headers: () => headers, wsTokenParam: () => 'token=document-test',
   });
   window.FilePreview.switchDockContext('remote', '@0', INSTANCE);
@@ -405,5 +406,174 @@ describe('HTML and PDF previews', () => {
     expect(window.URL.revokeObjectURL).toHaveBeenCalledWith('blob:https://panel.test/3');
 
     window.close();
+  });
+
+  it('hides "导出渲染后的 HTML" for HTML, PDF and image previews while keeping "下载原文件"', async () => {
+    for (const width of [1440, 390]) {
+      const { window, preview } = setup(width);
+
+      await preview.openFile('/tmp/report.html', '%1');
+      window.document.querySelector('.fp-btn-more').click();
+      let labels = Array.from(window.document.querySelectorAll('.fp-menu .fp-menu-label')).map((el) => el.textContent);
+      expect(labels).toContain('下载原文件');
+      expect(labels).not.toContain('导出渲染后的 HTML');
+      window.document.querySelector('.fp-menu [aria-label="查看源码"]').click();
+      window.document.querySelector('.fp-btn-more').click();
+      labels = Array.from(window.document.querySelectorAll('.fp-menu .fp-menu-label')).map((el) => el.textContent);
+      expect(labels).toContain('下载原文件');
+      expect(labels).not.toContain('导出渲染后的 HTML');
+
+      await preview.openFile('/tmp/doc.pdf', '%1');
+      window.document.querySelector('.fp-btn-more').click();
+      labels = Array.from(window.document.querySelectorAll('.fp-menu .fp-menu-label')).map((el) => el.textContent);
+      expect(labels).toContain('下载原文件');
+      expect(labels).not.toContain('导出渲染后的 HTML');
+
+      await preview.openFile('/tmp/pic.png', '%1');
+      window.document.querySelector('.fp-btn-more').click();
+      labels = Array.from(window.document.querySelectorAll('.fp-menu .fp-menu-label')).map((el) => el.textContent);
+      expect(labels).toContain('下载原文件');
+      expect(labels).not.toContain('导出渲染后的 HTML');
+
+      preview.close();
+      window.close();
+    }
+  });
+
+  it('uses POST /api/download-tickets on mobile (AnymuxAndroid link click vs iOS location.assign), falls back cleanly on old servers, and surfaces headered 404 errors', async () => {
+    const spyAssign = (src) => src.replaceAll('window.location.assign(', 'window.__assignSpy(');
+
+    // 1. Android WebView client: issues ticket and triggers <a href="/dl/..." download> without location.assign
+    const androidEnv = setup(390, false, { sourceTransform: spyAssign });
+    Object.defineProperty(androidEnv.window.navigator, 'userAgent', {
+      value: 'Mozilla/5.0 AnymuxAndroid/1.0.0',
+      configurable: true,
+    });
+    const androidAssign = vi.fn();
+    androidEnv.window.__assignSpy = androidAssign;
+    const androidClicks = [];
+    const origClick = androidEnv.window.HTMLAnchorElement.prototype.click;
+    androidEnv.window.HTMLAnchorElement.prototype.click = function () {
+      androidClicks.push({ href: this.getAttribute('href'), download: this.download, connected: this.isConnected });
+      return origClick.apply(this, arguments);
+    };
+    const origAndroidFetch = androidEnv.fetch.getMockImplementation();
+    androidEnv.fetch.mockImplementation((url, options) => {
+      if (url === '/api/download-tickets') {
+        expect(options.method).toBe('POST');
+        expect(JSON.parse(options.body)).toEqual({ path: '/tmp/report.html', serverId: 'remote' });
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          headers: { get: (k) => (k.toLowerCase() === 'x-anymux-download-ticket' ? '1' : null) },
+          json: async () => ({
+            success: true,
+            data: { ticket: 'a'.repeat(32), filename: 'report.html', url: '/dl/' + 'a'.repeat(32) + '/report.html' },
+          }),
+        });
+      }
+      return origAndroidFetch(url, options);
+    });
+    await androidEnv.preview.openFile('/tmp/report.html', '%1');
+    androidEnv.window.document.querySelector('.fp-btn-more').click();
+    androidEnv.window.document.querySelector('.fp-menu [aria-label="下载原文件"]').click();
+    await vi.waitFor(() => expect(androidClicks).toHaveLength(1));
+    expect(androidClicks[0]).toEqual({
+      href: '/dl/' + 'a'.repeat(32) + '/report.html',
+      download: 'report.html',
+      connected: true,
+    });
+    expect(androidAssign).not.toHaveBeenCalled();
+    androidEnv.preview.close();
+    androidEnv.window.close();
+
+    // 2. iOS Safari: issues ticket for mobile PDF download and navigates via location.assign
+    const iosEnv = setup(390, false, { sourceTransform: spyAssign });
+    Object.defineProperty(iosEnv.window.navigator, 'userAgent', {
+      value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',
+      configurable: true,
+    });
+    const iosAssign = vi.fn();
+    iosEnv.window.__assignSpy = iosAssign;
+    const origIosFetch = iosEnv.fetch.getMockImplementation();
+    iosEnv.fetch.mockImplementation((url, options) => {
+      if (url === '/api/download-tickets') {
+        expect(JSON.parse(options.body)).toEqual({ path: '/tmp/mobile.pdf', serverId: 'remote' });
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          headers: { get: (k) => (k.toLowerCase() === 'x-anymux-download-ticket' ? '1' : null) },
+          json: async () => ({
+            success: true,
+            data: { ticket: 'b'.repeat(32), filename: 'mobile.pdf', url: '/dl/' + 'b'.repeat(32) + '/mobile.pdf' },
+          }),
+        });
+      }
+      return origIosFetch(url, options);
+    });
+    await iosEnv.preview.openFile('/tmp/mobile.pdf', '%1');
+    iosEnv.window.document.querySelector('.fp-pdf-mobile-download').click();
+    await vi.waitFor(() => expect(iosAssign).toHaveBeenCalledWith('/dl/' + 'b'.repeat(32) + '/mobile.pdf'));
+    iosEnv.preview.close();
+    iosEnv.window.close();
+
+    // 3. Un-restarted server 404 (missing X-Anymux-Download-Ticket header) falls back to hardened _blobDownload (application/octet-stream)
+    const fallbackEnv = setup(390);
+    const createdBlobs = [];
+    const origCreateObjectURL = fallbackEnv.window.URL.createObjectURL;
+    fallbackEnv.window.URL.createObjectURL = vi.fn((b) => {
+      createdBlobs.push(b);
+      return origCreateObjectURL(b);
+    });
+    const origFallbackFetch = fallbackEnv.fetch.getMockImplementation();
+    const rawFetches = [];
+    fallbackEnv.fetch.mockImplementation((url, options) => {
+      if (url === '/api/download-tickets') {
+        return Promise.resolve({ ok: false, status: 404, headers: { get: () => null }, json: async () => ({ success: false, error: 'Not found' }) });
+      }
+      if (String(url).includes('/api/files/raw') && String(url).includes('download=1')) {
+        rawFetches.push(String(url));
+        return Promise.resolve({
+          ok: true,
+          status: 200,
+          blob: async () => new fallbackEnv.window.Blob(['<!doctype html><h1>Report</h1>'], { type: 'text/plain' }),
+        });
+      }
+      return origFallbackFetch(url, options);
+    });
+    await fallbackEnv.preview.openFile('/tmp/report.html', '%1');
+    fallbackEnv.window.document.querySelector('.fp-btn-more').click();
+    fallbackEnv.window.document.querySelector('.fp-menu [aria-label="下载原文件"]').click();
+    await vi.waitFor(() => expect(createdBlobs).toHaveLength(1));
+    expect(rawFetches.some((u) => u.includes('download=1'))).toBe(true);
+    expect(createdBlobs[0].type).toBe('application/octet-stream');
+    fallbackEnv.preview.close();
+    fallbackEnv.window.close();
+
+    // 4. Real 404 WITH X-Anymux-Download-Ticket: 1 does NOT fall back to /api/files/raw and toasts error
+    const missingEnv = setup(390);
+    const toasts = [];
+    missingEnv.window.AppShell = { toast: (msg) => toasts.push(msg) };
+    const origMissingFetch = missingEnv.fetch.getMockImplementation();
+    let rawDownloadCalls = 0;
+    missingEnv.fetch.mockImplementation((url, options) => {
+      if (url === '/api/download-tickets') {
+        return Promise.resolve({
+          ok: false,
+          status: 404,
+          headers: { get: (k) => (k.toLowerCase() === 'x-anymux-download-ticket' ? '1' : null) },
+          json: async () => ({ success: false, error: 'Path not found' }),
+        });
+      }
+      if (String(url).includes('/api/files/raw') && String(url).includes('download=1')) rawDownloadCalls += 1;
+      return origMissingFetch(url, options);
+    });
+    await missingEnv.preview.openFile('/tmp/report.html', '%1');
+    missingEnv.window.document.querySelector('.fp-btn-more').click();
+    missingEnv.window.document.querySelector('.fp-menu [aria-label="下载原文件"]').click();
+    await vi.waitFor(() => expect(toasts.some((m) => m.includes('Path not found'))).toBe(true));
+    expect(rawDownloadCalls).toBe(0);
+    missingEnv.preview.close();
+    missingEnv.window.close();
   });
 });

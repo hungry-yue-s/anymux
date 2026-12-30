@@ -2,6 +2,9 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import express from 'express';
 import { EventEmitter } from 'node:events';
 
+import { readFileSync } from 'node:fs';
+import { JSDOM } from 'jsdom';
+
 import { createNodeProxy, isRelayable, parseNodePath, relayNodeUpgrade, rewriteLocalNodePath } from '../../lib/hub/proxy.js';
 import { requireSameOrigin } from '../../lib/api/same-origin.js';
 import { AppError, ErrorCode } from '../../lib/servers/errors.js';
@@ -30,15 +33,24 @@ describe('isRelayable', () => {
     }
     for (const path of ['/api/auth/login', '/api/servers', '/api/servers/x/probe', '/api/plugins/a/mcp',
       '/api/managed-resources', '/api/appearance', '/api/appearance/wallpapers/wp-1234567890abcdef.png',
-      '/api/preview-sites', '/api/share', '/api/share/lan-host',
+      '/api/preview-sites', '/api/download-tickets', '/api/share', '/api/share/lan-host',
       '/api/ssh', '/api/ssh/connections', '/api/ssh/export', '/api/SSH/connections', '/api/%73sh',
       '/api/scratch-hub', '/api/scratch-hub/state', '/api/scratch-hub/dict',
       '/api/SCRATCH-HUB/state', '/api/%73cratch-hub/state',
       '/api/%73ervers', '/api/SERVERS', '/api//auth/login', '/api/%73hare',
+      '/api/%64ownload-tickets', '/api/DOWNLOAD-TICKETS',
       '/api/workspace/../servers', '/api/workspace/..', '/api/%zz',
-      '/login.html', '/s/abc', '/p/grant/index.html']) {
+      '/login.html', '/s/abc', '/p/grant/index.html', '/dl/ticket/file.bin']) {
       expect(isRelayable(path), path).toBe(false);
     }
+
+    const dom = new JSDOM('', { url: 'https://panel.test/', runScripts: 'outside-only' });
+    dom.window.eval(readFileSync('plugins/ui/client/js/api.js', 'utf8'));
+    expect(dom.window.Api.isHubPath('/api/download-tickets')).toBe(true);
+    expect(dom.window.Api.isHubPath('/api/files/raw?path=%2Ftmp%2Fa')).toBe(false);
+    dom.window.TerminalTarget = { serverId: 'gpu-1' };
+    expect(dom.window.Api.activeUrl('/api/download-tickets')).toBe('/api/download-tickets');
+    dom.window.close();
   });
 
   it('relays only the status and terminal sockets', () => {

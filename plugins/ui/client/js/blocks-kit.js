@@ -1624,13 +1624,24 @@ var Blocks = (function () {
   }
 
   function downloadText(name, text, type) {
-    var blob = new Blob(['﻿' + text], { type: type || 'text/csv;charset=utf-8' });
+    var ua = (typeof window !== 'undefined' && window.navigator && window.navigator.userAgent) || '';
+    var isMobileEnv = typeof window !== 'undefined' && Boolean(
+      window.TmuxAndroid
+      || /\b(?:AnymuxAndroid|TmuxPanelAndroid)\//.test(ua)
+      || /iPhone|iPad|iPod|Android|Mobile/i.test(ua)
+      || (window.MobileUI && typeof window.MobileUI.isMobile === 'function' && window.MobileUI.isMobile())
+    );
+    var blobType = isMobileEnv ? 'application/octet-stream' : (type || 'text/csv;charset=utf-8');
+    var blob = new Blob(['\ufeff' + text], { type: blobType });
+    var url = URL.createObjectURL(blob);
     var link = el('a');
-    link.href = URL.createObjectURL(blob);
+    link.href = url;
     link.download = name;
+    link.style.display = 'none';
     document.body.appendChild(link);
     link.click();
-    setTimeout(function () { URL.revokeObjectURL(link.href); link.remove(); }, 0);
+    setTimeout(function () { try { link.remove(); } catch (_) {} }, 1000);
+    setTimeout(function () { try { URL.revokeObjectURL(url); } catch (_) {} }, 60000);
   }
 
   function errorBox(err, hint) {
