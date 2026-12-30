@@ -455,8 +455,6 @@ const PANE_ICONS = {
   shell: SVG_NS + '<path d="m7 8 4 4-4 4M13 16h5"/></svg>',
   splitH: SVG_NS + '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M12 4v16"/></svg>',
   splitV: SVG_NS + '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 12h18"/></svg>',
-  zoom: SVG_NS + '<path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg>',
-  unzoom: SVG_NS + '<path d="M8 3v5H3M16 3v5h5M8 21v-5H3M16 21v-5h5"/></svg>',
   unstage: SVG_NS + '<path d="M11 20H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v6M13 14l8 7m-6 0h6v-6"/></svg>',
   reclaimDock: SVG_NS + '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M14 4v16M7 12h4m0 0-2-2m2 2-2 2"/></svg>',
   more: SVG_NS + '<circle cx="5" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none"/><circle cx="19" cy="12" r="1.5" fill="currentColor" stroke="none"/></svg>',
@@ -3529,10 +3527,9 @@ export class SeamWindowSession {
     reclaimBtn.hidden = !(isRich && isDockableTileKind(meta.kind));
     const unstageBtn = makeBtn('unstage', '退回侧翼', PANE_ICONS.unstage, 'is-secondary');
     unstageBtn.hidden = true;
-    const zoomBtn = makeBtn('zoom', '放大/还原窗格', PANE_ICONS.zoom, 'is-secondary');
     const menuBtn = makeBtn('menu', '窗格菜单', PANE_ICONS.more, 'is-pane-menu');
     const closeBtn = makeBtn('close', '关闭窗格', PANE_ICONS.close, 'is-secondary is-close');
-    actions.append(splitHBtn, splitVBtn, reclaimBtn, unstageBtn, zoomBtn, menuBtn, closeBtn);
+    actions.append(splitHBtn, splitVBtn, reclaimBtn, unstageBtn, menuBtn, closeBtn);
 
     const confirmBox = doc.createElement('div');
     confirmBox.className = 'pane-confirm';
@@ -3644,7 +3641,6 @@ export class SeamWindowSession {
       actions,
       reclaimBtn,
       unstageBtn,
-      zoomBtn,
       confirmBox,
       term,
       fitAddon,
@@ -3723,7 +3719,6 @@ export class SeamWindowSession {
       else if (action === 'split-v') this._emitUiAction('split', { paneId, direction: 'vertical' }, btn);
       else if (action === 'reclaim-dock') this.onAction('reclaim-dock', { paneId });
       else if (action === 'unstage') this.unstagePane(paneId);
-      else if (action === 'zoom') this._togglePaneZoom(paneId);
       else if (action === 'menu') this._openPaneRailMenu(paneId, { anchor: btn });
       else if (action === 'close') {
         if (this.panes.size <= 1) this.onAction('close-window', { paneId });
@@ -4643,13 +4638,6 @@ export class SeamWindowSession {
       && !this._isDockOriginatedPane(entry),
     );
     if (entry.unstageBtn) entry.unstageBtn.hidden = !showUnstage;
-    const isZoomed = this._isPaneFocusedStage(entry.paneId);
-    entry.zoomBtn.classList.toggle('is-zoomed', isZoomed);
-    const zoomKey = isZoomed ? 'unzoom' : 'zoom';
-    if (entry._zoomIconKey !== zoomKey) {
-      entry._zoomIconKey = zoomKey;
-      entry.zoomBtn.innerHTML = PANE_ICONS[zoomKey];
-    }
   }
 
   _syncActivePaneState() {

@@ -1384,7 +1384,8 @@ describe('SeamWindowSession spatial stage integration', () => {
         expect(session.zoomed).toBe(false);
         expect(session.activePaneId).toBe('%2');
         expect(f.host.querySelector('.seam-cockpit-stage .seam-pane')?.dataset.paneId).toBe('%2');
-        expect(session.panes.get('%2').zoomBtn.classList.contains('is-zoomed')).toBe(true);
+        expect(session._isPaneFocusedStage('%2')).toBe(true);
+        expect(f.host.querySelector('[data-pane-action="zoom"]')).toBeNull();
         expect(f.host.querySelector('[data-pane-action="tier-menu"]')).toBeNull();
         expect(socket.sent.some((m) => m.type === 'zoom-pane')).toBe(false);
 
