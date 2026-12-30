@@ -6370,7 +6370,7 @@ var FilePreview = (function () {
   // writes these onto documentElement), so the standalone tab follows whatever
   // theme — including light themes — the user has switched to.
   function _rootVars() {
-    var keys = ['--bg-primary', '--bg-secondary', '--bg-card', '--bg-deep', '--bg-hover', '--border-subtle',
+    var keys = ['--bg-primary', '--bg-secondary', '--bg-card', '--bg-deep', '--bg-hover', '--border-subtle', '--border',
       '--text-primary', '--text-secondary', '--text-muted', '--accent-blue', '--accent-red', '--accent-green', '--accent-yellow', '--accent-purple',
       '--fp-panel', '--fp-bg', '--fp-hover', '--fp-text', '--fp-muted', '--fp-accent', '--fp-line'];
     var rootStyles = window.getComputedStyle(document.documentElement);
@@ -6628,6 +6628,157 @@ var FilePreview = (function () {
     return Promise.all(jobs.concat(sourceJobs));
   }
 
+  function _applyExportMermaidDimensions(container) {
+    if (!container) return;
+    var svg = container.querySelector('.fp-mermaid-canvas svg');
+    if (!svg) return;
+    var width = parseFloat(container.getAttribute('data-fp-width')) || 800;
+    var height = parseFloat(container.getAttribute('data-fp-height')) || 450;
+    svg.style.width = Math.round(width) + 'px';
+    svg.style.height = Math.round(height) + 'px';
+  }
+
+  // Render any Mermaid blocks that were never scrolled into view (IntersectionObserver),
+  // lived in pending lazy sections, or were still mid-render when snapshot was taken.
+  function _renderStandaloneMermaid(capture) {
+    if (!capture || !capture.querySelectorAll) return Promise.resolve();
+    var nodes = capture.querySelectorAll('code.language-mermaid, .mermaid:not(.fp-mermaid-embed)');
+    var tasks = [];
+    Array.prototype.forEach.call(nodes, function (node) {
+      if (node.tagName === 'CODE' && node.classList && node.classList.contains('language-mermaid')) {
+        if (node.closest && node.closest('.fp-mermaid-embed, .fp-mermaid-err')) return;
+        var pre = (node.parentElement && node.parentElement.tagName === 'PRE') ? node.parentElement : null;
+        if (pre && pre.previousElementSibling && pre.previousElementSibling.classList
+          && pre.previousElementSibling.classList.contains('fp-mermaid-err')) return;
+        tasks.push({
+          host: pre || node,
+          code: node.textContent || '',
+          exportName: null,
+        });
+        return;
+      }
+      if (typeof node.__fpMermaidSource === 'string') {
+        tasks.push({
+          host: node,
+          code: node.__fpMermaidSource,
+          exportName: node.getAttribute('data-fp-export-name') || null,
+        });
+      }
+    });
+    if (!tasks.length) return Promise.resolve();
+
+    var nextSeq = capture.querySelectorAll('.fp-mermaid-embed').length;
+    var cdnPromise = null;
+
+    function ensureCdnMermaid() {
+      if (cdnPromise) return cdnPromise;
+      var ready = (window.mermaid && typeof window.mermaid.render === 'function')
+        ? Promise.resolve()
+        : _loadScript(CDN.mermaid);
+      cdnPromise = ready.then(function () {
+        if (!window.mermaid || typeof window.mermaid.render !== 'function') return false;
+        _initializeMermaidTheme();
+        var fontsReady = (document.fonts && document.fonts.ready)
+          ? document.fonts.ready : Promise.resolve();
+        return Promise.resolve(fontsReady).then(function () { return true; });
+      }).catch(function () {
+        return false;
+      });
+      return cdnPromise;
+    }
+
+    function buildErrorBox(code, err) {
+      var box = document.createElement('div');
+      var msg = document.createElement('div');
+      msg.className = 'fp-mermaid-err';
+      msg.textContent = 'Mermaid 渲染失败：' + (err && err.message ? err.message : err);
+      var p = document.createElement('pre');
+      var c = document.createElement('code');
+      c.textContent = code;
+      p.appendChild(c);
+      box.appendChild(msg);
+      box.appendChild(p);
+      return box;
+    }
+
+    function renderCdnTask(task, exportName, taskIndex) {
+      return ensureCdnMermaid().then(function (ok) {
+        if (!ok) {
+          if (task.host && task.host.classList && task.host.classList.contains('mermaid')
+            && !task.host.querySelector('code.language-mermaid')) {
+            var fallbackPre = document.createElement('pre');
+            var fallbackCode = document.createElement('code');
+            fallbackCode.className = 'language-mermaid';
+            fallbackCode.textContent = task.code;
+            fallbackPre.appendChild(fallbackCode);
+            task.host.replaceWith(fallbackPre);
+          }
+          return;
+        }
+        _initializeMermaidTheme();
+        var id = 'fp-mmd-export-' + Date.now() + '-' + taskIndex;
+        return Promise.resolve(window.mermaid.render(id, task.code)).then(function (res) {
+          if (!res || typeof res.svg !== 'string' || !res.svg) return;
+          var container = document.createElement('div');
+          container.className = 'mermaid';
+          container.setAttribute('data-fp-export-name', exportName);
+          container.innerHTML = res.svg;
+          if (document.body) {
+            var offscreenHost = document.createElement('div');
+            offscreenHost.setAttribute('aria-hidden', 'true');
+            offscreenHost.style.cssText = 'position:fixed;left:-99999px;top:0;visibility:hidden;pointer-events:none;';
+            offscreenHost.appendChild(container);
+            document.body.appendChild(offscreenHost);
+            try {
+              _prepareMermaid(container);
+              container.querySelectorAll('[data-fp-surface]').forEach(function (s) {
+                s.style.fillOpacity = window.getComputedStyle(s).fillOpacity || '1';
+              });
+            } finally {
+              if (offscreenHost.parentNode) offscreenHost.remove();
+            }
+          } else {
+            _prepareMermaid(container);
+          }
+          _applyExportMermaidDimensions(container);
+          if (task.host && task.host.parentNode) task.host.replaceWith(container);
+        }).catch(function (err) {
+          if (task.host && task.host.parentNode) task.host.replaceWith(buildErrorBox(task.code, err));
+        });
+      });
+    }
+
+    return tasks.reduce(function (chain, task, taskIndex) {
+      return chain.then(function () {
+        var exportName = task.exportName || ('mermaid-diagram-' + (++nextSeq) + '.png');
+        var bm = window.AnymuxBeautifulMermaid;
+        if (bm && typeof bm.isSupported === 'function' && typeof bm.render === 'function' && bm.isSupported(task.code)) {
+          var ready = typeof bm.ensureLoaded === 'function' ? bm.ensureLoaded(_loadScript) : Promise.resolve(true);
+          return Promise.resolve(ready).then(function (loaded) {
+            if (loaded) {
+              var svg = bm.render(task.code);
+              if (typeof svg === 'string' && svg) {
+                var container = document.createElement('div');
+                container.className = 'mermaid';
+                container.setAttribute('data-fp-beautiful-mermaid', '1');
+                container.setAttribute('data-fp-export-name', exportName);
+                container.innerHTML = svg;
+                _prepareMermaid(container);
+                _applyExportMermaidDimensions(container);
+                if (task.host && task.host.parentNode) task.host.replaceWith(container);
+                return;
+              }
+            }
+            return renderCdnTask(task, exportName, taskIndex);
+          }).catch(function () {
+            return renderCdnTask(task, exportName, taskIndex);
+          });
+        }
+        return renderCdnTask(task, exportName, taskIndex);
+      });
+    }, Promise.resolve());
+  }
+
   // Build a self-contained HTML document from the current rendered preview.
   // Resolves to { html, filename } or null when there's nothing to snapshot
   // (e.g. a binary file). Shared by "open in new tab", "export HTML", "share".
@@ -6713,6 +6864,15 @@ var FilePreview = (function () {
     // Always clone: we strip interactive bits and inline images without
     // mutating what's on screen.
     var capture = rendered.cloneNode(true);
+    var liveMermaidNodes = rendered.querySelectorAll('.mermaid');
+    var captureMermaidNodes = capture.querySelectorAll('.mermaid');
+    liveMermaidNodes.forEach(function (liveM, i) {
+      var targetM = captureMermaidNodes[i];
+      if (targetM && !liveM.classList.contains('fp-mermaid-embed')
+        && typeof liveM.__fpMermaidSource === 'string') {
+        targetM.__fpMermaidSource = liveM.__fpMermaidSource;
+      }
+    });
     var sheetCopies = capture.querySelectorAll('.fp-xlsx-pane');
     rendered.querySelectorAll('.fp-xlsx-pane').forEach(function (pane, i) {
       if (!sheetCopies[i].hasChildNodes() && pane.__fpRenderSheetInto) pane.__fpRenderSheetInto(sheetCopies[i]);
@@ -6770,7 +6930,7 @@ var FilePreview = (function () {
     }
     var surfaces = capture.querySelectorAll('[data-fp-surface]');
     rendered.querySelectorAll('[data-fp-surface]').forEach(function (surface, index) {
-      surfaces[index].style.fillOpacity = window.getComputedStyle(surface).fillOpacity || '1';
+      if (surfaces[index]) surfaces[index].style.fillOpacity = window.getComputedStyle(surface).fillOpacity || '1';
     });
     // Local video streams need live authentication and can be very large.
     // Keep their label in snapshots without exposing a token or local path.
@@ -6802,7 +6962,9 @@ var FilePreview = (function () {
       }
     });
     var base = (_currentFile.filename || 'preview').replace(/\.[^.]+$/, '');
-    return _inlineAssets(capture).then(function () {
+    return _renderStandaloneMermaid(capture).then(function () {
+      return _inlineAssets(capture);
+    }).then(function () {
       capture.querySelectorAll('img[data-fp-svg-src]').forEach(function (img) {
         img.removeAttribute('data-fp-svg-src');
       });

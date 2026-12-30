@@ -703,14 +703,13 @@ describe('progressive Markdown budgets and lazy rendering', () => {
     expect(dupSec.querySelector('h2')?.id).toBe('section-8-1');
   });
 
-  it('exports all pending sections in buildStandaloneDoc without mutating live pending DOM', async () => {
-    const content = buildLongMarkdown({ sections: 8, bodyRepeat: 40 });
-    const context = setupRichMarkdown({ withObserver: true, withReviewNotes: true });
-    context.window.fetch = vi.fn(async (url) => {
+  function setupOpenMarkdownFile({ path, content, withObserver = true, withReviewNotes = false } = {}) {
+    const context = setupRichMarkdown({ withObserver, withReviewNotes });
+    const fetchImpl = vi.fn(async (url) => {
       const parsed = new URL(url, 'https://panel.test/');
       if (parsed.pathname.endsWith('/info')) {
         return { status: 200, json: async () => ({ success: true, data: {
-          absPath: '/repo/long.md', isText: true, isMarkdown: true, size: content.length, mtimeMs: 1,
+          absPath: path, isText: true, isMarkdown: true, size: content.length, mtimeMs: 1,
         } }) };
       }
       if (parsed.pathname.endsWith('/content')) {
@@ -718,11 +717,16 @@ describe('progressive Markdown budgets and lazy rendering', () => {
       }
       throw new Error('Unexpected fetch: ' + url);
     });
-    // Replace global fetch inside preview closure by testing via setupRichMarkdown helper with custom fetch.
-    const custom = setup({ fetchImpl: context.window.fetch });
+    const custom = setup({ fetchImpl });
     custom.window.markdownit = context.window.markdownit;
-    custom.window.IntersectionObserver = context.window.IntersectionObserver;
-    custom.window.ReviewNotes = context.window.ReviewNotes;
+    if (withObserver) custom.window.IntersectionObserver = context.window.IntersectionObserver;
+    if (withReviewNotes) custom.window.ReviewNotes = context.window.ReviewNotes;
+    return { ...custom, observers: context.observers };
+  }
+
+  it('exports all pending sections in buildStandaloneDoc without mutating live pending DOM', async () => {
+    const content = buildLongMarkdown({ sections: 8, bodyRepeat: 40 });
+    const custom = setupOpenMarkdownFile({ path: '/repo/long.md', content, withReviewNotes: true });
     await custom.finish(custom.preview.openFile('/repo/long.md'));
     const livePendingBefore = custom.window.document.querySelectorAll('.fp-md-wrap .fp-md-section.is-pending').length;
     expect(livePendingBefore).toBeGreaterThan(0);
@@ -734,6 +738,117 @@ describe('progressive Markdown budgets and lazy rendering', () => {
     expect(exported.window.document.querySelector('.fp-md-note-btn')).toBeNull();
     expect(exported.window.document.body.textContent).toContain('Section 8');
     expect(custom.window.document.querySelectorAll('.fp-md-wrap .fp-md-section.is-pending')).toHaveLength(livePendingBefore);
+  });
+
+  it('renders unobserved and pending-section Mermaid diagrams in buildStandaloneDoc without mutating live DOM', async () => {
+    const content = buildLongMarkdown({ sections: 8, bodyRepeat: 40, includeMermaid: true });
+    const custom = setupOpenMarkdownFile({ path: '/repo/long-mermaid.md', content });
+    await custom.finish(custom.preview.openFile('/repo/long-mermaid.md'));
+
+    const livePendingBefore = custom.window.document.querySelectorAll('.fp-md-wrap .fp-md-section.is-pending').length;
+    expect(livePendingBefore).toBeGreaterThan(0);
+    expect(custom.window.document.querySelectorAll('.fp-md-wrap .fp-mermaid-embed')).toHaveLength(0);
+    const liveMermaidCodeBefore = custom.window.document.querySelectorAll('.fp-md-wrap code.language-mermaid').length;
+    expect(liveMermaidCodeBefore).toBeGreaterThan(0);
+
+    const standalone = await custom.preview._test.buildStandaloneDoc();
+    const exported = new JSDOM(standalone.html, { url: 'https://export.test/' });
+    opened.push(exported.window);
+    const expDoc = exported.window.document;
+    expect(expDoc.querySelectorAll('.fp-md-section.is-pending')).toHaveLength(0);
+    expect(expDoc.querySelectorAll('code.language-mermaid')).toHaveLength(0);
+    const embeds = [...expDoc.querySelectorAll('.fp-mermaid-embed')];
+    expect(embeds).toHaveLength(3);
+    expect(embeds.map((el) => el.getAttribute('data-fp-export-name'))).toEqual([
+      'mermaid-diagram-1.png',
+      'mermaid-diagram-2.png',
+      'mermaid-diagram-3.png',
+    ]);
+    embeds.forEach((embed) => {
+      const svg = embed.querySelector('.fp-mermaid-canvas svg');
+      expect(svg).not.toBeNull();
+      expect(svg.style.width).toMatch(/^\d+px$/);
+      expect(svg.style.height).toMatch(/^\d+px$/);
+    });
+
+    // Live DOM remains untouched.
+    expect(custom.window.document.querySelectorAll('.fp-md-wrap .fp-md-section.is-pending')).toHaveLength(livePendingBefore);
+    expect(custom.window.document.querySelectorAll('.fp-md-wrap .fp-mermaid-embed')).toHaveLength(0);
+    expect(custom.window.document.querySelectorAll('.fp-md-wrap code.language-mermaid')).toHaveLength(liveMermaidCodeBefore);
+  });
+
+  it('supports AnymuxBeautifulMermaid, CDN fallback for unsupported diagrams, syntax errors, and in-flight Mermaid containers during export', async () => {
+    const md = [
+      '# Mixed Mermaid Export',
+      '```mermaid\nflowchart TD\nA[Start] --> B[End]\n```',
+      '```mermaid\ngantt\n  title Plan\n  section S\n  Task :a1, 2026-01-01, 2d\n```',
+      '```mermaid\npie\n  "broken" : 1\n```',
+      '```mermaid\njourney\n  title InFlight\n```',
+    ].join('\n\n');
+    const custom = setupOpenMarkdownFile({ path: '/repo/mixed-mermaid.md', content: md });
+    custom.window.document.documentElement.style.setProperty('--border', '#3b4261');
+    new Function('window', readFileSync('plugins/markdown/client/vendor/markdown/beautiful-mermaid.bundle.js', 'utf8') + '\nwindow.BeautifulMermaid = BeautifulMermaid;')(custom.window);
+    new Function('window', readFileSync('plugins/files/client/js/beautiful-mermaid-adapter.js', 'utf8'))(custom.window);
+
+    custom.window.mermaid.render.mockImplementation((id, code) => {
+      if (!String(id).startsWith('fp-mmd-export-')) {
+        // Keep the live in-flight render unresolved until after export.
+        return new Promise(() => {});
+      }
+      if (code.indexOf('broken') >= 0) {
+        return Promise.reject(new Error('Syntax error'));
+      }
+      return Promise.resolve({ svg: '<svg viewBox="0 0 220 90"><text x="10" y="20">CDN</text></svg>' });
+    });
+
+    await custom.finish(custom.preview.openFile('/repo/mixed-mermaid.md'));
+    const mmdObserver = custom.observers.find((obs) => [...obs.targets].some((el) => el.querySelector?.('code.language-mermaid')));
+    const journeyPre = [...custom.window.document.querySelectorAll('.fp-md-wrap pre')]
+      .find((pre) => pre.textContent.includes('InFlight'));
+    expect(journeyPre).toBeTruthy();
+    mmdObserver.trigger([journeyPre]);
+    await custom.finish(Promise.resolve());
+    expect(custom.window.document.querySelector('.fp-md-wrap .mermaid:not(.fp-mermaid-embed)')).not.toBeNull();
+
+    const bodyChildrenBefore = custom.window.document.body.children.length;
+    const standalone = await custom.preview._test.buildStandaloneDoc();
+    expect(custom.window.document.body.children.length).toBe(bodyChildrenBefore);
+    expect(standalone.html).toContain('--border:#3b4261;');
+
+    const exported = new JSDOM(standalone.html, { url: 'https://export.test/' });
+    opened.push(exported.window);
+    const expDoc = exported.window.document;
+    expect(expDoc.querySelectorAll('.mermaid:not(.fp-mermaid-embed)')).toHaveLength(0);
+    expect(expDoc.querySelectorAll('.fp-mermaid-embed[data-fp-beautiful-mermaid="1"]')).toHaveLength(1);
+    expect(expDoc.querySelectorAll('.fp-mermaid-embed:not([data-fp-beautiful-mermaid])')).toHaveLength(2);
+    const errEl = expDoc.querySelector('.fp-mermaid-err');
+    expect(errEl).not.toBeNull();
+    expect(errEl.textContent).toContain('Mermaid 渲染失败：Syntax error');
+    expect(errEl.nextElementSibling?.querySelector('code')?.textContent).toContain('"broken" : 1');
+    // Live DOM still retains its in-flight container.
+    expect(custom.window.document.querySelector('.fp-md-wrap .mermaid:not(.fp-mermaid-embed)')).not.toBeNull();
+  });
+
+  it('resolves buildStandaloneDoc cleanly and preserves mermaid code block when CDN mermaid fails to load', async () => {
+    const md = '# Offline\n\n```mermaid\ngantt\n  title Offline Plan\n  section S\n  Task :a1, 2026-01-01, 2d\n```\n';
+    const custom = setupOpenMarkdownFile({ path: '/repo/offline-mermaid.md', content: md });
+    delete custom.window.mermaid;
+
+    await custom.finish(custom.preview.openFile('/repo/offline-mermaid.md'));
+    const exportPromise = custom.preview._test.buildStandaloneDoc();
+    await tick();
+    const mmdScript = custom.window.document.querySelector('script[src*="mermaid"]');
+    expect(mmdScript).not.toBeNull();
+    mmdScript.dispatchEvent(new custom.window.Event('error'));
+
+    const standalone = await exportPromise;
+    expect(standalone).not.toBeNull();
+    const exported = new JSDOM(standalone.html, { url: 'https://export.test/' });
+    opened.push(exported.window);
+    expect(exported.window.document.querySelectorAll('.fp-mermaid-embed')).toHaveLength(0);
+    const code = exported.window.document.querySelector('code.language-mermaid');
+    expect(code).not.toBeNull();
+    expect(code.textContent).toContain('Offline Plan');
   });
 
   it('skips hljs highlighting for oversized code fences while keeping normal fences highlighted', async () => {
