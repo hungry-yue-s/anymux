@@ -2672,4 +2672,113 @@ describe('agent-status core detection and fusion', () => {
       label: 'Preserve screen prompt',
     });
   });
+
+  it('detects Antigravity, Gemini, and generic agent startup trust/menu dialogs with trailing INIT/ctx bars while guarding against scrollback false positives', () => {
+    // 1. Real Antigravity folder trust screen with O/○ INIT + ctx footer bars
+    const agyTrust = detectAgentFromScreen([
+      'Accessing workspace:',
+      '',
+      '/Users/massachusetts/projects/Tmi',
+      '',
+      'Do you trust the contents of this project?',
+      '',
+      'Antigravity CLI requires permission to read, edit, and execute files here.',
+      '',
+      '> Yes, I trust this folder',
+      '  No, exit',
+      '',
+      '↑/↓ Navigate · enter Confirm',
+      'O INIT [AUTO] ╱ Orchestrator (Neon) ╱ Tmi (develop_farmer)',
+      'ctx ·········· 0.0% · 5h 88%(3h38m) · wk 58%(5d17h)',
+    ].join('\n'), 'antigravity');
+    expect(agyTrust).toMatchObject({
+      status: 'permission',
+      source: 'screen',
+      interactiveKind: 'trust',
+      reason: 'Do you trust the contents of this project?',
+      interactivePrompt: JSON.stringify({ folderTrust: { trustSend: '\r', escBack: false } }),
+    });
+
+    // Cursor moved to option 2 computes arrow-up + Enter
+    const agyTrustSecondSelected = detectAgentFromScreen([
+      'Do you trust the contents of this project?',
+      '  Yes, I trust this folder',
+      '> No, exit',
+      '↑/↓ Navigate · enter Confirm',
+      '○ INIT [AUTO] ╱ Orchestrator (Neon) ╱ Tmi',
+      'ctx ·········· 0.0%',
+    ].join('\n'), 'antigravity');
+    expect(agyTrustSecondSelected).toMatchObject({
+      status: 'permission',
+      interactiveKind: 'trust',
+      interactivePrompt: JSON.stringify({ folderTrust: { trustSend: '\x1b[A\r', escBack: false } }),
+    });
+
+    // 2. Gemini CLI trust dialog (● bullet + 3 options + (Use Enter to select))
+    const geminiTrust = detectAgentFromScreen([
+      'Do you trust this folder?',
+      '● 1. Trust folder',
+      '  2. Trust parent folder (/Users/me)',
+      '  3. Don\'t trust',
+      '(Use Enter to select)',
+    ].join('\n'), 'gemini');
+    expect(geminiTrust).toMatchObject({
+      status: 'permission',
+      interactiveKind: 'trust',
+      reason: 'Do you trust this folder?',
+      interactivePrompt: JSON.stringify({ folderTrust: { trustSend: '\r', escBack: false } }),
+    });
+
+    const geminiTrustThirdSelected = detectAgentFromScreen([
+      'Do you trust this folder?',
+      '  1. Trust folder',
+      '  2. Trust parent folder (/Users/me)',
+      '● 3. Don\'t trust',
+      '(Use Enter to select)',
+    ].join('\n'), 'gemini');
+    expect(geminiTrustThirdSelected).toMatchObject({
+      status: 'permission',
+      interactiveKind: 'trust',
+      interactivePrompt: JSON.stringify({ folderTrust: { trustSend: '\x1b[A\x1b[A\r', escBack: false } }),
+    });
+
+    // 3. Generic non-allowlisted agents (opencode / qoder) also surface trust & startup menus
+    const opencodeTrust = detectAgentFromScreen([
+      'Trust this repository?',
+      '❯ 1. Yes, continue',
+      '  2. No, exit',
+      'Enter to confirm · Esc to cancel',
+    ].join('\n'), 'opencode');
+    expect(opencodeTrust).toMatchObject({
+      status: 'permission',
+      interactiveKind: 'trust',
+      interactivePrompt: JSON.stringify({ folderTrust: { trustSend: '\r', escBack: false } }),
+    });
+
+    const qoderMenu = detectAgentFromScreen([
+      'Update available · 2.1.0',
+      '❯ 1. Update now',
+      '  2. Skip',
+      'Enter to confirm · Esc to cancel',
+    ].join('\n'), 'qoder');
+    expect(qoderMenu).toMatchObject({
+      status: 'permission',
+      interactiveKind: 'menu',
+    });
+
+    // 4. Residual scrollback once Antigravity is READY or WORK must never false-match trust
+    expect(detectAgentFromScreen([
+      'Do you trust the contents of this project?',
+      '> Yes, I trust this folder',
+      '  No, exit',
+      '● READY [AUTO] ╱ Orchestrator (Neon) ╱ Tmi (develop_farmer)',
+      'ctx ·········· 0.0%',
+    ].join('\n'), 'antigravity')).toMatchObject({ status: 'idle' });
+
+    expect(detectAgentFromScreen([
+      'Do you trust the contents of this project?',
+      '> Yes, I trust this folder',
+      '◆ WORK [AUTO] ╱ Orchestrator (Neon) ╱ Tmi (develop_farmer)',
+    ].join('\n'), 'antigravity')).toMatchObject({ status: 'working' });
+  });
 });

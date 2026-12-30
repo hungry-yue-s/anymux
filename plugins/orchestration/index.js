@@ -675,11 +675,26 @@ export function apply(ctx) {
     awakeLease = new AwakeLeaseManager({
       enabled: process.env.ANYMUX_AWAKE_LEASE !== '0',
     });
+    const isBlockingState = (st) => {
+      const s = String(st?.status || st?.state || '').toLowerCase();
+      return s === 'permission'
+        || s === 'waiting_attention'
+        || s === 'working'
+        || s === 'agent_running'
+        || s === 'monitoring';
+    };
     const getPaneState = (paneId) => {
-      const fromEvents = agentEventsSvc?.getPaneState?.(paneId);
-      if (fromEvents) return fromEvents;
-      const snap = statusSvc?.getAgentStatus?.();
-      return snap?.panes?.[paneId] || null;
+      const fromEvents = agentEventsSvc?.getPaneState?.(paneId) || null;
+      const fromStatus = statusSvc?.getAgentStatus?.()?.panes?.[paneId] || null;
+      if (!fromEvents) return fromStatus;
+      if (!fromStatus) return fromEvents;
+      if (isBlockingState(fromStatus) && !isBlockingState(fromEvents)) {
+        return fromStatus;
+      }
+      if (Number(fromStatus.updatedAt || 0) > Number(fromEvents.updatedAt || 0)) {
+        return fromStatus;
+      }
+      return fromEvents;
     };
     pointerDelivery = new MailboxPointerDelivery({
       store: service.mailbox,
@@ -694,6 +709,7 @@ export function apply(ctx) {
         else if (tmuxApi?.run) await tmuxApi.run(['send-keys', '-t', paneId, 'Enter']);
       },
       capturePane: async (paneId) => (tmuxApi?.capturePane ? tmuxApi.capturePane(paneId) : ''),
+      inspectPaneScreen: async (paneId) => (tmuxApi?.capturePane ? tmuxApi.capturePane(paneId) : ''),
     });
     notifier = new MailboxNotifier({
       store: service.mailbox,

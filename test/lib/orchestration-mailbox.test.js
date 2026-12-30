@@ -7,7 +7,7 @@ import { MailboxNotifier } from '../../lib/orchestration/mailbox/notifier.js';
 import { MailboxPointerDelivery } from '../../lib/orchestration/mailbox/pointer-delivery.js';
 import { isRelayable } from '../../lib/hub/proxy.js';
 import { normalizeAddress, parseServerAddress, resolveRecipients } from '../../lib/orchestration/mailbox/router.js';
-import { isPointerHeldInPrompt } from '../../lib/orchestration/mailbox/submit-verify.js';
+import { classifyPaneScreenForDelivery, isPointerHeldInPrompt, verifyAndResubmit } from '../../lib/orchestration/mailbox/submit-verify.js';
 import { createOrchestrationRouter } from '../../plugins/orchestration/index.js';
 
 const svcs = [];
@@ -450,5 +450,191 @@ describe('Orchestration Bidirectional Mailbox & Pointer Delivery', () => {
     await expect(p).resolves.toBe(true);
     await new Promise((r) => setTimeout(r, 20));
     expect(sendEnterAfterDispose).toBe(0);
+  });
+
+  it('gates newly launched panes across trust/init dialogs and releases automatically once READY screen appears', async () => {
+    const svc = createSvc();
+    let nowMs = 1_000_000;
+    const writes = [];
+    const enters = [];
+    let currentScreen = [
+      'Accessing workspace:',
+      '/Users/me/projects/Tmi',
+      'Do you trust the contents of this project?',
+      '> Yes, I trust this folder',
+      '  No, exit',
+      '↑/↓ Navigate · enter Confirm',
+      'O INIT [AUTO] ╱ Orchestrator (Neon) ╱ Tmi',
+      'ctx ·········· 0.0%',
+    ].join('\n');
+
+    expect(classifyPaneScreenForDelivery(currentScreen, 'agy')).toMatchObject({ kind: 'blocked_startup' });
+    expect(classifyPaneScreenForDelivery('ANYMUX_DISPATCH_ID=\'d1\' agy', 'agy')).toEqual({ kind: 'booting' });
+
+    const delivery = new MailboxPointerDelivery({
+      store: svc.mailbox,
+      getPaneState: () => null,
+      writePointer: async (paneId, text) => { writes.push({ paneId, text }); },
+      sendEnter: async (paneId) => { enters.push(paneId); },
+      capturePane: async () => currentScreen,
+      inspectPaneScreen: async () => currentScreen,
+      enterDelayMs: 10,
+      verifyDelayMs: 5,
+      launchProbeIntervalMs: 15,
+      launchProbeSlowIntervalMs: 20,
+      knownPromptFallbackMs: 40,
+      now: () => nowMs,
+    });
+    cleanups.push(() => delivery.dispose());
+
+    delivery.markPaneLaunching('%132', { agentType: 'agy' });
+    const msg = svc.mailbox.sendMessage({ fromAddr: 'pane:%46', toAddr: 'pane:%132', body: 'Audit settings UI' });
+    const parked = await delivery.deliverForAddress('pane:%132');
+    expect(parked).toBe(false);
+
+    // Even past fallback duration, trust/INIT screen must NEVER allow blind delivery
+    nowMs += 30_000;
+    await new Promise((r) => setTimeout(r, 80));
+    expect(writes).toHaveLength(0);
+    expect(enters).toHaveLength(0);
+    expect(svc.mailbox.getMessage(msg.id).pointer_stage).toBeNull();
+
+    // User approves trust -> screen becomes READY -> probe drains and delivers cleanly
+    currentScreen = '>\n● READY [AUTO] ╱ Orchestrator (Neon) ╱ Tmi\nctx ·········· 0.0%';
+    await new Promise((r) => setTimeout(r, 80));
+    expect(writes).toHaveLength(1);
+    expect(enters).toHaveLength(1);
+    expect(svc.mailbox.getMessage(msg.id).pointer_stage).toBe('settled');
+  });
+
+  it('blocks pre-write delivery on steady panes when screen shows startup/auth prompts despite stale idle state', async () => {
+    const svc = createSvc();
+    const writes = [];
+    const enters = [];
+    let currentScreen = 'Sign in required\nPress Enter to continue';
+
+    const delivery = new MailboxPointerDelivery({
+      store: svc.mailbox,
+      getPaneState: () => ({ status: 'idle', state: 'idle', agentType: 'codex' }),
+      writePointer: async (paneId, text) => { writes.push({ paneId, text }); },
+      sendEnter: async (paneId) => { enters.push(paneId); },
+      capturePane: async () => currentScreen,
+      inspectPaneScreen: async () => currentScreen,
+      enterDelayMs: 10,
+      verifyDelayMs: 5,
+      launchProbeSlowIntervalMs: 20,
+    });
+    cleanups.push(() => delivery.dispose());
+
+    const msg = svc.mailbox.sendMessage({ fromAddr: 'pane:%10', toAddr: 'pane:%135', body: 'Check login guard' });
+    const delivered = await delivery.deliverForAddress('pane:%135');
+    expect(delivered).toBe(false);
+    expect(writes).toHaveLength(0);
+
+    await new Promise((r) => setTimeout(r, 45));
+    expect(writes).toHaveLength(0);
+
+    currentScreen = '› Ask Codex to do anything';
+    await new Promise((r) => setTimeout(r, 70));
+    expect(writes).toHaveLength(1);
+    expect(enters).toHaveLength(1);
+    expect(svc.mailbox.getMessage(msg.id).pointer_stage).toBe('settled');
+  });
+
+  it('rolls back pointer reservation without marking settled when verifyAndResubmit detects startup/trust screen', async () => {
+    const svc = createSvc();
+    let capturePhase = 'trust';
+    const writes = [];
+    const enters = [];
+    const trustScreen = [
+      'Do you trust the contents of this project?',
+      '> Yes, I trust this folder',
+      '  No, exit',
+      '↑/↓ Navigate · enter Confirm',
+      'O INIT [AUTO]',
+    ].join('\n');
+
+    const directVerify = await verifyAndResubmit({
+      paneId: '%136',
+      pointerLine: 'You have 1 unread message. Run `anymux mail check --pane %136`.',
+      agentType: 'antigravity',
+      capturePane: async () => trustScreen,
+      sendEnter: async () => { enters.push('%136'); },
+      verifyDelayMs: 5,
+    });
+    expect(directVerify).toMatchObject({ submitted: false, held: false, resubmitted: false, blockedStartup: true });
+    expect(enters).toHaveLength(0);
+
+    const delivery = new MailboxPointerDelivery({
+      store: svc.mailbox,
+      getPaneState: () => ({ status: 'idle', agentType: 'antigravity' }),
+      writePointer: async (paneId, text) => { writes.push({ paneId, text }); },
+      sendEnter: async (paneId) => { enters.push(paneId); },
+      capturePane: async () => (capturePhase === 'trust' ? trustScreen : '● READY [AUTO]'),
+      inspectPaneScreen: async () => (capturePhase === 'trust' ? '● READY [AUTO]' : '● READY [AUTO]'),
+      enterDelayMs: 10,
+      verifyDelayMs: 5,
+      launchProbeSlowIntervalMs: 25,
+    });
+    cleanups.push(() => delivery.dispose());
+
+    // Simulate race: inspectPaneScreen saw ready (or was bypassed), Enter fired right as trust screen rendered -> must roll back!
+    let inspectCalls = 0;
+    delivery.inspectPaneScreen = async () => {
+      inspectCalls += 1;
+      if (capturePhase === 'trust' && inspectCalls <= 2) return '● READY [AUTO]';
+      return capturePhase === 'trust' ? trustScreen : '● READY [AUTO]';
+    };
+
+    const msg = svc.mailbox.sendMessage({ fromAddr: 'pane:%10', toAddr: 'pane:%136', body: 'Do not lose me' });
+    await delivery.deliverForAddress('pane:%136');
+    await new Promise((r) => setTimeout(r, 30));
+
+    expect(writes).toHaveLength(1);
+    expect(enters).toHaveLength(1);
+    const afterRollback = svc.mailbox.getMessage(msg.id);
+    expect(afterRollback.pointer_stage).toBeNull();
+    expect(afterRollback.delivered_at).toBeNull();
+
+    // Once trust completes, the same message is redriven and settled
+    capturePhase = 'ready';
+    await new Promise((r) => setTimeout(r, 70));
+    expect(writes).toHaveLength(2);
+    expect(svc.mailbox.getMessage(msg.id).pointer_stage).toBe('settled');
+  });
+
+  it('releases launch gate for custom/unknown agents once screen stabilizes past unknownLaunchReadyDelayMs', async () => {
+    const svc = createSvc();
+    let nowMs = 2_000_000;
+    const writes = [];
+    const enters = [];
+    let currentScreen = 'Loading aider...';
+
+    const delivery = new MailboxPointerDelivery({
+      store: svc.mailbox,
+      getPaneState: () => null,
+      writePointer: async (paneId, text) => { writes.push({ paneId, text }); },
+      sendEnter: async (paneId) => { enters.push(paneId); },
+      capturePane: async () => currentScreen,
+      inspectPaneScreen: async () => currentScreen,
+      enterDelayMs: 10,
+      verifyDelayMs: 5,
+      launchProbeIntervalMs: 15,
+      unknownLaunchReadyDelayMs: 40,
+      now: () => nowMs,
+    });
+    cleanups.push(() => delivery.dispose());
+
+    delivery.markPaneLaunching('%140', { agentType: 'aider' });
+    const msg = svc.mailbox.sendMessage({ fromAddr: 'pane:%10', toAddr: 'pane:%140', body: 'Run refactor' });
+    await delivery.deliverForAddress('pane:%140');
+    expect(writes).toHaveLength(0);
+
+    currentScreen = 'aider v0.80\n> ';
+    nowMs += 60;
+    await new Promise((r) => setTimeout(r, 80));
+    expect(writes).toHaveLength(1);
+    expect(enters).toHaveLength(1);
+    expect(svc.mailbox.getMessage(msg.id).pointer_stage).toBe('settled');
   });
 });

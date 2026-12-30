@@ -578,8 +578,9 @@ describe('WorkerOrchestrator & HTTP Worker API', () => {
       'orchestration.agentEvents',
       'orchestration.status',
       'orchestration.hubLinks',
+      'orchestration.controlTerminals',
     ]));
-    expect(teardowns).toHaveLength(6);
+    expect(teardowns).toHaveLength(7);
     for (const cleanup of teardowns) expect(() => cleanup()).not.toThrow();
   });
 
@@ -715,5 +716,87 @@ describe('WorkerOrchestrator & HTTP Worker API', () => {
     tmux.joinPane.mockClear();
     await launcher.joinWorker(bgWorker.id, { targetPaneId: '%18', direction: 'right' });
     expect(tmux.joinPane).toHaveBeenCalledWith('%211', '%19', expect.objectContaining({ direction: 'horizontal', detached: true }));
+  });
+
+  it('calls pointerDelivery.markPaneLaunching before sendKeys on non-shell startWorker and resumeWorker, skipping bare shell launches', async () => {
+    const svc = new OrchestrationService({ dbPath: ':memory:' });
+    svcs.push(svc);
+    const callOrder = [];
+    const tmux = makeMockTmux();
+    const origSendKeys = tmux.sendKeys;
+    tmux.sendKeys = vi.fn(async (paneId, cmd) => {
+      callOrder.push(['sendKeys', paneId, cmd]);
+      return origSendKeys(paneId, cmd);
+    });
+    const pointerDelivery = {
+      markPaneLaunching: vi.fn((paneId, opts) => {
+        callOrder.push(['markPaneLaunching', paneId, opts]);
+      }),
+      retirePane: vi.fn(),
+    };
+    const workspace = {
+      invalidate: vi.fn(),
+      getWorkspace: async () => ({
+        sessions: [{
+          id: '$1',
+          name: 'work',
+          windows: [{
+            id: '@1',
+            name: 'dev',
+            panes: [{ id: '%10', cwd: '/repo', geometry: { x: 0, y: 0, width: 160, height: 48 } }],
+          }],
+        }],
+      }),
+    };
+    const launcher = new WorkerOrchestrator({
+      service: svc,
+      tmux,
+      workspace,
+      pointerDelivery,
+    });
+
+    const agyWorker = await launcher.startWorker({
+      parentPaneId: '%10',
+      name: 'ui-audit',
+      agentType: 'agy',
+      prompt: 'Inspect UI',
+      placeMode: 'background',
+    });
+    expect(pointerDelivery.markPaneLaunching).toHaveBeenCalledWith(
+      agyWorker.dispatch.pane_id,
+      { agentType: 'antigravity' },
+    );
+    expect(callOrder[0][0]).toBe('markPaneLaunching');
+    expect(callOrder[1][0]).toBe('sendKeys');
+
+    // Bare shell does not gate launch
+    callOrder.length = 0;
+    pointerDelivery.markPaneLaunching.mockClear();
+    await launcher.startWorker({
+      parentPaneId: '%10',
+      name: 'plain-shell',
+      agentType: 'shell',
+      placeMode: 'background',
+    });
+    expect(pointerDelivery.markPaneLaunching).not.toHaveBeenCalled();
+
+    // Sleep & resume non-shell worker marks launching before sending resume command
+    const origRun = tmux.run;
+    tmux.run = async (args) => {
+      if (args[0] === 'display-message' && String(args.at(-1)).includes('@anymux_agent_session')) {
+        return 'antigravity|conv_123\n';
+      }
+      return origRun(args);
+    };
+    await launcher.sleepWorker(agyWorker.dispatch.id);
+    callOrder.length = 0;
+    pointerDelivery.markPaneLaunching.mockClear();
+    const resumedAgy = await launcher.resumeWorker(agyWorker.dispatch.id);
+    expect(pointerDelivery.markPaneLaunching).toHaveBeenCalledWith(
+      resumedAgy.dispatch.pane_id,
+      { agentType: 'antigravity' },
+    );
+    expect(callOrder[0][0]).toBe('markPaneLaunching');
+    expect(callOrder[1][0]).toBe('sendKeys');
   });
 });

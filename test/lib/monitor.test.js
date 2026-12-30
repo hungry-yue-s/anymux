@@ -2513,5 +2513,113 @@ describe('StatusMonitor', () => {
         h.cleanup();
       }
     });
+
+    it('detects Antigravity trust dialog, clears to screen-ready idle with origin=screen, and emits screen-ready once after cold-start process fallback', async () => {
+      let nowMs = 1_700_003_000_000;
+      vi.setSystemTime(nowMs);
+      const onAgentState = vi.fn();
+      const eventsSvc = new AgentEventService({ now: () => nowMs });
+      const notifications = [];
+      const notificationStore = {
+        add: vi.fn((entry) => {
+          const item = { id: `n_${notifications.length + 1}`, ...entry };
+          notifications.push(item);
+          return item;
+        }),
+        markReadByPane: vi.fn(),
+        invalidateForServer: vi.fn(),
+      };
+      eventsSvc.notificationStore = notificationStore;
+
+      let screen132 = [
+        'Do you trust the contents of this project?',
+        '> Yes, I trust this folder',
+        '  No, exit',
+        '↑/↓ Navigate · enter Confirm',
+        'O INIT [AUTO] ╱ Orchestrator (Neon) ╱ Tmi',
+        'ctx ·········· 0.0%',
+      ].join('\n');
+      let screen133 = '';
+
+      const m = new StatusMonitor({
+        agentEvents: eventsSvc,
+        notificationStore,
+        onAgentState,
+        scanProcesses: async () => new Map([
+          [1321, { pid: 1321, ppid: 1320, stat: 'S+', foreground: true, command: 'agy', basename: 'agy' }],
+          [1331, { pid: 1331, ppid: 1330, stat: 'S+', foreground: true, command: 'agy', basename: 'agy' }],
+        ]),
+        capturePaneTails: async () => new Map([
+          ['%132', screen132],
+          ['%133', screen133],
+        ]),
+        snapshotServerState: async () => ({
+          serverInstance: '100:1700000000',
+          sessions: [{ id: '$0', name: 'main', windows: 1, attached: true, lastActivity: '1' }],
+          windowsBySession: new Map([
+            ['$0', [{ id: '@0', index: 0, name: 'dev', active: true, width: 120, height: 40, bell: false, activity: 1700000000 }]],
+          ]),
+          paneCommandsBySession: new Map([
+            ['$0', [
+              { windowIndex: 0, paneId: '%132', command: 'agy', title: 'agy', path: '/repo/Tmi', pid: 1320 },
+              { windowIndex: 0, paneId: '%133', command: 'agy', title: 'agy', path: '/repo/Tmi', pid: 1330 },
+            ]],
+          ]),
+        }),
+      });
+
+      // Poll 1: %132 surfaces Antigravity trust dialog; %133 has blank booting screen (process fallback, not screen-ready yet)
+      await m.poll();
+      expect(m.getAgentStatus().panes['%132']).toMatchObject({
+        status: 'permission',
+        source: 'screen',
+        interactiveKind: 'trust',
+      });
+      expect(m.getAgentStatus().panes['%133']).toMatchObject({
+        status: 'idle',
+        source: 'process',
+      });
+      expect(onAgentState).toHaveBeenCalledTimes(1);
+      expect(onAgentState).toHaveBeenLastCalledWith(expect.objectContaining({
+        paneId: '%132',
+        state: 'waiting_attention',
+        _fromMonitor: true,
+      }));
+
+      // Poll 2 (>2.5s later, same window activity): %132 and %133 both show ● READY [AUTO]
+      onAgentState.mockClear();
+      nowMs += 3_000;
+      vi.setSystemTime(nowMs);
+      screen132 = '>\n● READY [AUTO] ╱ Orchestrator (Neon) ╱ Tmi\nctx ·········· 0.0%';
+      screen133 = '>\n● READY [AUTO] ╱ Orchestrator (Neon) ╱ Tmi\nctx ·········· 0.0%';
+      await m.poll();
+
+      expect(m.getAgentStatus().panes['%132']).toMatchObject({ status: 'idle', source: 'screen', interactiveKind: '', interactivePrompt: '' });
+      expect(m.getAgentStatus().panes['%133']).toMatchObject({ status: 'idle', source: 'screen' });
+      expect(notificationStore.markReadByPane).toHaveBeenCalledWith('%132');
+      expect(onAgentState).toHaveBeenCalledWith(expect.objectContaining({
+        paneId: '%132',
+        state: 'session_started',
+        status: 'idle',
+        origin: 'screen',
+        _fromMonitor: true,
+      }));
+      expect(onAgentState).toHaveBeenCalledWith(expect.objectContaining({
+        paneId: '%133',
+        state: 'session_started',
+        status: 'idle',
+        origin: 'screen',
+        _fromMonitor: true,
+      }));
+
+      // Poll 3: steady ● READY [AUTO] does not emit duplicate session_started
+      onAgentState.mockClear();
+      nowMs += 3_000;
+      vi.setSystemTime(nowMs);
+      await m.poll();
+      expect(onAgentState).not.toHaveBeenCalled();
+
+      m.stop();
+    });
   });
 });
