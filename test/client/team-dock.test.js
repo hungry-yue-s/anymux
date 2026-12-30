@@ -1382,4 +1382,27 @@ describe('orchestration-ui listener cleanup, Tab focus trap, Escape yield & loca
     doc.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     expect(doc.querySelector('.am-roster-popover')).toBeNull();
   });
+
+  it('preserves left/top stage direction in anymux:team-split-intent while normalizing REST /join direction to right/bottom', async () => {
+    const { win } = bootTeamDockDom();
+    const fetchCalls = [];
+    win.Api = { activeServerId: () => 'local', nodeUrl: (_sid, p) => p, handleUnauthorized: vi.fn() };
+    win.fetch = vi.fn(async (url, init) => {
+      const body = init?.body ? JSON.parse(init.body) : {};
+      fetchCalls.push({ url, body });
+      return { ok: true, text: async () => '{}' };
+    });
+
+    const intents = [];
+    win.addEventListener('anymux:team-split-intent', (event) => intents.push(event.detail));
+
+    const worker = { id: 'disp_dir', pane_id: '%120', parent_pane_id: '%94', name: 'dir-worker', state: 'running' };
+    await win.AnymuxTeamDock.performAction('join', { worker, direction: 'left', targetPaneId: '%94' });
+    await win.AnymuxTeamDock.performAction('join', { worker, direction: 'top', targetPaneId: '%94' });
+
+    expect(intents[0]).toEqual({ workerId: 'disp_dir', paneId: '%120', direction: 'left', targetPaneId: '%94' });
+    expect(intents[1]).toEqual({ workerId: 'disp_dir', paneId: '%120', direction: 'top', targetPaneId: '%94' });
+    expect(fetchCalls.find((c) => c.body.direction === 'right')?.body.targetPaneId).toBe('%94');
+    expect(fetchCalls.find((c) => c.body.direction === 'bottom')?.body.targetPaneId).toBe('%94');
+  });
 });

@@ -1177,7 +1177,7 @@ export class SeamWindowSession {
       if (this.disposed) return;
       const detail = event?.detail || {};
       this.recordStageSplitIntent(
-        detail.direction === 'bottom' ? 'bottom' : 'right',
+        ['left', 'right', 'top', 'bottom'].includes(detail.direction) ? detail.direction : 'right',
         detail.targetPaneId || this.activePaneId,
         detail.paneId || '',
       );
@@ -2171,7 +2171,7 @@ export class SeamWindowSession {
         const teamDir = teamSplitMap.get(newId) || null;
         const matchesPending = Boolean(activePendingSplit && (!activePendingSplit.paneId || activePendingSplit.paneId === newId));
         if (matchesPending || teamDir) {
-          const placement = teamDir || activePendingSplit?.direction || 'right';
+          const placement = (matchesPending && activePendingSplit?.direction) || teamDir || 'right';
           const targetId = (activePendingSplit?.targetPaneId && liveIds.has(activePendingSplit.targetPaneId))
             ? activePendingSplit.targetPaneId
             : (this.activePaneId && liveIds.has(this.activePaneId) ? this.activePaneId : fallbackActiveId);
@@ -6440,14 +6440,18 @@ export class SeamWindowSession {
   }
 
   _clearPaneDragContext({ onlyOwnWindow = false } = {}) {
-    const current = this.global?.__anymuxPaneDrag;
-    if (onlyOwnWindow && current && (current.serverId !== this.target.serverId || current.windowId !== this.target.windowId)) {
-      return;
-    }
-    if (current?.kind === 'stage-pane') {
-      this.global.__anymuxPaneDrag = null;
-    }
-    if (!onlyOwnWindow || current) {
+    const clearKey = (prop, kind) => {
+      const val = this.global?.[prop];
+      if (!val || val.kind !== kind) return false;
+      if (onlyOwnWindow && (val.serverId !== this.target.serverId || val.windowId !== this.target.windowId)) {
+        return false;
+      }
+      this.global[prop] = null;
+      return true;
+    };
+    const clearedPane = clearKey('__anymuxPaneDrag', 'stage-pane');
+    const clearedTeam = clearKey('__anymuxTeamWorkerDrag', 'stage-team-worker');
+    if (!onlyOwnWindow || clearedPane || clearedTeam) {
       this.global?.document?.body?.classList?.remove('is-dragging-pane');
     }
   }

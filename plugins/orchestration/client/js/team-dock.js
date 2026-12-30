@@ -349,13 +349,14 @@
     if (action === 'join') {
       var worker = payload.worker;
       if (!worker) return p;
-      var joinDirection = payload.direction === 'bottom' ? 'bottom' : 'right';
+      var stageDirection = ['left', 'right', 'top', 'bottom'].includes(payload.direction) ? payload.direction : 'right';
+      var joinDirection = (stageDirection === 'top' || stageDirection === 'bottom') ? 'bottom' : 'right';
       try {
         global.dispatchEvent(new global.CustomEvent('anymux:team-split-intent', {
           detail: {
             workerId: worker.id,
             paneId: worker.pane_id || '',
-            direction: joinDirection,
+            direction: stageDirection,
             targetPaneId: payload.targetPaneId || '',
           },
         }));

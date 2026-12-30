@@ -7932,4 +7932,267 @@ describe('Cockpit team wing card click/keyboard selection & SeamWindowSession in
       f.close();
     }
   });
+
+  it('enables isolated drag on cockpit & deck team worker cards without polluting __anymuxPaneDrag and drops onto stage zones', () => {
+    const dom = new JSDOM('<div id="host"></div>', { url: 'https://panel.test' });
+    const win = dom.window;
+    const doc = win.document;
+    const host = doc.getElementById('host');
+    const makeDt = () => {
+      const store = new Map();
+      return {
+        effectAllowed: '',
+        dropEffect: '',
+        get types() { return [...store.keys()]; },
+        setData: (type, val) => store.set(type, String(val)),
+        getData: (type) => store.get(type) || '',
+      };
+    };
+
+    const active = makeMockEntry(doc, '%1', 0, 'Main');
+    const bg = makeMockEntry(doc, '%3', 2, 'Logs');
+    const wIn = { id: 'w-in', name: 'in-win', parent_pane_id: '%1', pane_id: '%2', worktree_path: '/wt/in', state: 'running' };
+    const wOut = { id: 'w-out', name: 'bg-win', parent_pane_id: '%1', pane_id: '%9', worktree_path: '/wt/out', state: 'running' };
+    const wSelf = { id: 'w-self', name: 'self-pane', parent_pane_id: '%1', pane_id: '%1', worktree_path: '/wt/self', state: 'running' };
+    const onDropOnStage = vi.fn((paneId) => paneId === '%2');
+    const onTeamAction = vi.fn();
+    const dragContext = { serverId: 'dev', windowId: '@1', canMovePane: true };
+
+    renderCockpitView({
+      doc,
+      host,
+      activeEntry: active,
+      bgEntries: [bg],
+      cockpitLayout: 'left',
+      edgeOpen: false,
+      onSelect: vi.fn(),
+      getStatus: () => 'idle',
+      teamWorkers: [wIn, wOut, wSelf],
+      pendingGates: [],
+      onDropOnStage,
+      onTeamAction,
+      dragContext,
+    });
+
+    const stage = host.querySelector('.seam-cockpit-stage');
+    stage.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400 });
+    const activePane = stage.querySelector('.seam-pane[data-pane-id="%1"]');
+    activePane.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400 });
+
+    const outCard = host.querySelector('.seam-wing-card.is-team[data-worker-id="w-out"]');
+    const inCard = host.querySelector('.seam-wing-card.is-team[data-worker-id="w-in"]');
+    const selfCard = host.querySelector('.seam-wing-card.is-team[data-worker-id="w-self"]');
+    expect(outCard.draggable).toBe(true);
+    expect(inCard.draggable).toBe(true);
+
+    const coords = {
+      left: { clientX: 20, clientY: 200 },
+      right: { clientX: 580, clientY: 200 },
+      top: { clientX: 300, clientY: 20 },
+      bottom: { clientX: 300, clientY: 380 },
+      center: { clientX: 300, clientY: 200 },
+    };
+
+    for (const [zone, pt] of Object.entries(coords)) {
+      const dt = makeDt();
+      const startEv = new win.Event('dragstart', { bubbles: true, cancelable: true });
+      startEv.dataTransfer = dt;
+      outCard.dispatchEvent(startEv);
+
+      expect(win.__anymuxTeamWorkerDrag).toEqual(expect.objectContaining({
+        kind: 'stage-team-worker',
+        workerId: 'w-out',
+        paneId: '%9',
+      }));
+      expect(win.__anymuxPaneDrag).toBeUndefined();
+      expect(doc.body.classList.contains('is-dragging-pane')).toBe(false);
+      expect(dt.getData('text/plain')).toBe('stage-team-worker:w-out');
+
+      const overEv = new win.Event('dragover', { bubbles: true, cancelable: true });
+      overEv.clientX = pt.clientX;
+      overEv.clientY = pt.clientY;
+      overEv.dataTransfer = dt;
+      activePane.dispatchEvent(overEv);
+      expect(overEv.defaultPrevented).toBe(true);
+      expect(stage.querySelector('.seam-stage-drop-overlay')?.dataset.zone).toBe(zone);
+
+      onDropOnStage.mockClear();
+      onTeamAction.mockClear();
+      const dropEv = new win.Event('drop', { bubbles: true, cancelable: true });
+      dropEv.clientX = pt.clientX;
+      dropEv.clientY = pt.clientY;
+      dropEv.dataTransfer = dt;
+      activePane.dispatchEvent(dropEv);
+
+      expect(win.__anymuxTeamWorkerDrag).toBeNull();
+      expect(onDropOnStage).toHaveBeenCalledWith('%9', '%1', zone);
+      expect(onTeamAction).toHaveBeenCalledWith('join', {
+        worker: wOut,
+        direction: zone === 'center' ? 'right' : zone,
+        targetPaneId: '%1',
+      });
+    }
+
+    // In-window worker (onDropOnStage returns true) uses local stage drop without calling join
+    const dtIn = makeDt();
+    const startIn = new win.Event('dragstart', { bubbles: true, cancelable: true });
+    startIn.dataTransfer = dtIn;
+    inCard.dispatchEvent(startIn);
+    onDropOnStage.mockClear();
+    onTeamAction.mockClear();
+    const dropIn = new win.Event('drop', { bubbles: true, cancelable: true });
+    dropIn.clientX = coords.left.clientX;
+    dropIn.clientY = coords.left.clientY;
+    dropIn.dataTransfer = dtIn;
+    activePane.dispatchEvent(dropIn);
+    expect(onDropOnStage).toHaveBeenCalledWith('%2', '%1', 'left');
+    expect(onTeamAction).not.toHaveBeenCalled();
+
+    // Dragging a worker onto itself does not highlight or join
+    const dtSelf = makeDt();
+    const startSelf = new win.Event('dragstart', { bubbles: true, cancelable: true });
+    startSelf.dataTransfer = dtSelf;
+    selfCard.dispatchEvent(startSelf);
+    const overSelf = new win.Event('dragover', { bubbles: true, cancelable: true });
+    overSelf.clientX = coords.right.clientX;
+    overSelf.clientY = coords.right.clientY;
+    overSelf.dataTransfer = dtSelf;
+    activePane.dispatchEvent(overSelf);
+    expect(overSelf.defaultPrevented).toBe(false);
+    expect(stage.querySelector('.seam-stage-drop-overlay')).toBeNull();
+    onTeamAction.mockClear();
+    const dropSelf = new win.Event('drop', { bubbles: true, cancelable: true });
+    dropSelf.clientX = coords.right.clientX;
+    dropSelf.clientY = coords.right.clientY;
+    dropSelf.dataTransfer = dtSelf;
+    activePane.dispatchEvent(dropSelf);
+    expect(onTeamAction).not.toHaveBeenCalled();
+
+    // Deck back worker card is also draggable onto the deck front stage
+    host.replaceChildren();
+    renderDeckView({
+      doc,
+      host,
+      activeEntry: active,
+      bgEntries: [bg],
+      viewportWidth: 1000,
+      onSelect: vi.fn(),
+      getStatus: () => 'idle',
+      teamWorkers: [wOut],
+      pendingGates: [],
+      onDropOnStage,
+      onTeamAction,
+      dragContext,
+    });
+    const deckFront = host.querySelector('.seam-deck-front');
+    deckFront.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400 });
+    const deckPane = deckFront.querySelector('.seam-pane[data-pane-id="%1"]');
+    deckPane.getBoundingClientRect = () => ({ left: 0, top: 0, width: 600, height: 400, right: 600, bottom: 400 });
+    const deckWorkerCard = host.querySelector('.seam-deck-back[data-worker-id="w-out"]');
+    expect(deckWorkerCard.draggable).toBe(true);
+    const dtDeck = makeDt();
+    const startDeck = new win.Event('dragstart', { bubbles: true, cancelable: true });
+    startDeck.dataTransfer = dtDeck;
+    deckWorkerCard.dispatchEvent(startDeck);
+    onTeamAction.mockClear();
+    const dropDeck = new win.Event('drop', { bubbles: true, cancelable: true });
+    dropDeck.clientX = coords.top.clientX;
+    dropDeck.clientY = coords.top.clientY;
+    dropDeck.dataTransfer = dtDeck;
+    deckPane.dispatchEvent(dropDeck);
+    expect(onTeamAction).toHaveBeenCalledWith('join', {
+      worker: wOut,
+      direction: 'top',
+      targetPaneId: '%1',
+    });
+
+    dom.window.close();
+  });
+
+  it('SeamWindowSession places newly joined worker pane on left/top when anymux:team-split-intent carries stage direction', async () => {
+    const f = createSessionFixture({ width: 1200, height: 760 });
+    const session = new SeamWindowSession(f.win, { container: f.host, target, stageMode: 'cockpit', cockpitLayout: 'left' });
+    try {
+      await session.ready;
+      const socket = f.sockets[0];
+      socket.onmessage({ data: JSON.stringify({
+        type: 'ready',
+        protocol: 1,
+        instanceId: '42:123',
+        sessionId: '$1',
+        windowId: '@1',
+        windowCols: 120,
+        windowRows: 36,
+        zoomed: false,
+        activePaneId: '%1',
+        soloClient: true,
+        sizeLease: 'owner',
+        inputAllowed: true,
+      }) });
+      socket.onmessage({ data: JSON.stringify({
+        type: 'layout',
+        windowCols: 120,
+        windowRows: 36,
+        zoomed: false,
+        activePaneId: '%1',
+        panes: [{ id: '%1', index: 0, active: true, width: 120, height: 36, title: 'Coord', command: 'claude', cwd: '/repo' }],
+        tree: { type: 'pane', paneId: '%1' },
+      }) });
+      session.setStageMode('cockpit');
+
+      f.win.dispatchEvent(new f.win.CustomEvent('anymux:team-split-intent', {
+        detail: { workerId: 'w-left', paneId: '%88', direction: 'left', targetPaneId: '%1' },
+      }));
+      socket.onmessage({ data: JSON.stringify({
+        type: 'layout',
+        windowCols: 120,
+        windowRows: 36,
+        zoomed: false,
+        activePaneId: '%1',
+        panes: [
+          { id: '%1', index: 0, active: true, width: 60, height: 36, title: 'Coord', command: 'claude', cwd: '/repo' },
+          { id: '%88', index: 1, active: false, width: 60, height: 36, title: 'worker-l', command: 'codex', cwd: '/wt/l' },
+        ],
+        tree: { type: 'pane', paneId: '%1' },
+      }) });
+      expect(session.stageGroup).toMatchObject({
+        type: 'split',
+        dir: 'row',
+        children: [{ type: 'pane', paneId: '%88' }, { type: 'pane', paneId: '%1' }],
+      });
+
+      f.win.dispatchEvent(new f.win.CustomEvent('anymux:team-split-intent', {
+        detail: { workerId: 'w-top', paneId: '%89', direction: 'top', targetPaneId: '%1' },
+      }));
+      socket.onmessage({ data: JSON.stringify({
+        type: 'layout',
+        windowCols: 120,
+        windowRows: 36,
+        zoomed: false,
+        activePaneId: '%1',
+        panes: [
+          { id: '%1', index: 0, active: true, width: 60, height: 18, title: 'Coord', command: 'claude', cwd: '/repo' },
+          { id: '%88', index: 1, active: false, width: 60, height: 36, title: 'worker-l', command: 'codex', cwd: '/wt/l' },
+          { id: '%89', index: 2, active: false, width: 60, height: 18, title: 'worker-t', command: 'codex', cwd: '/wt/t' },
+        ],
+        tree: { type: 'pane', paneId: '%1' },
+      }) });
+      expect(session.stageGroup).toMatchObject({
+        type: 'split',
+        dir: 'row',
+        children: [
+          { type: 'pane', paneId: '%88' },
+          { type: 'split', dir: 'col', children: [{ type: 'pane', paneId: '%89' }, { type: 'pane', paneId: '%1' }] },
+        ],
+      });
+
+      // _clearPaneDragContext also cleans __anymuxTeamWorkerDrag for this window
+      f.win.__anymuxTeamWorkerDrag = { kind: 'stage-team-worker', workerId: 'w-left', paneId: '%88', serverId: 'dev', windowId: '@1' };
+      session._clearPaneDragContext({ onlyOwnWindow: true });
+      expect(f.win.__anymuxTeamWorkerDrag).toBeNull();
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
 });

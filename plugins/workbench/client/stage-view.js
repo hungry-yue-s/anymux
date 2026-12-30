@@ -64,6 +64,8 @@ export const STAGE_ACTION_ICONS = {
 
 const STAGE_PANE_MIME = 'application/x-anymux-stage-pane';
 const STAGE_PANE_PREFIX = 'stage-pane:';
+const STAGE_TEAM_WORKER_MIME = 'application/x-anymux-team-worker';
+const STAGE_TEAM_WORKER_PREFIX = 'stage-team-worker:';
 const DOCK_TAB_MIME = 'application/x-anymux-tab';
 const STATUS_RANK = {
   needs_you: 0,
@@ -2076,7 +2078,7 @@ function collectRealGroupPaneIds(groupModel, explicitStageGroup = null, explicit
   return ids;
 }
 
-function enablePaneDrag(card, paneId, { getPayload = null, onMicroClick = null } = {}) {
+function bindCardMicroDrag(card, { onMicroClick = null, onDragStart, onDragEnd = null } = {}) {
   card.draggable = true;
   let press = null;
   if (typeof onMicroClick === 'function') {
@@ -2101,27 +2103,10 @@ function enablePaneDrag(card, paneId, { getPayload = null, onMicroClick = null }
       event.preventDefault();
       return;
     }
-    const win = card.ownerDocument?.defaultView;
-    const extra = typeof getPayload === 'function' ? getPayload() : getPayload;
-    const payload = buildPaneDragPayload(paneId, extra);
-    if (win) win.__anymuxPaneDrag = payload;
-    card.ownerDocument?.body?.classList?.add('is-dragging-pane');
-    const { dataTransfer } = event;
-    if (!dataTransfer) return;
-    dataTransfer.effectAllowed = 'move';
-    dataTransfer.setData('text/plain', STAGE_PANE_PREFIX + payload.paneId);
-    try {
-      dataTransfer.setData(STAGE_PANE_MIME, JSON.stringify(payload));
-    } catch {
-      // The plain-text payload remains available when custom types are restricted.
-    }
+    onDragStart?.(event);
   });
   card.addEventListener('dragend', (event) => {
-    const win = card.ownerDocument?.defaultView;
-    if (win && win.__anymuxPaneDrag?.kind === 'stage-pane') {
-      win.__anymuxPaneDrag = null;
-    }
-    card.ownerDocument?.body?.classList?.remove('is-dragging-pane');
+    onDragEnd?.(event);
     if (typeof onMicroClick !== 'function') return;
     const p = press;
     press = null;
@@ -2134,6 +2119,97 @@ function enablePaneDrag(card, paneId, { getPayload = null, onMicroClick = null }
     if (Math.hypot(cx - p.x, cy - p.y) <= 12) {
       onMicroClick(p);
     }
+  });
+}
+
+function enablePaneDrag(card, paneId, { getPayload = null, onMicroClick = null } = {}) {
+  bindCardMicroDrag(card, {
+    onMicroClick,
+    onDragStart: (event) => {
+      const win = card.ownerDocument?.defaultView;
+      const extra = typeof getPayload === 'function' ? getPayload() : getPayload;
+      const payload = buildPaneDragPayload(paneId, extra);
+      if (win) win.__anymuxPaneDrag = payload;
+      card.ownerDocument?.body?.classList?.add('is-dragging-pane');
+      const { dataTransfer } = event;
+      if (!dataTransfer) return;
+      dataTransfer.effectAllowed = 'move';
+      dataTransfer.setData('text/plain', STAGE_PANE_PREFIX + payload.paneId);
+      try {
+        dataTransfer.setData(STAGE_PANE_MIME, JSON.stringify(payload));
+      } catch {
+        // The plain-text payload remains available when custom types are restricted.
+      }
+    },
+    onDragEnd: () => {
+      const win = card.ownerDocument?.defaultView;
+      if (win && win.__anymuxPaneDrag?.kind === 'stage-pane') {
+        win.__anymuxPaneDrag = null;
+      }
+      card.ownerDocument?.body?.classList?.remove('is-dragging-pane');
+    },
+  });
+}
+
+function enableTeamWorkerDrag(card, worker, { getContext = null, onMicroClick = null } = {}) {
+  const workerId = String(worker?.id || '');
+  if (!workerId) return;
+  let activePayload = null;
+  let clearWindowDrag = null;
+  const cleanup = () => {
+    const win = card.ownerDocument?.defaultView;
+    if (clearWindowDrag) {
+      win?.removeEventListener?.('dragend', clearWindowDrag);
+      clearWindowDrag = null;
+    }
+    if (win && activePayload && win.__anymuxTeamWorkerDrag === activePayload) {
+      win.__anymuxTeamWorkerDrag = null;
+    }
+    activePayload = null;
+  };
+  bindCardMicroDrag(card, {
+    onMicroClick,
+    onDragStart: (event) => {
+      cleanup();
+      const win = card.ownerDocument?.defaultView;
+      const ctx = typeof getContext === 'function' ? getContext() : getContext;
+      const paneId = worker?.pane_id || '';
+      const serverId = ctx?.serverId || worker?.server_id || null;
+      const windowId = ctx?.windowId || null;
+      const payload = {
+        kind: 'stage-team-worker',
+        workerId,
+        paneId,
+        worker,
+        serverId,
+        windowId,
+      };
+      activePayload = payload;
+      if (win) {
+        win.__anymuxTeamWorkerDrag = payload;
+        clearWindowDrag = () => {
+          clearWindowDrag = null;
+          if (win.__anymuxTeamWorkerDrag === payload) win.__anymuxTeamWorkerDrag = null;
+        };
+        win.addEventListener?.('dragend', clearWindowDrag, { once: true });
+      }
+      const { dataTransfer } = event;
+      if (!dataTransfer) return;
+      dataTransfer.effectAllowed = 'move';
+      dataTransfer.setData('text/plain', STAGE_TEAM_WORKER_PREFIX + workerId);
+      try {
+        dataTransfer.setData(STAGE_TEAM_WORKER_MIME, JSON.stringify({
+          kind: 'stage-team-worker',
+          workerId,
+          paneId,
+          serverId,
+          windowId,
+        }));
+      } catch {
+        // The plain-text payload remains available when custom types are restricted.
+      }
+    },
+    onDragEnd: cleanup,
   });
 }
 
@@ -2557,7 +2633,7 @@ function appendWorkerActions(doc, parent, worker, matchedGate, status, onTeamAct
   return actions;
 }
 
-function createTeamWingCard(doc, worker, { gates = [], onTeamAction, onSelect, targetPaneId } = {}) {
+function createTeamWingCard(doc, worker, { gates = [], onTeamAction, onSelect, targetPaneId, canDrag = false, dragContext = null } = {}) {
   const status = teamWorkerStatus(doc, worker);
   const matchedGate = findWorkerGate(worker, gates);
   const {
@@ -2661,6 +2737,16 @@ function createTeamWingCard(doc, worker, { gates = [], onTeamAction, onSelect, t
     else if (event.shiftKey) onTeamAction?.('join', { worker, direction: 'bottom', targetPaneId });
     else triggerTeamSelect();
   });
+  if (canDrag && worker?.id && worker?.pane_id) {
+    enableTeamWorkerDrag(card, worker, {
+      getContext: () => dragContext,
+      onMicroClick: (p) => {
+        if (p.altKey) onTeamAction?.('join', { worker, direction: 'right', targetPaneId });
+        else if (p.shiftKey) onTeamAction?.('join', { worker, direction: 'bottom', targetPaneId });
+        else triggerTeamSelect();
+      },
+    });
+  }
 
   return card;
 }
@@ -3314,10 +3400,16 @@ function appendWingContents(wing, items, { workers, gates, onTeamAction }, optio
   wingCardCache.delete(wing);
   wingAddSlotCache.delete(wing);
   wing.replaceChildren();
+  const canDrag = options.dragContext ? (options.dragContext.canMovePane !== false) : Boolean(options.onDropOnStage);
   const teamGroup = doc.createElement('div');
   teamGroup.className = 'seam-wing-group is-team-group';
   workers.forEach((worker) => teamGroup.append(createTeamWingCard(doc, worker, {
-    gates, onTeamAction, onSelect: options.onSelect, targetPaneId: activeEntry.paneId,
+    gates,
+    onTeamAction,
+    onSelect: options.onSelect,
+    targetPaneId: activeEntry.paneId,
+    canDrag,
+    dragContext: options.dragContext || null,
   })));
   wing.append(teamGroup);
 
@@ -3406,12 +3498,66 @@ function readDockDrag(transfer, win) {
   return null;
 }
 
+function readTeamWorkerDrag(transfer, win = null, workers = null) {
+  const list = Array.isArray(workers) ? workers : [];
+  const resolveWorker = (id) => list.find((w) => String(w?.id || '') === String(id || '')) || null;
+  const liveDrag = win?.__anymuxTeamWorkerDrag?.kind === 'stage-team-worker' && win.__anymuxTeamWorkerDrag.workerId
+    ? win.__anymuxTeamWorkerDrag
+    : null;
+  if (transfer) {
+    try {
+      const data = JSON.parse(transfer.getData(STAGE_TEAM_WORKER_MIME) || 'null');
+      if (data?.kind === 'stage-team-worker' && data.workerId) {
+        const merged = liveDrag && String(liveDrag.workerId) === String(data.workerId)
+          ? { ...liveDrag, ...data }
+          : data;
+        return merged.worker ? merged : { ...merged, worker: resolveWorker(merged.workerId) };
+      }
+    } catch {
+      // Fall back to the plain text payload if the custom data is unreadable.
+    }
+    const text = transfer.getData('text/plain');
+    if (text?.startsWith(STAGE_TEAM_WORKER_PREFIX)) {
+      const workerId = text.slice(STAGE_TEAM_WORKER_PREFIX.length);
+      if (liveDrag && String(liveDrag.workerId) === String(workerId)) return liveDrag;
+      if (workerId) {
+        const worker = resolveWorker(workerId);
+        return { kind: 'stage-team-worker', workerId, paneId: worker?.pane_id || '', worker };
+      }
+    }
+  }
+  if (!liveDrag) return null;
+  return liveDrag.worker ? liveDrag : { ...liveDrag, worker: resolveWorker(liveDrag.workerId) };
+}
+
 function bindStageDrop(stage, view) {
   let overlay = null;
   const clear = () => {
     overlay?.remove();
     overlay = null;
   };
+  const showOverlay = ({ rect, railHeight, sideRatio, zone }, dropKind = null) => {
+    if (!overlay) {
+      overlay = stage.ownerDocument.createElement('div');
+      overlay.className = 'seam-stage-drop-overlay';
+      overlay.setAttribute('aria-hidden', 'true');
+    }
+    if (overlay.parentNode !== stage) stage.append(overlay);
+    const stageRect = stage.getBoundingClientRect();
+    overlay.dataset.zone = zone;
+    if (dropKind) overlay.dataset.dropKind = dropKind;
+    else delete overlay.dataset.dropKind;
+    overlay.style.setProperty('--seam-drop-side', (sideRatio * 100) + '%');
+    Object.assign(overlay.style, {
+      left: (rect.left - stageRect.left) + 'px',
+      top: (rect.top - stageRect.top + railHeight) + 'px',
+      width: rect.width + 'px',
+      height: (rect.height - railHeight) + 'px',
+    });
+  };
+  const resolveTeamState = () => (view.options?.activeEntry
+    ? resolveCardTeam(view.options)
+    : { workers: view.options?.teamWorkers || [], gates: view.options?.pendingGates || [], onTeamAction: view.options?.onTeamAction });
   const targetAt = (event) => {
     const { activeEntry, stageNode } = view.options;
     const pane = event.target.closest?.('.seam-pane[data-pane-id]');
@@ -3427,32 +3573,37 @@ function bindStageDrop(stage, view) {
     const win = stage.ownerDocument?.defaultView;
     const dockDrag = readDockDrag(transfer, win);
     if (dockDrag && view.options.onDropDockTab && transfer) {
-      const { rect, railHeight, sideRatio, zone, targetPaneId } = targetAt(event);
-      if (!zone || !targetPaneId) {
+      const targetInfo = targetAt(event);
+      if (!targetInfo.zone || !targetInfo.targetPaneId) {
         clear();
         return;
       }
       event.preventDefault();
       transfer.dropEffect = 'move';
-      if (!overlay) {
-        overlay = stage.ownerDocument.createElement('div');
-        overlay.className = 'seam-stage-drop-overlay';
-        overlay.setAttribute('aria-hidden', 'true');
-      }
-      if (overlay.parentNode !== stage) stage.append(overlay);
-      const stageRect = stage.getBoundingClientRect();
-      overlay.dataset.zone = zone;
-      overlay.dataset.dropKind = 'dock-tab';
-      overlay.style.setProperty('--seam-drop-side', (sideRatio * 100) + '%');
-      Object.assign(overlay.style, {
-        left: (rect.left - stageRect.left) + 'px',
-        top: (rect.top - stageRect.top + railHeight) + 'px',
-        width: rect.width + 'px',
-        height: (rect.height - railHeight) + 'px',
-      });
+      showOverlay(targetInfo, 'dock-tab');
       return;
     }
     const dragContext = view.options.dragContext || null;
+    const team = resolveTeamState();
+    const teamDrag = readTeamWorkerDrag(transfer, win, team.workers);
+    const hasTeamMime = Array.from(transfer?.types || []).includes(STAGE_TEAM_WORKER_MIME);
+    if (teamDrag || hasTeamMime) {
+      if (!transfer || isForeignStageDrag(teamDrag, dragContext)
+        || (!view.options.onDropOnStage && typeof team.onTeamAction !== 'function')) {
+        clear();
+        return;
+      }
+      const targetInfo = targetAt(event);
+      if (!targetInfo.zone || !targetInfo.targetPaneId
+        || (teamDrag?.paneId && teamDrag.paneId === targetInfo.targetPaneId)) {
+        clear();
+        return;
+      }
+      event.preventDefault();
+      transfer.dropEffect = 'move';
+      showOverlay(targetInfo);
+      return;
+    }
     const liveDrag = win?.__anymuxPaneDrag?.kind === 'stage-pane' ? win.__anymuxPaneDrag : null;
     const dragInfo = liveDrag || stageDragPayload(transfer, null);
     if (!view.options.onDropOnStage || !transfer ||
@@ -3468,29 +3619,14 @@ function bindStageDrop(stage, view) {
       clear();
       return;
     }
-    const { rect, railHeight, sideRatio, zone, targetPaneId } = targetAt(event);
-    if (!zone || (dragInfo?.paneId && dragInfo.paneId === targetPaneId)) {
+    const targetInfo = targetAt(event);
+    if (!targetInfo.zone || (dragInfo?.paneId && dragInfo.paneId === targetInfo.targetPaneId)) {
       clear();
       return;
     }
     event.preventDefault();
     transfer.dropEffect = 'move';
-    if (!overlay) {
-      overlay = stage.ownerDocument.createElement('div');
-      overlay.className = 'seam-stage-drop-overlay';
-      overlay.setAttribute('aria-hidden', 'true');
-    }
-    if (overlay.parentNode !== stage) stage.append(overlay);
-    const stageRect = stage.getBoundingClientRect();
-    overlay.dataset.zone = zone;
-    delete overlay.dataset.dropKind;
-    overlay.style.setProperty('--seam-drop-side', (sideRatio * 100) + '%');
-    Object.assign(overlay.style, {
-      left: (rect.left - stageRect.left) + 'px',
-      top: (rect.top - stageRect.top + railHeight) + 'px',
-      width: rect.width + 'px',
-      height: (rect.height - railHeight) + 'px',
-    });
+    showOverlay(targetInfo);
   });
   stage.addEventListener('dragleave', (event) => {
     if (!event.relatedTarget || !stage.contains(event.relatedTarget)) clear();
@@ -3508,6 +3644,27 @@ function bindStageDrop(stage, view) {
       event.stopPropagation();
       if (win) win.__anymuxDockDrag = null;
       onDropDockTab({ dockDrag, targetPaneId, zone });
+      return;
+    }
+    const team = resolveTeamState();
+    const teamDrag = readTeamWorkerDrag(event.dataTransfer, win, team.workers);
+    if (teamDrag) {
+      if (win && win.__anymuxTeamWorkerDrag?.kind === 'stage-team-worker') {
+        win.__anymuxTeamWorkerDrag = null;
+      }
+      if (!event.dataTransfer || isForeignStageDrag(teamDrag, dragContext)) return;
+      const { zone, targetPaneId } = targetAt(event);
+      if (!zone || !targetPaneId || (teamDrag.paneId && teamDrag.paneId === targetPaneId)) return;
+      event.preventDefault();
+      event.stopPropagation();
+      if (teamDrag.paneId && typeof onDropOnStage === 'function' && onDropOnStage(teamDrag.paneId, targetPaneId, zone)) {
+        return;
+      }
+      const worker = teamDrag.worker
+        || team.workers.find((item) => String(item?.id || '') === String(teamDrag.workerId || ''));
+      if (!worker || typeof team.onTeamAction !== 'function') return;
+      const direction = ['left', 'right', 'top', 'bottom'].includes(zone) ? zone : 'right';
+      team.onTeamAction('join', { worker, direction, targetPaneId });
       return;
     }
     if (!onDropOnStage || !event.dataTransfer) return;
@@ -4081,6 +4238,16 @@ export function refreshDeckBackCards(host, opts = {}) {
             if (onSplitIn && p.altKey) onSplitIn(paneId, 'right');
             else if (onSplitIn && p.shiftKey) onSplitIn(paneId, 'bottom');
             else onSelect?.(paneId);
+          },
+        });
+      } else if (worker && canDrag && worker.id && paneId) {
+        enableTeamWorkerDrag(card, worker, {
+          getContext: () => view.options.dragContext,
+          onMicroClick: (p) => {
+            if (p.altKey) team.onTeamAction?.('join', { worker, direction: 'right', targetPaneId: activeEntry.paneId });
+            else if (p.shiftKey) team.onTeamAction?.('join', { worker, direction: 'bottom', targetPaneId: activeEntry.paneId });
+            else if (typeof onSelect === 'function' && onSelect(paneId) !== false) return;
+            else team.onTeamAction?.('join', { worker, direction: 'right', targetPaneId: activeEntry.paneId });
           },
         });
       }

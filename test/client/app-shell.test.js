@@ -1976,10 +1976,11 @@ describe('native titlebar drag regions', () => {
 
   it('hides right badges and reserves padding-right for visible desktop .tree-row-actions when not dragging panes', () => {
     const css = readFileSync(new URL('../../plugins/ui/client/css/workspace.css', import.meta.url), 'utf8');
-    expect(css).toMatch(/body:not\(\.is-dragging-pane\)\s+\.ms-app\s+\.tree-session-row:has\(>\s*\.tree-row-actions\s*>\s*button\):is\(:hover,:focus-within\)[\s\S]*?display:none;/);
-    expect(css).toMatch(/body:not\(\.is-dragging-pane\)\s+\.ms-app\s+:is\(\.tree-session-row,\.tree-window-row\):has\(>\s*\.tree-row-actions\s*>\s*button\):is\(:hover,:focus-within\)[\s\S]*?>\s*\.tree-item\s*\{\s*padding-right:28px;\s*\}/);
-    expect(css).toMatch(/body:not\(\.is-dragging-pane\)\s+\.ms-app\s+:is\(\.tree-session-row,\.tree-window-row\):has\(>\s*\.tree-row-actions\s*>\s*button:nth-child\(2\)\):is\(:hover,:focus-within\)[\s\S]*?>\s*\.tree-item\s*\{\s*padding-right:52px;\s*\}/);
-    expect(css).toMatch(/body:not\(\.is-dragging-pane\)\s+\.ms-app\s+:is\(\.tree-session-row,\.tree-window-row\):has\(>\s*\.tree-row-actions\s*>\s*button:nth-child\(3\)\):is\(:hover,:focus-within\)[\s\S]*?>\s*\.tree-item\s*\{\s*padding-right:76px;\s*\}/);
+    expect(css).toMatch(/\.ms-app\s+:is\(\.tree-session-row,\.tree-window-row\):has\(>\s*\.tree-row-actions\s*>\s*button\)\s*\{\s*--tree-actions-pad:28px;\s*\}/);
+    expect(css).toMatch(/\.ms-app\s+:is\(\.tree-session-row,\.tree-window-row\):has\(>\s*\.tree-row-actions\s*>\s*button:nth-child\(2\)\)\s*\{\s*--tree-actions-pad:52px;\s*\}/);
+    expect(css).toMatch(/\.ms-app\s+:is\(\.tree-session-row,\.tree-window-row\):has\(>\s*\.tree-row-actions\s*>\s*button:nth-child\(3\)\)\s*\{\s*--tree-actions-pad:76px;\s*\}/);
+    expect(css).toMatch(/body:not\(\.is-dragging-pane\)\s+\.ms-app\s+:is\(\.tree-session-row,\.tree-window-row\):has\(>\s*\.tree-row-actions\s*>\s*button\):is\(:hover,:focus-within\)[\s\S]*?:is\(\.tree-session-right,\.sb-win-right,\.sb-active-dot\)[\s\S]*?display:none;/);
+    expect(css).toMatch(/body:not\(\.is-dragging-pane\)\s+\.ms-app\s+:is\(\.tree-session-row,\.tree-window-row\):has\(>\s*\.tree-row-actions\s*>\s*button\):is\(:hover,:focus-within\)[\s\S]*?>\s*\.tree-item\s*\{\s*padding-right:var\(--tree-actions-pad,28px\);\s*\}/);
   });
 
   it('scopes sidebar .server-switcher layout rules under .ms-sidebar and keeps topbar .crumb-host compact', () => {
