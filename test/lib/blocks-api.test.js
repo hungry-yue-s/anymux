@@ -7,8 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createFilesRouter, createPathGuard } from '../../lib/api/files.js';
 import {
-  createGitRouter, parseStatus, parseLineChanges, parseLog, fallbackCommitMessage, parseCommitFiles, blobSpec,
-  parseConflictBlocks, applyConflictResolutions,
+  createGitRouter, parseStatus, parseLineChanges, parseLog, parseFileLog, parseBlamePorcelain,
+  fallbackCommitMessage, parseCommitFiles, blobSpec, parseConflictBlocks, applyConflictResolutions,
 } from '../../lib/api/git.js';
 import { createSqliteRouter, quoteIdent } from '../../lib/api/sqlite.js';
 import { createOpenRouter, createNotebookRouter } from '../../lib/api/open.js';
@@ -131,6 +131,84 @@ describe('git parsers', () => {
     const full = applyConflictResolutions(partial.content, { 0: 'theirs' });
     expect(full.remaining).toBe(0);
     expect(full.content).toBe('top\nours line\ntheirs line\nmid\nc\nend\n');
+  });
+
+  it('parses file-history --follow --name-status -z records including renames, spaces, and CJK paths', () => {
+    const raw =
+      '\x1eaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\x1faaaaaaa\x1fAlice\x1f2 hours ago\x1fHEAD -> main\x1frename 中文\x1fbbbbbbbb\x1f1790000200\0\nR095\0old dir/旧 文件.md\0new dir/新 文件.md\0'
+      + '\x1ebbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\x1fbbbbbbb\x1fBob\x1f1 day ago\x1f\x1finit file\x1f\x1f1790000100\0\nA\0old dir/旧 文件.md\0';
+    const rows = parseFileLog(raw);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].commit).toMatchObject({
+      hash: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+      short: 'aaaaaaa',
+      author: 'Alice',
+      refs: ['HEAD -> main'],
+      subject: 'rename 中文',
+      parents: ['bbbbbbbb'],
+      timestamp: 1790000200,
+      fileStatus: 'R',
+      filePath: 'new dir/新 文件.md',
+      previousPath: 'old dir/旧 文件.md',
+    });
+    expect(rows[1].commit).toMatchObject({
+      fileStatus: 'A',
+      filePath: 'old dir/旧 文件.md',
+      previousPath: null,
+      parents: [],
+    });
+    expect(parseFileLog('')).toEqual([]);
+  });
+
+  it('parses git blame --porcelain with deduplicated commit metadata, renames, and uncommitted lines', () => {
+    const c1 = '1111111111111111111111111111111111111111';
+    const c0 = '0000000000000000000000000000000000000000';
+    const p1 = '2222222222222222222222222222222222222222';
+    const raw = [
+      `${c1} 1 1 2`,
+      'author Alice',
+      'author-mail <alice@example.com>',
+      'author-time 1790000000',
+      'author-tz +0800',
+      'summary feat: init',
+      `previous ${p1} old path/my file.js`,
+      'filename new path/my file.js',
+      '\tconst a = 1;',
+      `${c1} 2 2`,
+      '\t  const b = 2;',
+      `${c0} 3 3 1`,
+      'author Not Committed Yet',
+      'author-mail <not.committed.yet>',
+      'author-time 1790000500',
+      'author-tz +0800',
+      'summary Version of new path/my file.js from index',
+      'filename new path/my file.js',
+      '\tconst draft = 3;',
+      '',
+    ].join('\n');
+    const parsed = parseBlamePorcelain(raw);
+    expect(Object.keys(parsed.commits)).toEqual([c1, c0]);
+    expect(parsed.commits[c1]).toMatchObject({
+      short: '11111111',
+      author: 'Alice',
+      authorTime: 1790000000,
+      summary: 'feat: init',
+      previous: p1,
+      previousFile: 'old path/my file.js',
+      filename: 'new path/my file.js',
+      uncommitted: false,
+    });
+    expect(parsed.commits[c0]).toMatchObject({
+      short: '未提交',
+      author: '未提交',
+      uncommitted: true,
+    });
+    expect(parsed.lines).toEqual([
+      { line: 1, origLine: 1, hash: c1, text: 'const a = 1;' },
+      { line: 2, origLine: 2, hash: c1, text: '  const b = 2;' },
+      { line: 3, origLine: 3, hash: c0, text: 'const draft = 3;' },
+    ]);
+    expect(parseBlamePorcelain('')).toEqual({ commits: {}, lines: [] });
   });
 });
 
@@ -626,6 +704,126 @@ describe('git block API', () => {
       res = await request(app).post('/api/git/merge').send({ path: mPath, source: 'squash-side', strategy: 'squash' });
       expect(res.status).toBe(200);
       expect(res.body.data).toMatchObject({ status: 'ok', squashed: true, hasChanges: true, strategy: 'squash' });
+    });
+
+    it('serves file-history (--follow, pagination, worktreeChange, directory, ignored/untracked), show-file meta, and blame with guards', async () => {
+      const fRepo = join(dir, 'file-history-repo');
+      const fPath = apiPath(fRepo);
+      execFileSync('git', ['init', '-q', '-b', 'main', fRepo]);
+      const git = (...args) => execFileSync('git', ['-C', fRepo, '-c', 'user.name=T', '-c', 'user.email=t@e', ...args], { encoding: 'utf8' });
+
+      await mkdir(join(fRepo, 'sub'), { recursive: true });
+      await writeFile(join(fRepo, '.gitignore'), 'ignored.log\n');
+      await writeFile(join(fRepo, 'sub', 'old.js'), 'const v = 1;\nconst stay = true;\n');
+      git('add', '.');
+      git('commit', '-q', '-m', 'c1: create old.js');
+      const c1 = git('rev-parse', 'HEAD').trim();
+
+      await writeFile(join(fRepo, 'sub', 'old.js'), 'const v = 2;\nconst stay = true;\n');
+      git('add', 'sub/old.js');
+      git('commit', '-q', '-m', 'c2: update old.js');
+      const c2 = git('rev-parse', 'HEAD').trim();
+
+      git('mv', 'sub/old.js', 'sub/new.js');
+      git('commit', '-q', '-m', 'c3: rename old to new');
+      const c3 = git('rev-parse', 'HEAD').trim();
+
+      await writeFile(join(fRepo, 'sub', 'new.js'), 'const v = 2;\nconst stay = true;\nconst draft = 9;\n');
+      git('add', 'sub/new.js');
+      git('commit', '-q', '-m', 'c4: add draft line');
+      const c4 = git('rev-parse', 'HEAD').trim();
+
+      // Worktree uncommitted edit on sub/new.js + untracked + ignored + binary + .env
+      await writeFile(join(fRepo, 'sub', 'new.js'), 'const v = 2;\nconst stay = true;\nconst draft = 10;\n');
+      await writeFile(join(fRepo, 'untracked.txt'), 'hello\n');
+      await writeFile(join(fRepo, 'ignored.log'), 'secret\n');
+      await writeFile(join(fRepo, 'pic.png'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x00]));
+      git('add', 'pic.png');
+      git('commit', '-q', '-m', 'c5: add binary');
+      await writeFile(join(fRepo, '.env'), 'KEY=1\n');
+      await writeFile(join(fRepo, 'big.txt'), 'a\n'.repeat(900_000));
+      git('add', 'big.txt');
+      git('commit', '-q', '-m', 'c6: add big file');
+
+      // 1. file-history follows rename and detects worktreeChange
+      let res = await request(app).get('/api/git/file-history').query({ path: apiPath(join(fRepo, 'sub', 'new.js')), limit: 2, skip: 0 });
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({
+        root: fPath,
+        file: 'sub/new.js',
+        isDirectory: false,
+        tracked: true,
+        ignored: false,
+        untracked: false,
+        hasMore: true,
+        nextSkip: 2,
+      });
+      expect(res.body.data.worktreeChange).toMatchObject({ path: 'sub/new.js', unstaged: true });
+      expect(res.body.data.rows.map((r) => r.commit.hash)).toEqual([c4, c3]);
+      expect(res.body.data.rows[1].commit).toMatchObject({ fileStatus: 'R', filePath: 'sub/new.js', previousPath: 'sub/old.js' });
+
+      // 2. incremental pagination skip=2
+      res = await request(app).get('/api/git/file-history').query({ path: fPath, file: 'sub/new.js', limit: 10, skip: 2 });
+      expect(res.status).toBe(200);
+      expect(res.body.data.hasMore).toBe(false);
+      expect(res.body.data.rows.map((r) => r.commit.hash)).toEqual([c2, c1]);
+      expect(res.body.data.rows[0].commit.filePath).toBe('sub/old.js');
+
+      // 3. directory history
+      res = await request(app).get('/api/git/file-history').query({ path: apiPath(join(fRepo, 'sub')), isDirectory: '1' });
+      expect(res.status).toBe(200);
+      expect(res.body.data.isDirectory).toBe(true);
+      expect(res.body.data.rows.map((r) => r.commit.hash)).toEqual([c4, c3, c2, c1]);
+
+      // 4. ignored & untracked files
+      res = await request(app).get('/api/git/file-history').query({ path: apiPath(join(fRepo, 'ignored.log')) });
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ tracked: false, ignored: true, untracked: false, rows: [] });
+
+      res = await request(app).get('/api/git/file-history').query({ path: apiPath(join(fRepo, 'untracked.txt')) });
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ tracked: false, ignored: false, untracked: true, rows: [] });
+      expect(res.body.data.worktreeChange).toMatchObject({ path: 'untracked.txt', untracked: true });
+
+      // 5. show-file?meta=1 returns header + diff in single call, while plain show-file remains compatible
+      res = await request(app).get('/api/git/show-file').query({ path: fPath, commit: c3, file: 'sub/new.js', from: 'sub/old.js', meta: '1' });
+      expect(res.status).toBe(200);
+      expect(res.body.data.header).toMatchObject({ hash: c3, message: 'c3: rename old to new' });
+      expect(res.body.data.diff).toContain('rename from sub/old.js');
+
+      res = await request(app).get('/api/git/show-file').query({ path: fPath, commit: c3, file: 'sub/new.js', from: 'sub/old.js' });
+      expect(res.status).toBe(200);
+      expect(res.body.data.header).toBeUndefined();
+      expect(res.body.data.diff).toContain('rename from sub/old.js');
+
+      // 6. blame on worktree (includes uncommitted line 3 + previous commit trace)
+      res = await request(app).get('/api/git/blame').query({ path: apiPath(join(fRepo, 'sub', 'new.js')) });
+      expect(res.status).toBe(200);
+      expect(res.body.data).toMatchObject({ tracked: true, binary: false, tooLarge: false, rev: 'WORKTREE', file: 'sub/new.js' });
+      expect(res.body.data.lines).toHaveLength(3);
+      expect(res.body.data.commits[res.body.data.lines[2].hash].uncommitted).toBe(true);
+      expect(res.body.data.commits[res.body.data.lines[0].hash]).toMatchObject({ previous: c1, previousFile: 'sub/old.js' });
+
+      // 7. blame on historical revision + line range
+      res = await request(app).get('/api/git/blame').query({ path: fPath, file: 'sub/old.js', rev: c2, startLine: '1', endLine: '1' });
+      expect(res.status).toBe(200);
+      expect(res.body.data.lines).toHaveLength(1);
+      expect(res.body.data.lines[0]).toMatchObject({ line: 1, hash: c2, text: 'const v = 2;' });
+
+      // 8. deleted tracked file in worktree falls back to HEAD blame
+      await rm(join(fRepo, 'sub', 'new.js'));
+      res = await request(app).get('/api/git/blame').query({ path: fPath, file: 'sub/new.js', rev: 'WORKTREE' });
+      expect(res.status).toBe(200);
+      expect(res.body.data.rev).toBe('HEAD');
+      expect(res.body.data.lines).toHaveLength(3);
+
+      // 9. guards: binary, tooLarge, untracked, sensitive, invalid rev, traversal
+      expect((await request(app).get('/api/git/blame').query({ path: apiPath(join(fRepo, 'pic.png')) })).body.data).toMatchObject({ binary: true, lines: [] });
+      expect((await request(app).get('/api/git/blame').query({ path: apiPath(join(fRepo, 'big.txt')) })).body.data).toMatchObject({ tooLarge: true, lines: [] });
+      expect((await request(app).get('/api/git/blame').query({ path: apiPath(join(fRepo, 'untracked.txt')) })).body.data).toMatchObject({ tracked: false, untracked: true });
+      expect((await request(app).get('/api/git/blame').query({ path: fPath, file: '.env' })).status).toBe(403);
+      expect((await request(app).get('/api/git/blame').query({ path: fPath, file: 'sub/new.js', rev: '--all' })).status).toBe(400);
+      expect((await request(app).get('/api/git/blame').query({ path: fPath, file: '../outside' })).status).toBe(400);
     });
   });
 });

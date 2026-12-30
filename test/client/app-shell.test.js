@@ -646,11 +646,14 @@ describe('AppShell window bar', () => {
       });
     });
 
-    it('leaves an explicit path from a file alone', async () => {
+    it('leaves an explicit path from a file alone and opens file/directory history', async () => {
       const { ctx, get, open } = focusSetup({ focused: '%7' });
       const items = ctx.win.Blocks.previewActions({ isDirectory: false, absPath: '/elsewhere/repo/a.txt' }, { paneId: '%3' });
-      items.find((item) => item.label === 'Git').run();
-      expect(open).toHaveBeenCalledExactlyOnceWith('git', { path: '/elsewhere/repo', paneId: '%3' });
+      items.find((item) => item.label === '文件历史').run();
+      expect(open).toHaveBeenCalledExactlyOnceWith('git', { path: '/elsewhere/repo/a.txt', filePath: '/elsewhere/repo/a.txt', isDirectory: false, paneId: '%3' });
+      const dirItems = ctx.win.Blocks.previewActions({ isDirectory: true, absPath: '/elsewhere/repo/src' }, { paneId: '%3' });
+      dirItems.find((item) => item.label === '目录历史').run();
+      expect(open).toHaveBeenNthCalledWith(2, 'git', { path: '/elsewhere/repo/src', filePath: '/elsewhere/repo/src', isDirectory: true, paneId: '%3' });
       expect(ctx.win._resolveFocusedPaneId).not.toHaveBeenCalled();
       expect(get).not.toHaveBeenCalled();
       ctx.win.close();

@@ -2,6 +2,7 @@
   "serve": ["."],
   "body": [
     { "order": 395, "script": "/js/git-graph-layout.js" },
+    { "order": 396, "script": "/js/git-blame-view.js" },
     { "order": 400, "script": "/js/git-block.js" }
   ]
 }

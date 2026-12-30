@@ -3542,3 +3542,260 @@ describe('mobile Git preview audit fixes & B-GIT-1 Option 1 step-by-step navigat
     expect(doc.activeElement).toBe(allBtn);
   });
 });
+
+describe('file history and blame mode', () => {
+  const C1 = '1111111111111111111111111111111111111111';
+  const C2 = '2222222222222222222222222222222222222222';
+  const C3 = '3333333333333333333333333333333333333333';
+
+  function setupFileMode(answers = {}, openParams = null) {
+    const fileHistCalls = [];
+    const showFileCalls = [];
+    const showCalls = [];
+    const compareFileCalls = [];
+    const compareCalls = [];
+    const blameCalls = [];
+
+    const ctx = setup({
+      '/api/git/file-history': (query) => {
+        fileHistCalls.push(query);
+        if (answers.fileHistory) return answers.fileHistory(query);
+        const rows = query.skip
+          ? [{
+              graph: '',
+              commit: {
+                hash: C1, short: '1111111', author: 'A', date: '2 days ago', refs: [],
+                subject: 'create old.js', parents: [], fileStatus: 'A', filePath: 'src/old.js', previousPath: null,
+              },
+            }]
+          : [
+              {
+                graph: '',
+                commit: {
+                  hash: C3, short: '3333333', author: 'B', date: '1 hour ago', refs: ['HEAD -> main'],
+                  subject: 'update new.js', parents: [C2], fileStatus: 'M', filePath: 'src/new.js', previousPath: null,
+                },
+              },
+              {
+                graph: '',
+                commit: {
+                  hash: C2, short: '2222222', author: 'B', date: '1 day ago', refs: [],
+                  subject: 'rename old to new', parents: [C1], fileStatus: 'R', filePath: 'src/new.js', previousPath: 'src/old.js',
+                },
+              },
+            ];
+        return {
+          root: '/repo', mainRoot: '/repo', repoName: 'repo', branch: 'main', detached: false,
+          head: { hash: '3333333', fullHash: C3, subject: 'update new.js' },
+          file: 'src/new.js', isDirectory: false, tracked: true, ignored: false, untracked: false,
+          worktreeChange: { path: 'src/new.js', index: ' ', worktree: 'M', staged: false, unstaged: true, untracked: false },
+          rows,
+          hasMore: !query.skip,
+          nextSkip: query.skip ? 3 : 2,
+        };
+      },
+      '/api/git/diff': (query) => ({
+        diff: `diff --git a/${query.file} b/${query.file}\n--- a/${query.file}\n+++ b/${query.file}\n@@ -1 +1 @@\n-old\n+worktree\n`,
+      }),
+      '/api/git/show-file': (query) => {
+        showFileCalls.push(query);
+        return {
+          header: { hash: query.commit, author: 'B <b@e>', date: 'now', message: 'commit ' + query.commit.slice(0, 7) + '\n\nBody text' },
+          diff: `diff --git a/${query.from || query.file} b/${query.file}\n--- a/${query.from || query.file}\n+++ b/${query.file}\n@@ -1 +1 @@\n-a\n+b\n`,
+        };
+      },
+      '/api/git/show': (query) => {
+        showCalls.push(query);
+        return {
+          diff: query.commit + '\nB <b@e>\nnow\n\nsub\n\ndiff --git a/src/new.js b/src/new.js\n--- a/src/new.js\n+++ b/src/new.js\n@@ -1 +1 @@\n-a\n+b\n',
+          files: [
+            { path: 'src/new.js', from: null, status: 'M', added: 1, removed: 1, binary: false },
+            { path: 'other.js', from: null, status: 'A', added: 1, removed: 0, binary: false },
+          ],
+        };
+      },
+      '/api/git/compare-file': (query) => {
+        compareFileCalls.push(query);
+        return {
+          diff: `diff --git a/${query.from || query.file} b/${query.file}\n--- a/${query.from || query.file}\n+++ b/${query.file}\n@@ -1 +1 @@\n-old\n+new\n`,
+        };
+      },
+      '/api/git/compare': (query) => {
+        compareCalls.push(query);
+        return { files: [], diff: '' };
+      },
+      '/api/git/blame': (query) => {
+        blameCalls.push(query);
+        if (query.rev === C2) {
+          return {
+            tracked: true, binary: false, tooLarge: false, rev: C2, file: query.file,
+            commits: {
+              [C1]: { hash: C1, short: '11111111', author: 'A', authorTime: 1790000000, summary: 'create old.js' },
+            },
+            lines: [{ line: 1, origLine: 1, hash: C1, text: 'const v = 1;' }],
+          };
+        }
+        return {
+          tracked: true, binary: false, tooLarge: false, rev: query.rev || 'WORKTREE', file: query.file,
+          commits: {
+            [C3]: { hash: C3, short: '33333333', author: 'B', authorTime: 1790002000, summary: 'update new.js', previous: C2, previousFile: 'src/old.js' },
+          },
+          lines: [{ line: 1, origLine: 1, hash: C3, text: 'const v = 2;' }],
+        };
+      },
+    });
+
+    const params = openParams || { path: '/repo/src/new.js', filePath: '/repo/src/new.js', isDirectory: false, paneId: '%1' };
+    ctx.win.BlockHost.open('git', params);
+    return { ...ctx, fileHistCalls, showFileCalls, showCalls, compareFileCalls, compareCalls, blameCalls };
+  }
+
+  it('isolates file history tab from repo git tab, keeps repo commit draft and distinct titles', async () => {
+    const ctx = setupFileMode();
+    await settled();
+
+    const instances = ctx.win.BlockHost._test.instances();
+    expect(instances).toHaveLength(2);
+    const [repoInst, fileInst] = instances;
+    expect(repoInst.key).toBe('git:/repo');
+    expect(fileInst.key).toBe('git:file:/repo/src/new.js');
+
+    // Repo commit draft stays untouched
+    const msgInput = repoInst.frame.querySelector('.git-message');
+    msgInput.value = 'wip commit draft';
+    expect(repoInst.title).toBe('repo');
+    expect(fileInst.title).toBe('new.js · 历史');
+  });
+
+  it('loads file-history with worktree entry, lazy show-file?meta=1 + LRU cache, pagination, and full-commit fallback', async () => {
+    const ctx = setupFileMode();
+    await settled();
+
+    const fileInst = ctx.win.BlockHost._test.instances()[1];
+    const frame = fileInst.frame;
+    expect(ctx.fileHistCalls).toHaveLength(1);
+    expect(ctx.showCalls).toHaveLength(0);
+
+    // Worktree row pinned first and auto-opened
+    const rows = frame.querySelectorAll('.git-file-timeline-row');
+    expect(rows).toHaveLength(3);
+    expect(rows[0].textContent).toContain('当前未提交改动');
+    expect(frame.querySelector('.git-log-detail').textContent).toContain('worktree');
+
+    // Click C3 -> fetches show-file?meta=1, NOT /show
+    rows[1].click();
+    await settled();
+    expect(ctx.showFileCalls).toHaveLength(1);
+    expect(ctx.showFileCalls[0]).toMatchObject({ commit: C3, file: 'src/new.js', meta: '1' });
+    expect(ctx.showCalls).toHaveLength(0);
+    expect(frame.querySelector('.git-log-detail').textContent).toContain('commit 3333333');
+
+    // Click C2 -> fetches C2; click C3 again -> served from LRU cache (no extra fetch)
+    rows[2].click();
+    await settled();
+    expect(ctx.showFileCalls).toHaveLength(2);
+    expect(ctx.showFileCalls[1]).toMatchObject({ commit: C2, file: 'src/new.js', from: 'src/old.js', meta: '1' });
+    rows[1].click();
+    await settled();
+    expect(ctx.showFileCalls).toHaveLength(2);
+
+    // Click 全部文件 -> lazily fetches /api/git/show and renders all commit files, with 返回单文件
+    const allFilesBtn = frame.querySelector('.git-file-all-files-btn');
+    allFilesBtn.click();
+    await settled();
+    expect(ctx.showCalls).toHaveLength(1);
+    expect(frame.querySelector('.git-log-detail').textContent).toContain('other.js');
+    frame.querySelector('.git-file-back-single-btn').click();
+    await settled();
+    expect(frame.querySelector('.git-log-detail').textContent).not.toContain('other.js');
+
+    // Pagination: 加载更多 passes skip=2 and appends C1
+    const moreBtn = frame.querySelector('.git-more');
+    expect(moreBtn).not.toBeNull();
+    moreBtn.click();
+    await settled();
+    expect(ctx.fileHistCalls.at(-1).skip).toBe(2);
+    expect(frame.querySelectorAll('.git-file-timeline-row')).toHaveLength(4);
+  });
+
+  it('compares two revisions of a renamed file via /api/git/compare-file with from', async () => {
+    const ctx = setupFileMode();
+    await settled();
+
+    const frame = ctx.win.BlockHost._test.instances()[1].frame;
+    frame.querySelector('.git-compare-toggle').click();
+    const commitRows = frame.querySelectorAll('.git-file-timeline-row:not(.git-worktree-row)');
+    commitRows[0].click(); // C3 (new.js)
+    await settled();
+    // After re-render, re-query rows
+    const commitRowsAfter = frame.querySelectorAll('.git-file-timeline-row:not(.git-worktree-row)');
+    commitRowsAfter[1].click(); // C2 (rename old->new) -> wait C3 vs C2 uses same path; let's load C1 to compare cross-rename
+    await settled();
+    expect(ctx.compareCalls).toHaveLength(0);
+    expect(ctx.compareFileCalls).toHaveLength(1);
+
+    // Load more for C1 (src/old.js) and compare C1..C3
+    frame.querySelector('.git-more').click();
+    await settled();
+    const allRows = frame.querySelectorAll('.git-file-timeline-row:not(.git-worktree-row)');
+    allRows[2].click(); // C1 (base: src/old.js)
+    await settled();
+    const allRows2 = frame.querySelectorAll('.git-file-timeline-row:not(.git-worktree-row)');
+    allRows2[0].click(); // C3 (head: src/new.js)
+    await settled();
+    expect(ctx.compareCalls).toHaveLength(0);
+    expect(ctx.compareFileCalls.at(-1)).toMatchObject({ base: C1, head: C3, file: 'src/new.js', from: 'src/old.js' });
+  });
+
+  it('supports Blame view, previous-commit drilldown stack, and jumping back to history even when opened directly in blame tab', async () => {
+    const ctx = setupFileMode({}, { path: '/repo/src/new.js', filePath: '/repo/src/new.js', fileTab: 'blame', paneId: '%1' });
+    await settled();
+
+    const frame = ctx.win.BlockHost._test.instances()[1].frame;
+    expect(ctx.blameCalls).toHaveLength(1);
+    expect(frame.querySelectorAll('.git-blame-row')).toHaveLength(1);
+
+    // Drill down to previous commit Blame
+    frame.querySelector('.git-blame-prev-btn').click();
+    await settled();
+    expect(ctx.blameCalls).toHaveLength(2);
+    expect(ctx.blameCalls[1]).toMatchObject({ rev: C2, file: 'src/old.js' });
+    expect(frame.querySelector('.git-blame-back-btn')).not.toBeNull();
+
+    // Pop stack back to WORKTREE Blame
+    frame.querySelector('.git-blame-back-btn').click();
+    await settled();
+    expect(frame.querySelector('.git-blame-back-btn')).toBeNull();
+    expect(frame.querySelector('.git-blame-code').textContent).toBe('const v = 2;');
+
+    // Click commit hash in Blame -> switches back to 历史 tab and opens C3 without crashing
+    frame.querySelector('.git-blame-hash').click();
+    await settled();
+    expect(frame.querySelector('.git-file-history-view').hidden).toBe(false);
+    expect(frame.querySelectorAll('.git-file-timeline-row').length).toBeGreaterThan(0);
+    expect(ctx.showFileCalls.at(-1)).toMatchObject({ commit: C3, meta: '1' });
+  });
+
+  it('renders clear empty states for ignored, untracked, and non-repo paths with repo fallback', async () => {
+    const ignoredCtx = setupFileMode({
+      fileHistory: () => ({
+        root: '/repo', repoName: 'repo', branch: 'main', detached: false,
+        file: 'secret.log', isDirectory: false, tracked: false, ignored: true, untracked: false,
+        worktreeChange: null, rows: [], hasMore: false, nextSkip: 0,
+      }),
+    });
+    await settled();
+    const igFrame = ignoredCtx.win.BlockHost._test.instances()[1].frame;
+    expect(igFrame.querySelector('.git-state').textContent).toContain('.gitignore');
+    expect(igFrame.querySelector('.git-state').textContent).toContain('打开所在仓库 Git');
+    ignoredCtx.win.close();
+
+    const nonRepoCtx = setupFileMode({
+      fileHistory: () => { throw Object.assign(new Error('not_a_git_repository'), { status: 404 }); },
+    });
+    await settled();
+    const nrFrame = nonRepoCtx.win.BlockHost._test.instances()[1].frame;
+    expect(nrFrame.querySelector('.git-state').textContent).toContain('不是 Git 仓库');
+    nonRepoCtx.win.close();
+  });
+});

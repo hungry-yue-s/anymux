@@ -144,6 +144,7 @@ var Blocks = (function () {
     locate: '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2.2" fill="currentColor" stroke="none"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
     headPin: '<circle cx="12" cy="12" r="7.5" stroke-width="2.2"/><circle cx="12" cy="12" r="3" fill="currentColor" stroke="none"/>',
     remote: '<path d="M6.5 18.5h11a4 4 0 0 0 .8-7.9A5.5 5.5 0 0 0 7.6 8.8 3.5 3.5 0 0 0 6.5 18.5Z"/>',
+    blame: '<path d="M4 6h5M4 12h4M4 18h5"/><circle cx="15.5" cy="8.5" r="2.5"/><path d="M11.5 18a4 4 0 0 1 8 0"/><path d="M12 3v18"/>',
   };
 
   var ANYMUX_ICON_MAP = {
@@ -1693,6 +1694,7 @@ var Blocks = (function () {
       emptyState: emptyState, isDark: isDark, client: client, currentContext: currentContext,
       selectedContext: selectedContext, focusedContext: focusedContext, windowTarget: windowTarget, revealWindow: revealWindow,
       renderDiffInto: renderDiffInto, highlightCodeElement: highlightCodeElement,
+      languageFromPath: languageFromPath, splitHighlightedLines: splitHighlightedLines, ensureHljs: ensureHljs,
       buildPatch: buildPatch, parseUnifiedDiff: parseUnifiedDiff, downloadText: downloadText,
       iconPaths: function (name) { return ICONS[name]; },
     },

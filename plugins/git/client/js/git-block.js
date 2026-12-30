@@ -493,7 +493,214 @@
     return repoName;
   }
 
+  function createLruCache(maxEntries) {
+    var limit = Math.max(1, maxEntries || 48);
+    var map = new Map();
+    return {
+      get: function (key) {
+        if (!map.has(key)) return undefined;
+        var val = map.get(key);
+        map.delete(key);
+        map.set(key, val);
+        return val;
+      },
+      set: function (key, val) {
+        if (map.has(key)) map.delete(key);
+        map.set(key, val);
+        while (map.size > limit) {
+          map.delete(map.keys().next().value);
+        }
+      },
+      clear: function () { map.clear(); },
+    };
+  }
+
+  function renderRefBadgeElement(entry, inMenu) {
+    var cls = 'git-ref';
+    if (entry.isHead) cls += ' is-head';
+    if (entry.isDetached) cls += ' is-detached';
+    if (entry.kind === 'tag') cls += ' is-tag';
+    else if (entry.kind === 'remote') cls += ' is-remote';
+    if (entry.syncedRemotes && entry.syncedRemotes.length) cls += ' is-synced';
+    var badge = el('span', cls);
+    if (entry.isHead) {
+      var hIcon = el('span', 'git-ref-icon is-head-icon');
+      hIcon.setAttribute('aria-hidden', 'true');
+      hIcon.innerHTML = icon('headPin');
+      badge.appendChild(hIcon);
+    } else if (entry.kind === 'remote') {
+      var rIcon = el('span', 'git-ref-icon is-remote-icon');
+      rIcon.setAttribute('aria-hidden', 'true');
+      rIcon.innerHTML = icon('remote');
+      badge.appendChild(rIcon);
+    }
+    badge.appendChild(el('span', 'git-ref-label', entry.name));
+    if (!inMenu && entry.syncedRemotes && entry.syncedRemotes.length) {
+      var sIcon = el('span', 'git-ref-icon is-sync-icon');
+      sIcon.setAttribute('aria-hidden', 'true');
+      sIcon.innerHTML = icon('remote');
+      badge.appendChild(sIcon);
+    }
+    if (inMenu && entry.syncedRemotes && entry.syncedRemotes.length) {
+      var sMeta = el('span', 'git-ref-sync-meta');
+      sMeta.innerHTML = icon('remote');
+      sMeta.appendChild(el('span', '', entry.syncedRemotes.join(', ')));
+      badge.appendChild(sMeta);
+    }
+    var tipParts = [];
+    if (entry.isDetached) tipParts.push('HEAD (分离头指针)');
+    else if (entry.isHead) tipParts.push('HEAD -> ' + entry.name);
+    else if (entry.kind === 'tag') tipParts.push('tag: ' + entry.name);
+    else tipParts.push(entry.name);
+    if (entry.syncedRemotes && entry.syncedRemotes.length) {
+      tipParts.push('已同步远端：' + entry.syncedRemotes.map(function (r) { return r + '/' + entry.name; }).join(', '));
+    }
+    if (entry.absorbedRemoteHeads && entry.absorbedRemoteHeads.length) {
+      tipParts.push('远端默认分支：' + entry.absorbedRemoteHeads.join(', '));
+    }
+    var tipText = tipParts.join(' · ');
+    badge.title = tipText;
+    badge.setAttribute('aria-label', tipText);
+    return badge;
+  }
+
+  function summarizeCommitRefs(refs, status) {
+    var summarizeOpts = { remotes: status && status.remotes, upstream: status && status.upstream };
+    if (window.GitGraphLayout && GitGraphLayout.summarizeRefs) {
+      return GitGraphLayout.summarizeRefs(refs || [], summarizeOpts);
+    }
+    return (refs || []).map(function (ref) {
+      var head = ref === 'HEAD' || ref.indexOf('HEAD -> ') === 0;
+      var detached = ref === 'HEAD';
+      return {
+        kind: detached ? 'detached-head' : ref.indexOf('tag: ') === 0 ? 'tag' : ref.indexOf('/') !== -1 ? 'remote' : 'local',
+        name: detached ? 'HEAD' : ref.replace(/^HEAD -> /, '').replace(/^tag: /, ''),
+        isHead: head,
+        isDetached: detached,
+        syncedRemotes: [],
+        absorbedRemoteHeads: [],
+        rawRefs: [ref],
+      };
+    });
+  }
+
+  function attachCommitBodyMarkdown(card, rest, isAlive) {
+    if (!rest) return null;
+    var messageDetails = el('details', 'git-commit-message');
+    if (isShortCommitMessage(rest)) messageDetails.open = true;
+    var summary = el('summary');
+    var previewSpan = el('span', 'git-message-preview', commitPreviewText(rest));
+    var expandSpan = el('span', 'git-message-expand', '展开说明');
+    var collapseSpan = el('span', 'git-message-collapse', '收起说明');
+    var rawToggle = button('原文', null, {
+      className: 'blk-btn-ghost blk-btn-small git-commit-raw-toggle',
+      title: '在 Markdown 排版与原始文本之间切换',
+    });
+    rawToggle.hidden = true;
+    summary.append(previewSpan, expandSpan, collapseSpan, rawToggle);
+
+    var rawPre = el('pre', 'git-commit-body', rest);
+    messageDetails.append(summary, rawPre);
+    card.appendChild(messageDetails);
+
+    if (!commitMarkdownFits(rest)) return null;
+    var parts = splitCommitBodyAndTrailers(rest);
+    var showRaw = false;
+    var mdNode = null;
+    rawToggle.addEventListener('click', function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (!mdNode) return;
+      showRaw = !showRaw;
+      mdNode.hidden = showRaw;
+      rawPre.hidden = !showRaw;
+      var lbl = rawToggle.querySelector('.blk-btn-label');
+      if (lbl) lbl.textContent = showRaw ? 'Markdown' : '原文';
+      else rawToggle.textContent = showRaw ? 'Markdown' : '原文';
+      rawToggle.setAttribute('aria-pressed', String(showRaw));
+    });
+
+    var applyMarkdown = function () {
+      if (!isAlive(messageDetails) || mdNode) return;
+      var box = el('div', 'git-commit-body git-commit-md fp-md-wrap');
+      if (!renderCommitMarkdownInto(box, parts.body, parts.trailers)) return;
+      mdNode = box;
+      rawPre.classList.add('is-raw');
+      rawPre.hidden = true;
+      messageDetails.classList.add('has-markdown');
+      messageDetails.insertBefore(mdNode, rawPre);
+      rawToggle.hidden = false;
+      rawToggle.setAttribute('aria-pressed', 'false');
+    };
+
+    return function () {
+      if (typeof window.markdownit === 'function' || (!parts.body && parts.trailers.length)) {
+        applyMarkdown();
+      } else {
+        ensureCommitMarkdownReady().then(function (ok) {
+          if (ok) applyMarkdown();
+        });
+      }
+    };
+  }
+
+  function createVersionPreviewHelpers(opts) {
+    function rootPath(rel) {
+      var r = opts.getRoot();
+      return String(r || '').replace(/\/$/, '') + '/' + String(rel || '').replace(/^\/+/, '');
+    }
+    function versionSource(version) {
+      var name = rootPath(version.path);
+      if (version.rev === 'WORKTREE') return Promise.resolve({ path: name, machine: opts.api.url('') });
+      var query = Object.assign({ rev: version.rev, file: version.path }, opts.getTarget());
+      return opts.c.get('/api/git/file', query).then(function (answer) {
+        if (answer.tooLarge) throw new Error('文件太大，无法预览（' + (answer.size / 1048576).toFixed(1) + ' MB）');
+        var info = Object.assign({}, answer, { absPath: name });
+        var token = window.Auth && Auth.wsTokenParam ? Auth.wsTokenParam() : '';
+        return {
+          info: info, name: name, content: info.content, language: info.language, versioned: true,
+          rawUrl: opts.c.url('/api/git/raw') + '?' + queryString(query) + (token ? '&' + token : ''),
+        };
+      });
+    }
+    function renderVersion(box, version) {
+      var missing = function () { box.replaceChildren(ui.emptyState('file', '这个版本里没有这个文件', '')); };
+      if (!version) { missing(); return; }
+      if (!window.FilePreview || !FilePreview.renderInto) {
+        box.replaceChildren(ui.emptyState('file', '预览不可用', ''));
+        return;
+      }
+      var asked = {};
+      box.__gitVersion = asked;
+      box.replaceChildren(ui.spinnerLine('读取文件'));
+      versionSource(version).then(function (source) {
+        if (box.__gitVersion === asked) return FilePreview.renderInto(box, source);
+        return null;
+      }).catch(function (err) {
+        if (box.__gitVersion !== asked) return;
+        if (err.message === 'not_in_revision') missing();
+        else box.replaceChildren(ui.errorBox(err));
+      });
+    }
+    return { rootPath: rootPath, versionSource: versionSource, renderVersion: renderVersion };
+  }
+
   var openGitBlocks = [];
+
+  function fileHistoryTitleParts(meta, st) {
+    var relOrFull = (meta && (meta.relPath || meta.filePath)) || '';
+    var clean = String(relOrFull).replace(/\/+$/, '');
+    var isDir = Boolean(meta && meta.isDirectory);
+    var leaf = clean
+      ? clean.split('/').filter(Boolean).pop()
+      : ((st && (st.repoName || String(st.root || '').split('/').filter(Boolean).pop())) || '目录');
+    var baseLeaf = isDir ? (leaf + '/') : leaf;
+    return {
+      clean: clean || String((st && st.root) || ''),
+      baseLeaf: baseLeaf,
+      base: baseLeaf + ' · 历史',
+    };
+  }
 
   function syncAllGitTitles() {
     var byServer = new Map();
@@ -502,32 +709,36 @@
       if (!st || !st.root) return;
       var list = byServer.get(entry.serverId);
       if (!list) { list = []; byServer.set(entry.serverId, list); }
-      list.push({ entry: entry, status: st, base: gitBaseLabel(st) });
+      if (entry.isFileMode) {
+        var meta = entry.getFileMeta ? entry.getFileMeta() : null;
+        var parts = fileHistoryTitleParts(meta, st);
+        list.push({ entry: entry, status: st, meta: meta, isFileMode: true, base: parts.base, baseLeaf: parts.baseLeaf, clean: parts.clean });
+      } else {
+        list.push({ entry: entry, status: st, isFileMode: false, base: gitBaseLabel(st) });
+      }
     });
 
     byServer.forEach(function (items) {
-      var counts = new Map();
-      items.forEach(function (item) {
-        counts.set(item.base, (counts.get(item.base) || 0) + 1);
-      });
-      var uniqueTitles = new Map();
-      items.forEach(function (item) {
-        if ((counts.get(item.base) || 0) <= 1) {
-          uniqueTitles.set(item, item.base);
-          return;
-        }
-        var peers = items.filter(function (other) { return other.base === item.base && other.status.root !== item.status.root; });
-        var suffix = '';
-        for (var d = 1; d <= 4; d++) {
-          var cand = ancestorSegments(item.status.root, d);
-          var collides = peers.some(function (p) { return ancestorSegments(p.status.root, d) === cand; });
-          suffix = cand;
-          if (!collides) break;
-        }
-        uniqueTitles.set(item, suffix ? item.base + ' · ' + suffix : item.base);
-      });
+      var repoItems = items.filter(function (i) { return !i.isFileMode; });
+      var fileItems = items.filter(function (i) { return i.isFileMode; });
 
-      items.forEach(function (item) {
+      var repoCounts = new Map();
+      repoItems.forEach(function (item) {
+        repoCounts.set(item.base, (repoCounts.get(item.base) || 0) + 1);
+      });
+      repoItems.forEach(function (item) {
+        var title = item.base;
+        if ((repoCounts.get(item.base) || 0) > 1) {
+          var peers = repoItems.filter(function (other) { return other.base === item.base && other.status.root !== item.status.root; });
+          var suffix = '';
+          for (var d = 1; d <= 4; d++) {
+            var cand = ancestorSegments(item.status.root, d);
+            var collides = peers.some(function (p) { return ancestorSegments(p.status.root, d) === cand; });
+            suffix = cand;
+            if (!collides) break;
+          }
+          if (suffix) title = item.base + ' · ' + suffix;
+        }
         var st = item.status;
         var branchLabel = st.detached ? '分离 HEAD' : (st.branch || '');
         var repoName = st.repoName || st.root.split('/').filter(Boolean).pop() || 'Git';
@@ -538,14 +749,1915 @@
         if (st.isWorktree && st.mainRoot) tipLines.push('主仓库：' + st.mainRoot);
         tipLines.push('路径：' + st.root);
         if (branchLabel) tipLines.push('分支：' + branchLabel);
-        item.entry.api.setTitle(uniqueTitles.get(item));
+        item.entry.api.setTitle(title);
         item.entry.api.setSubtitle(branchLabel);
+        if (typeof item.entry.api.setTooltip === 'function') item.entry.api.setTooltip(tipLines.join('\n'));
+      });
+
+      var fileCounts = new Map();
+      fileItems.forEach(function (item) {
+        fileCounts.set(item.base, (fileCounts.get(item.base) || 0) + 1);
+      });
+      fileItems.forEach(function (item) {
+        var title = item.base;
+        if ((fileCounts.get(item.base) || 0) > 1) {
+          var peers = fileItems.filter(function (other) { return other.base === item.base && other.clean !== item.clean; });
+          var suffix = '';
+          for (var d = 1; d <= 4; d++) {
+            var cand = ancestorSegments(item.clean, d);
+            var collides = peers.some(function (p) { return ancestorSegments(p.clean, d) === cand; });
+            suffix = cand;
+            if (!collides) break;
+          }
+          if (suffix) title = suffix + '/' + item.baseLeaf + ' · 历史';
+        }
+        var st = item.status;
+        var meta = item.meta || {};
+        var branchLabel = st.detached ? '分离 HEAD' : (st.branch || '');
+        var repoName = st.repoName || st.root.split('/').filter(Boolean).pop() || 'Git';
+        var subtitle = [repoName, branchLabel].filter(Boolean).join(' · ');
+        var tipLines = [
+          (meta.isDirectory ? '目录历史：' : '文件历史：') + (meta.filePath || item.clean),
+          '仓库：' + st.root,
+        ];
+        if (branchLabel) tipLines.push('分支：' + branchLabel);
+        item.entry.api.setTitle(title);
+        item.entry.api.setSubtitle(subtitle);
         if (typeof item.entry.api.setTooltip === 'function') item.entry.api.setTooltip(tipLines.join('\n'));
       });
     });
   }
 
+  function createFileHistoryBlock(api) {
+    var c = ui.client(api.serverId);
+    var filePath = api.params.filePath || api.params.path || '.';
+    var relPath = api.params.relPath || '';
+    var isDirectory = !!api.params.isDirectory;
+    var target = {
+      path: api.params.path || filePath,
+      file: relPath || undefined,
+      isDirectory: isDirectory ? '1' : '0',
+      paneId: api.params.paneId || undefined,
+    };
+    var PAGE_SIZE = 100;
+    var lru = createLruCache(48);
+
+    var root = el('div', 'git-block is-file-history');
+
+    // --- top bar ---
+    var bar = el('div', 'blk-toolbar git-bar');
+    var fileTrigger = el('button', 'blk-btn blk-btn-ghost git-ctx-trigger git-file-ctx');
+    fileTrigger.type = 'button';
+    var fileIco = el('span', 'git-file-ctx-ico');
+    fileIco.innerHTML = icon(isDirectory ? 'folder' : 'file');
+    var initParts = fileHistoryTitleParts({ filePath: filePath, relPath: relPath, isDirectory: isDirectory }, null);
+    var ctxName = el('strong', 'git-ctx-name', initParts.baseLeaf);
+    var ctxPath = el('span', 'git-ctx-path');
+    fileTrigger.append(fileIco, ctxName, ctxPath);
+    fileTrigger.title = '打开磁盘上的' + (isDirectory ? '目录' : '文件');
+    fileTrigger.addEventListener('click', function () {
+      if (window.FilePreview && FilePreview.openFile) {
+        FilePreview.openFile(currentDiskPath(), null);
+      }
+    });
+
+    var ctxSep = el('span', 'git-bar-sep');
+    ctxSep.setAttribute('aria-hidden', 'true');
+    ctxSep.hidden = true;
+    var branchBadge = el('span', 'blk-pill git-file-branch-pill');
+    branchBadge.hidden = true;
+
+    var refreshFailed = button('刷新失败', function () { load(true); }, {
+      icon: 'refresh',
+      className: 'blk-btn-ghost blk-btn-small git-refresh-failed',
+    });
+    refreshFailed.hidden = true;
+
+    var left = el('div', 'blk-row git-bar-left');
+    left.append(fileTrigger, ctxSep, branchBadge);
+
+    var activeTab = (!isDirectory && api.params.fileTab === 'blame') ? 'blame' : 'history';
+    var segmented = el('div', 'blk-segmented');
+    var historyTab = button('历史', function () { showFileTab('history'); }, {
+      icon: 'history',
+      className: activeTab === 'history' ? 'is-active' : '',
+    });
+    var blameTab = button('Blame', function () { showFileTab('blame'); }, {
+      icon: 'blame',
+      className: activeTab === 'blame' ? 'is-active' : '',
+    });
+    historyTab.setAttribute('aria-label', '历史');
+    blameTab.setAttribute('aria-label', 'Blame');
+    historyTab.setAttribute('aria-pressed', String(activeTab === 'history'));
+    blameTab.setAttribute('aria-pressed', String(activeTab === 'blame'));
+    segmented.append(historyTab, blameTab);
+    if (isDirectory) segmented.hidden = true;
+
+    var historyTools = el('div', 'git-history-tools');
+    historyTools.hidden = activeTab !== 'history';
+    var searchToggleBtn = iconButton('search', '搜索提交', function () { toggleLogSearch(); }, 'blk-btn-small git-search-toggle');
+    searchToggleBtn.setAttribute('aria-pressed', 'false');
+    var compareToggleBtn = iconButton('compare', '对比提交 A..B', function () { toggleCompareMode(); }, 'blk-btn-small git-compare-toggle');
+    compareToggleBtn.setAttribute('aria-pressed', 'false');
+    historyTools.append(searchToggleBtn, compareToggleBtn);
+
+    function openRepoGit() {
+      var repoRoot = (status && status.root) || (isDirectory ? filePath : String(filePath).replace(/\/[^/]+$/, '') || '/');
+      BlockHost.open('git', { path: repoRoot, paneId: target.paneId });
+    }
+
+    var openRepoBtn = button('仓库', openRepoGit, {
+      icon: 'git',
+      className: 'blk-btn-ghost blk-btn-small git-open-repo-btn',
+      title: '打开所在仓库的完整 Git 视图',
+    });
+    openRepoBtn.setAttribute('aria-label', '打开所在仓库 Git');
+    var refreshBtn = iconButton('refresh', '刷新', function () {
+      lru.clear();
+      load(true);
+    });
+
+    var right = el('div', 'blk-row git-bar-right');
+    right.append(segmented, historyTools, openRepoBtn, refreshBtn);
+    bar.append(left, refreshFailed, right);
+
+    var stateBox = el('div', 'git-state');
+    stateBox.appendChild(ui.spinnerLine('读取文件历史'));
+    var historyView = el('div', 'git-history git-file-history-view');
+    historyView.hidden = true;
+    var blameContainer = el('div', 'git-blame-host');
+    blameContainer.hidden = true;
+    root.append(bar, stateBox, historyView, blameContainer);
+
+    // --- resizable split ---
+    var historyWidth = Number(api.params.historyWidth) || 38;
+    var historyGrip = el('div', 'git-history-resizer');
+    historyGrip.tabIndex = 0;
+    historyGrip.setAttribute('role', 'separator');
+    historyGrip.setAttribute('aria-label', '历史列表宽度');
+    historyGrip.setAttribute('aria-orientation', 'vertical');
+    function resizeHistory(value, save) {
+      var width = historyView.clientWidth;
+      var min = width ? Math.max(20, 240 / width * 100) : 20;
+      var max = width ? Math.min(72, Math.max(min, (width - 336) / width * 100)) : 72;
+      historyWidth = Math.max(min, Math.min(max, value));
+      historyView.style.setProperty('--git-history-width', historyWidth + '%');
+      historyGrip.setAttribute('aria-valuemin', String(Math.round(min)));
+      historyGrip.setAttribute('aria-valuemax', String(Math.round(max)));
+      historyGrip.setAttribute('aria-valuenow', String(Math.round(historyWidth)));
+      if (save) api.setParams({ historyWidth: historyWidth });
+    }
+    resizeHistory(historyWidth, false);
+    var historyResize = window.ResizeObserver ? new ResizeObserver(function () {
+      if (historyView.clientWidth > 760) resizeHistory(historyWidth, false);
+    }) : null;
+    if (historyResize) historyResize.observe(historyView);
+    historyGrip.addEventListener('pointerdown', function (e) {
+      e.preventDefault();
+      historyGrip.setPointerCapture(e.pointerId);
+      historyView.classList.add('is-resizing');
+    });
+    historyGrip.addEventListener('pointermove', function (e) {
+      if (!historyGrip.hasPointerCapture(e.pointerId)) return;
+      var rect = historyView.getBoundingClientRect();
+      if (rect.width > 0) resizeHistory((e.clientX - rect.left) / rect.width * 100, false);
+    });
+    historyGrip.addEventListener('lostpointercapture', function () {
+      historyView.classList.remove('is-resizing');
+      resizeHistory(historyWidth, true);
+    });
+    historyGrip.addEventListener('keydown', function (e) {
+      if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight' && e.key !== 'Home') return;
+      e.preventDefault();
+      resizeHistory(e.key === 'Home' ? 38 : historyWidth + (e.key === 'ArrowLeft' ? -2 : 2), true);
+    });
+
+    // --- mobile & diff preferences ---
+    function isMobileMode() {
+      if (window.MobileUI && typeof window.MobileUI.isMobile === 'function') {
+        return Boolean(window.MobileUI.isMobile());
+      }
+      return (window.innerWidth || 1280) < 768;
+    }
+    function effectiveDiffLayout() {
+      return isMobileMode() ? 'unified' : diffLayout;
+    }
+
+    var diffLayout = api.params.diffLayout === 'split' ? 'split' : 'unified';
+    var wrapDiff = api.params.wrapDiff !== false;
+    var mobileWrapDiff = true;
+    var viewMode = 'diff';
+    var viewSide = 'after';
+    var diffAskedFor = null;
+
+    var mobileDetailOpen = false;
+    var mobileDetailPushed = false;
+    var mobileDetailLabel = '返回列表';
+    var MOBILE_DETAIL_BACK_ID = 'git-mobile-detail:' + api.id;
+    var lastMobileMode = isMobileMode();
+
+    function canUseDetailBackStack() {
+      if (!isMobileMode() || !root || !root.isConnected) return false;
+      if (root.closest && root.closest('[hidden], [data-fp-parked], .fp-dock-mobile-drawer-closing')) return false;
+      if (api && typeof api.isVisible === 'function' && !api.isVisible()) return false;
+      if (window.FilePreview && typeof window.FilePreview.isMobileDrawerOpen === 'function') {
+        var dockEl = root.closest ? root.closest('.fp-dock') : null;
+        if (dockEl && !window.FilePreview.isMobileDrawerOpen()) return false;
+      }
+      return true;
+    }
+
+    function clearDetailBackStack(removeOpts) {
+      var bs = window.AnymuxBackStack;
+      if (bs && typeof bs.remove === 'function' && mobileDetailPushed) {
+        mobileDetailPushed = false;
+        bs.remove(MOBILE_DETAIL_BACK_ID, removeOpts);
+      } else {
+        mobileDetailPushed = false;
+      }
+    }
+
+    function syncMobileBackStack() {
+      var bs = window.AnymuxBackStack;
+      if (!canUseDetailBackStack() || !mobileDetailOpen) {
+        clearDetailBackStack({ fromPopstate: false });
+        return;
+      }
+      if (!bs || typeof bs.push !== 'function') return;
+      if (!bs.has || !bs.has(MOBILE_DETAIL_BACK_ID)) {
+        mobileDetailPushed = Boolean(bs.push({
+          id: MOBILE_DETAIL_BACK_ID,
+          level: 1,
+          label: mobileDetailLabel || '返回列表',
+          onBack: function () { closeMobileDetail({ fromPopstate: true }); },
+        }));
+      } else {
+        mobileDetailPushed = true;
+      }
+    }
+
+    function closeMobileDetail(opts) {
+      mobileDetailOpen = false;
+      root.classList.remove('is-mobile-detail-open');
+      var removeOpts = { fromPopstate: Boolean(opts && opts.fromPopstate) };
+      if (opts && opts.syncHistory === false) removeOpts.syncHistory = false;
+      clearDetailBackStack(removeOpts);
+    }
+
+    function openMobileDetail(label) {
+      if (!isMobileMode()) return;
+      mobileDetailOpen = true;
+      mobileDetailLabel = label || '返回列表';
+      root.classList.add('is-mobile-master-detail', 'is-mobile-detail-open');
+      syncMobileBackStack();
+    }
+
+    function makeMobileBackButton(label) {
+      var btn = button(label || '返回列表', function () { closeMobileDetail(); }, {
+        icon: 'chevron-left',
+        className: 'blk-btn-ghost blk-btn-small git-mobile-back-btn',
+      });
+      btn.setAttribute('aria-label', label || '返回列表');
+      return btn;
+    }
+
+    function buildMobileDetailBar(titleText) {
+      var mBar = el('div', 'git-mobile-detail-bar');
+      mBar.appendChild(makeMobileBackButton('返回列表'));
+      if (titleText) {
+        var titleEl = el('span', 'git-mobile-detail-title', titleText);
+        titleEl.title = titleText;
+        mBar.appendChild(titleEl);
+      }
+      return mBar;
+    }
+
+    function wrapToggle() {
+      var toggle = button('自动换行', function () {
+        if (isMobileMode()) {
+          mobileWrapDiff = !mobileWrapDiff;
+          root.classList.toggle('is-wrap-diff', mobileWrapDiff);
+          root.querySelectorAll('.git-wrap-toggle').forEach(function (b) { b.setAttribute('aria-pressed', String(mobileWrapDiff)); });
+          return;
+        }
+        wrapDiff = !wrapDiff;
+        root.classList.toggle('is-wrap-diff', wrapDiff);
+        root.querySelectorAll('.git-wrap-toggle').forEach(function (b) { b.setAttribute('aria-pressed', String(wrapDiff)); });
+        api.setParams({ wrapDiff: wrapDiff });
+      }, { className: 'blk-btn-ghost blk-btn-small git-wrap-toggle' });
+      toggle.setAttribute('aria-pressed', String(isMobileMode() ? mobileWrapDiff : wrapDiff));
+      return toggle;
+    }
+
+    function layoutToggle(rerender) {
+      var box = el('div', 'blk-segmented git-layout-switch');
+      box.setAttribute('aria-label', '差异排版');
+      var unifiedBtn = iconButton('diffUnified', '统一视图', function () {
+        if (diffLayout === 'unified') return;
+        diffLayout = 'unified';
+        api.setParams({ diffLayout: 'unified' });
+        if (rerender) rerender();
+      }, 'blk-btn-small' + (diffLayout === 'unified' ? ' is-active' : ''));
+      unifiedBtn.setAttribute('aria-pressed', String(diffLayout === 'unified'));
+      var splitBtn = iconButton('diffSplit', '分栏对比视图', function () {
+        if (diffLayout === 'split') return;
+        diffLayout = 'split';
+        api.setParams({ diffLayout: 'split' });
+        if (rerender) rerender();
+      }, 'blk-btn-small' + (diffLayout === 'split' ? ' is-active' : ''));
+      splitBtn.setAttribute('aria-pressed', String(diffLayout === 'split'));
+      box.append(unifiedBtn, splitBtn);
+      return box;
+    }
+
+    var status = null;
+    var disposed = false;
+    var loading = null;
+    var writes = 0;
+    var loadedCommits = [];
+    var hasMore = false;
+    var nextSkip = 0;
+    var historySig = '';
+    var historySearchOpen = false;
+    var historyFilterText = '';
+    var historyServerSearch = '';
+    var compareMode = false;
+    var compareBase = null; // { hash, filePath }
+    var compareHead = null; // { hash, filePath }
+    var activeDetailKey = null; // 'worktree' | 'commit:<hash>' | 'compare'
+    var pendingCommit = api.params.commit || null;
+    var navDebounceTimer = null;
+    var cancelLazyDiffs = null;
+    var blameState = { rev: null, file: null, label: '', targetLine: null, stack: [] };
+    var blameViewInstance = null;
+    var blameLoadedKey = '';
+    var blameAsked = null;
+
+    var versionHelpers = createVersionPreviewHelpers({
+      c: c,
+      api: api,
+      getRoot: function () { return (status && status.root) || target.path; },
+      getTarget: function () { return { path: (status && status.root) || target.path, paneId: target.paneId }; },
+    });
+
+    function currentDiskPath() {
+      if (status && status.root) {
+        return relPath ? versionHelpers.rootPath(relPath) : status.root;
+      }
+      return filePath;
+    }
+
+    function stopLazyDiffs() {
+      if (cancelLazyDiffs) cancelLazyDiffs();
+      cancelLazyDiffs = null;
+    }
+
+    function modeFor(binary, key) {
+      return binary && viewMode === 'diff' && diffAskedFor !== key ? 'preview' : viewMode;
+    }
+
+    function sideFor(versions) {
+      return versions[viewSide] ? viewSide : (versions.after ? 'after' : 'before');
+    }
+
+    function viewSwitch(versions, mode, side, key, rerender, labels) {
+      var box = el('div', 'git-view-switch');
+      var modes = el('div', 'blk-segmented');
+      modes.setAttribute('aria-label', '显示方式');
+      [['diff', '差异'], ['preview', '预览']].forEach(function (pair) {
+        modes.appendChild(button(pair[1], function () {
+          viewMode = pair[0];
+          diffAskedFor = pair[0] === 'diff' ? key : null;
+          rerender();
+        }, { className: mode === pair[0] ? 'is-active' : '', title: pair[0] === 'diff' ? '按行查看改动' : '按文件预览渲染该版本' }));
+      });
+      box.appendChild(modes);
+      if (mode === 'diff') {
+        box.appendChild(layoutToggle(rerender));
+        box.appendChild(wrapToggle());
+      }
+      if (mode === 'preview') {
+        var sides = el('div', 'blk-segmented');
+        sides.setAttribute('aria-label', '版本');
+        var beforeLabel = (labels && labels.before) || '改动前';
+        var afterLabel = (labels && labels.after) || '改动后';
+        [['before', beforeLabel], ['after', afterLabel]].forEach(function (pair) {
+          var b = button(pair[1], function () { viewSide = pair[0]; rerender(); }, { className: side === pair[0] ? 'is-active' : '' });
+          b.disabled = !versions[pair[0]];
+          if (b.disabled) b.title = pair[0] === 'before' ? '此版本中不存在该文件' : '该版本已删除此文件';
+          sides.appendChild(b);
+        });
+        box.appendChild(sides);
+      }
+      return box;
+    }
+
+    var failures = {};
+    function refreshFailedFor(kind, err) {
+      if (err) failures[kind] = errorText(err);
+      else delete failures[kind];
+      var reasons = Object.keys(failures).map(function (k) { return failures[k]; });
+      refreshFailed.hidden = reasons.length === 0;
+      refreshFailed.title = reasons.length ? '刷新失败，显示的是上次的内容：' + reasons.join('；') + '\n点击重试' : '';
+      refreshFailed.setAttribute('aria-label', refreshFailed.title);
+    }
+
+    var blockEntry = {
+      api: api,
+      serverId: api.serverId,
+      isFileMode: true,
+      getStatus: function () { return status; },
+      getFileMeta: function () {
+        return {
+          filePath: currentDiskPath(),
+          relPath: relPath,
+          isDirectory: isDirectory,
+          repoName: status && status.repoName,
+          root: status && status.root,
+        };
+      },
+    };
+    openGitBlocks.push(blockEntry);
+    syncAllGitTitles();
+
+    function syncMobileLayout() {
+      var mobile = isMobileMode();
+      root.classList.toggle('is-mobile-master-detail', mobile);
+      root.classList.toggle('is-wrap-diff', mobile ? mobileWrapDiff : wrapDiff);
+      if (!mobile && mobileDetailOpen) {
+        closeMobileDetail({ fromPopstate: false });
+      } else {
+        root.classList.toggle('is-mobile-detail-open', mobile && mobileDetailOpen);
+        if (mobile && mobileDetailOpen) syncMobileBackStack();
+      }
+      if (mobile !== lastMobileMode) {
+        lastMobileMode = mobile;
+      }
+    }
+    syncMobileLayout();
+    window.addEventListener('resize', syncMobileLayout);
+    window.addEventListener('anymux:mobile-viewport-changed', syncMobileLayout);
+
+    function renderFileContextBar() {
+      var meta = blockEntry.getFileMeta();
+      var parts = fileHistoryTitleParts(meta, status);
+      fileIco.innerHTML = icon(isDirectory ? 'folder' : 'file');
+      ctxName.textContent = parts.baseLeaf;
+      var dirSeg = '';
+      if (relPath && relPath.indexOf('/') !== -1) {
+        dirSeg = relPath.slice(0, relPath.lastIndexOf('/'));
+      } else if (status && status.repoName) {
+        dirSeg = status.repoName;
+      }
+      ctxPath.textContent = dirSeg;
+      ctxPath.title = currentDiskPath();
+      fileTrigger.title = currentDiskPath() + '\n点击在文件预览中打开';
+      if (status && (status.branch || status.detached)) {
+        branchBadge.textContent = status.detached ? '分离 HEAD' : status.branch;
+        branchBadge.hidden = false;
+        ctxSep.hidden = false;
+      } else {
+        branchBadge.hidden = true;
+        ctxSep.hidden = true;
+      }
+    }
+
+    function syncControls() {
+      historyTools.hidden = activeTab !== 'history';
+      segmented.hidden = isDirectory;
+      blameTab.disabled = !status || isDirectory;
+      searchToggleBtn.setAttribute('aria-pressed', String(historySearchOpen));
+      searchToggleBtn.classList.toggle('is-active', historySearchOpen);
+      compareToggleBtn.setAttribute('aria-pressed', String(compareMode));
+      compareToggleBtn.classList.toggle('is-active', compareMode);
+    }
+
+    function toggleLogSearch() {
+      historySearchOpen = !historySearchOpen;
+      if (!historySearchOpen) {
+        historyFilterText = '';
+        var hadServer = !!historyServerSearch;
+        historyServerSearch = '';
+        syncControls();
+        if (hadServer) {
+          historySig = '';
+          load(true);
+        } else if (status) {
+          renderFileHistory(true);
+        }
+        return;
+      }
+      syncControls();
+      if (status) renderFileHistory(true);
+      var inp = historyView.querySelector('.git-log-search-input');
+      if (inp) inp.focus();
+    }
+
+    function toggleCompareMode() {
+      compareMode = !compareMode;
+      if (!compareMode) {
+        compareBase = null;
+        compareHead = null;
+        if (activeDetailKey === 'compare') activeDetailKey = null;
+      }
+      syncControls();
+      if (status) renderFileHistory(true);
+    }
+
+    function defaultBlameRev() {
+      if (status && status.worktreeChange && status.worktreeChange.worktree === 'D') return 'HEAD';
+      return 'WORKTREE';
+    }
+
+    function disposeBlameView() {
+      if (blameViewInstance) {
+        blameViewInstance.dispose();
+        blameViewInstance = null;
+      }
+    }
+
+    function showFileTab(which) {
+      if (isDirectory && which === 'blame') return;
+      activeTab = which;
+      historyTab.classList.toggle('is-active', which === 'history');
+      blameTab.classList.toggle('is-active', which === 'blame');
+      historyTab.setAttribute('aria-pressed', String(which === 'history'));
+      blameTab.setAttribute('aria-pressed', String(which === 'blame'));
+      api.setParams({ fileTab: which });
+      syncControls();
+      if (!status) return;
+      if (which === 'blame') {
+        stateBox.hidden = true;
+        historyView.hidden = true;
+        blameContainer.hidden = false;
+        if (!blameState.rev) {
+          blameState = { rev: defaultBlameRev(), file: relPath, label: '', targetLine: null, stack: [] };
+        }
+        var targetKey = blameState.rev + '\u0000' + (blameState.file || relPath);
+        if (!blameViewInstance || blameLoadedKey !== targetKey) {
+          loadBlame();
+        }
+        return;
+      }
+      blameContainer.hidden = true;
+      syncHistoryOrEmptyState();
+      if (!historyView.hidden && !historyView.querySelector('.git-log')) {
+        renderFileHistory(false);
+      }
+    }
+
+    function loadBlame() {
+      if (disposed || !status || isDirectory) return Promise.resolve();
+      var targetFile = blameState.file || relPath;
+      var targetRev = blameState.rev || defaultBlameRev();
+      var reqKey = targetRev + '\u0000' + targetFile;
+      var cacheKey = 'blame:' + reqKey;
+      var asked = {};
+      blameAsked = asked;
+
+      function renderPayload(res) {
+        if (disposed || blameAsked !== asked) return;
+        blameLoadedKey = reqKey;
+        disposeBlameView();
+        if (!res.tracked) {
+          var msg = res.ignored ? '该文件已被 .gitignore 忽略' : '该文件尚未被 Git 跟踪';
+          var box = ui.emptyState('blame', msg, '没有可供逐行 Blame 的提交记录。');
+          box.appendChild(button('打开所在仓库 Git', openRepoGit, { icon: 'git', className: 'blk-btn-small' }));
+          blameContainer.replaceChildren(box);
+          return;
+        }
+        if (res.binary) {
+          var binBox = ui.emptyState('blame', '二进制文件不支持逐行 Blame', '可在历史标签页切换到“预览”查看文件版本。');
+          binBox.appendChild(button('返回历史', function () { showFileTab('history'); }, { icon: 'history', className: 'blk-btn-small' }));
+          blameContainer.replaceChildren(binBox);
+          return;
+        }
+        if (res.tooLarge) {
+          var bigBox = ui.emptyState('blame', '文件超过 Blame 体积上限', '为保持页面响应流畅，超过 1.5 MB 的文件跳过逐行 Blame。');
+          bigBox.appendChild(button('打开原文件', function () {
+            if (window.FilePreview) FilePreview.openFile(currentDiskPath(), null);
+          }, { icon: 'file', className: 'blk-btn-small' }));
+          blameContainer.replaceChildren(bigBox);
+          return;
+        }
+        if (!window.GitBlameView || typeof window.GitBlameView.createBlameView !== 'function') {
+          blameContainer.replaceChildren(ui.errorBox(new Error('Blame 视图组件未加载')));
+          return;
+        }
+        blameViewInstance = window.GitBlameView.createBlameView(blameContainer, {
+          data: res,
+          currentFile: relPath,
+          revLabel: blameState.label,
+          canGoBack: blameState.stack.length > 0,
+          targetLine: blameState.targetLine,
+          onBack: function () {
+            if (!blameState.stack.length) return;
+            var prev = blameState.stack.pop();
+            blameState.rev = prev.rev;
+            blameState.file = prev.file;
+            blameState.label = prev.label;
+            blameState.targetLine = prev.targetLine || null;
+            loadBlame();
+          },
+          onResetToLatest: function () {
+            blameState = { rev: defaultBlameRev(), file: relPath, label: '', targetLine: null, stack: [] };
+            loadBlame();
+          },
+          onOpenCommit: function (commit) {
+            if (!commit || !commit.hash || commit.uncommitted) return;
+            openCommitFromBlame(commit);
+          },
+          onBlamePrevious: function (prevReq) {
+            if (!prevReq || !prevReq.rev) return;
+            blameState.stack.push({
+              rev: targetRev,
+              file: targetFile,
+              label: blameState.label,
+              targetLine: blameState.targetLine,
+            });
+            blameState.rev = prevReq.rev;
+            blameState.file = prevReq.file || targetFile;
+            blameState.label = prevReq.rev.slice(0, 8);
+            blameState.targetLine = prevReq.line || null;
+            loadBlame();
+          },
+          onOpenFile: function () {
+            if (window.FilePreview) FilePreview.openFile(currentDiskPath(), null);
+          },
+        });
+      }
+
+      var cached = lru.get(cacheKey);
+      if (cached) {
+        renderPayload(cached);
+        return Promise.resolve();
+      }
+      disposeBlameView();
+      blameContainer.replaceChildren(ui.spinnerLine('读取 Blame 历史'));
+      return c.get('/api/git/blame', {
+        path: status.root,
+        file: targetFile,
+        rev: targetRev,
+        paneId: target.paneId,
+      }).then(function (res) {
+        if (disposed || blameAsked !== asked) return;
+        refreshFailedFor('blame', null);
+        if (res && res.tracked && !res.binary && !res.tooLarge) {
+          lru.set(cacheKey, res);
+        }
+        renderPayload(res);
+      }).catch(function (err) {
+        if (disposed || blameAsked !== asked) return;
+        if (blameViewInstance) {
+          refreshFailedFor('blame', err);
+          return;
+        }
+        var box = ui.errorBox(err);
+        box.appendChild(button('重试', function () { loadBlame(); }, { icon: 'refresh', className: 'blk-btn-small' }));
+        blameContainer.replaceChildren(box);
+      });
+    }
+
+    var timelineRows = [];
+    var activeDetailEl = null;
+
+    function markTimelineSelection(selectorFn) {
+      timelineRows.forEach(function (rowEl) {
+        var on = !!selectorFn(rowEl);
+        rowEl.classList.toggle('is-active', on);
+        rowEl.setAttribute('aria-selected', String(on));
+      });
+    }
+
+    function openCommitFromBlame(commit) {
+      showFileTab('history');
+      var existing = loadedCommits.find(function (cItem) { return cItem.hash === commit.hash; });
+      if (existing) {
+        var rowEl = timelineRows.find(function (r) { return r.dataset.hash === existing.hash; }) || null;
+        if (rowEl && typeof rowEl.scrollIntoView === 'function') rowEl.scrollIntoView({ block: 'nearest' });
+        openFileCommit(existing, rowEl, { openDetail: isMobileMode() });
+        return;
+      }
+      var synthetic = {
+        hash: commit.hash,
+        short: commit.short || commit.hash.slice(0, 8),
+        author: commit.author || '',
+        date: commit.relativeDate || '',
+        subject: commit.summary || '',
+        refs: [],
+        parents: [],
+        fileStatus: 'M',
+        filePath: commit.filename || relPath,
+        previousPath: null,
+      };
+      openFileCommit(synthetic, null, { openDetail: isMobileMode() });
+    }
+
+    function openWorktreeDetail(opts) {
+      if (!activeDetailEl || !status || !status.worktreeChange) return;
+      if (opts && opts.openDetail) openMobileDetail('返回列表');
+      activeDetailKey = 'worktree';
+      markTimelineSelection(function (r) { return r.dataset.worktree === '1'; });
+      stopLazyDiffs();
+      var detail = activeDetailEl;
+      var asked = {};
+      detail.__commit = asked;
+      detail.__openCommit = null;
+      disposePreviews(detail);
+
+      var wc = status.worktreeChange;
+      var stagedSide = (opts && opts.staged != null) ? !!opts.staged : (!wc.unstaged && !!wc.staged);
+      var mobileTitle = '当前未提交改动 · ' + (stagedSide ? '已暂存' : (wc.untracked ? '未跟踪' : '工作区'));
+      detail.replaceChildren(buildMobileDetailBar(mobileTitle), ui.spinnerLine('读取未提交改动'));
+
+      var query = {
+        path: status.root,
+        file: wc.path,
+        staged: stagedSide ? '1' : '0',
+        untracked: !stagedSide && wc.untracked ? '1' : '0',
+        paneId: target.paneId,
+      };
+
+      function renderWorktreeData(data) {
+        if (disposed || detail.__commit !== asked) return;
+        var card = el('header', 'git-commit-card');
+        var heading = el('h3', '', '当前未提交改动');
+        card.appendChild(heading);
+
+        var metaRow = el('div', 'git-commit-meta');
+        metaRow.appendChild(el('span', 'blk-pill', stagedSide ? '已暂存' : (wc.untracked ? '未跟踪' : '工作区')));
+        if (wc.staged && wc.unstaged) {
+          var sideSeg = el('div', 'blk-segmented');
+          [['工作区', false], ['已暂存', true]].forEach(function (pair) {
+            sideSeg.appendChild(button(pair[0], function () {
+              openWorktreeDetail({ openDetail: false, staged: pair[1] });
+            }, { className: (stagedSide === pair[1] ? 'is-active ' : '') + 'blk-btn-small' }));
+          });
+          metaRow.appendChild(sideSeg);
+        }
+        if (!wc.untracked) {
+          metaRow.appendChild(button('Blame', function () {
+            blameState = { rev: defaultBlameRev(), file: relPath, label: '工作区', targetLine: null, stack: [] };
+            showFileTab('blame');
+          }, { icon: 'blame', className: 'blk-btn-ghost blk-btn-small' }));
+        }
+        metaRow.appendChild(button('在仓库 Git 中处理', openRepoGit, { icon: 'git', className: 'blk-btn-ghost blk-btn-small' }));
+        metaRow.appendChild(iconButton('file', '打开磁盘上的这个文件', function () {
+          if (window.FilePreview) FilePreview.openFile(currentDiskPath(), null);
+        }));
+        card.appendChild(metaRow);
+
+        var fileKey = 'worktree:' + wc.path + ':' + (stagedSide ? '1' : '0');
+        var versions = stagedSide
+          ? {
+              before: wc.index === 'A' ? null : { rev: 'HEAD', path: wc.from || wc.path },
+              after: wc.index === 'D' ? null : { rev: 'INDEX', path: wc.path },
+            }
+          : {
+              before: wc.untracked ? null : { rev: 'INDEX', path: wc.path },
+              after: wc.worktree === 'D' ? null : { rev: 'WORKTREE', path: wc.path },
+            };
+        var mode = modeFor(isBinaryDiff(data.diff), fileKey);
+        var side = sideFor(versions);
+
+        var barEl = el('div', 'git-commit-file-bar' + (mode === 'diff' ? ' is-diff' : ''));
+        var parts = splitPath(wc.path);
+        var title = el('div', 'git-diff-title');
+        title.appendChild(el('strong', '', parts.name));
+        if (parts.dir) title.appendChild(el('span', 'blk-muted', parts.dir.replace(/\/$/, '')));
+        barEl.append(title, viewSwitch(versions, mode, side, fileKey, function () {
+          renderWorktreeData(data);
+        }));
+
+        var bodyWrap = el('div', 'git-commit-diffs');
+        if (mode === 'preview') {
+          var bodyBox = el('div', 'git-preview');
+          bodyWrap.append(barEl, bodyBox);
+          detail.replaceChildren(buildMobileDetailBar(mobileTitle), card, bodyWrap);
+          versionHelpers.renderVersion(bodyBox, versions[side]);
+        } else {
+          var diffBox = el('div', 'git-commit-file-diff');
+          bodyWrap.append(barEl, diffBox);
+          detail.replaceChildren(buildMobileDetailBar(mobileTitle), card, bodyWrap);
+          ui.renderDiffInto(diffBox, data.diff, {
+            fileHeaders: false,
+            fileName: wc.path,
+            layout: effectiveDiffLayout(),
+            emptyTitle: '没有文本差异',
+            emptyText: '可能是二进制文件，或工作区与暂存区一致。',
+          });
+        }
+        detail.scrollTop = 0;
+      }
+
+      c.get('/api/git/diff', query).then(renderWorktreeData).catch(function (err) {
+        if (!disposed && detail.__commit === asked) {
+          detail.replaceChildren(buildMobileDetailBar(mobileTitle), ui.errorBox(err));
+        }
+      });
+    }
+
+    function openFileCommit(commit, lineEl, opts) {
+      if (!activeDetailEl || !status) return;
+      if (isDirectory) {
+        openFullCommitFiles(commit, opts);
+        return;
+      }
+      if (opts && opts.openDetail) openMobileDetail('返回列表');
+      activeDetailKey = 'commit:' + commit.hash;
+      markTimelineSelection(function (r) {
+        return lineEl ? r === lineEl : r.dataset.hash === commit.hash;
+      });
+      stopLazyDiffs();
+      var detail = activeDetailEl;
+      var asked = {};
+      detail.__commit = asked;
+      detail.__openCommit = commit.hash;
+      disposePreviews(detail);
+
+      var commitFilePath = commit.filePath || relPath;
+      var fromPath = commit.previousPath || null;
+      var commitTitle = (commit.short ? commit.short + ' ' : '') + (commit.subject || '');
+      var cacheKey = 'show:' + commit.hash + ':' + commitFilePath + ':' + (fromPath || '');
+
+      function renderCommitResponse(res) {
+        if (disposed || detail.__commit !== asked) return;
+        var header = (res && res.header) || {};
+        var fullMsg = String(header.message || commit.subject || '').trim();
+        var msgLines = fullMsg ? fullMsg.split('\n') : [];
+        var subject = msgLines[0] || commit.subject || '';
+        var rest = msgLines.slice(1).join('\n').trim();
+
+        var card = el('header', 'git-commit-card');
+        var heading = el('h3');
+        renderCommitSubject(heading, subject);
+        card.appendChild(heading);
+
+        var metaRow = el('div', 'git-commit-meta');
+        metaRow.appendChild(el('span', '', header.author || commit.author || ''));
+        metaRow.appendChild(el('span', 'blk-muted', header.date || commit.date || ''));
+        var hashBtn = button(commit.short || commit.hash.slice(0, 7), function () {
+          if (navigator.clipboard) navigator.clipboard.writeText(commit.hash).then(function () { toast('已复制 ' + commit.hash); });
+        }, { icon: 'copy', className: 'blk-btn-ghost blk-btn-small git-hash-btn', title: '复制完整哈希' });
+        metaRow.appendChild(hashBtn);
+
+        var idx = loadedCommits.findIndex(function (cItem) { return cItem.hash === commit.hash; });
+        var olderCommit = idx >= 0 && idx + 1 < loadedCommits.length ? loadedCommits[idx + 1] : null;
+        var newerCommit = idx > 0 ? loadedCommits[idx - 1] : null;
+
+        var stepGroup = el('div', 'git-file-step-btns');
+        var prevVerBtn = button('上一版', function () {
+          if (!olderCommit) return;
+          var r = timelineRows.find(function (n) { return n.dataset.hash === olderCommit.hash; }) || null;
+          if (r && typeof r.scrollIntoView === 'function') r.scrollIntoView({ block: 'nearest' });
+          openFileCommit(olderCommit, r, { openDetail: false });
+        }, { icon: 'chevronLeft', className: 'blk-btn-ghost blk-btn-small', title: '上一版（更早的提交）' });
+        prevVerBtn.disabled = !olderCommit;
+
+        var nextVerBtn = button('下一版', function () {
+          if (!newerCommit) return;
+          var r = timelineRows.find(function (n) { return n.dataset.hash === newerCommit.hash; }) || null;
+          if (r && typeof r.scrollIntoView === 'function') r.scrollIntoView({ block: 'nearest' });
+          openFileCommit(newerCommit, r, { openDetail: false });
+        }, { icon: 'chevronRight', className: 'blk-btn-ghost blk-btn-small', title: '下一版（更新的提交）' });
+        nextVerBtn.disabled = !newerCommit;
+        stepGroup.append(prevVerBtn, nextVerBtn);
+        metaRow.appendChild(stepGroup);
+
+        if (commit.fileStatus !== 'D') {
+          metaRow.appendChild(button('Blame', function () {
+            blameState = {
+              rev: commit.hash,
+              file: commitFilePath,
+              label: (commit.short || commit.hash.slice(0, 7)) + (subject ? ' · ' + subject : ''),
+              targetLine: null,
+              stack: [],
+            };
+            showFileTab('blame');
+          }, { icon: 'blame', className: 'blk-btn-ghost blk-btn-small git-file-blame-btn', title: '查看此提交版本的逐行 Blame' }));
+        }
+
+        metaRow.appendChild(button('全部文件', function () {
+          openFullCommitFiles(commit, { openDetail: false, returnToSingle: true });
+        }, { icon: 'folder', className: 'blk-btn-ghost blk-btn-small git-file-all-files-btn', title: '查看此提交改动的所有文件' }));
+
+        metaRow.appendChild(iconButton('file', '打开磁盘上的这个文件', function () {
+          if (window.FilePreview) FilePreview.openFile(currentDiskPath(), null);
+        }));
+        card.appendChild(metaRow);
+
+        var startMd = attachCommitBodyMarkdown(card, rest, function (node) {
+          return !disposed && detail.__commit === asked && detail.contains(node);
+        });
+
+        var diffText = (res && res.diff) || '';
+        var fileKey = 'commit:' + commit.hash + ':' + commitFilePath;
+        var binary = isBinaryDiff(diffText);
+        var mode = modeFor(binary, fileKey);
+        var versions = {
+          before: commit.fileStatus === 'A' ? null : { rev: commit.hash + '^', path: fromPath || commitFilePath },
+          after: commit.fileStatus === 'D' ? null : { rev: commit.hash, path: commitFilePath },
+        };
+        var side = sideFor(versions);
+
+        var barEl = el('div', 'git-commit-file-bar' + (mode === 'diff' ? ' is-diff' : ''));
+        var parts = splitPath(commitFilePath);
+        var title = el('div', 'git-diff-title');
+        title.appendChild(el('strong', '', parts.name));
+        if (fromPath && fromPath !== commitFilePath) {
+          title.appendChild(el('span', 'blk-muted', fromPath + ' → ' + commitFilePath));
+        } else if (parts.dir) {
+          title.appendChild(el('span', 'blk-muted', parts.dir.replace(/\/$/, '')));
+        }
+        barEl.append(title, viewSwitch(versions, mode, side, fileKey, function () {
+          renderCommitResponse(res);
+        }));
+
+        var resolvedMobileTitle = ((commit.short ? commit.short + ' ' : '') + subject).trim();
+        var bodyWrap = el('div', 'git-commit-diffs');
+        if (mode === 'preview') {
+          var preview = el('div', 'git-preview');
+          bodyWrap.append(barEl, preview);
+          detail.replaceChildren(buildMobileDetailBar(resolvedMobileTitle), card, bodyWrap);
+          versionHelpers.renderVersion(preview, versions[side]);
+        } else {
+          var diffEl = el('div', 'git-commit-file-diff');
+          bodyWrap.append(barEl, diffEl);
+          detail.replaceChildren(buildMobileDetailBar(resolvedMobileTitle), card, bodyWrap);
+          ui.renderDiffInto(diffEl, diffText, {
+            fileHeaders: false,
+            fileName: commitFilePath,
+            layout: effectiveDiffLayout(),
+            emptyTitle: '没有文本差异',
+            emptyText: binary ? '这是二进制文件，切到“预览”查看。' : '只改了文件名或权限。',
+          });
+        }
+        if (startMd) startMd();
+        detail.scrollTop = 0;
+      }
+
+      var cached = lru.get(cacheKey);
+      if (cached) {
+        renderCommitResponse(cached);
+        return;
+      }
+      detail.replaceChildren(buildMobileDetailBar(commitTitle.trim()), ui.spinnerLine('读取提交'));
+      c.get('/api/git/show-file', {
+        path: status.root,
+        commit: commit.hash,
+        file: commitFilePath,
+        from: fromPath || undefined,
+        meta: '1',
+        paneId: target.paneId,
+      }).then(function (res) {
+        if (disposed || detail.__commit !== asked) return;
+        lru.set(cacheKey, res);
+        renderCommitResponse(res);
+      }).catch(function (err) {
+        if (!disposed && detail.__commit === asked) {
+          detail.replaceChildren(buildMobileDetailBar(commitTitle.trim()), ui.errorBox(err));
+        }
+      });
+    }
+
+    function openFullCommitFiles(commit, opts) {
+      if (!activeDetailEl || !status) return;
+      if (opts && opts.openDetail) openMobileDetail('返回列表');
+      activeDetailKey = 'commit:' + commit.hash;
+      markTimelineSelection(function (r) { return r.dataset.hash === commit.hash; });
+      stopLazyDiffs();
+      var detail = activeDetailEl;
+      var asked = {};
+      detail.__commit = asked;
+      detail.__openCommit = commit.hash;
+      disposePreviews(detail);
+      var commitTitle = (commit.short ? commit.short + ' ' : '') + (commit.subject || '');
+      detail.replaceChildren(buildMobileDetailBar(commitTitle.trim()), ui.spinnerLine('读取提交全部文件'));
+
+      c.get('/api/git/show', { path: status.root, commit: commit.hash, paneId: target.paneId }).then(function (res) {
+        if (disposed || detail.__commit !== asked) return;
+        var at = res.diff.indexOf('\ndiff --git ');
+        var headText = at === -1 ? res.diff : res.diff.slice(0, at);
+        var lines = headText.split('\n');
+        var bodyText = lines.slice(4).join('\n').trim();
+        var subject = bodyText.split('\n')[0] || commit.subject;
+        var rest = bodyText.split('\n').slice(1).join('\n').trim();
+
+        var card = el('header', 'git-commit-card');
+        var heading = el('h3');
+        renderCommitSubject(heading, subject);
+        card.appendChild(heading);
+
+        var metaRow = el('div', 'git-commit-meta');
+        metaRow.appendChild(el('span', '', lines[1] || commit.author));
+        metaRow.appendChild(el('span', 'blk-muted', lines[2] || commit.date));
+        metaRow.appendChild(button(commit.short || commit.hash.slice(0, 7), function () {
+          if (navigator.clipboard) navigator.clipboard.writeText(commit.hash).then(function () { toast('已复制 ' + commit.hash); });
+        }, { icon: 'copy', className: 'blk-btn-ghost blk-btn-small git-hash-btn', title: '复制完整哈希' }));
+
+        if (!isDirectory && opts && opts.returnToSingle) {
+          metaRow.appendChild(button('返回单文件', function () {
+            openFileCommit(commit, null, { openDetail: false });
+          }, { icon: 'chevronLeft', className: 'blk-btn-ghost blk-btn-small git-file-back-single-btn' }));
+        }
+        card.appendChild(metaRow);
+
+        var startMd = attachCommitBodyMarkdown(card, rest, function (node) {
+          return !disposed && detail.__commit === asked && detail.contains(node);
+        });
+
+        var allFiles = res.files || [];
+        var dirPrefix = (isDirectory && relPath) ? (relPath.replace(/\/+$/, '') + '/') : '';
+        var scopeOnlyDir = Boolean(isDirectory && dirPrefix);
+        var listEl = el('div', 'git-commit-files');
+        var diffs = el('div', 'git-commit-diffs');
+        var selectedFile = null;
+        var fileDiffs = {};
+        var wholeDiffText = at === -1 ? '' : res.diff.slice(at + 1);
+
+        function visibleFiles() {
+          if (!scopeOnlyDir || !dirPrefix) return allFiles;
+          return allFiles.filter(function (f) {
+            return f.path.indexOf(dirPrefix) === 0 || f.path === relPath || (f.from && f.from.indexOf(dirPrefix) === 0);
+          });
+        }
+
+        function loadSingleFileDiff(f) {
+          if (!res.diffOmitted) return Promise.resolve(fileDiff(wholeDiffText, f.path));
+          if (!fileDiffs[f.path]) {
+            fileDiffs[f.path] = c.get('/api/git/show-file', {
+              path: status.root, commit: commit.hash, file: f.path, from: f.from || undefined, paneId: target.paneId,
+            }).then(function (d) { return d.diff; });
+          }
+          return fileDiffs[f.path];
+        }
+
+        function drawFiles() {
+          var files = visibleFiles();
+          listEl.replaceChildren();
+          if (allFiles.length) {
+            var listHead = el('div', 'git-group-head');
+            listHead.append(el('span', '', scopeOnlyDir ? '本目录改动的文件' : '改动的文件'), el('span', 'blk-pill', String(files.length)));
+            if (isDirectory && dirPrefix) {
+              var scopedCount = allFiles.filter(function (f) {
+                return f.path.indexOf(dirPrefix) === 0 || f.path === relPath || (f.from && f.from.indexOf(dirPrefix) === 0);
+              }).length;
+              listHead.appendChild(button(
+                scopeOnlyDir ? ('全部文件 (' + allFiles.length + ')') : ('仅看此目录 (' + scopedCount + ')'),
+                function () {
+                  scopeOnlyDir = !scopeOnlyDir;
+                  selectedFile = null;
+                  drawFiles();
+                },
+                { className: 'blk-btn-ghost blk-btn-small' }
+              ));
+            }
+            listHead.append(layoutToggle(function () {
+              if (selectedFile) showSingleFile(selectedFile);
+              else drawAllDiffs(files);
+            }), wrapToggle());
+            listEl.appendChild(listHead);
+
+            var rowsBox = el('div', 'git-commit-file-list');
+            rowsBox.setAttribute('role', 'listbox');
+            files.slice(0, FILE_LIST_SHOWN).forEach(function (file) {
+              var row = el('div', 'git-file' + (selectedFile === file ? ' is-active' : ''));
+              row.setAttribute('role', 'option');
+              row.setAttribute('aria-selected', String(selectedFile === file));
+              var badge = el('span', 'git-badge git-badge-' + file.status.toLowerCase(), file.status);
+              var p = splitPath(file.path);
+              var name = el('span', 'git-file-name');
+              name.appendChild(el('span', 'git-file-base', p.name));
+              if (p.dir) name.appendChild(el('span', 'git-file-dir', p.dir.replace(/\/$/, '')));
+              var stats = el('span', 'blk-diff-stats git-file-stats');
+              if (file.binary) stats.appendChild(el('span', 'blk-muted', '二进制'));
+              else stats.append(el('span', 'is-add', '+' + file.added), el('span', 'is-del', '−' + file.removed));
+              row.append(badge, name, stats);
+              row.addEventListener('click', function () { showSingleFile(file); });
+              rowsBox.appendChild(row);
+            });
+            listEl.appendChild(rowsBox);
+          }
+          if (selectedFile) showSingleFile(selectedFile);
+          else drawAllDiffs(files);
+        }
+
+        function drawAllDiffs(files) {
+          selectedFile = null;
+          disposePreviews(diffs);
+          if (!res.diffOmitted && (!scopeOnlyDir || !dirPrefix)) {
+            ui.renderDiffInto(diffs, wholeDiffText, {
+              maxLines: INLINE_DIFF_LINES,
+              layout: effectiveDiffLayout(),
+              emptyTitle: '没有文本改动',
+              emptyText: '这个范围只改了二进制文件或文件权限。',
+            });
+            return;
+          }
+          diffs.replaceChildren();
+          if (!files.length) {
+            diffs.appendChild(ui.emptyState('changes', '这个目录在此提交没有文件改动', ''));
+            return;
+          }
+          files.slice(0, 40).forEach(function (file) {
+            var sec = el('section', 'blk-diff-filebox git-lazy-file');
+            var head = el('button', 'blk-diff-filehead');
+            head.type = 'button';
+            head.appendChild(el('span', 'blk-diff-filename', file.path));
+            head.addEventListener('click', function () { showSingleFile(file); });
+            var body = el('div', 'git-lazy-body');
+            body.appendChild(ui.spinnerLine('读取差异'));
+            sec.append(head, body);
+            diffs.appendChild(sec);
+            loadSingleFileDiff(file).then(function (txt) {
+              if (disposed || detail.__commit !== asked) return;
+              ui.renderDiffInto(body, txt, {
+                fileHeaders: false, fileName: file.path, maxLines: LAZY_DIFF_LINES, layout: effectiveDiffLayout(),
+                emptyTitle: '没有文本差异', emptyText: '只改了文件名或权限。',
+              });
+            }, function (err) {
+              if (!disposed && detail.__commit === asked) body.replaceChildren(ui.errorBox(err));
+            });
+          });
+        }
+
+        function showSingleFile(file) {
+          selectedFile = file;
+          disposePreviews(diffs);
+          var fileKey = commit.hash + '\u0000' + file.path;
+          var versions = {
+            before: file.status === 'A' ? null : { rev: commit.hash + '^', path: file.from || file.path },
+            after: file.status === 'D' ? null : { rev: commit.hash, path: file.path },
+          };
+          var mode = modeFor(file.binary, fileKey);
+          var side = sideFor(versions);
+          var barEl = el('div', 'git-commit-file-bar' + (mode === 'diff' ? ' is-diff' : ''));
+          var p = splitPath(file.path);
+          var title = el('div', 'git-diff-title');
+          title.appendChild(el('strong', '', p.name));
+          if (p.dir) title.appendChild(el('span', 'blk-muted', p.dir.replace(/\/$/, '')));
+          barEl.append(
+            button('全部文件', function () { selectedFile = null; drawFiles(); }, { icon: 'chevronLeft', className: 'blk-btn-ghost blk-btn-small' }),
+            title,
+            viewSwitch(versions, mode, side, fileKey, function () { showSingleFile(file); })
+          );
+          if (mode === 'preview') {
+            var preview = el('div', 'git-preview');
+            diffs.replaceChildren(barEl, preview);
+            versionHelpers.renderVersion(preview, versions[side]);
+            return;
+          }
+          var one = el('div', 'git-commit-file-diff');
+          one.appendChild(ui.spinnerLine('读取差异'));
+          diffs.replaceChildren(barEl, one);
+          loadSingleFileDiff(file).then(function (txt) {
+            if (disposed || detail.__commit !== asked) return;
+            ui.renderDiffInto(one, txt, {
+              fileHeaders: false, fileName: file.path, layout: effectiveDiffLayout(),
+              emptyTitle: '没有文本差异', emptyText: file.binary ? '这是二进制文件，切到“预览”查看。' : '只改了文件名或权限。',
+            });
+          }, function (err) {
+            if (!disposed && detail.__commit === asked) one.replaceChildren(ui.errorBox(err));
+          });
+        }
+
+        detail.replaceChildren(buildMobileDetailBar(((commit.short ? commit.short + ' ' : '') + subject).trim()), card, listEl, diffs);
+        drawFiles();
+        if (startMd) startMd();
+        detail.scrollTop = 0;
+      }).catch(function (err) {
+        if (!disposed && detail.__commit === asked) {
+          detail.replaceChildren(buildMobileDetailBar(commitTitle.trim()), ui.errorBox(err));
+        }
+      });
+    }
+
+    function openFileCompare(baseSel, headSel, opts) {
+      if (!activeDetailEl || !status) return;
+      if (opts && opts.openDetail) openMobileDetail('返回列表');
+      activeDetailKey = 'compare';
+      stopLazyDiffs();
+      var detail = activeDetailEl;
+      var asked = {};
+      detail.__commit = asked;
+      detail.__openCommit = null;
+      disposePreviews(detail);
+
+      var baseHash = baseSel.hash;
+      var headHash = headSel.hash;
+      var compareTitle = '版本对比 ' + baseHash.slice(0, 7) + ' .. ' + headHash.slice(0, 7);
+      detail.replaceChildren(buildMobileDetailBar(compareTitle), ui.spinnerLine('对比两个版本'));
+
+      if (isDirectory) {
+        c.get('/api/git/compare', { path: status.root, base: baseHash, head: headHash, paneId: target.paneId }).then(function (res) {
+          if (disposed || detail.__commit !== asked) return;
+          var dirPrefix = relPath ? (relPath.replace(/\/+$/, '') + '/') : '';
+          var files = (res.files || []).filter(function (f) {
+            return !dirPrefix || f.path.indexOf(dirPrefix) === 0 || f.path === relPath || (f.from && f.from.indexOf(dirPrefix) === 0);
+          });
+          var card = el('header', 'git-commit-card git-compare-card');
+          card.appendChild(el('h3', '', compareTitle));
+          var actions = el('div', 'git-commit-meta');
+          actions.append(
+            el('span', 'blk-muted', '本目录共 ' + files.length + ' 个改动文件'),
+            button('交换方向', function () {
+              var tmp = compareBase; compareBase = compareHead; compareHead = tmp;
+              renderFileHistory(true);
+            }, { icon: 'compare', className: 'blk-btn-ghost blk-btn-small' }),
+            button('退出对比', toggleCompareMode, { icon: 'close', className: 'blk-btn-ghost blk-btn-small' })
+          );
+          card.appendChild(actions);
+          var diffBox = el('div', 'git-commit-diffs');
+          detail.replaceChildren(buildMobileDetailBar(compareTitle), card, diffBox);
+          if (!files.length) {
+            diffBox.appendChild(ui.emptyState('changes', '这两个版本间本目录没有改动', ''));
+            return;
+          }
+          files.slice(0, 40).forEach(function (file) {
+            var sec = el('section', 'blk-diff-filebox git-lazy-file');
+            var head = el('div', 'blk-diff-filehead');
+            head.appendChild(el('span', 'blk-diff-filename', file.path));
+            var body = el('div', 'git-lazy-body');
+            sec.append(head, body);
+            diffBox.appendChild(sec);
+            if (!res.diffOmitted) {
+              ui.renderDiffInto(body, fileDiff(res.diff, file.path), { fileHeaders: false, fileName: file.path, layout: effectiveDiffLayout() });
+            } else {
+              body.appendChild(ui.spinnerLine('读取差异'));
+              c.get('/api/git/compare-file', {
+                path: status.root, base: baseHash, head: headHash, file: file.path, from: file.from || undefined, paneId: target.paneId,
+              }).then(function (d) {
+                if (!disposed && detail.__commit === asked) {
+                  ui.renderDiffInto(body, d.diff, { fileHeaders: false, fileName: file.path, layout: effectiveDiffLayout() });
+                }
+              });
+            }
+          });
+        }).catch(function (err) {
+          if (!disposed && detail.__commit === asked) detail.replaceChildren(buildMobileDetailBar(compareTitle), ui.errorBox(err));
+        });
+        return;
+      }
+
+      var headFile = headSel.filePath || relPath;
+      var baseFile = baseSel.filePath || relPath;
+      var fromFile = baseFile && baseFile !== headFile ? baseFile : undefined;
+      var cacheKey = 'cmp:' + baseHash + '..' + headHash + ':' + headFile + ':' + (fromFile || '');
+
+      function renderCompareResult(res) {
+        if (disposed || detail.__commit !== asked) return;
+        var card = el('header', 'git-commit-card git-compare-card');
+        card.appendChild(el('h3', '', compareTitle));
+        var actions = el('div', 'git-commit-meta');
+        actions.append(
+          button('交换方向', function () {
+            var tmp = compareBase; compareBase = compareHead; compareHead = tmp;
+            renderFileHistory(true);
+          }, { icon: 'compare', className: 'blk-btn-ghost blk-btn-small' }),
+          button('退出对比', toggleCompareMode, { icon: 'close', className: 'blk-btn-ghost blk-btn-small' })
+        );
+        card.appendChild(actions);
+
+        var fileKey = 'compare:' + baseHash + '..' + headHash + ':' + headFile;
+        var diffText = (res && res.diff) || '';
+        var binary = isBinaryDiff(diffText);
+        var mode = modeFor(binary, fileKey);
+        var versions = {
+          before: baseFile ? { rev: baseHash, path: baseFile } : null,
+          after: headFile ? { rev: headHash, path: headFile } : null,
+        };
+        var side = sideFor(versions);
+
+        var barEl = el('div', 'git-commit-file-bar' + (mode === 'diff' ? ' is-diff' : ''));
+        var p = splitPath(headFile);
+        var title = el('div', 'git-diff-title');
+        title.appendChild(el('strong', '', p.name));
+        if (fromFile) title.appendChild(el('span', 'blk-muted', fromFile + ' → ' + headFile));
+        else if (p.dir) title.appendChild(el('span', 'blk-muted', p.dir.replace(/\/$/, '')));
+        barEl.append(title, viewSwitch(versions, mode, side, fileKey, function () {
+          renderCompareResult(res);
+        }, { before: 'A 版 (' + baseHash.slice(0, 7) + ')', after: 'B 版 (' + headHash.slice(0, 7) + ')' }));
+
+        var wrap = el('div', 'git-commit-diffs');
+        if (mode === 'preview') {
+          var preview = el('div', 'git-preview');
+          wrap.append(barEl, preview);
+          detail.replaceChildren(buildMobileDetailBar(compareTitle), card, wrap);
+          versionHelpers.renderVersion(preview, versions[side]);
+        } else {
+          var diffEl = el('div', 'git-commit-file-diff');
+          wrap.append(barEl, diffEl);
+          detail.replaceChildren(buildMobileDetailBar(compareTitle), card, wrap);
+          ui.renderDiffInto(diffEl, diffText, {
+            fileHeaders: false,
+            fileName: headFile,
+            layout: effectiveDiffLayout(),
+            emptyTitle: '两个版本间该文件没有差异',
+            emptyText: binary ? '这是二进制文件，切到“预览”查看。' : '这两个版本文件内容完全一致。',
+          });
+        }
+        detail.scrollTop = 0;
+      }
+
+      var cached = lru.get(cacheKey);
+      if (cached) {
+        renderCompareResult(cached);
+        return;
+      }
+      c.get('/api/git/compare-file', {
+        path: status.root,
+        base: baseHash,
+        head: headHash,
+        file: headFile,
+        from: fromFile,
+        paneId: target.paneId,
+      }).then(function (res) {
+        if (disposed || detail.__commit !== asked) return;
+        lru.set(cacheKey, res);
+        renderCompareResult(res);
+      }).catch(function (err) {
+        if (!disposed && detail.__commit === asked) {
+          detail.replaceChildren(buildMobileDetailBar(compareTitle), ui.errorBox(err));
+        }
+      });
+    }
+
+    function buildTimelineCommitRow(commit, rowIndex) {
+      var isHead = Boolean(status && status.head && status.head.fullHash === commit.hash)
+        || (Array.isArray(commit.refs) && commit.refs.some(function (r) { return r === 'HEAD' || r.indexOf('HEAD -> ') === 0; }));
+      var line = el('div', 'git-log-row has-commit git-file-timeline-row' + (isHead ? ' is-head' : ''));
+      line.dataset.hash = commit.hash;
+      line.dataset.filePath = commit.filePath || relPath;
+      line.setAttribute('role', 'option');
+      line.id = api.id + '-file-commit-' + commit.hash;
+
+      var isSelected = compareMode
+        ? ((compareBase && compareBase.hash === commit.hash) || (compareHead && compareHead.hash === commit.hash))
+        : (activeDetailKey === 'commit:' + commit.hash);
+      if (isSelected) line.classList.add('is-active');
+      if (compareMode && compareBase && compareBase.hash === commit.hash) line.classList.add('is-compare-base');
+      if (compareMode && compareHead && compareHead.hash === commit.hash) line.classList.add('is-compare-head');
+      line.setAttribute('aria-selected', String(!!isSelected));
+      line.dataset.searchText = [commit.subject, commit.author, commit.short, commit.hash, commit.filePath, commit.previousPath].concat(commit.refs || []).filter(Boolean).join(' ');
+
+      var rail = el('span', 'git-file-timeline-rail');
+      rail.setAttribute('aria-hidden', 'true');
+      var dot = el('span', 'git-file-timeline-dot' + (isHead ? ' is-head' : '') + (commit.previousPath ? ' is-rename' : ''));
+      rail.appendChild(dot);
+
+      var content = el('div', 'git-file-timeline-main');
+      var topLine = el('div', 'git-file-timeline-top');
+      if (!isDirectory && commit.fileStatus) {
+        var stCode = commit.fileStatus.charAt(0).toUpperCase();
+        var badge = el('span', 'git-badge git-badge-' + stCode.toLowerCase(), stCode);
+        badge.title = STATUS_LABEL[stCode] || stCode;
+        topLine.appendChild(badge);
+      }
+      var subjectEl = el('span', 'git-subject', commit.subject || '');
+      subjectEl.title = commit.subject || '';
+      topLine.appendChild(subjectEl);
+
+      var entries = summarizeCommitRefs(commit.refs || [], status);
+      if (entries.length) {
+        var labels = el('span', 'git-log-labels');
+        labels.appendChild(renderRefBadgeElement(entries[0], false));
+        if (entries.length > 1) {
+          labels.appendChild(el('span', 'blk-pill git-ref-extra-pill', '+' + (entries.length - 1)));
+        }
+        topLine.appendChild(labels);
+      }
+
+      var subLine = el('div', 'git-file-timeline-sub');
+      var meta = el('span', 'git-log-meta');
+      meta.append(
+        el('span', 'git-hash', commit.short || commit.hash.slice(0, 7)),
+        el('span', 'git-log-author', commit.author || ''),
+        el('span', '', commit.date || '')
+      );
+      subLine.appendChild(meta);
+      if (commit.previousPath) {
+        var prevParts = splitPath(commit.previousPath);
+        var renameTag = el('span', 'git-file-rename-tag', '重命名自 ' + prevParts.name);
+        renameTag.title = commit.previousPath + ' → ' + (commit.filePath || relPath);
+        subLine.appendChild(renameTag);
+      }
+
+      content.append(topLine, subLine);
+      line.append(rail, content);
+
+      line.addEventListener('click', function () {
+        clearTimeout(navDebounceTimer);
+        if (compareMode) {
+          var picked = { hash: commit.hash, filePath: commit.filePath || relPath };
+          if (!compareBase) { compareBase = picked; renderFileHistory(true); return; }
+          if (!compareHead) { compareHead = picked; renderFileHistory(true); return; }
+          compareBase = picked;
+          compareHead = null;
+          renderFileHistory(true);
+          return;
+        }
+        openFileCommit(commit, line, { openDetail: true });
+      });
+
+      timelineRows.push(line);
+      return line;
+    }
+
+    function buildWorktreeRow() {
+      var wc = status && status.worktreeChange;
+      if (!wc) return null;
+      var line = el('div', 'git-log-row has-commit git-file-timeline-row git-worktree-row');
+      line.dataset.worktree = '1';
+      line.setAttribute('role', 'option');
+      var isSelected = !compareMode && activeDetailKey === 'worktree';
+      line.classList.toggle('is-active', isSelected);
+      line.setAttribute('aria-selected', String(isSelected));
+
+      var rail = el('span', 'git-file-timeline-rail');
+      rail.setAttribute('aria-hidden', 'true');
+      rail.appendChild(el('span', 'git-file-timeline-dot is-worktree'));
+
+      var code = wc.conflicted ? '!' : (wc.untracked ? '?' : (wc.unstaged ? wc.worktree : wc.index));
+      var badgeKey = wc.conflicted ? 'u' : (code === '?' ? 'u' : String(code || 'M').toLowerCase());
+      var badge = el('span', 'git-badge git-badge-' + badgeKey, code || 'M');
+      var stateLabel = wc.staged && wc.unstaged ? '已暂存 / 工作区' : wc.staged ? '已暂存' : wc.untracked ? '未跟踪' : '工作区';
+
+      var content = el('div', 'git-file-timeline-main');
+      var topLine = el('div', 'git-file-timeline-top');
+      topLine.append(badge, el('span', 'git-subject', '当前未提交改动'), el('span', 'blk-pill', stateLabel));
+      var subLine = el('div', 'git-file-timeline-sub');
+      subLine.appendChild(el('span', 'blk-muted', wc.path));
+      content.append(topLine, subLine);
+      line.append(rail, content);
+
+      line.addEventListener('click', function () {
+        clearTimeout(navDebounceTimer);
+        if (compareMode) return;
+        openWorktreeDetail({ openDetail: true });
+      });
+      timelineRows.push(line);
+      return line;
+    }
+
+    function renderFileHistory(force) {
+      if (disposed || !status) return;
+      var previousLog = historyView.querySelector('.git-log');
+      var listTop = previousLog ? previousLog.scrollTop : 0;
+
+      var logPane = el('div', 'git-log-pane');
+      var log = el('div', 'git-log');
+      log.setAttribute('role', 'listbox');
+      log.setAttribute('aria-label', '文件提交历史');
+      log.tabIndex = 0;
+      logPane.appendChild(log);
+
+      var stickyHeader = el('div', 'git-history-sticky-head');
+      if (historyServerSearch) {
+        var scopeBanner = el('div', 'git-log-scope-bar');
+        scopeBanner.appendChild(el('span', 'git-log-anchor-label', '搜索：' + historyServerSearch));
+        scopeBanner.appendChild(button('重置', function () {
+          historyServerSearch = '';
+          historyFilterText = '';
+          syncControls();
+          historySig = '';
+          load(true);
+        }, { className: 'blk-btn-ghost blk-btn-small' }));
+        stickyHeader.appendChild(scopeBanner);
+      }
+
+      if (historySearchOpen) {
+        var searchBar = el('div', 'git-log-search');
+        var searchInp = el('input', 'blk-input git-log-search-input');
+        searchInp.placeholder = '搜索提交、作者或哈希';
+        searchInp.value = historyFilterText || historyServerSearch || '';
+        searchInp.addEventListener('input', function () {
+          historyFilterText = searchInp.value;
+          applyClientSearchFilter();
+        });
+        searchInp.addEventListener('keydown', function (e) {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            historyServerSearch = searchInp.value.trim();
+            historyFilterText = '';
+            syncControls();
+            historySig = '';
+            load(true);
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            e.stopPropagation();
+            toggleLogSearch();
+          }
+        });
+        searchBar.append(searchInp, iconButton('close', '关闭搜索', toggleLogSearch, 'blk-btn-small'));
+        stickyHeader.appendChild(searchBar);
+      }
+
+      if (compareMode) {
+        var cmpBar = el('div', 'git-compare-bar');
+        var cmpText = !compareBase ? '对比模式：点击选择起点提交 (A)'
+          : !compareHead ? '已选 A=' + compareBase.hash.slice(0, 7) + ' · 请选择终点提交 (B)'
+            : '正在对比 ' + compareBase.hash.slice(0, 7) + ' .. ' + compareHead.hash.slice(0, 7);
+        cmpBar.appendChild(el('span', 'git-compare-label', cmpText));
+        if (compareBase && compareHead) {
+          cmpBar.appendChild(button('交换', function () {
+            var tmp = compareBase; compareBase = compareHead; compareHead = tmp;
+            renderFileHistory(true);
+          }, { className: 'blk-btn-ghost blk-btn-small' }));
+        }
+        cmpBar.appendChild(button('退出', toggleCompareMode, { className: 'blk-btn-ghost blk-btn-small' }));
+        stickyHeader.appendChild(cmpBar);
+      }
+
+      if (stickyHeader.childElementCount > 0) log.appendChild(stickyHeader);
+
+      timelineRows = [];
+      var wtRow = (!isDirectory && status.worktreeChange && !historyFilterText && !historyServerSearch)
+        ? buildWorktreeRow()
+        : null;
+      if (wtRow) log.appendChild(wtRow);
+
+      loadedCommits.forEach(function (commit, idx) {
+        log.appendChild(buildTimelineCommitRow(commit, idx));
+      });
+
+      if (!wtRow && !loadedCommits.length) {
+        log.appendChild(ui.emptyState('commit', historyServerSearch ? '没有找到匹配的提交' : '还没有提交记录', ''));
+      } else if (wtRow && !loadedCommits.length && status.untracked) {
+        var noteBox = el('div', 'git-file-untracked-note');
+        noteBox.append(
+          el('span', 'blk-muted', '尚未产生提交记录'),
+          button('打开所在仓库 Git', openRepoGit, { icon: 'git', className: 'blk-btn-ghost blk-btn-small' })
+        );
+        log.appendChild(noteBox);
+      }
+
+      var moreBtn = null;
+      function syncMoreBtn() {
+        if (moreBtn) { moreBtn.remove(); moreBtn = null; }
+        if (!hasMore) return;
+        moreBtn = button('加载更多', function () {
+          var done = ui.busy(moreBtn, '加载中');
+          c.get('/api/git/file-history', {
+            path: status.root,
+            file: relPath || undefined,
+            isDirectory: isDirectory ? '1' : '0',
+            paneId: target.paneId,
+            limit: PAGE_SIZE,
+            skip: nextSkip,
+            search: historyServerSearch || undefined,
+          }).then(function (moreData) {
+            done();
+            if (disposed) return;
+            var added = (moreData && moreData.rows ? moreData.rows : []).map(function (r) { return r.commit; }).filter(Boolean);
+            var startIdx = loadedCommits.length;
+            loadedCommits = loadedCommits.concat(added);
+            hasMore = Boolean(moreData && moreData.hasMore);
+            nextSkip = (moreData && moreData.nextSkip != null) ? moreData.nextSkip : loadedCommits.length;
+            var insertBefore = moreBtn;
+            added.forEach(function (commit, offset) {
+              var rowEl = buildTimelineCommitRow(commit, startIdx + offset);
+              if (insertBefore && insertBefore.parentNode === log) log.insertBefore(rowEl, insertBefore);
+              else log.appendChild(rowEl);
+            });
+            syncMoreBtn();
+            applyClientSearchFilter();
+          }).catch(function (err) {
+            done();
+            toast(errorText(err), { error: true });
+          });
+        }, { className: 'blk-btn-ghost blk-btn-small git-more' });
+        log.appendChild(moreBtn);
+      }
+      syncMoreBtn();
+
+      function applyClientSearchFilter() {
+        var q = String(historyFilterText || '').trim().toLowerCase();
+        var markQ = String(historyFilterText || historyServerSearch || '').trim();
+        timelineRows.forEach(function (rowEl) {
+          if (rowEl.dataset.worktree === '1') {
+            rowEl.hidden = !!q;
+            return;
+          }
+          rowEl.hidden = q ? (rowEl.dataset.searchText || '').toLowerCase().indexOf(q) === -1 : false;
+          if (!rowEl.hidden) {
+            setHighlightedText(rowEl.querySelector('.git-subject'), markQ);
+            setHighlightedText(rowEl.querySelector('.git-hash'), markQ);
+          }
+        });
+      }
+
+      log.addEventListener('keydown', function (e) {
+        if (document.activeElement !== log.querySelector('.git-log-search-input') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+          if (e.key === '/') {
+            e.preventDefault();
+            if (!historySearchOpen) toggleLogSearch();
+            return;
+          }
+        }
+        var visibleRows = timelineRows.filter(function (r) { return !r.hidden; });
+        if (!visibleRows.length) return;
+        var idx = visibleRows.findIndex(function (r) { return r.classList.contains('is-active'); });
+        var nextRow = null;
+        if (e.key === 'ArrowDown' || e.key === 'j') nextRow = visibleRows[Math.min(visibleRows.length - 1, idx + 1)];
+        else if (e.key === 'ArrowUp' || e.key === 'k') nextRow = visibleRows[Math.max(0, idx - 1)];
+        if (!nextRow) return;
+        e.preventDefault();
+        markTimelineSelection(function (r) { return r === nextRow; });
+        if (typeof nextRow.scrollIntoView === 'function') nextRow.scrollIntoView({ block: 'nearest' });
+        clearTimeout(navDebounceTimer);
+        navDebounceTimer = setTimeout(function () {
+          if (disposed) return;
+          if (nextRow.dataset.worktree === '1') openWorktreeDetail({ openDetail: false });
+          else {
+            var cObj = loadedCommits.find(function (cItem) { return cItem.hash === nextRow.dataset.hash; });
+            if (cObj) openFileCommit(cObj, nextRow, { openDetail: false });
+          }
+        }, 60);
+      });
+
+      var previousDetail = historyView.querySelector('.git-log-detail');
+      var detail = previousDetail || el('div', 'git-log-detail');
+      if (!previousDetail) detail.appendChild(ui.emptyState('commit', '选择一个版本查看详情', ''));
+      activeDetailEl = detail;
+
+      historyView.replaceChildren(logPane, historyGrip, detail);
+      applyClientSearchFilter();
+      log.scrollTop = listTop;
+
+      if (compareMode && compareBase && compareHead) {
+        openFileCompare(compareBase, compareHead, { openDetail: true });
+        return;
+      }
+
+      if (pendingCommit) {
+        var reqHash = pendingCommit;
+        pendingCommit = null;
+        var reqCommit = loadedCommits.find(function (cItem) { return cItem.hash === reqHash; });
+        var reqRow = reqCommit ? timelineRows.find(function (r) { return r.dataset.hash === reqHash; }) : null;
+        if (reqCommit) openFileCommit(reqCommit, reqRow, { openDetail: canUseDetailBackStack() });
+        return;
+      }
+
+      if (activeDetailKey === 'worktree') {
+        if (status.worktreeChange) {
+          if (force) openWorktreeDetail({ openDetail: false });
+          return;
+        }
+        activeDetailKey = null;
+      } else if (activeDetailKey && activeDetailKey.indexOf('commit:') === 0) {
+        var curHash = activeDetailKey.slice(7);
+        var curCommit = loadedCommits.find(function (cItem) { return cItem.hash === curHash; });
+        if (curCommit) {
+          if (force) openFileCommit(curCommit, timelineRows.find(function (r) { return r.dataset.hash === curHash; }) || null, { openDetail: false });
+          return;
+        }
+      }
+
+      if (!isMobileMode() && !compareMode) {
+        if (wtRow) openWorktreeDetail({ openDetail: false });
+        else if (loadedCommits.length) {
+          var firstCommit = loadedCommits[0];
+          openFileCommit(firstCommit, timelineRows.find(function (r) { return r.dataset.hash === firstCommit.hash; }) || null, { openDetail: false });
+        }
+      }
+    }
+
+    function syncHistoryOrEmptyState() {
+      if (!status) return;
+      if (!isDirectory && status.ignored && !loadedCommits.length && !historyServerSearch) {
+        historyView.hidden = true;
+        stateBox.hidden = false;
+        var igBox = ui.emptyState('history', '该文件已被 .gitignore 忽略', '被忽略的文件没有 Git 提交历史。');
+        igBox.appendChild(button('打开所在仓库 Git', openRepoGit, { icon: 'git', className: 'blk-btn-small' }));
+        igBox.appendChild(button('打开原文件', function () {
+          if (window.FilePreview) FilePreview.openFile(currentDiskPath(), null);
+        }, { icon: 'file', className: 'blk-btn-ghost blk-btn-small' }));
+        stateBox.replaceChildren(igBox);
+        return;
+      }
+      if (!isDirectory && status.untracked && !status.worktreeChange && !loadedCommits.length && !historyServerSearch) {
+        historyView.hidden = true;
+        stateBox.hidden = false;
+        var utBox = ui.emptyState('history', '该文件尚未被 Git 跟踪', '还没有产生提交历史。');
+        utBox.appendChild(button('打开所在仓库 Git', openRepoGit, { icon: 'git', className: 'blk-btn-small' }));
+        stateBox.replaceChildren(utBox);
+        return;
+      }
+      if (!loadedCommits.length && !status.worktreeChange && !historySearchOpen && !historyServerSearch) {
+        historyView.hidden = true;
+        stateBox.hidden = false;
+        var emptyBox = ui.emptyState('history', isDirectory ? '该目录还没有提交记录' : '该文件还没有提交记录', '');
+        emptyBox.appendChild(button('打开所在仓库 Git', openRepoGit, { icon: 'git', className: 'blk-btn-small' }));
+        stateBox.replaceChildren(emptyBox);
+        return;
+      }
+      stateBox.hidden = true;
+      historyView.hidden = false;
+    }
+
+    function load(force) {
+      if (disposed) return Promise.resolve();
+      if (loading && loading.writes === writes) {
+        if (force) loading.force = true;
+        return loading.promise;
+      }
+      if (loading) return loading.promise.then(function () { return load(force); });
+      var entry = { writes: writes, force: !!force, promise: null };
+      loading = entry;
+
+      var limit = Math.max(PAGE_SIZE, loadedCommits.length || PAGE_SIZE);
+      var query = {
+        path: target.path,
+        file: target.file || undefined,
+        isDirectory: isDirectory ? '1' : '0',
+        paneId: target.paneId,
+        limit: limit,
+        skip: 0,
+        search: historyServerSearch || undefined,
+      };
+      entry.promise = c.get('/api/git/file-history', query).then(function (data) {
+        if (disposed) return;
+        force = entry.force;
+        refreshFailedFor('status', null);
+        status = data;
+        relPath = data.file != null ? data.file : relPath;
+        isDirectory = !!data.isDirectory;
+
+        var canonicalDisk = relPath ? (data.root.replace(/\/$/, '') + '/' + relPath) : data.root;
+        if (canonicalDisk !== filePath || target.path !== data.root) {
+          if (api.yieldToTwin({ path: data.root, filePath: canonicalDisk })) return;
+          filePath = canonicalDisk;
+          target = {
+            path: data.root,
+            file: relPath || undefined,
+            isDirectory: isDirectory ? '1' : '0',
+            paneId: target.paneId,
+          };
+          api.setParams({
+            path: data.root,
+            filePath: canonicalDisk,
+            relPath: relPath,
+            isDirectory: isDirectory,
+          });
+        } else if (target.file !== (relPath || undefined)) {
+          target.file = relPath || undefined;
+          api.setParams({ relPath: relPath, isDirectory: isDirectory });
+        }
+
+        renderFileContextBar();
+        syncAllGitTitles();
+        syncControls();
+
+        var nextCommits = (data.rows || []).map(function (r) { return r.commit; }).filter(Boolean);
+        var sig = JSON.stringify([
+          data.root, data.file, data.branch, data.detached, data.head && data.head.fullHash,
+          data.tracked, data.ignored, data.untracked, data.worktreeChange, nextCommits, data.hasMore, historyServerSearch,
+        ]);
+        var changed = sig !== historySig;
+        if (changed || force) {
+          loadedCommits = nextCommits;
+          hasMore = !!data.hasMore;
+          nextSkip = data.nextSkip != null ? data.nextSkip : loadedCommits.length;
+          historySig = sig;
+        }
+
+        if (activeTab === 'blame' && !isDirectory) {
+          stateBox.hidden = true;
+          historyView.hidden = true;
+          blameContainer.hidden = false;
+          if (!blameState.rev) {
+            blameState = { rev: defaultBlameRev(), file: relPath, label: '', targetLine: null, stack: [] };
+          }
+          if (force || !blameViewInstance) loadBlame();
+        } else {
+          blameContainer.hidden = true;
+          syncHistoryOrEmptyState();
+          if (!historyView.hidden && (changed || force || !historyView.querySelector('.git-log'))) {
+            renderFileHistory(force);
+          }
+        }
+      }).catch(function (err) {
+        if (disposed) return;
+        if (status) {
+          refreshFailedFor('status', err);
+          return;
+        }
+        stateBox.hidden = false;
+        historyView.hidden = true;
+        blameContainer.hidden = true;
+        var notRepo = err && err.message === 'not_a_git_repository';
+        var unsupported = err && err.status === 404 && !notRepo;
+        var box;
+        if (notRepo) {
+          box = ui.emptyState('git', '所在目录不是 Git 仓库', '');
+          box.appendChild(button('重新检测', function () { load(true); }, { icon: 'refresh', className: 'blk-btn-small' }));
+        } else if (unsupported) {
+          box = ui.emptyState('history', '该节点暂不支持单文件历史', '请升级节点版本或打开所在仓库 Git');
+          box.appendChild(button('打开所在仓库 Git', openRepoGit, { icon: 'git', className: 'blk-btn-small' }));
+        } else {
+          box = ui.errorBox(err);
+          box.appendChild(button('重试', function () { load(true); }, { icon: 'refresh', className: 'blk-btn-small' }));
+        }
+        stateBox.replaceChildren(box);
+      }).finally(function () {
+        if (loading === entry) loading = null;
+      });
+      return entry.promise;
+    }
+
+    function fileDockMoreEntries() {
+      return [
+        { icon: 'file', label: '打开磁盘文件', run: function () {
+          if (window.FilePreview) FilePreview.openFile(currentDiskPath(), null);
+        } },
+        { icon: 'git', label: '打开所在仓库 Git', run: openRepoGit },
+        { icon: 'copy', label: '复制相对路径', isDisabled: function () { return !relPath; }, run: function () {
+          if (relPath && navigator.clipboard) {
+            navigator.clipboard.writeText(relPath).then(function () { toast('已复制 ' + relPath); });
+          }
+        } },
+        { icon: 'refresh', label: '刷新', run: function () { lru.clear(); load(true); } },
+      ];
+    }
+
+    function poll() {
+      if (api.isVisible() && document.visibilityState === 'visible' && activeTab === 'history' && !mobileDetailOpen) {
+        load(false);
+      }
+    }
+    var pollTimer = setInterval(poll, 15000);
+    function onFocus() {
+      if (api.isVisible()) load(false);
+    }
+    function onWriteCompleted() {
+      lru.clear();
+      if (api.isVisible()) load(true);
+    }
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('git-write-completed', onWriteCompleted);
+
+    var firstLoad = null;
+    if (api.restored) {
+      firstLoad = setTimeout(function () {
+        firstLoad = null;
+        load(true);
+      }, RESTORED_LOAD_DELAY_MS);
+    } else {
+      load(true);
+    }
+
+    return {
+      el: root,
+      toolbar: right,
+      dockMenuTitle: '文件历史操作',
+      dockMenuItems: fileDockMoreEntries,
+      onShow: function () {
+        syncMobileLayout();
+        syncMobileBackStack();
+        if (!firstLoad) load(false);
+      },
+      onHide: function (opts) {
+        var hideOpts = { fromPopstate: false };
+        if (opts && opts.syncHistory === false) hideOpts.syncHistory = false;
+        clearDetailBackStack(hideOpts);
+      },
+      update: function (params) {
+        if (params && params.fileTab === 'blame' && !isDirectory) {
+          showFileTab('blame');
+          return;
+        }
+        if (params && params.commit) {
+          pendingCommit = params.commit;
+          showFileTab('history');
+          load(false);
+          return;
+        }
+        if (!firstLoad) load(false);
+      },
+      dispose: function () {
+        disposed = true;
+        openGitBlocks = openGitBlocks.filter(function (item) { return item !== blockEntry; });
+        syncAllGitTitles();
+        clearInterval(pollTimer);
+        clearTimeout(firstLoad);
+        clearTimeout(navDebounceTimer);
+        if (historyResize) historyResize.disconnect();
+        closeMobileDetail({ syncHistory: false });
+        window.removeEventListener('resize', syncMobileLayout);
+        window.removeEventListener('anymux:mobile-viewport-changed', syncMobileLayout);
+        window.removeEventListener('focus', onFocus);
+        window.removeEventListener('git-write-completed', onWriteCompleted);
+        stopLazyDiffs();
+        disposeBlameView();
+        disposePreviews(root);
+      },
+    };
+  }
+
   function gitBlock(api) {
+    if (api && api.params && api.params.filePath) {
+      return createFileHistoryBlock(api);
+    }
     var c = ui.client(api.serverId);
     var target = { path: api.params.path || '.', paneId: api.params.paneId || undefined };
     var savedCommit = api.params.commit || null;
@@ -4841,8 +6953,11 @@
     title: 'Git',
     icon: 'git',
     perWindow: true,
-    // One Git block per repository root in a window; before the first status it is keyed by the path asked for.
-    key: function (params) { return params.path && params.path !== '.' ? params.path : 'pane:' + (params.paneId || ''); },
+    // One Git block per repository root (or per file when filePath is set) in a window.
+    key: function (params) {
+      if (params && params.filePath) return 'file:' + params.filePath;
+      return params.path && params.path !== '.' ? params.path : 'pane:' + (params.paneId || '');
+    },
     create: gitBlock,
   });
 
@@ -5470,13 +7585,25 @@
 
   Blocks.decorateGitGutter = decorateGitGutter;
 
-  // The file preview's "more" menu: Git for the repository the file is in.
+  // The file preview's "more" menu: Git change history & blame for the current file/directory.
   Blocks.registerPreviewActions({ id: 'git', order: 30, items: function (file, ctx) {
     var svgPaths = ui.iconPaths;
     var items = [];
-    if (window.BlockHost) {
-      items.push({ label: 'Git', hint: '查看所在仓库的改动与历史', icon: svgPaths('git'),
-        run: function () { window.BlockHost.open('git', { path: file.isDirectory ? file.absPath : file.absPath.replace(/\/[^/]+$/, '') || '/', paneId: ctx.paneId }); } });
+    if (window.BlockHost && file && file.absPath) {
+      var isDir = !!file.isDirectory;
+      items.push({
+        label: isDir ? '目录历史' : '文件历史',
+        hint: isDir ? '查看该目录的 Git 变动历史' : '查看当前文件的 Git 改动、历史与 Blame',
+        icon: svgPaths('history'),
+        run: function () {
+          window.BlockHost.open('git', {
+            path: file.absPath,
+            filePath: file.absPath,
+            isDirectory: isDir,
+            paneId: ctx && ctx.paneId,
+          });
+        },
+      });
     }
     return items;
   } });
