@@ -61,7 +61,7 @@ function createReviewNotesMock() {
   };
 }
 
-function setupMarkdownEnv({ initialContent = '# Hello', filePath = '/repo/doc.md', preloadEditorCore = false } = {}) {
+function setupMarkdownEnv({ initialContent = '# Hello', filePath = '/repo/doc.md', preloadEditorCore = false, preloadBlocks = false } = {}) {
   const dom = new JSDOM(
     '<!doctype html><html><head></head><body><div class="ms-app mode-terminal"><main class="ms-main"><div class="terminal-view"></div></main></div></body></html>',
     { url: 'https://panel.test/', runScripts: 'outside-only' },
@@ -198,6 +198,9 @@ function setupMarkdownEnv({ initialContent = '# Hello', filePath = '/repo/doc.md
     window.eval(VENDOR_FILES['/vendor/markdown/md-editor-core.js']);
   }
 
+  if (preloadBlocks) {
+    window.eval(readFileSync(resolve('plugins/ui/client/js/blocks-kit.js'), 'utf8'));
+  }
   window.eval(reconcilerSrc);
   window.eval(enhanceSrc);
   window.eval(reviewSrc);
@@ -500,7 +503,7 @@ describe('Markdown shell ergonomics: minimap, Mod+F, source toggle, progressive 
       '```',
     ].join('\n');
 
-    const env = setupMarkdownEnv({ initialContent: mdDoc, filePath: '/repo/shell.md' });
+    const env = setupMarkdownEnv({ initialContent: mdDoc, filePath: '/repo/shell.md', preloadBlocks: true });
     const { window, preview } = env;
     await preview.openFile('/repo/shell.md', '%1');
 
@@ -546,9 +549,34 @@ describe('Markdown shell ergonomics: minimap, Mod+F, source toggle, progressive 
     expect(sourceView.hidden).toBe(false);
     expect(wrap.hidden).toBe(true);
     expect(sourceView.querySelector('code').textContent).toBe(mdDoc);
+
+    // Find bar in source view searches visible sourceViewEl and menu omits 版心 measure control
+    window.document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'f', metaKey: true, bubbles: true, cancelable: true }));
+    findInput.value = 'needle';
+    findInput.dispatchEvent(new window.Event('input', { bubbles: true }));
+    await vi.waitFor(() => {
+      expect(sourceView.querySelectorAll('mark.fp-md-find-hit').length).toBe(3);
+    });
+    expect(wrap.querySelectorAll('mark.fp-md-find-hit')).toHaveLength(0);
+    const sourceActions = window.Blocks.previewActions({ absPath: '/repo/doc.md', isText: true, isMarkdown: true }, { body: window.document.querySelector('.fp-body') });
+    expect(sourceActions.some((a) => a.label === '版心')).toBe(false);
+
+    // Standalone snapshot built while in source view strips hidden from .fp-md-wrap
+    const fromSourceStandalone = await preview._test.buildStandaloneDoc();
+    const fromSourceDom = new JSDOM(fromSourceStandalone.html);
+    expect(fromSourceDom.window.document.querySelector('.fp-md-wrap').hasAttribute('hidden')).toBe(false);
+    expect(fromSourceDom.window.document.querySelector('.fp-md-source-view')).toBeNull();
+    fromSourceDom.window.close();
+
+    // Toggling back to rendered view re-targets active find highlights to wrap and clears sourceView highlights
     expect(shell.__fpToggleMdSource()).toBe(false);
     expect(sourceView.hidden).toBe(true);
     expect(wrap.hidden).toBe(false);
+    expect(sourceView.querySelectorAll('mark.fp-md-find-hit')).toHaveLength(0);
+    expect(wrap.querySelectorAll('mark.fp-md-find-hit').length).toBe(3);
+    findInput.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    const renderedActions = window.Blocks.previewActions({ absPath: '/repo/doc.md', isText: true, isMarkdown: true }, { body: window.document.querySelector('.fp-body') });
+    expect(renderedActions.some((a) => a.label === '版心')).toBe(true);
 
     // Re-open find bar with matches active, and inject ephemeral chrome inside wrap to verify buildStandaloneDoc strips all of them
     window.document.dispatchEvent(new window.KeyboardEvent('keydown', {

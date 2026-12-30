@@ -312,4 +312,98 @@ describe('multi-file HTML site preview client', () => {
     preview.close();
     window.close();
   });
+
+  it('shows 编辑 and 复制源码 lazily for HTML /p/ previews and scopes dock snapshots to the active tab', async () => {
+    let curSize = 128;
+    const { window, preview, fetch } = setup({
+      width: 1440,
+      injectDockStyles: true,
+      previewSiteResponse: (body) => ({
+        grantId: body.path.includes('b.html') ? 'grantB' : 'grantA',
+        url: '/p/' + (body.path.includes('b.html') ? 'grantB/b.html' : 'grantA/a.html'),
+        entryName: body.path.split('/').pop(),
+      }),
+    });
+    const origFetch = fetch.getMockImplementation();
+    fetch.mockImplementation(async (url, opts) => {
+      const parsed = new URL(url, window.location.href);
+      const path = parsed.searchParams.get('path') || '';
+      if (parsed.pathname.endsWith('/api/files/info')) {
+        const isBig = path.includes('big.html');
+        return {
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: { absPath: path, isText: true, isHtml: true, language: 'html', size: isBig ? 3 * 1024 * 1024 : curSize, mtimeMs: 42 },
+          }),
+        };
+      }
+      if (parsed.pathname.endsWith('/api/files/raw')) {
+        return { ok: true, status: 200, text: async () => '<h1>' + path + '</h1>' };
+      }
+      return origFetch(url, opts);
+    });
+
+    window.eval(readFileSync('plugins/ui/client/js/blocks-kit.js', 'utf8'));
+    window.eval(readFileSync('plugins/files/client/js/file-blocks.js', 'utf8'));
+    preview.switchDockContext('remote', '@1', '1:1000');
+    const copied = [];
+    Object.defineProperty(window.navigator, 'clipboard', {
+      value: { writeText: vi.fn((t) => { copied.push(t); return Promise.resolve(); }) },
+      configurable: true,
+    });
+
+    await preview.openDocked('/srv/art/a.html', '%1');
+    await preview.openDocked('/srv/art/b.html', '%1');
+
+    // No eager /raw fetch on open even with 编辑 & 复制源码 available
+    expect(fetch.mock.calls.some(([url]) => String(url).includes('/raw'))).toBe(false);
+
+    const activeMoreBtn = () => window.document.querySelector('.fp-dock .fp-modal:not([hidden]) .fp-btn-more');
+
+    // Active tab is b.html while a.html stays attached as hidden sibling: export & newTab target b.html
+    window.open = vi.fn();
+    activeMoreBtn().click();
+    const labels = Array.from(window.document.querySelectorAll('.fp-menu .fp-menu-label')).map((el) => el.textContent);
+    expect(labels).toContain('编辑');
+    expect(labels).toContain('复制源码');
+    expect(labels).not.toContain('带格式复制');
+    expect(labels).not.toContain('导出渲染后的 HTML');
+    window.document.querySelector('.fp-menu [aria-label="在新标签页打开"]').click();
+    expect(window.open).toHaveBeenCalledWith('/p/grantB/b.html', '_blank', 'noopener');
+
+    const bDoc = await preview._test.buildStandaloneDoc();
+    expect(bDoc.filename).toBe('b.html');
+    expect(bDoc.html).toContain('/srv/art/b.html');
+    expect(bDoc.html).not.toContain('/srv/art/a.html');
+
+    // Copy source on a.html lazily fetches /raw once without toggling view
+    const aTab = Array.from(window.document.querySelectorAll('.fp-dock-tab')).find((t) => t.textContent.includes('a.html'));
+    aTab.click();
+    activeMoreBtn().click();
+    window.document.querySelector('.fp-menu [aria-label="复制源码"]').click();
+    await vi.waitFor(() => expect(copied).toEqual(['<h1>/srv/art/a.html</h1>']));
+
+    // Edit on a.html opens plain editor with loaded HTML source and clears Edit from menu
+    activeMoreBtn().click();
+    window.document.querySelector('.fp-menu [aria-label="编辑"]').click();
+    await vi.waitFor(() => expect(window.document.querySelector('.blk-editor-text')).not.toBeNull());
+    expect(window.document.querySelector('.blk-editor-text').value).toBe('<h1>/srv/art/a.html</h1>');
+    activeMoreBtn().click();
+    const editModeLabels = Array.from(window.document.querySelectorAll('.fp-menu .fp-menu-label')).map((el) => el.textContent);
+    expect(editModeLabels).not.toContain('编辑');
+    expect(editModeLabels).not.toContain('复制源码');
+    expect(editModeLabels).not.toContain('生成内网分享链接');
+
+    // Oversized HTML (>2MB) hides 编辑
+    await preview.openFile('/srv/art/big.html', '%1');
+    window.document.querySelector('.fp-overlay:not(.fp-dock) .fp-btn-more').click();
+    const bigLabels = Array.from(window.document.querySelectorAll('.fp-menu .fp-menu-label')).map((el) => el.textContent);
+    expect(bigLabels).not.toContain('编辑');
+    expect(bigLabels).toContain('复制源码');
+
+    preview.closeModal();
+    preview.closeDocked();
+    window.close();
+  });
 });

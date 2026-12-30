@@ -1217,11 +1217,14 @@
         CSS.highlights.delete(HIGHLIGHT_NAME);
         CSS.highlights.delete(HIGHLIGHT_ACTIVE_NAME);
       }
-      wrap.querySelectorAll('mark.fp-md-find-hit').forEach(function (mark) {
-        var parent = mark.parentNode;
-        if (!parent) return;
-        parent.replaceChild(document.createTextNode(mark.textContent || ''), mark);
-        parent.normalize();
+      [wrap, sourceViewEl].forEach(function (rootEl) {
+        if (!rootEl || !rootEl.querySelectorAll) return;
+        rootEl.querySelectorAll('mark.fp-md-find-hit').forEach(function (mark) {
+          var parent = mark.parentNode;
+          if (!parent) return;
+          parent.replaceChild(document.createTextNode(mark.textContent || ''), mark);
+          parent.normalize();
+        });
       });
     }
 
@@ -1237,8 +1240,10 @@
         return;
       }
 
+      var searchRoot = (sourceViewEl && !sourceViewEl.hidden) ? sourceViewEl : wrap;
+
       // First ensure progressive sections containing matches get hydrated when navigating
-      if (!allSectionsHydrated && mountSection) {
+      if (searchRoot === wrap && !allSectionsHydrated && mountSection) {
         var pendingNodes = wrap.querySelectorAll('.fp-md-section.is-pending');
         if (!pendingNodes.length) {
           allSectionsHydrated = true;
@@ -1281,7 +1286,7 @@
       }
 
       var supportsCustomHighlight = typeof CSS !== 'undefined' && CSS.highlights && typeof Highlight !== 'undefined' && typeof Range !== 'undefined';
-      var walker = document.createTreeWalker(wrap, NodeFilter.SHOW_TEXT, {
+      var walker = document.createTreeWalker(searchRoot, NodeFilter.SHOW_TEXT, {
         acceptNode: function (node) {
           if (!node.nodeValue || !node.nodeValue.trim()) return NodeFilter.FILTER_REJECT;
           var p = node.parentElement;
@@ -1519,6 +1524,11 @@
         wrap.hidden = false;
         shell.classList.remove('is-md-source-view');
       }
+      if (findBarEl && !findBarEl.hidden) {
+        runFind(findInputEl ? findInputEl.value : '', false);
+      } else {
+        clearFindHighlights();
+      }
       return wantOpen;
     }
     cleanups.push(function () { shell.classList.remove('is-md-source-view'); });
@@ -1715,7 +1725,7 @@
           var isMac = typeof navigator !== 'undefined' && /mac|iphone|ipad/i.test(navigator.platform || navigator.userAgent || '');
           var curMeasure = curShell.__fpGetMdMeasure ? curShell.__fpGetMdMeasure() : 'auto';
           var sourceOpen = curShell.__fpIsMdSourceOpen ? curShell.__fpIsMdSourceOpen() : false;
-          return [
+          var actionsList = [
             {
               label: '文档内查找',
               shortcut: isMac ? '⌘F' : 'Ctrl+F',
@@ -1727,7 +1737,9 @@
               icon: ICON_CODE_PATH,
               run: function () { if (curShell.__fpToggleMdSource) curShell.__fpToggleMdSource(); },
             },
-            {
+          ];
+          if (!sourceOpen) {
+            actionsList.push({
               kind: 'segmented',
               label: '版心',
               options: [
@@ -1735,8 +1747,9 @@
                 { label: '全宽', active: curMeasure === 'wide', run: function () { if (curShell.__fpSetMdMeasure) curShell.__fpSetMdMeasure('wide', false); } },
                 { label: '窄栏', active: curMeasure === 'narrow', run: function () { if (curShell.__fpSetMdMeasure) curShell.__fpSetMdMeasure('narrow', false); } },
               ],
-            },
-          ];
+            });
+          }
+          return actionsList;
         },
       });
     }

@@ -4249,4 +4249,115 @@ describe('mobile file-preview audit fixes (A-GIT-6, A-GIT-8, A-GIT-9, A-GIT-11, 
     preview.close();
     dom.window.close();
   });
+
+  it('guards dirty editors on manual refresh, syncs refresh is-live indicator, and scopes menu actions in editor and Kanban board states', async () => {
+    const dom = new JSDOM(
+      '<!doctype html><body><div class="ms-app mode-terminal"><main class="ms-main"><div class="terminal-view"></div></main></div></body>',
+      { url: 'https://panel.test/', runScripts: 'outside-only' }
+    );
+    const { window } = dom;
+    const doc = window.document;
+    Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true });
+    Object.defineProperty(doc, 'hidden', { get: () => false, configurable: true });
+
+    let todoContent = '# Project Guide\n\nIntro paragraph.\n\n## Todo\n- [ ] Task A\n\n## Done\n- [x] Task B\n';
+    let fileContent = 'line1\nline2';
+    let version = 1;
+    const fetchMock = vi.fn(async (url) => {
+      const parsed = new URL(String(url), 'https://panel.test/');
+      const p = parsed.searchParams.get('path') || '';
+      const isTodo = p.endsWith('TODO.md');
+      if (parsed.pathname.endsWith('/api/files/info')) {
+        return {
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: {
+              absPath: p,
+              isText: true,
+              isMarkdown: isTodo,
+              language: isTodo ? 'markdown' : 'text',
+              size: isTodo ? todoContent.length : fileContent.length,
+              mtimeMs: version,
+            },
+          }),
+        };
+      }
+      if (parsed.pathname.endsWith('/api/files/content')) {
+        return {
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: { content: isTodo ? todoContent : fileContent, language: isTodo ? 'markdown' : 'text' },
+          }),
+        };
+      }
+      throw new Error('Unexpected fetch: ' + url);
+    });
+
+    window.Api = { activeServerId: () => 'local', nodeUrl: (_s, p) => p };
+    new Function('window', 'document', 'fetch', 'Auth', source)(window, doc, fetchMock);
+    window.eval(fs.readFileSync('plugins/ui/client/js/blocks-kit.js', 'utf8'));
+    window.eval(fs.readFileSync('plugins/files/client/js/file-blocks.js', 'utf8'));
+    const preview = window.FilePreview;
+    preview.switchDockContext('local', '@0', INSTANCE);
+
+    // 1. Kanban board (with overview .blk-board-overview-body.fp-md-wrap): no duplicate board button, no export HTML/rich copy/share, refresh is-live paused
+    await preview.openFile('/tmp/TODO.md', '%1');
+    expect(doc.querySelector('.blk-board')).not.toBeNull();
+    expect(doc.querySelector('.blk-board-overview-body.fp-md-wrap')).not.toBeNull();
+    expect(doc.querySelector('.fp-btn-refresh').classList.contains('is-live')).toBe(false);
+    expect(await preview._test.buildStandaloneDoc()).toBeNull();
+    openMore(dom);
+    let labels = Array.from(doc.querySelectorAll('.fp-menu .fp-menu-label')).map((el) => el.textContent);
+    expect(labels).toContain('编辑');
+    expect(labels).not.toContain('看板视图');
+    expect(labels).not.toContain('带格式复制');
+    expect(labels).not.toContain('生成内网分享链接');
+    expect(labels).not.toContain('导出渲染后的 HTML');
+    doc.querySelector('.fp-btn-more').click();
+
+    // 2. Normal code file: is-live ON -> enter editor -> is-live OFF & editor hides Edit/Copy/Share
+    await preview.openFile('/tmp/script.txt', '%1');
+    const refreshBtn = doc.querySelector('.fp-btn-refresh');
+    expect(refreshBtn.classList.contains('is-live')).toBe(true);
+    openMore(dom);
+    doc.querySelector('.fp-menu [aria-label="编辑"]').click();
+    expect(doc.querySelector('.blk-editor')).not.toBeNull();
+    expect(refreshBtn.classList.contains('is-live')).toBe(false);
+    openMore(dom);
+    labels = Array.from(doc.querySelectorAll('.fp-menu .fp-menu-label')).map((el) => el.textContent);
+    expect(labels).not.toContain('编辑');
+    expect(labels).not.toContain('带格式复制');
+    expect(labels).not.toContain('不带格式复制');
+    expect(labels).not.toContain('生成内网分享链接');
+    expect(labels).not.toContain('导出渲染后的 HTML');
+    expect(labels).toContain('下载原文件');
+    doc.querySelector('.fp-btn-more').click();
+
+    // 3. Make editor dirty and click Refresh: confirm cancel preserves draft, confirm proceed reloads & restores is-live
+    const textarea = doc.querySelector('.blk-editor-text');
+    textarea.value = 'unsaved edit';
+    textarea.dispatchEvent(new window.Event('input', { bubbles: true }));
+    let confirmDecision = false;
+    const confirmSpy = vi.fn(() => Promise.resolve(confirmDecision));
+    window.Blocks.ui.confirmAction = confirmSpy;
+
+    refreshBtn.click();
+    await flush();
+    expect(confirmSpy).toHaveBeenCalledTimes(1);
+    expect(confirmSpy.mock.calls[0][0].confirmLabel).toBe('放弃并刷新');
+    expect(doc.querySelector('.blk-editor-text').value).toBe('unsaved edit');
+
+    confirmDecision = true;
+    fileContent = 'line1\nupdated';
+    version = 2;
+    refreshBtn.click();
+    await vi.waitFor(() => expect(doc.querySelector('.blk-editor')).toBeNull());
+    expect(doc.querySelector('.fp-code-wrap code').textContent).toBe('line1\nupdated');
+    expect(refreshBtn.classList.contains('is-live')).toBe(true);
+
+    preview.close();
+    dom.window.close();
+  });
 });

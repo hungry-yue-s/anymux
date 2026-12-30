@@ -602,4 +602,62 @@ describe('Markdown SVG rendering', () => {
     expect(mdCtx.window.document.querySelector('.fp-svg-dialog')).toBeNull();
     expect(mermaidClose).toHaveBeenCalledTimes(1);
   });
+
+  it('keeps SVG image snapshots intact after toggling source and copies SVG XML only when source view is visible', async () => {
+    const svgXml = '<svg viewBox="0 0 64 64"><circle cx="32" cy="32" r="24"/></svg>';
+    const ctx = createHarness({
+      fetchImpl: async (url) => {
+        const str = String(url);
+        if (str.includes('/api/files/info')) {
+          return {
+            status: 200,
+            json: async () => ({
+              success: true,
+              data: { absPath: '/tmp/icon.svg', size: svgXml.length, mtimeMs: 1, isText: false, isImage: true },
+            }),
+          };
+        }
+        if (str.includes('/api/files/raw')) {
+          return { ok: true, status: 200, text: async () => svgXml };
+        }
+        throw new Error('Unexpected fetch: ' + str);
+      },
+    });
+    const copied = [];
+    Object.defineProperty(ctx.window.navigator, 'clipboard', {
+      value: { writeText: vi.fn((text) => { copied.push(text); return Promise.resolve(); }) },
+      configurable: true,
+    });
+
+    await ctx.preview.openFile('/tmp/icon.svg', '%1');
+    await tick();
+
+    // Image view: no copy action in More menu
+    ctx.window.document.querySelector('.fp-btn-more').click();
+    let labels = Array.from(ctx.window.document.querySelectorAll('.fp-menu .fp-menu-label')).map((el) => el.textContent);
+    expect(labels).not.toContain('带格式复制');
+    expect(labels).not.toContain('不带格式复制');
+    expect(labels).not.toContain('复制源码');
+    ctx.window.document.querySelector('.fp-btn-more').click();
+
+    // Toggle SVG source view ON -> wait for XML code wrap -> menu exposes "复制源码" and copies XML
+    const sourceBtn = Array.from(ctx.window.document.querySelectorAll('.fp-panzoom-btn')).find((b) => b.textContent === '源码');
+    sourceBtn.click();
+    await vi.waitFor(() => expect(ctx.window.document.querySelector('.fp-svg-source .fp-code-wrap')).not.toBeNull());
+    ctx.window.document.querySelector('.fp-btn-more').click();
+    labels = Array.from(ctx.window.document.querySelectorAll('.fp-menu .fp-menu-label')).map((el) => el.textContent);
+    expect(labels).toContain('复制源码');
+    expect(labels).not.toContain('带格式复制');
+    expect(labels).not.toContain('导出渲染后的 HTML');
+    ctx.window.document.querySelector('.fp-menu [aria-label="复制源码"]').click();
+    await vi.waitFor(() => expect(copied).toEqual([svgXml]));
+
+    // Toggle back to SVG image -> standalone export still renders image snapshot, not leftover .fp-svg-source .fp-code-wrap
+    sourceBtn.click();
+    const doc = await ctx.testApi.buildStandaloneDoc();
+    expect(doc.filename).toBe('icon.html');
+    expect(doc.html).toContain('fp-standalone-image');
+    expect(doc.html).toContain('data:image/svg+xml;charset=utf-8,');
+    expect(doc.html).not.toContain('<pre><div class="fp-line-numbers">');
+  });
 });

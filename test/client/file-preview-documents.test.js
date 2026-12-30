@@ -576,4 +576,98 @@ describe('HTML and PDF previews', () => {
     missingEnv.preview.close();
     missingEnv.window.close();
   });
+
+  it('aligns More menu capabilities across PDF, video, archive, SQLite, and error states without consecutive separators', async () => {
+    const { window, preview, fetch } = setup(1440);
+    const origFetch = fetch.getMockImplementation();
+    window.eval(readFileSync('plugins/ui/client/js/blocks-kit.js', 'utf8'));
+    window.eval(readFileSync('plugins/files/client/js/file-blocks.js', 'utf8'));
+    window.Blocks.renderSqlite = vi.fn((body) => {
+      const wrap = window.document.createElement('div');
+      wrap.className = 'blk-db';
+      wrap.setAttribute('data-fp-hold-refresh', '');
+      body.replaceChildren(wrap);
+      return true;
+    });
+
+    fetch.mockImplementation(async (url, opts) => {
+      const parsed = new URL(url, window.location.href);
+      const path = parsed.searchParams.get('path') || '';
+      if (parsed.pathname.endsWith('/info')) {
+        if (path.endsWith('.mp4')) return { status: 200, json: async () => ({ success: true, data: { absPath: path, isVideo: true, size: 100, mtimeMs: 1 } }) };
+        if (path.endsWith('.zip')) return { status: 200, json: async () => ({ success: true, data: { absPath: path, isArchive: true, archiveType: 'zip', size: 100, mtimeMs: 1 } }) };
+        if (path.endsWith('.db')) return { status: 200, json: async () => ({ success: true, data: { absPath: path, isSqlite: true, size: 100, mtimeMs: 1 } }) };
+        if (path.endsWith('.broken')) return { status: 413, json: async () => ({ success: false, error: 'File too large', data: { absPath: path } }) };
+      }
+      if (parsed.pathname.endsWith('/archive')) {
+        return { status: 200, json: async () => ({ success: true, data: { absPath: path, archiveType: 'zip', totalCount: 0, entries: [], truncated: false } }) };
+      }
+      return origFetch(url, opts);
+    });
+
+    const inspectMenu = () => {
+      window.document.querySelector('.fp-btn-more').click();
+      const children = Array.from(window.document.querySelectorAll('.fp-menu > *'));
+      for (let i = 1; i < children.length; i++) {
+        expect(children[i].classList.contains('fp-menu-sep') && children[i - 1].classList.contains('fp-menu-sep')).toBe(false);
+      }
+      const labels = Array.from(window.document.querySelectorAll('.fp-menu .fp-menu-label')).map((el) => el.textContent);
+      window.document.querySelector('.fp-btn-more').click();
+      return labels;
+    };
+
+    // PDF: only open-in-new-tab + download (no copy/share/export HTML)
+    await preview.openFile('/tmp/spec.pdf', '%1');
+    let labels = inspectMenu();
+    expect(labels).toContain('在新标签页打开');
+    expect(labels).toContain('下载原文件');
+    for (const forbidden of ['带格式复制', '不带格式复制', '复制源码', '生成内网分享链接', '导出渲染后的 HTML']) {
+      expect(labels).not.toContain(forbidden);
+    }
+
+    // Video, Archive, SQLite: only download (no open-in-new-tab / copy / share / export HTML)
+    for (const p of ['/tmp/demo.mp4', '/tmp/bundle.zip', '/tmp/store.db']) {
+      await preview.openFile(p, '%1');
+      labels = inspectMenu();
+      expect(labels).toContain('下载原文件');
+      for (const forbidden of ['在新标签页打开', '在浏览器中打开', '带格式复制', '不带格式复制', '复制源码', '生成内网分享链接', '导出渲染后的 HTML']) {
+        expect(labels).not.toContain(forbidden);
+      }
+    }
+    expect(window.document.querySelector('.fp-btn-refresh').classList.contains('is-live')).toBe(false);
+
+    // Restored failed preview (keepFailedPreview): only download, and share refuses
+    const toasts = [];
+    window.AppShell = { toast: (m) => toasts.push(m) };
+    await preview.openFile('/tmp/huge.broken', '%1', { restoring: true });
+    labels = inspectMenu();
+    expect(labels).toEqual(['最大化预览', '下载原文件']);
+    expect(window.document.querySelector('.fp-btn-refresh').classList.contains('is-live')).toBe(false);
+
+    preview.close();
+    window.close();
+  });
+
+  it('opens web image previews in a new tab via authenticated Blob snapshot instead of raw /api/files/raw URL', async () => {
+    const { window, preview } = setup(1440);
+    await preview.openFile('/tmp/pic.png', '%1');
+    const popup = { location: '', close: vi.fn() };
+    window.open = vi.fn(() => popup);
+
+    window.document.querySelector('.fp-btn-more').click();
+    const labels = Array.from(window.document.querySelectorAll('.fp-menu .fp-menu-label')).map((el) => el.textContent);
+    expect(labels).toContain('在新标签页打开');
+    expect(labels).toContain('生成内网分享链接');
+    expect(labels).not.toContain('带格式复制');
+    expect(labels).not.toContain('不带格式复制');
+    expect(labels).not.toContain('复制源码');
+
+    window.document.querySelector('.fp-menu [aria-label="在新标签页打开"]').click();
+    expect(window.open).toHaveBeenCalledWith('', '_blank');
+    expect(window.open.mock.calls.some(([url]) => String(url).includes('/api/files/raw'))).toBe(false);
+    await vi.waitFor(() => expect(popup.location).toMatch(/^blob:/));
+
+    preview.close();
+    window.close();
+  });
 });

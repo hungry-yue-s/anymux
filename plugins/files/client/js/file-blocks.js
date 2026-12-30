@@ -39,9 +39,34 @@
   }
 
   function canEdit(file) {
-    if (!file || file.isDirectory || !file.isText || file.rawContent == null) return false;
+    if (!file || file.isDirectory || !file.isText) return false;
     if (typeof file.size === 'number' && file.size > MAX_EDIT_BYTES) return false;
-    return file.rawContent.length <= MAX_EDIT_BYTES;
+    if (file.rawContent != null) return file.rawContent.length <= MAX_EDIT_BYTES;
+    return Boolean(file.isHtml && typeof file.loadRawContent === 'function');
+  }
+
+  function openEditorWithLoad(body, file, refresh) {
+    if (!body || !canEdit(file)) { toast('这个文件不能在这里编辑', { error: true }); return; }
+    if (file.rawContent != null) {
+      openEditor(body, file, refresh);
+      return;
+    }
+    var htmlWrapAtStart = body.querySelector ? body.querySelector('.fp-html-wrap') : null;
+    if (file._loadingEditContent) return;
+    file._loadingEditContent = true;
+    Promise.resolve(file.loadRawContent()).then(function () {
+      file._loadingEditContent = false;
+      if (!body.isConnected) return;
+      if (htmlWrapAtStart && !body.contains(htmlWrapAtStart)) return;
+      if (!canEdit(file)) {
+        toast('文件超过 2MB，暂不支持在此编辑', { error: true });
+        return;
+      }
+      openEditor(body, file, refresh);
+    }).catch(function (err) {
+      file._loadingEditContent = false;
+      toast('加载源码失败：' + errorText(err), { error: true });
+    });
   }
 
   function renderDiffFile(body, content, info, options) {
@@ -103,6 +128,9 @@
     var mobile = isMobileViewport();
     var wrap = el('div', 'blk-editor' + (mobile ? ' blk-mobile-compact' : ''));
     wrap.setAttribute('data-fp-hold-refresh', '');
+    if (file && (file.absPath || file.path)) {
+      wrap.setAttribute('data-fp-edit-path', file.absPath || file.path);
+    }
     var bar = el('div', 'blk-toolbar' + (mobile ? ' blk-mobile-compact' : ''));
     var title = el('div', 'blk-toolbar-title');
     title.innerHTML = icon('edit');
@@ -153,6 +181,9 @@
     bar.append(title, actions);
     wrap.append(bar, host);
     body.replaceChildren(wrap);
+    if (window.FilePreview && typeof window.FilePreview.syncAutoRefresh === 'function') {
+      window.FilePreview.syncAutoRefresh();
+    }
     wrap.addEventListener('keydown', function (e) {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); e.stopPropagation(); save(); }
       if (e.key === 'Escape' && !markdown) { e.preventDefault(); e.stopPropagation(); cancel(); }
@@ -373,6 +404,9 @@
 
     var wrap = el('div', 'blk-board blk-board-rich' + (mobile ? ' blk-mobile-compact' : ''));
     wrap.setAttribute('data-fp-hold-refresh', '');
+    if (file && (file.absPath || file.path)) {
+      wrap.setAttribute('data-fp-board-path', file.absPath || file.path);
+    }
     var bar = el('div', 'blk-toolbar' + (mobile ? ' blk-mobile-compact' : ''));
     var title = el('div', 'blk-toolbar-title');
     title.innerHTML = icon('board');
@@ -427,6 +461,9 @@
       try { prevMdWrap.__fpMarkdownDispose(); } catch (_) { /* ignore */ }
     }
     body.replaceChildren(wrap);
+    if (window.FilePreview && typeof window.FilePreview.syncAutoRefresh === 'function') {
+      window.FilePreview.syncAutoRefresh();
+    }
     updateStatus();
 
     function renderRich(target, mdText, inline) {
@@ -765,16 +802,38 @@
     return true;
   }
 
+  function isErrorBody(body) {
+    if (!body || !body.children) return false;
+    for (var i = 0; i < body.children.length; i++) {
+      var child = body.children[i];
+      if (child && child.classList && child.classList.contains('fp-error')) return true;
+    }
+    return false;
+  }
+
+  function matchesActiveHostPath(node, attr, file) {
+    if (!node) return false;
+    var curPath = (file && (file.absPath || file.path)) || '';
+    var nodePath = node.getAttribute ? (node.getAttribute(attr) || '') : '';
+    return !curPath || !nodePath || curPath === nodePath;
+  }
+
   function fileActions(file, ctx) {
     var items = [];
     var svgPaths = ui.iconPaths;
+    var body = ctx && ctx.body;
+    var ed = body && body.querySelector ? body.querySelector('.fp-md-editor, .blk-editor') : null;
+    var board = body && body.querySelector ? body.querySelector('.blk-board') : null;
+    var inEditor = matchesActiveHostPath(ed, 'data-fp-edit-path', file);
+    var inBoard = matchesActiveHostPath(board, 'data-fp-board-path', file);
+    if (inEditor || isErrorBody(body)) return items;
     if (canEdit(file)) {
       items.push({ label: '编辑', icon: svgPaths('edit'),
-        run: function () { openEditor(ctx.body, file, ctx.refresh); } });
+        run: function () { openEditorWithLoad(body, file, ctx && ctx.refresh); } });
     }
-    if (!file.isDirectory && file.isMarkdown && file.rawContent != null && !largeText(file.rawContent)) {
+    if (!inBoard && !file.isDirectory && file.isMarkdown && file.rawContent != null && !largeText(file.rawContent)) {
       items.push({ label: '看板视图', icon: svgPaths('board'),
-        run: function () { renderBoard(ctx.body, file, ctx.refresh); } });
+        run: function () { renderBoard(body, file, ctx && ctx.refresh); } });
     }
     return items;
   }

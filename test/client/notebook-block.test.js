@@ -192,4 +192,59 @@ describe('notebook-block ANSI stripping, safe links, and expandable rich outputs
     expect(frame.style.resize).toBe('none');
     expect(frame.getAttribute('data-mobile-no-resize')).toBe('1');
   });
+
+  it('strips interactive notebook toolbar and expand buttons from standalone FilePreview exports and bundles .blk-nb CSS', async () => {
+    const dom = new JSDOM('<div class="ms-app mode-terminal"><main class="ms-main"><div class="terminal-view"></div></main></div>', {
+      url: 'https://panel.test/',
+      runScripts: 'outside-only',
+    });
+    cleanups.push(() => dom.window.close());
+    const { window } = dom;
+    const ipynb = JSON.stringify({
+      metadata: { language_info: { name: 'python' } },
+      cells: [{
+        cell_type: 'code',
+        execution_count: 1,
+        source: ['display("hi")'],
+        outputs: [{ output_type: 'display_data', data: { 'text/html': ['<div>chart</div>'] } }],
+      }],
+    });
+    const fetch = vi.fn(async (url) => {
+      const parsed = new URL(url, window.location.href);
+      if (parsed.pathname.endsWith('/api/files/info')) {
+        return {
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: { absPath: '/repo/demo.ipynb', isText: true, isMarkdown: false, size: ipynb.length, mtimeMs: 1 },
+          }),
+        };
+      }
+      if (parsed.pathname.endsWith('/api/files/content')) {
+        return {
+          status: 200,
+          json: async () => ({ success: true, data: { content: ipynb, language: 'json' } }),
+        };
+      }
+      throw new Error('Unexpected fetch: ' + url);
+    });
+    window.Api = { activeServerId: () => 'local', nodeUrl: (_s, p) => p };
+    new Function('window', 'document', 'fetch', 'Auth', readFileSync('plugins/files/client/js/file-preview.js', 'utf8'))(window, window.document, fetch);
+    window.eval(blocksKitSource);
+    window.eval(markdownItSource);
+    window.Blocks.ui.loadScript = vi.fn(() => Promise.resolve());
+    window.eval(notebookSource);
+
+    await window.FilePreview.openFile('/repo/demo.ipynb', '%1');
+    const doc = await window.FilePreview._test.buildStandaloneDoc();
+    expect(doc).not.toBeNull();
+    expect(doc.html).toContain('.blk-nb .blk-cell');
+    const expDom = new JSDOM(doc.html);
+    expect(expDom.window.document.querySelector('.blk-nb')).not.toBeNull();
+    expect(expDom.window.document.querySelector('.blk-nb-bar')).toBeNull();
+    expect(expDom.window.document.querySelector('.blk-out-expand')).toBeNull();
+    expect(expDom.window.document.querySelector('.blk-out-frame')).not.toBeNull();
+    expDom.window.close();
+    window.FilePreview.close();
+  });
 });

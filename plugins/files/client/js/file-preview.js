@@ -961,9 +961,22 @@ var FilePreview = (function () {
     return !!(_currentFile && _currentFile.absPath);
   }
 
+  function _syncRefreshIndicator(isLive, buttonOverride) {
+    var btn = buttonOverride || _refreshButton;
+    if (!btn) return;
+    btn.classList.toggle('is-live', !!isLive);
+    if (!btn.classList.contains('has-error')) {
+      btn.title = isLive
+        ? '\u5237\u65B0\u9884\u89C8\uFF08\u6BCF 1.5 \u79D2\u81EA\u52A8\u68C0\u67E5\uFF09'
+        : '刷新预览（当前视图已暂停自动刷新）';
+    }
+  }
+
   function _syncAutoRefresh() {
     _stopAutoRefresh();
-    if (!_canAutoRefresh()) return;
+    var live = _canAutoRefresh();
+    _syncRefreshIndicator(live);
+    if (!live) return;
     _autoRefreshTimer = window.setTimeout(function () {
       _autoRefreshTimer = null;
       _refreshCurrent(false).finally(_syncAutoRefresh);
@@ -981,7 +994,9 @@ var FilePreview = (function () {
   function _clearRefreshError(button) {
     if (!button) return;
     button.classList.remove('has-error');
-    button.title = '\u5237\u65B0\u9884\u89C8\uFF08\u6BCF 1.5 \u79D2\u81EA\u52A8\u68C0\u67E5\uFF09';
+    button.title = button.classList.contains('is-live')
+      ? '\u5237\u65B0\u9884\u89C8\uFF08\u6BCF 1.5 \u79D2\u81EA\u52A8\u68C0\u67E5\uFF09'
+      : '刷新预览（当前视图已暂停自动刷新）';
   }
 
   function _capturePreviewScroll(body) {
@@ -1858,13 +1873,15 @@ var FilePreview = (function () {
     });
   }
 
-  function _confirmDiscardDirty(root, proceed) {
+  function _confirmDiscardDirty(root, proceed, opts) {
     if (!_hasDirtyEditor(root)) { proceed(); return; }
+    var message = (opts && opts.message) || '当前文档有尚未保存的编辑内容，关闭将丢失这些改动。';
+    var confirmLabel = (opts && opts.confirmLabel) || '放弃并关闭';
     if (window.Blocks && window.Blocks.ui && typeof window.Blocks.ui.confirmAction === 'function') {
       window.Blocks.ui.confirmAction({
         title: '放弃未保存的修改？',
-        message: '当前文档有尚未保存的编辑内容，关闭将丢失这些改动。',
-        confirmLabel: '放弃并关闭',
+        message: message,
+        confirmLabel: confirmLabel,
         danger: true,
       }).then(function (ok) { if (ok) proceed(); });
       return;
@@ -1872,13 +1889,28 @@ var FilePreview = (function () {
     if (typeof window.showConfirm === 'function') {
       window.showConfirm({
         title: '放弃未保存的修改？',
-        message: '当前文档有尚未保存的编辑内容，关闭将丢失这些改动。',
-        confirmText: '放弃并关闭',
+        message: message,
+        confirmText: confirmLabel,
         danger: true,
       }).then(function (ok) { if (ok) proceed(); });
       return;
     }
     proceed();
+  }
+
+  function _requestManualRefresh() {
+    var scope = _activePreviewScope();
+    var root = scope && scope.root;
+    if (root && _hasDirtyEditor(root)) {
+      _confirmDiscardDirty(root, function () {
+        _refreshCurrent(true).finally(_syncAutoRefresh);
+      }, {
+        message: '当前文档有尚未保存的编辑内容，刷新将丢失这些改动。',
+        confirmLabel: '放弃并刷新',
+      });
+      return Promise.resolve(false);
+    }
+    return _refreshCurrent(true).finally(_syncAutoRefresh);
   }
 
   function _emitDockTabsChanged() {
@@ -3184,7 +3216,7 @@ var FilePreview = (function () {
     if (!tab.block) {
       items.push({ id: 'refresh', label: '刷新预览', action: function () {
         if (_activeDockTabId !== tab.id) _activateDockTab(tab.id);
-        return _refreshCurrent(true).finally(_syncAutoRefresh);
+        return _requestManualRefresh();
       } });
     }
     if (!overlayMode) {
@@ -5057,7 +5089,7 @@ var FilePreview = (function () {
       else _dockCurrentPreview();
     });
     btnPlacement.className += ' fp-btn-placement';
-    var btnRefresh = _btn('', '刷新预览', function () { _refreshCurrent(true).finally(_syncAutoRefresh); });
+    var btnRefresh = _btn('', '刷新预览', function () { _requestManualRefresh(); });
     _setSvgIcon(btnRefresh,
       '<path d="M20 6v5h-5"/><path d="M4 18v-5h5"/>'
       + '<path d="M6.1 9a7 7 0 0 1 11.5-2.6L20 9"/>'
@@ -5128,7 +5160,7 @@ var FilePreview = (function () {
         var blockActions = window.Blocks.previewActions(_currentFile, {
           body: blockBody,
           paneId: _currentPaneId,
-          refresh: function () { return _refreshCurrent(true); },
+          refresh: function () { return _refreshCurrent(true).finally(_syncAutoRefresh); },
         });
         if (blockActions && blockActions.length) {
           hasBlockItems = true;
@@ -5137,25 +5169,45 @@ var FilePreview = (function () {
       }
       if (_currentFile && !_currentFile.isDirectory) {
         var html = modal.querySelector('.fp-html-wrap');
-        if (html) items.push({
-          label: html.getAttribute('data-source-visible') === 'true' ? '查看预览' : '查看源码',
-          icon: '<path d="m8 8-4 4 4 4"/><path d="m16 8 4 4-4 4"/><path d="m14 4-4 16"/>',
-          run: function () { html.__fpToggleSource(); },
-        });
-        if (hasBlockItems) items.push({ divider: true });
-        if (_nativeBrowserHandler()) {
+        if (html && !_isEditingPreview(modal) && !_isErrorPreview(modal)) {
           items.push({
-            label: '在浏览器中打开',
-            icon: btnNewTab.querySelector('svg').innerHTML,
-            run: function () { _openNewTab(); },
+            label: html.getAttribute('data-source-visible') === 'true' ? '查看预览' : '查看源码',
+            icon: '<path d="m8 8-4 4 4 4"/><path d="m16 8 4 4-4 4"/><path d="m14 4-4 16"/>',
+            run: function () { html.__fpToggleSource(); },
           });
-        } else {
-          items.push(buttonAction(btnNewTab));
         }
-        items = items.concat(copyItems, [buttonAction(btnShare)]);
-        if (hasBlockItems) items.push({ divider: true });
-        items.push(downloadItem);
-        if (_canExportRenderedHtml(modal)) items.push(exportHtmlItem);
+        var midItems = [];
+        if (_canOpenNewTab(modal)) {
+          if (_nativeBrowserHandler()) {
+            midItems.push({
+              label: '在浏览器中打开',
+              icon: btnNewTab.querySelector('svg').innerHTML,
+              run: function () { _openNewTab(); },
+            });
+          } else {
+            midItems.push(buttonAction(btnNewTab));
+          }
+        }
+        if (_canCopyRendered(modal)) {
+          midItems.push(copyItems[0]);
+        }
+        if (_canCopyPlainText(modal)) {
+          var copyPlainLabel = (_currentFile.isHtml || _isSvgSourceVisible(modal)) ? '复制源码' : copyItems[1].label;
+          midItems.push({
+            label: copyPlainLabel,
+            icon: copyItems[1].icon,
+            run: copyItems[1].run,
+          });
+        }
+        if (_canSharePreview(modal)) {
+          midItems.push(buttonAction(btnShare));
+        }
+        var bottomItems = [downloadItem];
+        if (_canExportRenderedHtml(modal)) bottomItems.push(exportHtmlItem);
+        if (hasBlockItems && midItems.length) items.push({ divider: true });
+        items = items.concat(midItems);
+        if (hasBlockItems && bottomItems.length && (midItems.length || items.length)) items.push({ divider: true });
+        items = items.concat(bottomItems);
       }
       if (_isMobileReader()) items.push(buttonAction(btnClose));
       return items;
@@ -6486,6 +6538,16 @@ var FilePreview = (function () {
       '.fp-xlsx-table{border-collapse:collapse;font-size:0.82rem;background:var(--bg-card);color:var(--text-primary);}',
       '.fp-xlsx-table th,.fp-xlsx-table td{border:1px solid var(--border-subtle);padding:3px 8px;white-space:nowrap;max-width:480px;overflow:hidden;text-overflow:ellipsis;vertical-align:top;}',
       '.fp-xlsx-table thead th{position:sticky;top:0;z-index:2;background:var(--bg-primary);font-weight:600;text-align:left;}',
+      '.blk-nb{padding:0 0 48px;}',
+      '.blk-nb .blk-cell{position:relative;margin:0 28px 14px 64px;}',
+      '.blk-nb .blk-cell-prompt{position:absolute;left:-58px;top:8px;width:44px;text-align:right;font:11px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--fp-muted);}',
+      '.blk-nb pre.blk-cell-src{margin:0;padding:10px 12px;border:1px solid var(--fp-line);border-radius:8px;background:color-mix(in srgb,var(--fp-bg) 80%,var(--fp-panel));overflow-x:auto;font:0.82rem/1.55 "JetBrains Mono",monospace;}',
+      '.blk-nb pre.blk-cell-src code{background:none;padding:0;box-shadow:none;}',
+      '.blk-nb .blk-out{margin-top:6px;}',
+      '.blk-nb .blk-out-text{margin:0;padding:6px 12px;font:0.8rem/1.55 "JetBrains Mono",monospace;white-space:pre-wrap;overflow-x:auto;}',
+      '.blk-nb .blk-out-text.is-stderr{color:var(--accent-red,#f85149);background:color-mix(in srgb,var(--accent-red,#f85149) 8%,transparent);border-radius:6px;}',
+      '.blk-nb .blk-out-img{display:block;max-width:100%;background:#fff;border:1px solid var(--fp-line);border-radius:6px;}',
+      '.blk-nb .blk-out-frame{display:block;width:100%;height:240px;border:1px solid var(--fp-line);background:#fff;border-radius:6px;box-sizing:border-box;}',
       '.fp-fs-btn{position:fixed;top:12px;right:12px;z-index:9999;width:34px;height:34px;',
       'display:flex;align-items:center;justify-content:center;font-size:16px;line-height:1;',
       'background:var(--bg-card);color:var(--text-primary);border:1px solid var(--border-subtle);',
@@ -6599,7 +6661,8 @@ var FilePreview = (function () {
     };
     var blobToDataUrl = function (blob) {
       return new Promise(function (resolve, reject) {
-        var fr = new FileReader();
+        var Reader = (typeof window !== 'undefined' && window.FileReader) || FileReader;
+        var fr = new Reader();
         fr.onload = function () { resolve(fr.result); };
         fr.onerror = function () { reject(fr.error || new Error('read failed')); };
         fr.readAsDataURL(blob);
@@ -6803,14 +6866,97 @@ var FilePreview = (function () {
     }, Promise.resolve());
   }
 
+  function _activePreviewRoot(rootOverride) {
+    if (rootOverride) return rootOverride;
+    var scope = _activePreviewScope();
+    return (scope && scope.root) || _overlay;
+  }
+
+  function _isEditingPreview(scope) {
+    return Boolean(scope && scope.querySelector && scope.querySelector('.fp-md-editor, .blk-editor'));
+  }
+
+  function _isErrorPreview(scope) {
+    if (!scope) return false;
+    var body = (scope.querySelector && scope.querySelector('.fp-body')) || scope;
+    if (!body || !body.children) return false;
+    for (var i = 0; i < body.children.length; i++) {
+      var child = body.children[i];
+      if (child && child.classList && child.classList.contains('fp-error')) return true;
+    }
+    return false;
+  }
+
+  function _isSvgSourceVisible(scope) {
+    if (!scope || !_currentFile || !_currentFile.isImage) return false;
+    var src = scope.querySelector('.fp-image-wrap .fp-svg-source');
+    return Boolean(src && !src.hidden && src.querySelector('.fp-code-wrap'));
+  }
+
+  function _findRenderedPreviewNode(scope) {
+    if (!scope || _isEditingPreview(scope) || _isErrorPreview(scope)) return null;
+    if (scope.querySelector && scope.querySelector('.blk-board')) return null;
+    if (_currentFile && _currentFile.isImage) return null;
+    var candidates = scope.querySelectorAll ? scope.querySelectorAll('.fp-md-wrap, .fp-code-wrap, .fp-xlsx-wrap') : [];
+    for (var i = 0; i < candidates.length; i++) {
+      var node = candidates[i];
+      if (node.closest && node.closest('.blk-board, .fp-svg-source, .fp-html-source')) continue;
+      return node;
+    }
+    return null;
+  }
+
+  function _canOpenNewTab(root) {
+    var scope = _activePreviewRoot(root);
+    if (!_currentFile || _currentFile.isDirectory || _isEditingPreview(scope) || _isErrorPreview(scope)) return false;
+    if (_currentFile.isArchive || _currentFile.isSqlite || _currentFile.isVideo) return false;
+    if (_currentFile.isPdf && !_nativeBrowserHandler()) {
+      var pdf = scope && scope.querySelector('.fp-pdf-wrap iframe, .fp-pdf-wrap[data-fp-blob-url]');
+      var pdfUrl = pdf && (pdf.getAttribute('data-fp-blob-url') || pdf.src);
+      return Boolean(pdfUrl);
+    }
+    if (_currentFile.isXlsx && !_findRenderedPreviewNode(scope)) return false;
+    return true;
+  }
+
+  function _canCopyRendered(root) {
+    if (!_currentFile || _currentFile.isDirectory || _currentFile.isHtml
+      || _currentFile.isImage || _currentFile.isPdf || _currentFile.isVideo
+      || _currentFile.isArchive || _currentFile.isSqlite) return false;
+    return Boolean(_findRenderedPreviewNode(_activePreviewRoot(root)));
+  }
+
+  function _canCopyPlainText(root) {
+    var scope = _activePreviewRoot(root);
+    if (!_currentFile || _currentFile.isDirectory || _isEditingPreview(scope) || _isErrorPreview(scope)) return false;
+    if (_currentFile.isPdf || _currentFile.isVideo || _currentFile.isArchive || _currentFile.isSqlite) return false;
+    if (_currentFile.isImage) return _isSvgSourceVisible(scope);
+    if (_currentFile.isHtml) {
+      return Boolean(_currentFile.rawContent != null || typeof _currentFile.loadRawContent === 'function' || _currentFile.rawUrl);
+    }
+    return Boolean(_currentFile.rawContent != null || _findRenderedPreviewNode(scope));
+  }
+
+  function _canSharePreview(root) {
+    var scope = _activePreviewRoot(root);
+    if (!_currentFile || _currentFile.isDirectory || _isEditingPreview(scope) || _isErrorPreview(scope)) return false;
+    if (_currentFile.isPdf || _currentFile.isVideo || _currentFile.isArchive || _currentFile.isSqlite) return false;
+    if (_currentFile.isHtml) return Boolean(scope && scope.querySelector('.fp-html-wrap iframe'));
+    if (_currentFile.isImage) return Boolean(scope && scope.querySelector('.fp-image-wrap .fp-panzoom-stage img'));
+    return Boolean(_findRenderedPreviewNode(scope));
+  }
+
   // Build a self-contained HTML document from the current rendered preview.
   // Resolves to { html, filename } or null when there's nothing to snapshot
   // (e.g. a binary file). Shared by "open in new tab", "export HTML", "share".
-  function _buildStandaloneDoc() {
-    if (!_currentFile || _currentFile.isDirectory) return Promise.resolve(null);
+  function _buildStandaloneDoc(rootOverride) {
+    var scope = _activePreviewRoot(rootOverride);
+    if (!_currentFile || _currentFile.isDirectory || _isEditingPreview(scope) || _isErrorPreview(scope)) {
+      return Promise.resolve(null);
+    }
     if (_currentFile.isHtml) {
       // Keep scripts isolated in exports and shares as well as in the panel.
-      var frame = _overlay && _overlay.querySelector('.fp-html-wrap iframe');
+      var frame = scope && scope.querySelector('.fp-html-wrap iframe');
       if (!frame) return Promise.resolve(null);
       var buildFromHtml = function (rawHtml) {
         var snapshot = window.PanelPresentation && typeof window.PanelPresentation.prepare === 'function'
@@ -6846,6 +6992,11 @@ var FilePreview = (function () {
       if (_currentFile.rawContent != null) {
         return Promise.resolve(buildFromHtml(_currentFile.rawContent));
       }
+      if (typeof _currentFile.loadRawContent === 'function') {
+        return _currentFile.loadRawContent().then(function (rawHtml) {
+          return buildFromHtml(rawHtml);
+        });
+      }
       if (_currentFile.rawUrl) {
         var authHeaders = typeof Auth !== 'undefined' ? Auth.headers() : {};
         return _loadWorkingRawText(_currentFile.rawUrl, authHeaders, 'html').then(function (data) {
@@ -6855,10 +7006,10 @@ var FilePreview = (function () {
       }
       return Promise.resolve(null);
     }
-    var rendered = _overlay && _overlay.querySelector('.fp-md-wrap, .fp-code-wrap, .fp-xlsx-wrap');
+    var rendered = _findRenderedPreviewNode(scope);
     if (!rendered) {
       if (_currentFile.isImage) {
-        var stageImg = _overlay && _overlay.querySelector('.fp-image-wrap .fp-panzoom-stage img');
+        var stageImg = scope && scope.querySelector('.fp-image-wrap .fp-panzoom-stage img');
         if (!stageImg) return Promise.resolve(null);
         var imgWrap = document.createElement('div');
         imgWrap.className = 'fp-standalone-image';
@@ -6888,6 +7039,8 @@ var FilePreview = (function () {
     // Always clone: we strip interactive bits and inline images without
     // mutating what's on screen.
     var capture = rendered.cloneNode(true);
+    capture.hidden = false;
+    capture.removeAttribute('hidden');
     var liveMermaidNodes = rendered.querySelectorAll('.mermaid');
     var captureMermaidNodes = capture.querySelectorAll('.mermaid');
     liveMermaidNodes.forEach(function (liveM, i) {
@@ -6931,6 +7084,8 @@ var FilePreview = (function () {
       '.fp-fm-toggle',
       '.fp-md-task-stat',
       '.fp-md-outline-file',
+      '.blk-nb-bar',
+      '.blk-out-expand',
     ].join(', ')).forEach(function (node) {
       node.remove();
     });
@@ -7040,6 +7195,12 @@ var FilePreview = (function () {
   function _openInNativeBrowser(browserHandler) {
     var headers = typeof Auth !== 'undefined' ? Auth.headers() : {};
     var filename = _currentFile.filename || 'preview';
+    var scope = _activePreviewRoot();
+    if (_isEditingPreview(scope) || _isErrorPreview(scope)
+      || _currentFile.isArchive || _currentFile.isSqlite || _currentFile.isVideo) {
+      _notifyFailure('当前文件不支持在浏览器中打开，请下载原文件');
+      return Promise.resolve(false);
+    }
     var job;
 
     if (_currentFile.isPdf) {
@@ -7061,9 +7222,9 @@ var FilePreview = (function () {
       browserHandler.postMessage({ url: _currentFile.previewUrl });
       job = Promise.resolve();
     } else if (_currentFile.isText || _currentFile.isMarkdown || _currentFile.isXlsx) {
-      var rendered = _overlay && _overlay.querySelector('.fp-html-wrap, .fp-md-wrap, .fp-code-wrap, .fp-xlsx-wrap');
+      var rendered = (scope && scope.querySelector('.fp-html-wrap')) || _findRenderedPreviewNode(scope);
       if (rendered) {
-        job = _buildStandaloneDoc().then(function (out) {
+        job = _buildStandaloneDoc(scope).then(function (out) {
           if (out) {
             browserHandler.postMessage({
               html: out.html,
@@ -7071,6 +7232,9 @@ var FilePreview = (function () {
             });
           }
         });
+      } else if (_currentFile.isXlsx) {
+        _notifyFailure('表格尚未加载完成，请稍候或下载原文件');
+        return Promise.resolve(false);
       } else if (_currentFile.rawContent != null) {
         var rawHtml = '<!DOCTYPE html><html><head><meta charset="utf-8"><title>'
           + _escapeHtml(filename)
@@ -7078,9 +7242,9 @@ var FilePreview = (function () {
           + _escapeHtml(_currentFile.rawContent) + '</pre></body></html>';
         browserHandler.postMessage({ html: rawHtml, filename: filename + '.html' });
         job = Promise.resolve();
-      } else if (_currentFile.rawUrl) {
-        browserHandler.postMessage({ url: _currentFile.rawUrl });
-        job = Promise.resolve();
+      } else {
+        _notifyFailure('当前文件不支持在浏览器中打开，请下载原文件');
+        return Promise.resolve(false);
       }
     } else if (_currentFile.isImage) {
       job = fetch(_currentFile.rawUrl, { headers: headers, cache: 'no-store' })
@@ -7097,9 +7261,9 @@ var FilePreview = (function () {
         .then(function (dataBase64) {
           browserHandler.postMessage({ dataBase64: dataBase64, filename: filename });
         });
-    } else if (_currentFile.rawUrl) {
-      browserHandler.postMessage({ url: _currentFile.rawUrl });
-      job = Promise.resolve();
+    } else {
+      _notifyFailure('当前文件不支持在浏览器中打开，请下载原文件');
+      return Promise.resolve(false);
     }
 
     return Promise.resolve(job).catch(function (err) {
@@ -7109,15 +7273,22 @@ var FilePreview = (function () {
 
   function _openNewTab() {
     if (!_currentFile || _currentFile.isDirectory) return;
+    var scope = _activePreviewRoot();
+    if (_isEditingPreview(scope) || _isErrorPreview(scope)
+      || _currentFile.isArchive || _currentFile.isSqlite || _currentFile.isVideo) {
+      _toast('当前文件不支持在新标签页打开，请下载原文件');
+      return;
+    }
     var browserHandler = _nativeBrowserHandler();
     if (browserHandler) {
       _openInNativeBrowser(browserHandler);
       return;
     }
     if (_currentFile.isPdf) {
-      var pdf = _overlay && _overlay.querySelector('.fp-pdf-wrap iframe, .fp-pdf-wrap[data-fp-blob-url]');
+      var pdf = scope && scope.querySelector('.fp-pdf-wrap iframe, .fp-pdf-wrap[data-fp-blob-url]');
       var pdfUrl = pdf && (pdf.getAttribute('data-fp-blob-url') || pdf.src);
       if (pdfUrl) window.open(pdfUrl, '_blank');
+      else _toast('PDF 尚未加载完成，请稍候或重试');
       return;
     }
     var nativeWindow = null;
@@ -7135,13 +7306,44 @@ var FilePreview = (function () {
       window.open(_currentFile.previewUrl, '_blank', 'noopener');
       return;
     }
+    if (_currentFile.isImage) {
+      var hasImg = Boolean(scope && scope.querySelector('.fp-image-wrap .fp-panzoom-stage img'));
+      if (!hasImg) {
+        _toast('图像尚未加载完成，请稍候或下载原文件');
+        return;
+      }
+      if (nativeWindow && typeof nativeWindow.postMessage === 'function') {
+        _buildStandaloneDoc(scope).then(function (out) {
+          if (out) nativeWindow.postMessage({
+            html: out.html, title: _currentFile.filename || '预览', width: 1100, height: 760,
+          });
+        });
+        return;
+      }
+      var imgWin = window.open('', '_blank');
+      _buildStandaloneDoc(scope).then(function (out) {
+        if (!out) {
+          if (imgWin) imgWin.close();
+          _toast('当前图像无法在新标签页打开，请下载原文件');
+          return;
+        }
+        var urlApi = (typeof window !== 'undefined' && window.URL && typeof window.URL.createObjectURL === 'function') ? window.URL : URL;
+        var BlobCtor = (typeof window !== 'undefined' && typeof window.Blob === 'function') ? window.Blob : Blob;
+        var imgBlobUrl = urlApi.createObjectURL(new BlobCtor([out.html], { type: 'text/html;charset=utf-8' }));
+        if (imgWin) { imgWin.location = imgBlobUrl; } else { window.open(imgBlobUrl, '_blank'); }
+      }).catch(function (err) {
+        if (imgWin) imgWin.close();
+        _notifyFailure('在新标签页打开失败：' + _errorMessage(err));
+      });
+      return;
+    }
     if (_currentFile.isText || _currentFile.isMarkdown || _currentFile.isXlsx) {
       // Open the tab synchronously (popup blockers require a user-gesture-time
       // window.open), then fill it once the self-contained doc is built.
-      var rendered = _overlay && _overlay.querySelector('.fp-html-wrap, .fp-md-wrap, .fp-code-wrap, .fp-xlsx-wrap');
+      var rendered = (scope && scope.querySelector('.fp-html-wrap')) || _findRenderedPreviewNode(scope);
       if (rendered) {
         if (nativeWindow && typeof nativeWindow.postMessage === 'function') {
-          _buildStandaloneDoc().then(function (out) {
+          _buildStandaloneDoc(scope).then(function (out) {
             if (out) nativeWindow.postMessage({
               html: out.html, title: _currentFile.filename || '预览', width: 1100, height: 760,
             });
@@ -7149,11 +7351,19 @@ var FilePreview = (function () {
           return;
         }
         var win = window.open('', '_blank');
-        _buildStandaloneDoc().then(function (out) {
+        _buildStandaloneDoc(scope).then(function (out) {
           if (!out) { if (win) win.close(); return; }
-          var blobUrl = URL.createObjectURL(new Blob([out.html], { type: 'text/html;charset=utf-8' }));
+          var urlApi = (typeof window !== 'undefined' && window.URL && typeof window.URL.createObjectURL === 'function') ? window.URL : URL;
+          var BlobCtor = (typeof window !== 'undefined' && typeof window.Blob === 'function') ? window.Blob : Blob;
+          var blobUrl = urlApi.createObjectURL(new BlobCtor([out.html], { type: 'text/html;charset=utf-8' }));
           if (win) { win.location = blobUrl; } else { window.open(blobUrl, '_blank'); }
+        }).catch(function () {
+          if (win) win.close();
         });
+        return;
+      }
+      if (_currentFile.isXlsx) {
+        _toast('表格尚未加载完成，请稍候或下载原文件');
         return;
       }
       if (nativeWindow && typeof nativeWindow.postMessage === 'function') {
@@ -7162,13 +7372,13 @@ var FilePreview = (function () {
         });
         return;
       }
-      // Not rendered yet — xlsx has no text content, hand off the raw file.
-      if (_currentFile.isXlsx) { window.open(_currentFile.rawUrl, '_blank'); return; }
       // Otherwise fall back to raw text (still UTF-8 to avoid 乱码).
-      var blob = new Blob([_currentFile.rawContent || ''], { type: 'text/plain;charset=utf-8' });
-      window.open(URL.createObjectURL(blob), '_blank');
+      var fallbackUrlApi = (typeof window !== 'undefined' && window.URL && typeof window.URL.createObjectURL === 'function') ? window.URL : URL;
+      var fallbackBlobCtor = (typeof window !== 'undefined' && typeof window.Blob === 'function') ? window.Blob : Blob;
+      var blob = new fallbackBlobCtor([_currentFile.rawContent || ''], { type: 'text/plain;charset=utf-8' });
+      window.open(fallbackUrlApi.createObjectURL(blob), '_blank');
     } else {
-      window.open(_currentFile.rawUrl, '_blank');
+      _toast('当前文件不支持在新标签页打开，请下载原文件');
     }
   }
 
@@ -7176,8 +7386,7 @@ var FilePreview = (function () {
     if (!_currentFile || _currentFile.isDirectory || _currentFile.isHtml
       || _currentFile.isImage || _currentFile.isPdf || _currentFile.isVideo
       || _currentFile.isArchive || _currentFile.isSqlite) return false;
-    var scope = root || _overlay;
-    return Boolean(scope && scope.querySelector('.fp-md-wrap, .fp-code-wrap, .fp-xlsx-wrap'));
+    return Boolean(_findRenderedPreviewNode(_activePreviewRoot(root)));
   }
 
   // Download the rendered preview as a self-contained .html file.
@@ -7262,7 +7471,7 @@ var FilePreview = (function () {
   }
 
   function _openShareDialog() {
-    if (!_currentFile || _currentFile.isDirectory) return;
+    if (!_canSharePreview()) { _toast('当前文件不支持生成快照分享'); return; }
     if (_shareDialogClose) _shareDialogClose();
     var opener = document.activeElement;
 
@@ -7629,22 +7838,47 @@ var FilePreview = (function () {
 
   // Text files keep their content in rawContent from the /content fetch;
   // xlsx and friends have none, so the rendered view is the only source.
-  function _previewPlainText() {
+  function _previewPlainText(rootOverride) {
     if (!_currentFile) return '';
+    var scope = _activePreviewRoot(rootOverride);
+    if (_isEditingPreview(scope) || _isErrorPreview(scope)) return '';
+    if (_isSvgSourceVisible(scope)) {
+      var imgWrap = scope && scope.querySelector('.fp-image-wrap');
+      if (imgWrap && typeof imgWrap.__fpSvgSourceText === 'string') return imgWrap.__fpSvgSourceText;
+      var svgCode = scope && scope.querySelector('.fp-svg-source .fp-code-wrap pre > code');
+      return svgCode ? (svgCode.textContent || '') : '';
+    }
+    if (_currentFile.isImage || _currentFile.isPdf || _currentFile.isVideo || _currentFile.isArchive || _currentFile.isSqlite) {
+      return '';
+    }
     if (_currentFile.rawContent != null) return _currentFile.rawContent;
-    var rendered = _overlay && _overlay.querySelector('.fp-md-wrap, .fp-code-wrap, .fp-xlsx-wrap');
+    var rendered = _findRenderedPreviewNode(scope);
     return rendered ? (rendered.textContent || '') : '';
   }
 
   function _copyPlainText() {
-    var text = _previewPlainText();
-    if (!text) { _toast('当前文件没有可复制的文本'); return; }
-    _copyText(text).then(function () { _toast('已复制全文（纯文本）'); });
+    var scope = _activePreviewRoot();
+    var isSource = Boolean(_currentFile && (_currentFile.isHtml || _isSvgSourceVisible(scope)));
+    if (_currentFile && _currentFile.isHtml && _currentFile.rawContent == null
+      && typeof _currentFile.loadRawContent === 'function'
+      && !_isEditingPreview(scope) && !_isErrorPreview(scope)) {
+      _currentFile.loadRawContent().then(function (text) {
+        if (!text) { _toast('当前文件没有可复制的源码'); return; }
+        return _copyText(text).then(function () { _toast('已复制源码'); });
+      }).catch(function (err) {
+        _toast('复制失败：' + _errorMessage(err), true);
+      });
+      return;
+    }
+    var text = _previewPlainText(scope);
+    if (!text) { _toast(isSource ? '当前文件没有可复制的源码' : '当前文件没有可复制的文本'); return; }
+    _copyText(text).then(function () { _toast(isSource ? '已复制源码' : '已复制全文（纯文本）'); });
   }
 
   // Rich copy reuses the export/share snapshot so pasting keeps headings,
   // tables, syntax colours and inline images.
   function _copyRendered() {
+    if (!_canCopyRendered()) { _toast('当前文件没有可复制的渲染结果'); return; }
     _buildStandaloneDoc().then(function (out) {
       if (!out) { _toast('当前文件没有可复制的渲染结果'); return null; }
       var plain = _previewPlainText();
@@ -8495,6 +8729,7 @@ var FilePreview = (function () {
           sourceBox.innerHTML = '<div class="fp-loading">读取 SVG 源码…</div>';
           loadSvgText()
             .then(function (text) {
+              wrap.__fpSvgSourceText = text;
               if (!disposed) _renderCode(sourceBox, text, 'xml');
             })
             .catch(function (err) {
@@ -14870,9 +15105,28 @@ var FilePreview = (function () {
       previewUrl: null,
       previewGrantId: null,
       rawContent: null,
+      _rawContentPromise: null,
       size: info.size,
       mtimeMs: info.mtimeMs,
     };
+    if (isHtml) {
+      current.loadRawContent = function () {
+        if (current.rawContent != null) return Promise.resolve(current.rawContent);
+        if (current._rawContentPromise) return current._rawContentPromise;
+        var activeHeaders = typeof Auth !== 'undefined' ? Auth.headers() : {};
+        current._rawContentPromise = _loadWorkingRawText(rawUrl, activeHeaders, info.language || 'html')
+          .then(function (data) {
+            current.rawContent = data.content;
+            current._rawContentPromise = null;
+            return data.content;
+          })
+          .catch(function (err) {
+            current._rawContentPromise = null;
+            throw err;
+          });
+        return current._rawContentPromise;
+      };
+    }
     var previousHtml = options.reuseCurrent && body.querySelector('.fp-html-wrap');
     var renderPromise = _renderFileBody(renderedBody, info, {
       name: info.absPath,
@@ -14882,9 +15136,12 @@ var FilePreview = (function () {
         return _createHtmlPreviewSite(info.absPath, _activeServerId(options.source), headers);
       } : null,
       loadContent: function () {
-        return isHtml
-          ? _loadWorkingRawText(rawUrl, headers, info.language || 'html')
-          : _loadWorkingContent(_machine(), info.absPath, headers);
+        if (isHtml && current.loadRawContent) {
+          return current.loadRawContent().then(function (content) {
+            return { content: content, language: info.language || 'html' };
+          });
+        }
+        return _loadWorkingContent(_machine(), info.absPath, headers);
       },
     }, {
       isCurrent: isCurrent,
@@ -15052,6 +15309,7 @@ var FilePreview = (function () {
         if (!res.success) {
           if (res.error === 'File not found' || res.error === 'Path not found') {
             _showError(body, '无法打开 ' + filePath + '：文件不存在或不在允许预览的目录', null);
+            _syncAutoRefresh();
             _notifyFailure('无法打开：' + filePath);
             if (infoStatus === 404) {
               confirmedMissing = true;
@@ -15062,6 +15320,7 @@ var FilePreview = (function () {
           var errorAbsPath = (res.data && res.data.absPath) ? res.data.absPath : null;
           var errMsg = _errorMessage(res.error);
           _showError(body, errMsg, errorAbsPath);
+          _syncAutoRefresh();
           _notifyFailure('预览打开失败：' + errMsg);
           return keepFailedPreview();
         }
@@ -15078,6 +15337,7 @@ var FilePreview = (function () {
           _syncAutoRefresh();
           return true;
         }
+        _syncAutoRefresh();
         return confirmedMissing ? false : null;
       })
       .catch(function (err) {
@@ -15085,6 +15345,7 @@ var FilePreview = (function () {
           _previewReady = false;
           var catchMsg = _errorMessage(err);
           _showError(body, catchMsg);
+          _syncAutoRefresh();
           _notifyFailure('预览打开失败：' + catchMsg);
           return keepFailedPreview() ? true : null;
         }
@@ -15431,6 +15692,7 @@ var FilePreview = (function () {
       .catch(function (err) {
         if (!_isPreviewRequestCurrent(requestId, body, fileAtStart, dirPath)) return false;
         _showError(body, err.message, dirPath);
+        _syncAutoRefresh();
         return false;
       });
   }
@@ -16332,6 +16594,7 @@ var FilePreview = (function () {
     registerLinkProvider: registerLinkProvider, openFile: openFile, openDocked: openDocked, queueDocked: queueDocked,
     openMobileDirInDock: openMobileDirInDock, closeMobileDrawer: closeMobileDrawer,
     registerDecorator: registerDecorator,
+    syncAutoRefresh: _syncAutoRefresh,
     renderInto: renderInto, mountEmbedded: mountEmbedded, disposeRendered: _disposePreview,
     listDockTabs: listDockTabs, consumeDockTab: consumeDockTab,
     openDockTab: openDockTab,

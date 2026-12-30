@@ -303,6 +303,10 @@
     var isMobileEditor = isMobileEditorViewport();
     var wrap = makeEl('div', 'fp-md-editor' + (isMobileEditor ? ' is-mobile-compact' : ''));
     wrap.setAttribute('data-fp-hold-refresh', '1');
+    if (filePath) wrap.setAttribute('data-fp-edit-path', filePath);
+    if (root.FilePreview && typeof root.FilePreview.syncAutoRefresh === 'function') {
+      root.FilePreview.syncAutoRefresh();
+    }
 
     var bar = makeEl('div', 'fp-md-editor-bar');
     var titleBox = makeEl('div', 'fp-md-editor-title');
