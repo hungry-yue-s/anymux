@@ -2525,6 +2525,8 @@ html[data-backdrop-active] .seam-stage-ghost.is-native-chrome .seam-stage-ghost-
 .seam-cockpit-wing.wing-side-left { padding: 2px 0 10px 4px; }
 
 .seam-wing-group { flex: none; display: flex; flex-direction: column; gap: 8px; transform-style: preserve-3d; }
+.seam-cockpit-wing > .seam-wing-group { pointer-events: none; }
+.seam-cockpit-wing > .seam-wing-group > * { pointer-events: auto; }
 .seam-wing-gap-rule {
   height: 1px;
   margin: 6px 0;
@@ -3323,6 +3325,7 @@ html[data-color-scheme="light"] .seam-wing-actions .am-btn.is-deny:hover:not(:di
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
 }
 .seam-edge-drawer.is-open { transform: none; opacity: 1; pointer-events: auto; }
+.seam-edge-drawer:not(.is-open) :is(.seam-wing-splits, .seam-member-close) { pointer-events: none; }
 .seam-edge-drawer .seam-wing-card { transform: none !important; }
 
 .seam-deck-stage { position: relative; width: calc(100% - 16px); height: calc(100% - 16px); margin: 8px; overflow: visible; }

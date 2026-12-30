@@ -39,7 +39,7 @@ html[data-color-scheme="light"] .fab-drawer {
 }
 
 .fab-drawer-mount > .fab-drawer {
-  pointer-events: auto;
+  pointer-events: inherit;
   background: var(--kb-tray);
   border-top: 1px solid color-mix(in srgb, var(--workspace-line, var(--border)) 65%, transparent);
   border-radius: 20px 20px 0 0;

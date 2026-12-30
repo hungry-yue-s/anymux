@@ -693,6 +693,27 @@ describe('native window transparency', () => {
     }
   });
 
+  it('prevents 3D wing group hit-test occlusion, drawer pointer-events leaks, and mini-wing hover jitter', () => {
+    const workbenchCss = readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
+    const layoutPickerJs = readFileSync('plugins/layouts/client/js/layout-picker.js', 'utf8');
+    const keypadCss = readFileSync('plugins/keypad/client/css/keypad.css', 'utf8');
+
+    expect(workbenchCss).toMatch(/\.seam-cockpit-wing\s*>\s*\.seam-wing-group\s*\{\s*pointer-events:\s*none;\s*\}/);
+    expect(workbenchCss).toMatch(/\.seam-cockpit-wing\s*>\s*\.seam-wing-group\s*>\s*\*\s*\{\s*pointer-events:\s*auto;\s*\}/);
+    expect(workbenchCss).not.toMatch(/(?:^|\n)\s*\.seam-wing-group\s*>\s*\*/);
+
+    expect(workbenchCss).toMatch(/\.seam-edge-drawer:not\(\.is-open\)\s+:is\(\.seam-wing-splits,\s*\.seam-member-close\)\s*\{\s*pointer-events:\s*none;\s*\}/);
+
+    const miniCockpitRule = layoutPickerJs.match(/\.lp-mini-cockpit\{[^}]*\}/)?.[0] || '';
+    expect(miniCockpitRule).not.toBe('');
+    expect(miniCockpitRule).not.toContain('transform-style:preserve-3d');
+    expect(layoutPickerJs).not.toContain('.lp-mini-wing>.lp-preview-pane:hover{transform:none;}');
+
+    const fabMountDrawerRule = keypadCss.match(/\.fab-drawer-mount\s*>\s*\.fab-drawer\s*\{[^}]*\}/)?.[0] || '';
+    expect(fabMountDrawerRule).toContain('pointer-events: inherit;');
+    expect(fabMountDrawerRule).not.toContain('pointer-events: auto;');
+  });
+
   it('keeps card backdrop-filter active during .is-stage-transitioning to prevent color flashes across cards on pane switches', () => {
     const workbenchCss = readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
     const rule = workbenchCss.match(/\.is-stage-transitioning\s*:is\([\s\S]*?\)\s*\{[^}]*\}/)?.[0] || '';

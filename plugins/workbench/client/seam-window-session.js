@@ -5741,7 +5741,7 @@ export class SeamWindowSession {
       ports,
       windowContext,
       onAddPane: (opts) => this._requestAddPane(opts),
-      onSelect: (paneId) => { this.selectPane(paneId); },
+      onSelect: (paneId) => this.selectPane(paneId),
       onSelectGroup: (groupId) => { this.selectStageGroup(groupId); },
       onSelectGroupMember: (groupId, member) => {
         if (!member) return this.selectStageGroup(groupId);

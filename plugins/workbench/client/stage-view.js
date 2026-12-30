@@ -2557,7 +2557,7 @@ function appendWorkerActions(doc, parent, worker, matchedGate, status, onTeamAct
   return actions;
 }
 
-function createTeamWingCard(doc, worker, { gates = [], onTeamAction, targetPaneId } = {}) {
+function createTeamWingCard(doc, worker, { gates = [], onTeamAction, onSelect, targetPaneId } = {}) {
   const status = teamWorkerStatus(doc, worker);
   const matchedGate = findWorkerGate(worker, gates);
   const {
@@ -2640,6 +2640,27 @@ function createTeamWingCard(doc, worker, { gates = [], onTeamAction, targetPaneI
     if (childStrip) card.append(childStrip);
   }
   appendWorkerActions(doc, card, worker, matchedGate, status, onTeamAction, { anchorCard: card });
+
+  const triggerTeamSelect = () => {
+    if (worker.pane_id && typeof onSelect === 'function') {
+      if (onSelect(worker.pane_id) !== false) return;
+    }
+    onTeamAction?.('join', { worker, direction: 'right', targetPaneId });
+  };
+  card.setAttribute('role', 'button');
+  card.addEventListener('keydown', (event) => {
+    if (event.target !== card || (event.key !== 'Enter' && event.key !== ' ')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    triggerTeamSelect();
+  });
+  card.addEventListener('click', (event) => {
+    if (event.target.closest('button')) return;
+    event.stopPropagation();
+    if (event.altKey) onTeamAction?.('join', { worker, direction: 'right', targetPaneId });
+    else if (event.shiftKey) onTeamAction?.('join', { worker, direction: 'bottom', targetPaneId });
+    else triggerTeamSelect();
+  });
 
   return card;
 }
@@ -3296,7 +3317,7 @@ function appendWingContents(wing, items, { workers, gates, onTeamAction }, optio
   const teamGroup = doc.createElement('div');
   teamGroup.className = 'seam-wing-group is-team-group';
   workers.forEach((worker) => teamGroup.append(createTeamWingCard(doc, worker, {
-    gates, onTeamAction, targetPaneId: activeEntry.paneId,
+    gates, onTeamAction, onSelect: options.onSelect, targetPaneId: activeEntry.paneId,
   })));
   wing.append(teamGroup);
 

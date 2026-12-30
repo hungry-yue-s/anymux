@@ -7798,3 +7798,137 @@ describe('Stage cards full parity (team wing, group dedup & children, compact, h
     }
   });
 });
+
+describe('Cockpit team wing card click/keyboard selection & SeamWindowSession integration', () => {
+  it('supports click, Enter/Space, Alt/Shift split join, and background worker fallback without firing on inner buttons', () => {
+    const dom = new JSDOM('<div id="host"></div>', { url: 'https://panel.test' });
+    const win = dom.window;
+    const doc = win.document;
+    const host = doc.getElementById('host');
+    const active = makeMockEntry(doc, '%1', 0, 'Main Coordinator');
+    const bg = makeMockEntry(doc, '%3', 2, 'Logs');
+    const onSelect = vi.fn((paneId) => paneId === '%2');
+    const onTeamAction = vi.fn();
+
+    const teamWorkers = [
+      { id: 'w-in', name: 'in-win', parent_pane_id: '%1', pane_id: '%2', worktree_path: '/wt/in', state: 'running', unread_attention: 1 },
+      { id: 'w-out', name: 'bg-win', parent_pane_id: '%1', pane_id: '%9', worktree_path: '/wt/out', state: 'running' },
+      { id: 'w-nopane', name: 'no-pane', parent_pane_id: '%1', pane_id: '', worktree_path: '/wt/np', state: 'running' },
+    ];
+
+    renderCockpitView({
+      doc,
+      host,
+      activeEntry: active,
+      bgEntries: [bg],
+      cockpitLayout: 'left',
+      edgeOpen: false,
+      onSelect,
+      getStatus: () => 'idle',
+      teamWorkers,
+      pendingGates: [],
+      onTeamAction,
+    });
+
+    const inCard = host.querySelector('.seam-wing-card.is-team[data-worker-id="w-in"]');
+    const outCard = host.querySelector('.seam-wing-card.is-team[data-worker-id="w-out"]');
+    const noPaneCard = host.querySelector('.seam-wing-card.is-team[data-worker-id="w-nopane"]');
+    expect(inCard.getAttribute('role')).toBe('button');
+    expect(inCard.tabIndex).toBe(0);
+
+    // 1. Clicking an in-window worker selects its pane without joining
+    inCard.click();
+    expect(onSelect).toHaveBeenCalledWith('%2');
+    expect(onTeamAction).not.toHaveBeenCalled();
+
+    // 2. Enter and Space trigger selection too
+    onSelect.mockClear();
+    inCard.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    inCard.dispatchEvent(new win.KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    expect(onSelect).toHaveBeenCalledTimes(2);
+    expect(onTeamAction).not.toHaveBeenCalled();
+
+    // 3. Clicking an out-of-window worker falls back to join-right when onSelect returns false
+    onSelect.mockClear();
+    outCard.click();
+    expect(onSelect).toHaveBeenCalledWith('%9');
+    expect(onTeamAction).toHaveBeenCalledWith('join', expect.objectContaining({
+      worker: expect.objectContaining({ id: 'w-out' }),
+      direction: 'right',
+      targetPaneId: '%1',
+    }));
+
+    // 4. Worker without pane_id joins directly without calling onSelect
+    onSelect.mockClear();
+    onTeamAction.mockClear();
+    noPaneCard.click();
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onTeamAction).toHaveBeenCalledWith('join', expect.objectContaining({
+      worker: expect.objectContaining({ id: 'w-nopane' }),
+      direction: 'right',
+      targetPaneId: '%1',
+    }));
+
+    // 5. Alt+Click / Shift+Click join right / bottom even for in-window workers
+    onSelect.mockClear();
+    onTeamAction.mockClear();
+    inCard.dispatchEvent(new win.MouseEvent('click', { bubbles: true, altKey: true }));
+    inCard.dispatchEvent(new win.MouseEvent('click', { bubbles: true, shiftKey: true }));
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onTeamAction).toHaveBeenNthCalledWith(1, 'join', expect.objectContaining({ direction: 'right' }));
+    expect(onTeamAction).toHaveBeenNthCalledWith(2, 'join', expect.objectContaining({ direction: 'bottom' }));
+
+    // 6. Clicking inner buttons (.seam-stage-action or .am-btn) does not trigger card-level onSelect
+    onSelect.mockClear();
+    onTeamAction.mockClear();
+    inCard.querySelector('.seam-stage-action').click();
+    inCard.querySelector('.am-btn').click();
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onTeamAction).toHaveBeenNthCalledWith(1, 'join', expect.objectContaining({ worker: expect.objectContaining({ id: 'w-in' }) }));
+    expect(onTeamAction).toHaveBeenNthCalledWith(2, 'approve', expect.objectContaining({ worker: expect.objectContaining({ id: 'w-in' }), allow: true }));
+
+    dom.window.close();
+  });
+
+  it('SeamWindowSession passes selectPane boolean result so team card click selects in-window pane and joins off-window worker', async () => {
+    const f = createSessionFixture({ width: 1200, height: 760 });
+    const performAction = vi.fn().mockResolvedValue(true);
+    const workers = [
+      { id: 'w-in', name: 'in-win', parent_pane_id: '%1', pane_id: '%2', worktree_path: '/wt/in', state: 'running' },
+      { id: 'w-out', name: 'bg-win', parent_pane_id: '%1', pane_id: '%99', worktree_path: '/wt/out', state: 'running' },
+    ];
+    f.win.AnymuxTeamDock = {
+      getSnapshot: () => ({ workers, gates: [] }),
+      getSnapshotForPane: (paneId) => (paneId === '%1' ? { workers, gates: [] } : { workers: [], gates: [] }),
+      performAction,
+    };
+    const session = new SeamWindowSession(f.win, { container: f.host, target, stageMode: 'cockpit', cockpitLayout: 'left' });
+    try {
+      await session.ready;
+      const socket = f.sockets[0];
+      hydrateThreePanes(socket, { activePaneId: '%1' });
+
+      const inCard = f.host.querySelector('.seam-wing-card.is-team[data-worker-id="w-in"]');
+      const outCard = f.host.querySelector('.seam-wing-card.is-team[data-worker-id="w-out"]');
+      expect(inCard).not.toBeNull();
+      expect(outCard).not.toBeNull();
+
+      inCard.click();
+      expect(session.activePaneId).toBe('%2');
+      expect(performAction).not.toHaveBeenCalled();
+
+      // Switch back to %1 so team wing cards for %1 render again, then click off-window worker
+      session.selectPane('%1');
+      const outCardAgain = f.host.querySelector('.seam-wing-card.is-team[data-worker-id="w-out"]');
+      outCardAgain.click();
+      expect(performAction).toHaveBeenCalledWith('join', expect.objectContaining({
+        worker: expect.objectContaining({ id: 'w-out' }),
+        direction: 'right',
+        targetPaneId: '%1',
+      }));
+    } finally {
+      session.dispose();
+      f.close();
+    }
+  });
+});
