@@ -1,118 +1,51 @@
-// OSC 10/11 color query responders, Mode 2031 theme-change notifications,
+// Terminal color hex normalization, Mode 2031 theme-change notifications,
 // OSC 52 microtask coalescing, and link-click PTY mouse suppression.
 
-const OSC = '\u001b]';
-const BEL = '\u0007';
-const ST = '\u001b\\';
 const MODE_2031_TAIL_LIMIT = 128;
 
 export function mode2031SequenceFor(mode) {
   return mode === 'light' ? '\x1b[?997;2n' : '\x1b[?997;1n';
 }
 
-export function cssColorToOscRgb(value) {
+function isZeroAlpha(rawAlpha) {
+  const token = String(rawAlpha || '').trim();
+  if (!token) return false;
+  const pct = /^(\d+(?:\.\d+)?)%$/.exec(token)?.[1];
+  const val = pct !== undefined ? Number(pct) / 100 : (/^\d+(?:\.\d+)?$/.test(token) ? Number(token) : NaN);
+  return Number.isFinite(val) && val <= 0;
+}
+
+/** Normalize `#rgb`, `#rrggbb`, or opaque `rgb()`/`rgba()` CSS color strings to lowercase `#rrggbb`. */
+export function normalizeCssHexColor(value) {
   if (!value) return null;
   const trimmed = String(value).trim();
   const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(trimmed)?.[1];
   if (hex) {
     const exp = hex.length === 3 ? hex.split('').map((c) => `${c}${c}`).join('') : hex;
-    return `rgb:${exp.slice(0, 2).repeat(2)}/${exp.slice(2, 4).repeat(2)}/${exp.slice(4, 6).repeat(2)}`;
+    return `#${exp.toLowerCase()}`;
   }
   const rgb = /^rgba?\(\s*([^)]+)\)$/i.exec(trimmed)?.[1];
   if (!rgb) return null;
-  const colorPart = rgb.split('/')[0]?.trim();
+  const slashParts = rgb.split('/');
+  if (slashParts.length > 2) return null;
+  if (slashParts.length === 2 && isZeroAlpha(slashParts[1])) return null;
+  const colorPart = slashParts[0]?.trim();
   if (!colorPart) return null;
-  const parts = colorPart.includes(',') ? colorPart.split(',').slice(0, 3) : colorPart.split(/\s+/).slice(0, 3);
-  if (parts.length !== 3) return null;
+  const parts = colorPart.includes(',') ? colorPart.split(',').map((p) => p.trim()) : colorPart.split(/\s+/);
+  if (parts.length === 4) {
+    if (isZeroAlpha(parts[3])) return null;
+  } else if (parts.length !== 3) {
+    return null;
+  }
   const channels = [];
-  for (const part of parts) {
-    const p = part.trim();
+  for (let i = 0; i < 3; i++) {
+    const p = parts[i];
     const pct = /^(\d+(?:\.\d+)?)%$/.exec(p)?.[1];
     const num = pct !== undefined ? (Number(pct) / 100) * 255 : (/^\d+(?:\.\d+)?$/.test(p) ? Number(p) : NaN);
     if (!Number.isFinite(num)) return null;
-    channels.push(Math.min(255, Math.max(0, Math.round(num))).toString(16).padStart(2, '0').repeat(2));
+    channels.push(Math.min(255, Math.max(0, Math.round(num))).toString(16).padStart(2, '0'));
   }
-  return `rgb:${channels[0]}/${channels[1]}/${channels[2]}`;
-}
-
-export function terminalOscColorQueryReply(colors, slot) {
-  const color = slot === 10 ? cssColorToOscRgb(colors?.foreground) : cssColorToOscRgb(colors?.background);
-  return color ? `\x1b]${slot};${color}\x1b\\` : null;
-}
-
-function parseOscTerminator(data, offset) {
-  if (offset >= data.length) return { kind: 'partial' };
-  if (data[offset] === BEL) return { kind: 'complete', endIndex: offset + 1 };
-  if (data.startsWith(ST, offset)) return { kind: 'complete', endIndex: offset + 2 };
-  if (data[offset] === '\x1b' && offset + 1 >= data.length) return { kind: 'partial' };
-  return { kind: 'none' };
-}
-
-/** Scan live PTY output for OSC 10;? / OSC 11;? / OSC 10;?;? queries and emit replies. */
-export function scanAndReplyOscColorQueries(data, colors, sendReply, previousTail = '') {
-  if (typeof data !== 'string' || (!previousTail && !data.includes(OSC))) {
-    return { sent: false, tail: '' };
-  }
-  const input = previousTail + data;
-  let sent = false;
-  let offset = 0;
-  let nextTail = '';
-
-  while (offset < input.length) {
-    const oscIdx = input.indexOf(OSC, offset);
-    if (oscIdx === -1) break;
-    const after = input.slice(oscIdx);
-    const is10 = after.startsWith(`${OSC}10;`);
-    const is11 = after.startsWith(`${OSC}11;`);
-    if (!is10 && !is11) {
-      if ((`${OSC}10;`.startsWith(after) || `${OSC}11;`.startsWith(after))) {
-        nextTail = after;
-        break;
-      }
-      offset = oscIdx + OSC.length;
-      continue;
-    }
-    const bodyStart = oscIdx + 5;
-    if (bodyStart >= input.length) {
-      nextTail = input.slice(oscIdx);
-      break;
-    }
-    if (input[bodyStart] !== '?') {
-      offset = oscIdx + OSC.length;
-      continue;
-    }
-    const slot = is10 ? 10 : 11;
-    let term = parseOscTerminator(input, bodyStart + 1);
-    let slots = [slot];
-    if (term.kind === 'none' && is10 && input[bodyStart + 1] === ';') {
-      if (bodyStart + 2 >= input.length) {
-        nextTail = input.slice(oscIdx);
-        break;
-      }
-      if (input[bodyStart + 2] === '?') {
-        term = parseOscTerminator(input, bodyStart + 3);
-        slots = [10, 11];
-      }
-    }
-    if (term.kind === 'partial') {
-      nextTail = input.slice(oscIdx);
-      break;
-    }
-    if (term.kind === 'complete') {
-      for (const s of slots) {
-        const reply = terminalOscColorQueryReply(colors, s);
-        if (reply) {
-          sendReply?.(reply);
-          sent = true;
-        }
-      }
-      offset = term.endIndex;
-      continue;
-    }
-    offset = oscIdx + OSC.length;
-  }
-
-  return { sent, tail: nextTail.slice(-32) };
+  return `#${channels[0]}${channels[1]}${channels[2]}`;
 }
 
 /**

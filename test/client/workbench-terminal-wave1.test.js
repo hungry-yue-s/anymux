@@ -42,10 +42,9 @@ import {
   stripTerminalSelectionGutter,
 } from '../../plugins/workbench/client/terminal/rendering.js';
 import {
-  cssColorToOscRgb,
   isTerminalFocusReport,
   mode2031SequenceFor,
-  scanAndReplyOscColorQueries,
+  normalizeCssHexColor,
   scanMode2031ReplyDecision,
 } from '../../plugins/workbench/client/terminal/protocol-replies.js';
 
@@ -448,14 +447,17 @@ describe('Wave 1: Rendering resilience, contrast, DOM block fills & gutter strip
   });
 });
 
-describe('Wave 1: OSC 10/11, Mode 2031 & extended link detection (Item 6)', () => {
-  it('converts CSS colors and replies to OSC 10/11 and Mode 2031 across chunk splits', () => {
-    expect(cssColorToOscRgb('#1a1b26')).toBe('rgb:1a1a/1b1b/2626');
-    const replies = [];
-    let scan = scanAndReplyOscColorQueries('\x1b]10;?', { foreground: '#c0caf5', background: '#1a1b26' }, (r) => replies.push(r), '');
-    expect(replies).toEqual([]);
-    scan = scanAndReplyOscColorQueries(';?\x07', { foreground: '#c0caf5', background: '#1a1b26' }, (r) => replies.push(r), scan.tail);
-    expect(replies).toEqual(['\x1b]10;rgb:c0c0/caca/f5f5\x1b\\', '\x1b]11;rgb:1a1a/1b1b/2626\x1b\\']);
+describe('Wave 1: CSS hex normalization, Mode 2031 & extended link detection (Item 6)', () => {
+  it('normalizes CSS colors to hex and handles Mode 2031 and focus reports', () => {
+    expect(normalizeCssHexColor('#1a1b26')).toBe('#1a1b26');
+    expect(normalizeCssHexColor('#ABC')).toBe('#aabbcc');
+    expect(normalizeCssHexColor('rgb(17, 25, 26)')).toBe('#11191a');
+    expect(normalizeCssHexColor('rgba(17, 25, 26, 0.5)')).toBe('#11191a');
+    expect(normalizeCssHexColor('rgb(17 25 26 / 80%)')).toBe('#11191a');
+    expect(normalizeCssHexColor('rgba(0, 0, 0, 0)')).toBeNull();
+    expect(normalizeCssHexColor('rgb(0 0 0 / 0%)')).toBeNull();
+    expect(normalizeCssHexColor('transparent')).toBeNull();
+    expect(normalizeCssHexColor('#12345')).toBeNull();
 
     const m1 = scanMode2031ReplyDecision(null, '\x1b[?2031h');
     expect(m1.decision).toBe('subscribed');

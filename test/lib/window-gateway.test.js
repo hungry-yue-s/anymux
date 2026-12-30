@@ -236,4 +236,57 @@ describe('window stream gateway', () => {
     }]);
     wsOk.close(1000);
   });
+
+  it('validates terminal-colors payloads and keeps the socket open if lease.setTerminalColors fails', async () => {
+    const gwBad = new WindowStreamGateway({
+      pool: {
+        subscribeWindow: async () => ({
+          close: vi.fn(),
+          setTerminalColors: vi.fn(),
+        }),
+      },
+    });
+    for (const payload of [
+      { type: 'terminal-colors' },
+      { type: 'terminal-colors', foreground: null, background: null },
+      { type: 'terminal-colors', foreground: '#123' },
+      { type: 'terminal-colors', background: 'rgb(1,2,3)' },
+      { type: 'terminal-colors', foreground: '#111111\x1b' },
+      { type: 'terminal-colors', background: 123456 },
+    ]) {
+      const ws = new Socket();
+      await gwBad.handle(ws, '/ws/window-stream/%402', params());
+      ws.emit('message', JSON.stringify(payload));
+      await new Promise(r => setTimeout(r, 10));
+      expect(ws.code).toBe(1008);
+      expect(ws.frames.some(f => f.type === 'error' && f.code === 'VALIDATION_ERROR')).toBe(true);
+    }
+
+    const received = [];
+    const gwOk = new WindowStreamGateway({
+      pool: {
+        subscribeWindow: async () => ({
+          close: vi.fn(),
+          setTerminalColors: async (colors) => {
+            received.push(colors);
+            if (colors.background === '#000000') throw new Error('tmux control failed');
+          },
+        }),
+      },
+    });
+    const wsOk = new Socket();
+    await gwOk.handle(wsOk, '/ws/window-stream/%402', params());
+    wsOk.emit('message', JSON.stringify({ type: 'terminal-colors', foreground: '#E8EFEC', background: '#11191A' }));
+    wsOk.emit('message', JSON.stringify({ type: 'terminal-colors', foreground: '#AABBCC' }));
+    wsOk.emit('message', JSON.stringify({ type: 'terminal-colors', background: '#000000' }));
+    await new Promise(r => setTimeout(r, 15));
+    expect(received).toEqual([
+      { foreground: '#e8efec', background: '#11191a' },
+      { foreground: '#aabbcc', background: null },
+      { foreground: null, background: '#000000' },
+    ]);
+    expect(wsOk.code).toBeUndefined();
+    expect(wsOk.frames.some(f => f.type === 'error')).toBe(false);
+    wsOk.close(1000);
+  });
 });

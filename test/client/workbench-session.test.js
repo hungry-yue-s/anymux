@@ -3770,13 +3770,15 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     }
   });
 
-  it('skips Theme.getOpaqueTerminalTheme on plain output, isolates per-pane UTF-8 decoders, defers parked syncAttention, and reuses _tileChromeMetrics in fit()', async () => {
+  it('suppresses client OSC 10/11 input bounce-back, syncs terminal-colors on ready/theme change without duplicate sends, isolates UTF-8 decoders, defers parked syncAttention, and reuses _tileChromeMetrics in fit()', async () => {
     const f = fixture();
-    const getOpaqueSpy = vi.fn(() => ({ foreground: '#c0caf5', background: '#1a1b26' }));
+    let activeTheme = { foreground: '#c0caf5', background: '#1a1b26' };
+    let activeScheme = 'dark';
+    const getOpaqueSpy = vi.fn(() => activeTheme);
     f.win.Theme = {
-      getTerminalTheme: () => ({ foreground: '#c0caf5', background: '#1a1b26' }),
+      getTerminalTheme: () => activeTheme,
       getOpaqueTerminalTheme: getOpaqueSpy,
-      getColorScheme: () => 'dark',
+      getColorScheme: () => activeScheme,
     };
     let attention = [];
     const needsYouSpy = vi.fn(() => attention);
@@ -3790,17 +3792,62 @@ describe('SeamWindowSession multi-pane workbench session', () => {
       const p1 = session.panes.get('%1');
       const p2 = session.panes.get('%2');
 
-      // Plain output must skip Theme.getOpaqueTerminalTheme completely.
+      // Initial ready from hydrateWindow already sent terminal-colors once; duplicate ready keeps it deduplicated.
+      expect(socket.sent.filter((m) => m.type === 'terminal-colors')).toEqual([
+        { type: 'terminal-colors', foreground: '#c0caf5', background: '#1a1b26' },
+      ]);
+      socket.sent.length = 0;
+      socket.onmessage({ data: JSON.stringify({
+        type: 'ready',
+        protocol: 1,
+        instanceId: '42:123',
+        sessionId: '$1',
+        windowId: '@1',
+        sizeLease: 'owner',
+        inputAllowed: true,
+        foreignClient: false,
+        soloClient: true,
+        terminalColors: true,
+      }) });
+      expect(socket.sent.filter((m) => m.type === 'terminal-colors')).toEqual([]);
+
+      // Plain output and OSC 10/11 queries must NEVER trigger Theme.getOpaqueTerminalTheme or bounce input back.
       getOpaqueSpy.mockClear();
       socket.sent.length = 0;
       session._observeLivePaneOutput(p1, new TextEncoder().encode('plain terminal output without osc\r\n'));
+      session._observeLivePaneOutput(p1, new TextEncoder().encode('\x1b]11;?\x07\x1b]10;?\x1b\\'));
       expect(getOpaqueSpy).not.toHaveBeenCalled();
       expect(socket.sent).toEqual([]);
 
-      // OSC 11;? query hits Theme.getOpaqueTerminalTheme and replies with the terminal background.
-      session._observeLivePaneOutput(p1, new TextEncoder().encode('\x1b]11;?\x07'));
-      expect(getOpaqueSpy).toHaveBeenCalledTimes(1);
-      expect(socket.sent.some((m) => m.type === 'input' && m.paneId === '%1' && m.data.includes('\x1b]11;rgb:1a1a/1b1b/2626'))).toBe(true);
+      // Mode 2031 client bounce-back is also skipped when server supports terminalColors.
+      session._observeLivePaneOutput(p1, new TextEncoder().encode('\x1b[?2031h'));
+      f.win.document.dispatchEvent(new f.win.CustomEvent('tmux-theme-change'));
+      expect(socket.sent.some((m) => m.type === 'input')).toBe(false);
+      // Same theme colors are deduplicated; changing theme emits updated terminal-colors.
+      expect(socket.sent.filter((m) => m.type === 'terminal-colors')).toEqual([]);
+      activeTheme = { foreground: '#1f2328', background: '#f6f8fa' };
+      activeScheme = 'light';
+      f.win.document.dispatchEvent(new f.win.CustomEvent('tmux-theme-change'));
+      expect(socket.sent.filter((m) => m.type === 'terminal-colors')).toEqual([
+        { type: 'terminal-colors', foreground: '#1f2328', background: '#f6f8fa' },
+      ]);
+
+      // Legacy nodes without ready.terminalColors still fall back to client Mode 2031 notifications.
+      socket.sent.length = 0;
+      socket.onmessage({ data: JSON.stringify({
+        type: 'ready',
+        protocol: 1,
+        instanceId: '42:123',
+        sessionId: '$1',
+        windowId: '@1',
+        sizeLease: 'owner',
+        inputAllowed: true,
+        foreignClient: false,
+        soloClient: true,
+        terminalColors: false,
+      }) });
+      session._observeLivePaneOutput(p1, new TextEncoder().encode('\x1b[?2031h'));
+      expect(socket.sent.some((m) => m.type === 'input' && m.paneId === '%1' && m.data === '\x1b[?997;2n')).toBe(true);
 
       // Interleaved split UTF-8 CJK sequences across %1 and %2 must never corrupt each other,
       // and a snapshot on %2 must not flush %1's pending streaming bytes.

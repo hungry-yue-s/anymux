@@ -24,7 +24,8 @@ function makeWindowListOutput({ cols = 160, rows = 48, zoomed = false, activePan
     p.id === activePaneId ? '1' : '0', p.command, p.label,
   ].join(SEP));
   const dLines = actualPanes.map(p => ['D', p.id, p.cwd || ''].join(SEP));
-  return [...pLines, ...dLines].join('\n') + '\n';
+  const kLines = actualPanes.map(p => ['K', p.id, p.kind || 'terminal', p.payload || ''].join(SEP));
+  return [...pLines, ...dLines, ...kLines].join('\n') + '\n';
 }
 
 class FakeControl extends EventEmitter {
@@ -2407,6 +2408,102 @@ describe('ControlPool multi-pane window-stream', () => {
     desktop.close();
     mobile.close();
     expect(pool.getWindowViewSnapshot('@2')).toEqual({ windowId: '@2', owner: null, viewers: [], anyWindowActive: false });
+    pool.dispose();
+  });
+
+  it('reports terminal colors via batched refresh-client -r, isolates failures, switches owner colors, ignores passive/rich panes, and syncs newly added panes', async () => {
+    const { pool, controls, target, setWindowSpec } = makeFixture();
+    let currentSpec = {
+      cols: 160,
+      rows: 48,
+      zoomed: false,
+      activePaneId: '%3',
+      panes: [
+        { id: '%3', index: 0, x: 0, y: 0, width: 80, height: 48, command: 'fish', label: 'left', cwd: '/a' },
+        { id: '%4', index: 1, x: 81, y: 0, width: 79, height: 48, command: 'node', kind: 'markdown', payload: '/doc.md', label: 'doc', cwd: '/b' },
+      ],
+    };
+    setWindowSpec(currentSpec);
+
+    const framesA = [];
+    const leaseA = await pool.subscribeWindow(target, f => framesA.push(Buffer.isBuffer(f) ? decodeBinaryFrame(f) : f));
+    expect(framesA.find(f => f.type === 'ready')).toMatchObject({ terminalColors: true });
+
+    // 1. Active owner reports dark colors -> single batched refresh-client -r for %3 only (skips rich %4), deduplicated on repeat.
+    controls[0].commands.length = 0;
+    expect(await leaseA.setTerminalColors({ foreground: '#e8efec', background: '#11191a' })).toBe(true);
+    await new Promise(r => setTimeout(r, 10));
+    const colorCmds = controls[0].commands.filter(c => c.includes('refresh-client -r'));
+    expect(colorCmds).toEqual([
+      'refresh-client -r "%3:\\033]10;rgb:e8e8/efef/ecec\\007" ; refresh-client -r "%3:\\033]11;rgb:1111/1919/1a1a\\007"',
+    ]);
+    controls[0].commands.length = 0;
+    expect(await leaseA.setTerminalColors({ foreground: '#e8efec', background: '#11191a' })).toBe(true);
+    await new Promise(r => setTimeout(r, 10));
+    expect(controls[0].commands.filter(c => c.includes('refresh-client -r'))).toEqual([]);
+
+    // 2. Passive subscriber colors must NOT override active owner.
+    const passive = await pool.subscribeWindow({ ...target, passive: true }, () => {});
+    controls[0].commands.length = 0;
+    await passive.setTerminalColors({ foreground: '#000000', background: '#ffffff' });
+    await new Promise(r => setTimeout(r, 10));
+    expect(controls[0].commands.filter(c => c.includes('refresh-client -r'))).toEqual([]);
+
+    // 3. Second interactive non-owner B reports light colors without stealing A's theme; when A closes, _announceWindow pushes B's colors.
+    const leaseB = await pool.subscribeWindow({ ...target, device: 'mobile' }, () => {});
+    controls[0].commands.length = 0;
+    await leaseB.setTerminalColors({ foreground: '#1f2328', background: '#f6f8fa' });
+    await new Promise(r => setTimeout(r, 10));
+    expect(controls[0].commands.filter(c => c.includes('refresh-client -r'))).toEqual([]);
+
+    controls[0].commands.length = 0;
+    leaseA.close();
+    await new Promise(r => setTimeout(r, 20));
+    expect(controls[0].commands.filter(c => c.includes('refresh-client -r'))).toEqual([
+      'refresh-client -r "%3:\\033]10;rgb:1f1f/2323/2828\\007" ; refresh-client -r "%3:\\033]11;rgb:f6f6/f8f8/fafa\\007"',
+    ]);
+
+    // 4. Command failure never throws or caches failed colors in paneReportedColors, allowing retry on next trigger.
+    const origCmd = controls[0].command.bind(controls[0]);
+    let failNextReport = true;
+    controls[0].command = async (text, opts) => {
+      if (text.includes('refresh-client -r') && failNextReport) {
+        controls[0].commands.push(text);
+        failNextReport = false;
+        throw new Error('tmux control command failed');
+      }
+      return origCmd(text, opts);
+    };
+    controls[0].commands.length = 0;
+    expect(await leaseB.setTerminalColors({ foreground: '#fafafa', background: '#101214' })).toBe(true);
+    await new Promise(r => setTimeout(r, 10));
+    expect(controls[0].commands.filter(c => c.includes('refresh-client -r'))).toHaveLength(1);
+    // Retrying same colors succeeds because failure did not mark %3 reported.
+    controls[0].commands.length = 0;
+    expect(await leaseB.setTerminalColors({ foreground: '#fafafa', background: '#101214' })).toBe(true);
+    await new Promise(r => setTimeout(r, 10));
+    expect(controls[0].commands.filter(c => c.includes('refresh-client -r'))).toEqual([
+      'refresh-client -r "%3:\\033]10;rgb:fafa/fafa/fafa\\007" ; refresh-client -r "%3:\\033]11;rgb:1010/1212/1414\\007"',
+    ]);
+
+    // 5. Newly added pane in _reconcileWindow automatically gets refresh-client -r.
+    controls[0].commands.length = 0;
+    currentSpec = {
+      ...currentSpec,
+      panes: [
+        ...currentSpec.panes,
+        { id: '%5', index: 2, x: 0, y: 24, width: 80, height: 24, command: 'fish', label: 'new', cwd: '/c' },
+      ],
+    };
+    setWindowSpec(currentSpec);
+    controls[0].emit('notification', '%layout-change @2');
+    await new Promise(r => setTimeout(r, 25));
+    expect(controls[0].commands.filter(c => c.includes('refresh-client -r'))).toEqual([
+      'refresh-client -r "%5:\\033]10;rgb:fafa/fafa/fafa\\007" ; refresh-client -r "%5:\\033]11;rgb:1010/1212/1414\\007"',
+    ]);
+
+    passive.close();
+    leaseB.close();
     pool.dispose();
   });
 });

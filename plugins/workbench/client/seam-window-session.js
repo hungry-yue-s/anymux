@@ -108,7 +108,7 @@ import {
   createOsc52Coalescer,
   isTerminalFocusReport,
   mode2031SequenceFor,
-  scanAndReplyOscColorQueries,
+  normalizeCssHexColor,
   scanMode2031ReplyDecision,
 } from './terminal/protocol-replies.js';
 import { createMobileSelectionOverlay } from './mobile/selection-handles.js';
@@ -922,6 +922,8 @@ export class SeamWindowSession {
     this._mobileResizeSettleUntil = 0;
     this._multiClientLayoutSupported = false;
     this._paneLevelLeaseSupported = false;
+    this._serverTerminalColorsSupported = false;
+    this._lastSentTerminalColorsSig = null;
     this._viewportDemandTimer = null;
     this._lastViewportDemandSig = null;
     this.stickyModifiers = createStickyModifiersState();
@@ -1130,10 +1132,11 @@ export class SeamWindowSession {
           pane.term.options.allowTransparency = allowTransparency;
           pane.term.options.minimumContrastRatio = minContrast;
         }
-        if (pane.mode2031Subscribed && !pane.isRich && this.status === 'live' && this._isPaneInputAllowed(pane.paneId) && pane.hydrated && !pane.restoring) {
+        if (!this._serverTerminalColorsSupported && pane.mode2031Subscribed && !pane.isRich && this.status === 'live' && this._isPaneInputAllowed(pane.paneId) && pane.hydrated && !pane.restoring) {
           this._sendInput(pane.paneId, mode2031SequenceFor(colorScheme), false);
         }
       }
+      this._syncTerminalColors();
       this._scheduleNativeGeometry();
     };
     const typographySync = () => {
@@ -1416,6 +1419,8 @@ export class SeamWindowSession {
     this._multiClientLayoutSupported = false;
     this._paneLevelLeaseSupported = false;
     this._parkedStageSupported = false;
+    this._serverTerminalColorsSupported = false;
+    this._lastSentTerminalColorsSig = null;
     this.serverStagePaneIds = [];
     this._pendingStageSwitch = null;
     this._pendingStageSync = null;
@@ -2023,6 +2028,8 @@ export class SeamWindowSession {
       if (message.parkedStage !== undefined) this._parkedStageSupported = Boolean(message.parkedStage);
       if (message.multiClientLayout !== undefined) this._multiClientLayoutSupported = Boolean(message.multiClientLayout);
       if (message.paneLevelLease !== undefined) this._paneLevelLeaseSupported = Boolean(message.paneLevelLease);
+      if (message.terminalColors !== undefined) this._serverTerminalColorsSupported = Boolean(message.terminalColors);
+      this._syncTerminalColors();
     }
     this._syncInputGates();
     this._renderLeaseBar();
@@ -2862,7 +2869,6 @@ export class SeamWindowSession {
       entry._utf8Decoder = null;
       entry.mode2031Subscribed = false;
       entry.mode2031State = { tail: '', pendingSubscribe: false };
-      entry.oscColorTail = '';
       entry.mobileModes = createMobileModeTracker();
       const queued = entry.pendingWrites.splice(0);
       entry.pendingBytes = 0;
@@ -3685,7 +3691,6 @@ export class SeamWindowSession {
       selectionOverlay: null,
       mode2031Subscribed: false,
       mode2031State: { tail: '', pendingSubscribe: false },
-      oscColorTail: '',
       _utf8Decoder: null,
       webglRecovery: createWebglRecoveryPolicy(),
       searchController: null,
@@ -3896,28 +3901,18 @@ export class SeamWindowSession {
     observeTerminalBracketedPasteModeOutput(entry.term, text);
 
     const canReply = this._isPaneInputAllowed(entry.paneId);
-    const isFocused = entry.paneId === this.activePaneId;
-    if (isFocused && canReply && (entry.oscColorTail || text.indexOf('\x1b]') !== -1)) {
-      const opaqueColors = this.global.Theme?.getOpaqueTerminalTheme?.() || this.global.Theme?.getTerminalTheme?.();
-      const colorScan = scanAndReplyOscColorQueries(
-        text,
-        opaqueColors,
-        (reply) => this._sendInput(entry.paneId, reply, false),
-        entry.oscColorTail || '',
-      );
-      entry.oscColorTail = colorScan.tail;
-    }
-
-    const modeScan = scanMode2031ReplyDecision(entry.mode2031State, text);
-    entry.mode2031State = modeScan.state;
-    if (modeScan.decision === 'subscribed') {
-      entry.mode2031Subscribed = true;
-      if (canReply) {
-        const scheme = this.global.Theme?.getColorScheme?.() || 'dark';
-        this._sendInput(entry.paneId, mode2031SequenceFor(scheme), false);
+    if (!this._serverTerminalColorsSupported) {
+      const modeScan = scanMode2031ReplyDecision(entry.mode2031State, text);
+      entry.mode2031State = modeScan.state;
+      if (modeScan.decision === 'subscribed') {
+        entry.mode2031Subscribed = true;
+        if (canReply) {
+          const scheme = this.global.Theme?.getColorScheme?.() || 'dark';
+          this._sendInput(entry.paneId, mode2031SequenceFor(scheme), false);
+        }
+      } else if (modeScan.decision === 'unsubscribed') {
+        entry.mode2031Subscribed = false;
       }
-    } else if (modeScan.decision === 'unsubscribed') {
-      entry.mode2031Subscribed = false;
     }
   }
 
@@ -9806,6 +9801,24 @@ export class SeamWindowSession {
     return Promise.resolve(this.context);
   }
 
+  _syncTerminalColors() {
+    if (this.disposed || this.ws?.readyState !== 1 || this._passive || !this.visible || this.parked) return false;
+    const colors = this.global.Theme?.getOpaqueTerminalTheme?.() || this.global.Theme?.getTerminalTheme?.();
+    const foreground = normalizeCssHexColor(colors?.foreground);
+    const background = normalizeCssHexColor(colors?.background);
+    if (!foreground && !background) return false;
+    const sig = `${foreground || ''}|${background || ''}`;
+    if (sig === this._lastSentTerminalColorsSig) return false;
+    const payload = { type: 'terminal-colors' };
+    if (foreground) payload.foreground = foreground;
+    if (background) payload.background = background;
+    if (this._send(payload)) {
+      this._lastSentTerminalColorsSig = sig;
+      return true;
+    }
+    return false;
+  }
+
   _send(message) {
     if (!this.disposed && this.ws?.readyState === 1) {
       return this.ws.send(JSON.stringify(message)) !== false;
@@ -10251,7 +10264,9 @@ export class SeamWindowSession {
       if (options.claimSize === true) payload.claimSize = true;
     }
     const sent = this._send(payload);
-    if (!sent) {
+    if (sent) {
+      this._syncTerminalColors();
+    } else {
       this._leasePending = false;
       this._renderLeaseBar();
       this._renderPaneTakeovers();
@@ -11664,6 +11679,7 @@ export class SeamWindowSession {
     if (!this._passive) {
       this._lastViewportDemandSig = null;
       this._scheduleViewportDemand();
+      this._syncTerminalColors();
     }
     if (this.status === 'live') {
       if (this._isMobile()) {
@@ -11735,6 +11751,7 @@ export class SeamWindowSession {
       if (!this._passive) {
         this._lastViewportDemandSig = null;
         this._scheduleViewportDemand();
+        this._syncTerminalColors();
       }
       if (this.status === 'live') {
         if (this._isMobile()) {
@@ -11769,6 +11786,7 @@ export class SeamWindowSession {
     if (!nextPassive && this.visible && !this.parked && this.status === 'live') {
       this._lastViewportDemandSig = null;
       this._scheduleViewportDemand();
+      this._syncTerminalColors();
       if (this._isMobile()) this._syncMobileZoom();
       this.fit();
     }
