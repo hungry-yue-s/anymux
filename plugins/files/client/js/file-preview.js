@@ -14631,13 +14631,35 @@ var FilePreview = (function () {
       else refresh(true);
     });
 
-    bar.append(backBtn, upBtn, pathForm, refreshBtn);
+    var historyBtn = makeBarBtn('is-history', '文件历史与 Blame', '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>', function () {
+      if (!currentFile || !currentFile.absPath) return;
+      if (window.BlockHost && typeof window.BlockHost.open === 'function') {
+        window.BlockHost.open('git', {
+          path: currentFile.absPath,
+          filePath: currentFile.absPath,
+          isDirectory: Boolean(currentFile.isDirectory),
+          paneId: paneId,
+        });
+      }
+    });
+
+    function syncHistoryBtn() {
+      var hasHost = Boolean(typeof window !== 'undefined' && window.BlockHost && typeof window.BlockHost.open === 'function');
+      historyBtn.hidden = !hasHost;
+      historyBtn.disabled = !(currentFile && currentFile.absPath);
+      var label = (currentFile && currentFile.isDirectory) ? '目录历史' : '文件历史与 Blame';
+      historyBtn.title = label;
+      historyBtn.setAttribute('aria-label', label);
+    }
+
+    bar.append(backBtn, upBtn, pathForm, refreshBtn, historyBtn);
 
     var bodyEl = document.createElement('div');
     bodyEl.className = 'fp-embedded-body fp-body';
 
     root.append(bar, bodyEl);
     container.replaceChildren(root);
+    syncHistoryBtn();
 
     function stopTimer() {
       if (refreshTimer != null) {
@@ -14679,6 +14701,7 @@ var FilePreview = (function () {
       parentDir = null;
       pathInput.value = '';
       upBtn.disabled = false;
+      syncHistoryBtn();
       if (typeof options.onTitle === 'function') options.onTitle('文件浏览');
       if (typeof options.onSubtitle === 'function') options.onSubtitle('');
 
@@ -14783,6 +14806,8 @@ var FilePreview = (function () {
       pathInput.value = raw;
       if (!navOpts.reuseScroll) {
         stopTimer();
+        currentFile = null;
+        syncHistoryBtn();
         _disposePreview(bodyEl);
         bodyEl.innerHTML = '<div class="fp-loading" role="status">正在读取…</div>';
       }
@@ -14842,6 +14867,7 @@ var FilePreview = (function () {
               };
               pathInput.value = currentPath;
               upBtn.disabled = !parentDir;
+              syncHistoryBtn();
               if (typeof options.onTitle === 'function') options.onTitle((basenameOf(currentPath) || '/') + '/');
               if (typeof options.onSubtitle === 'function') options.onSubtitle(currentPath);
               if (!navOpts.skipNotify && typeof options.onNavigate === 'function') {
@@ -14930,6 +14956,7 @@ var FilePreview = (function () {
             parentDir = dirnameOf(info.absPath);
             pathInput.value = currentPath;
             upBtn.disabled = false;
+            syncHistoryBtn();
             if (typeof options.onTitle === 'function') options.onTitle(filename);
             if (typeof options.onSubtitle === 'function') options.onSubtitle(currentPath);
             if (!navOpts.skipNotify && typeof options.onNavigate === 'function') {

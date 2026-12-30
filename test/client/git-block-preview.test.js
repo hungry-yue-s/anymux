@@ -3119,7 +3119,7 @@ describe('mobile Git preview audit fixes & B-GIT-1 Option 1 step-by-step navigat
     expect(fnameEl.title).toBe('notes.md');
     expect([...detailBar.querySelectorAll('.git-mobile-mode-switch button')].map((b) => b.textContent.trim())).toEqual(['差异', '预览']);
 
-    // Open overflow menu in diff mode -> level 3 AnymuxBackStack, offers 自动换行 / 打开磁盘上的这个文件 / 返回提交列表 (not 改动前/改动后)
+    // Open overflow menu in diff mode -> level 3 AnymuxBackStack, offers 自动换行 / 查看文件历史 / 查看逐行 Blame / 打开磁盘上的这个文件 / 返回提交列表 (not 改动前/改动后)
     const moreBtn = detailBar.querySelector('.git-mobile-file-more-btn');
     moreBtn.click();
     const diffMenu = doc.querySelector('.git-mobile-file-menu');
@@ -3127,7 +3127,7 @@ describe('mobile Git preview audit fixes & B-GIT-1 Option 1 step-by-step navigat
     expect(win.AnymuxBackStack.top().id).toMatch(/^git-popover:/);
     expect(win.AnymuxBackStack.top().level).toBe(3);
     const diffMenuLabels = [...diffMenu.querySelectorAll('.blk-menu-item')].map((b) => b.textContent.trim());
-    expect(diffMenuLabels).toEqual(['自动换行', '打开磁盘上的这个文件', '返回提交列表']);
+    expect(diffMenuLabels).toEqual(['自动换行', '查看文件历史', '查看逐行 Blame', '打开磁盘上的这个文件', '返回提交列表']);
 
     // Toggling 自动换行 flips is-wrap-diff on .git-block
     expect(frame.querySelector('.git-block').classList.contains('is-wrap-diff')).toBe(true);
@@ -3149,7 +3149,7 @@ describe('mobile Git preview audit fixes & B-GIT-1 Option 1 step-by-step navigat
     detailBar.querySelector('.git-mobile-file-more-btn').click();
     const previewMenu = doc.querySelector('.git-mobile-file-menu');
     const previewMenuLabels = [...previewMenu.querySelectorAll('.blk-menu-item')].map((b) => b.textContent.trim());
-    expect(previewMenuLabels).toEqual(['改动前', '改动后', '打开磁盘上的这个文件', '返回提交列表']);
+    expect(previewMenuLabels).toEqual(['改动前', '改动后', '查看文件历史', '查看逐行 Blame', '打开磁盘上的这个文件', '返回提交列表']);
     [...previewMenu.querySelectorAll('.blk-menu-item')].find((b) => b.textContent.includes('改动前')).click();
     await settled();
     expect(fileQueries().at(-1)?.rev).toBe(COMMIT + '^');
@@ -3161,7 +3161,7 @@ describe('mobile Git preview audit fixes & B-GIT-1 Option 1 step-by-step navigat
     await settled();
     detailBar.querySelector('.git-mobile-file-more-btn').click();
     const deletedLabels = [...doc.querySelectorAll('.git-mobile-file-menu .blk-menu-item')].map((b) => b.textContent.trim());
-    expect(deletedLabels).toEqual(['打开磁盘上的这个文件', '返回提交列表']);
+    expect(deletedLabels).toEqual(['查看文件历史', '查看逐行 Blame', '打开磁盘上的这个文件', '返回提交列表']);
 
     // Clicking 返回提交列表 closes menu + detail view and restores detail bar cleanly
     [...doc.querySelectorAll('.git-mobile-file-menu .blk-menu-item')].find((b) => b.textContent.includes('返回提交列表')).click();
@@ -3587,7 +3587,8 @@ describe('file history and blame mode', () => {
         return {
           root: '/repo', mainRoot: '/repo', repoName: 'repo', branch: 'main', detached: false,
           head: { hash: '3333333', fullHash: C3, subject: 'update new.js' },
-          file: 'src/new.js', isDirectory: false, tracked: true, ignored: false, untracked: false,
+          file: String(query.file || query.path || 'src/new.js').replace(/^\/repo\//, ''),
+          isDirectory: false, tracked: true, ignored: false, untracked: false,
           worktreeChange: { path: 'src/new.js', index: ' ', worktree: 'M', staged: false, unstaged: true, untracked: false },
           rows,
           hasMore: !query.skip,
@@ -3797,5 +3798,155 @@ describe('file history and blame mode', () => {
     const nrFrame = nonRepoCtx.win.BlockHost._test.instances()[1].frame;
     expect(nrFrame.querySelector('.git-state').textContent).toContain('不是 Git 仓库');
     nonRepoCtx.win.close();
+  });
+
+  it('offers 文件历史 for plain .js files via Blocks.previewActions and switches file tab back from blame via update', async () => {
+    const ctx = setupFileMode({}, { path: '/repo/src/new.js', filePath: '/repo/src/new.js', fileTab: 'blame', paneId: '%1' });
+    await settled();
+
+    const actions = ctx.win.Blocks.previewActions({ isDirectory: false, absPath: '/repo/src/plain.js', isText: true }, { paneId: '%9' });
+    const histAction = actions.find((a) => a.label === '文件历史');
+    expect(histAction).toBeTruthy();
+    histAction.run();
+    await settled();
+
+    const plainInst = ctx.win.BlockHost._test.instances().find((i) => i.key === 'git:file:/repo/src/plain.js');
+    expect(plainInst).toBeTruthy();
+    expect(ctx.fileHistCalls.some((q) => q.path === '/repo/src/plain.js' || q.file === 'src/plain.js')).toBe(true);
+
+    // Calling BlockHost.open without fileTab / with fileTab: 'history' switches a blame-mode block back to history
+    const fileInst = ctx.win.BlockHost._test.instances().find((i) => i.key === 'git:file:/repo/src/new.js');
+    expect(fileInst.frame.querySelector('.git-blame-host').hidden).toBe(false);
+    ctx.win.BlockHost.open('git', { path: '/repo/src/new.js', filePath: '/repo/src/new.js', fileTab: 'history', paneId: '%1' });
+    await settled();
+    expect(fileInst.frame.querySelector('.git-blame-host').hidden).toBe(true);
+    expect(fileInst.frame.querySelector('.git-file-history-view').hidden).toBe(false);
+  });
+
+  it('exposes file history and Blame entries in main Git view (changes list, diff header, commit files, and file picker)', async () => {
+    const indexCalls = [];
+    const ctx = setup({
+      '/api/git/status': () => ({
+        root: '/repo',
+        branch: 'main',
+        upstream: null,
+        ahead: 0,
+        behind: 0,
+        detached: false,
+        head: { hash: C3.slice(0, 7), subject: 'update app.js' },
+        files: [
+          { path: 'src/app.js', staged: false, unstaged: true, index: ' ', worktree: 'M' },
+          { path: 'scratch.txt', staged: false, unstaged: true, untracked: true, index: '?', worktree: '?' },
+        ],
+      }),
+      '/api/git/diff': (query) => ({
+        diff: `diff --git a/${query.file} b/${query.file}\n--- a/${query.file}\n+++ b/${query.file}\n@@ -1 +1 @@\n-old\n+new\n`,
+      }),
+      '/api/files/index': (query) => {
+        indexCalls.push(query);
+        return { root: '/repo', files: ['README.md', 'src/app.js', 'lib/util.js'] };
+      },
+      '/api/git/file-history': (query) => ({
+        root: '/repo', mainRoot: '/repo', repoName: 'repo', branch: 'main', detached: false,
+        head: { hash: C3.slice(0, 7), fullHash: C3, subject: 'update app.js' },
+        file: String(query.file || query.path).replace(/^\/repo\//, ''),
+        isDirectory: false, tracked: true, ignored: false, untracked: false,
+        worktreeChange: null,
+        rows: [{
+          graph: '',
+          commit: {
+            hash: C3, short: C3.slice(0, 7), author: 'B', date: '1 hour ago', refs: ['HEAD -> main'],
+            subject: 'update app.js', parents: [C2], fileStatus: 'M',
+            filePath: String(query.file || query.path).replace(/^\/repo\//, ''), previousPath: null,
+          },
+        }],
+        hasMore: false, nextSkip: 1,
+      }),
+      '/api/git/show-file': (query) => ({
+        header: { hash: query.commit, author: 'B <b@e>', date: 'now', message: 'update app.js' },
+        diff: `diff --git a/${query.file} b/${query.file}\n--- a/${query.file}\n+++ b/${query.file}\n@@ -1 +1 @@\n-a\n+b\n`,
+      }),
+      '/api/git/blame': (query) => ({
+        tracked: true, binary: false, tooLarge: false, rev: query.rev || 'WORKTREE', file: query.file,
+        commits: { [C3]: { hash: C3, short: C3.slice(0, 8), author: 'B', authorTime: 1790002000, summary: 'update app.js' } },
+        lines: [{ line: 1, origLine: 1, hash: C3, text: 'export const ok = true;' }],
+      }),
+    });
+    await settled();
+
+    const repoFrame = ctx.frame();
+    const appRow = [...repoFrame.querySelectorAll('.git-list .git-file')].find((r) => r.dataset.path === 'src/app.js');
+    const untrackedRow = [...repoFrame.querySelectorAll('.git-list .git-file')].find((r) => r.dataset.path === 'scratch.txt');
+    expect(appRow.querySelector('button[aria-label="文件历史与 Blame"]')).not.toBeNull();
+    expect(untrackedRow.querySelector('button[aria-label="文件历史与 Blame"]')).toBeNull();
+
+    // Diff header has history & blame for tracked changed file
+    const diffHead = repoFrame.querySelector('.git-diff-head');
+    expect(diffHead.querySelector('button[aria-label="文件历史"]')).not.toBeNull();
+    const diffBlameBtn = diffHead.querySelector('button[aria-label="逐行 Blame"]');
+    expect(diffBlameBtn).not.toBeNull();
+    diffBlameBtn.click();
+    await settled();
+
+    const appFileInst = ctx.win.BlockHost._test.instances().find((i) => i.key === 'git:file:/repo/src/app.js');
+    expect(appFileInst).toBeTruthy();
+    expect(appFileInst.frame.querySelector('.git-blame-code').textContent).toBe('export const ok = true;');
+
+    // Repo history view commit files & per-file bar also offer history & blame
+    ctx.win.BlockHost.open('git', { path: '/repo' });
+    await settled();
+    ctx.press('历史', repoFrame);
+    await settled();
+    repoFrame.querySelector('.git-log-row.has-commit').click();
+    await settled();
+
+    const commitFileRow = [...repoFrame.querySelectorAll('.git-commit-file-list .git-file')][0];
+    expect(commitFileRow.querySelector('.git-file-actions button[aria-label="文件历史"]')).not.toBeNull();
+    expect(commitFileRow.querySelector('.git-file-actions button[aria-label="逐行 Blame"]')).not.toBeNull();
+    commitFileRow.click();
+    await settled();
+
+    const fileBar = repoFrame.querySelector('.git-commit-file-bar');
+    expect(fileBar.querySelector('button[aria-label="文件历史"]')).not.toBeNull();
+    expect(fileBar.querySelector('button[aria-label="逐行 Blame"]')).not.toBeNull();
+
+    // Top bar file picker filters by .js and opens Blame on the clicked row's Blame button
+    const pickerBtn = repoFrame.querySelector('.git-file-picker-btn');
+    expect(pickerBtn).not.toBeNull();
+    pickerBtn.click();
+    await settled();
+    expect(indexCalls).toHaveLength(1);
+    const pickerMenu = ctx.doc.querySelector('.git-file-picker-menu');
+    expect(pickerMenu).not.toBeNull();
+    const filterInput = pickerMenu.querySelector('input');
+    filterInput.value = 'util .js';
+    filterInput.dispatchEvent(new ctx.win.Event('input', { bubbles: true }));
+    const matchedRows = pickerMenu.querySelectorAll('.git-file-picker-row');
+    expect(matchedRows).toHaveLength(1);
+    expect(matchedRows[0].dataset.path).toBe('lib/util.js');
+    matchedRows[0].querySelector('button[aria-label="逐行 Blame"]').click();
+    await settled();
+
+    const utilFileInst = ctx.win.BlockHost._test.instances().find((i) => i.key === 'git:file:/repo/lib/util.js');
+    expect(utilFileInst).toBeTruthy();
+    expect(utilFileInst.frame.querySelector('.git-blame-host').hidden).toBe(false);
+  });
+
+  it('shows 按文件查看历史 / Blame button in empty worktree state', async () => {
+    const ctx = setup({
+      '/api/git/status': () => ({
+        root: '/repo', branch: 'main', upstream: null, ahead: 0, behind: 0, detached: false,
+        head: { hash: C3.slice(0, 7), subject: 'clean repo' },
+        files: [],
+      }),
+      '/api/files/index': () => ({ root: '/repo', files: ['src/index.js'] }),
+    });
+    await settled();
+    const emptyBtn = ctx.frame().querySelector('.git-list .git-empty-file-history-btn');
+    expect(emptyBtn).not.toBeNull();
+    expect(emptyBtn.textContent).toContain('按文件查看历史 / Blame');
+    emptyBtn.click();
+    await settled();
+    expect(ctx.doc.querySelector('.git-file-picker-menu .git-file-picker-row').dataset.path).toBe('src/index.js');
   });
 });

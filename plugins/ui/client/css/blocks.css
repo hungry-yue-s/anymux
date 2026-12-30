@@ -1719,6 +1719,50 @@ html[data-color-scheme="light"] .blk-hunk :is(.hljs-comment, .hljs-quote) { colo
   .git-block.is-file-history .git-open-repo-btn { width: 28px; padding: 0; }
 }
 
+.git-file-picker-menu {
+  width: min(360px, calc(100vw - 16px));
+  max-width: calc(100vw - 16px);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.git-file-picker-menu .blk-menu-list {
+  max-height: 320px;
+  overflow-y: auto;
+}
+.git-file-picker-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  font-size: 12.5px;
+}
+.git-file-picker-row:hover,
+.git-file-picker-row.is-active {
+  background: var(--b-hover);
+}
+.git-file-picker-row.is-active {
+  background: var(--b-accent-soft);
+}
+.git-file-picker-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.git-file-picker-empty {
+  padding: 14px 8px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--b-muted);
+}
+
 /* --- native glass ----------------------------------------------------------------------------- */
 
 /* With window transparency or wallpaper backdrop on, the backdrop is the base of a block, so

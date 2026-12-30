@@ -4295,7 +4295,11 @@ describe('mobile file-preview audit fixes (A-GIT-6, A-GIT-8, A-GIT-9, A-GIT-11, 
       throw new Error('Unexpected fetch: ' + url);
     });
 
-    window.Api = { activeServerId: () => 'local', nodeUrl: (_s, p) => p };
+    window.Api = {
+      activeServerId: () => 'local',
+      nodeUrl: (_s, p) => p,
+      get: async () => ({ tracked: false, changes: [] }),
+    };
     new Function('window', 'document', 'fetch', 'Auth', source)(window, doc, fetchMock);
     window.eval(fs.readFileSync('plugins/ui/client/js/blocks-kit.js', 'utf8'));
     window.eval(fs.readFileSync('plugins/files/client/js/file-blocks.js', 'utf8'));
@@ -4358,6 +4362,91 @@ describe('mobile file-preview audit fixes (A-GIT-6, A-GIT-8, A-GIT-9, A-GIT-11, 
     expect(refreshBtn.classList.contains('is-live')).toBe(true);
 
     preview.close();
+    dom.window.close();
+  });
+
+  it('offers 文件历史 in more menu for plain .js files and exposes history action in mountEmbedded toolbar', async () => {
+    const dom = new JSDOM(
+      '<!doctype html><body><div class="ms-app mode-terminal"><main class="ms-main"><div class="terminal-view"></div></main></div><div id="emb-host"></div></body>',
+      { url: 'https://panel.test/', runScripts: 'outside-only' }
+    );
+    const { window } = dom;
+    const doc = window.document;
+    Object.defineProperty(window, 'innerWidth', { value: 1440, configurable: true });
+
+    window.Api = {
+      activeServerId: () => 'local',
+      nodeUrl: (_s, p) => p,
+      get: async () => ({ tracked: false, changes: [] }),
+    };
+    window.Auth = { headers: () => ({}), wsTokenParam: () => 'token=t' };
+    const fetchMock = vi.fn(async (url) => {
+      const parsed = new URL(String(url), 'https://panel.test/');
+      const p = parsed.searchParams.get('path') || '';
+      if (parsed.pathname === '/api/files/info') {
+        return {
+          status: 200,
+          json: async () => ({
+            success: true,
+            data: { absPath: p, isText: true, isMarkdown: false, language: 'javascript', size: 22, mtimeMs: 123 },
+          }),
+        };
+      }
+      if (parsed.pathname === '/api/files/content') {
+        return {
+          status: 200,
+          json: async () => ({ success: true, data: { content: 'export const x = 1;\n', language: 'javascript' } }),
+        };
+      }
+      throw new Error('Unexpected fetch: ' + url);
+    });
+
+    new Function('window', 'document', 'fetch', 'Auth', source)(window, doc, fetchMock);
+    window.eval(fs.readFileSync('plugins/ui/client/js/blocks-kit.js', 'utf8'));
+    window.eval(fs.readFileSync('plugins/ui/client/js/slots.js', 'utf8'));
+    window.eval(fs.readFileSync('plugins/ui/client/js/block-host.js', 'utf8'));
+    window.eval(fs.readFileSync('plugins/git/client/js/git-blame-view.js', 'utf8'));
+    window.eval(fs.readFileSync('plugins/git/client/js/git-block.js', 'utf8'));
+
+    const openSpy = vi.fn();
+    window.BlockHost.open = openSpy;
+
+    // 1. Modal / dock preview for plain .js file includes 文件历史 in ... menu
+    await window.FilePreview.openFile('/repo/src/app.js', '%1');
+    await flush();
+    openMore(dom);
+    const histItem = doc.querySelector('.fp-menu [aria-label="文件历史"]');
+    expect(histItem).not.toBeNull();
+    histItem.click();
+    expect(openSpy).toHaveBeenCalledWith('git', {
+      path: '/repo/src/app.js',
+      filePath: '/repo/src/app.js',
+      isDirectory: false,
+      paneId: '%1',
+    });
+
+    // 2. Embedded pane viewer toolbar includes .fp-embedded-btn.is-history and triggers BlockHost.open
+    openSpy.mockClear();
+    const emb = window.FilePreview.mountEmbedded(doc.getElementById('emb-host'), {
+      serverId: 'local',
+      path: '/repo/src/app.js',
+      paneId: '%2',
+    });
+    await flush();
+    const embHistBtn = doc.querySelector('#emb-host .fp-embedded-btn.is-history');
+    expect(embHistBtn).not.toBeNull();
+    expect(embHistBtn.hidden).toBe(false);
+    expect(embHistBtn.disabled).toBe(false);
+    embHistBtn.click();
+    expect(openSpy).toHaveBeenCalledWith('git', {
+      path: '/repo/src/app.js',
+      filePath: '/repo/src/app.js',
+      isDirectory: false,
+      paneId: '%2',
+    });
+
+    emb.dispose();
+    window.FilePreview.close();
     dom.window.close();
   });
 });

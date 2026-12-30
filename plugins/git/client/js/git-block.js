@@ -2632,6 +2632,11 @@
           load(false);
           return;
         }
+        if (params && params.fileTab === 'history') {
+          showFileTab('history');
+          if (!firstLoad) load(false);
+          return;
+        }
         if (!firstLoad) load(false);
       },
       dispose: function () {
@@ -2746,12 +2751,15 @@
     var pushBtn = button('推送', function () { sync('push', pushBtn); }, { icon: 'up', className: 'blk-btn-ghost git-sync-btn', title: '推送' });
     pullBtn.setAttribute('aria-label', '拉取');
     pushBtn.setAttribute('aria-label', '推送');
+    var fileHistoryBtn = iconButton('blame', '按文件查看历史 / Blame…', function () { toggleFileHistoryPicker(fileHistoryBtn); }, 'git-file-picker-btn');
+    fileHistoryBtn.setAttribute('aria-haspopup', 'dialog');
+    fileHistoryBtn.setAttribute('aria-expanded', 'false');
     var refreshBtn = iconButton('refresh', '刷新', function () { historyAnchor = null; load(true); });
     var moreBtn = iconButton('more', '更多 Git 操作', function () { toggleMoreMenu(); }, 'git-more-btn');
     moreBtn.setAttribute('aria-haspopup', 'menu');
     moreBtn.setAttribute('aria-expanded', 'false');
     var right = el('div', 'blk-row git-bar-right');
-    right.append(segmented, historyTools, pullBtn, pushBtn, refreshBtn, moreBtn);
+    right.append(segmented, historyTools, pullBtn, pushBtn, fileHistoryBtn, refreshBtn, moreBtn);
     bar.append(left, refreshFailed, right);
 
     function syncRepoControlsEnabled(enabled) {
@@ -2762,6 +2770,7 @@
       branchesTab.disabled = disabled;
       pullBtn.disabled = disabled;
       pushBtn.disabled = disabled;
+      fileHistoryBtn.disabled = disabled;
       moreBtn.disabled = disabled;
       if (disabled) {
         ctxTrigger.hidden = true;
@@ -3137,6 +3146,155 @@
 
     function rootPath(rel) { return status.root.replace(/\/$/, '') + '/' + rel; }
 
+    var fileIndexCache = { root: null, files: null, promise: null };
+
+    function openFileHistory(relPath, opts) {
+      if (!relPath || !window.BlockHost || typeof BlockHost.open !== 'function') return;
+      opts = opts || {};
+      var baseRoot = (status && status.root) || target.path || '.';
+      var full = relPath.charAt(0) === '/' ? relPath : (baseRoot.replace(/\/$/, '') + '/' + relPath);
+      var params = {
+        path: full,
+        filePath: full,
+        isDirectory: false,
+        paneId: target.paneId || undefined,
+      };
+      if (opts.commit) params.commit = opts.commit;
+      if (opts.fileTab) params.fileTab = opts.fileTab;
+      BlockHost.open('git', params);
+    }
+
+    function fetchRepoFileIndex() {
+      if (!status || !status.root) return Promise.resolve([]);
+      var repoRoot = status.root;
+      if (fileIndexCache.root === repoRoot && Array.isArray(fileIndexCache.files)) {
+        return Promise.resolve(fileIndexCache.files);
+      }
+      if (fileIndexCache.root === repoRoot && fileIndexCache.promise) {
+        return fileIndexCache.promise;
+      }
+      var p = c.get('/api/files/index', { path: repoRoot }).then(function (data) {
+        var list = Array.isArray(data && data.files)
+          ? data.files
+          : (data && data.data && Array.isArray(data.data.files) ? data.data.files : []);
+        if (!disposed) fileIndexCache = { root: repoRoot, files: list, promise: null };
+        return list;
+      }, function (err) {
+        if (fileIndexCache.promise === p) fileIndexCache.promise = null;
+        throw err;
+      });
+      fileIndexCache = { root: repoRoot, files: null, promise: p };
+      return p;
+    }
+
+    function toggleFileHistoryPicker(anchor) {
+      if (!status || !status.root) return;
+      var menu = el('div', 'blk-menu git-tool-menu git-file-picker-menu');
+      menu.setAttribute('role', 'dialog');
+      menu.setAttribute('aria-label', '按文件查看历史或 Blame');
+      var input = el('input', 'blk-input');
+      input.type = 'search';
+      input.placeholder = '输入文件名或路径（如 .js）…';
+      input.setAttribute('aria-label', '筛选仓库文件');
+      input.spellcheck = false;
+      input.autocomplete = 'off';
+      var results = el('div', 'blk-menu-list');
+      results.setAttribute('role', 'listbox');
+      results.appendChild(ui.spinnerLine('读取文件列表'));
+      menu.append(input, results);
+      if (!openToolMenu(anchor || fileHistoryBtn, menu)) return;
+
+      var allFiles = null;
+      var shownPaths = [];
+      var activeIndex = 0;
+
+      function syncActive() {
+        var rows = results.querySelectorAll('.git-file-picker-row');
+        for (var i = 0; i < rows.length; i++) {
+          var on = i === activeIndex;
+          rows[i].classList.toggle('is-active', on);
+          rows[i].setAttribute('aria-selected', String(on));
+          if (on && rows[i].scrollIntoView) rows[i].scrollIntoView({ block: 'nearest' });
+        }
+      }
+
+      function draw() {
+        if (!menu.isConnected || !Array.isArray(allFiles)) return;
+        var terms = String(input.value || '').trim().toLowerCase().split(/\s+/).filter(Boolean);
+        var matches = terms.length
+          ? allFiles.filter(function (rel) {
+            var low = String(rel).toLowerCase();
+            return terms.every(function (t) { return low.indexOf(t) !== -1; });
+          })
+          : allFiles;
+        shownPaths = matches.slice(0, 40);
+        if (activeIndex >= shownPaths.length) activeIndex = Math.max(0, shownPaths.length - 1);
+        results.replaceChildren();
+        if (!shownPaths.length) {
+          results.appendChild(el('div', 'git-file-picker-empty', terms.length ? '没有匹配的文件' : '当前仓库没有可索引的文件'));
+          return;
+        }
+        var frag = document.createDocumentFragment();
+        shownPaths.forEach(function (rel, idx) {
+          var row = el('div', 'git-file-picker-row' + (idx === activeIndex ? ' is-active' : ''));
+          row.setAttribute('role', 'option');
+          row.setAttribute('aria-selected', String(idx === activeIndex));
+          row.dataset.path = rel;
+          var parts = splitPath(rel);
+          var main = el('span', 'git-file-picker-main');
+          main.appendChild(el('span', 'git-file-base', parts.name));
+          if (parts.dir) main.appendChild(el('span', 'git-file-dir', parts.dir.replace(/\/$/, '')));
+          main.title = rel;
+          var blameBtn = iconButton('blame', '逐行 Blame', function (e) {
+            e.stopPropagation();
+            closeToolMenu();
+            openFileHistory(rel, { fileTab: 'blame' });
+          }, 'blk-btn-small');
+          row.append(main, blameBtn);
+          row.addEventListener('click', function () {
+            closeToolMenu();
+            openFileHistory(rel, { fileTab: 'history' });
+          });
+          frag.appendChild(row);
+        });
+        if (matches.length > shownPaths.length) {
+          frag.appendChild(el('div', 'git-file-picker-empty', '仅显示前 ' + shownPaths.length + ' / ' + matches.length + ' 项，继续输入缩小范围'));
+        }
+        results.appendChild(frag);
+      }
+
+      input.addEventListener('input', function () {
+        activeIndex = 0;
+        draw();
+      });
+      input.addEventListener('keydown', function (e) {
+        if (e.key === 'ArrowDown' && shownPaths.length) {
+          e.preventDefault();
+          activeIndex = (activeIndex + 1) % shownPaths.length;
+          syncActive();
+        } else if (e.key === 'ArrowUp' && shownPaths.length) {
+          e.preventDefault();
+          activeIndex = (activeIndex - 1 + shownPaths.length) % shownPaths.length;
+          syncActive();
+        } else if (e.key === 'Enter' && !e.isComposing && shownPaths[activeIndex]) {
+          e.preventDefault();
+          var picked = shownPaths[activeIndex];
+          closeToolMenu();
+          openFileHistory(picked, { fileTab: 'history' });
+        }
+      });
+
+      fetchRepoFileIndex().then(function (list) {
+        if (disposed || !menu.isConnected) return;
+        allFiles = list;
+        draw();
+      }).catch(function (err) {
+        if (!disposed && menu.isConnected) results.replaceChildren(ui.errorBox(err));
+      });
+
+      input.focus();
+    }
+
     function modeFor(binary, key) {
       return binary && viewMode === 'diff' && diffAskedFor !== key ? 'preview' : viewMode;
     }
@@ -3287,6 +3445,9 @@
         var changed = json !== statusJson;
         status = data;
         statusJson = json;
+        if (force || (fileIndexCache.root && fileIndexCache.root !== data.root)) {
+          fileIndexCache = { root: data.root, files: null, promise: null };
+        }
         syncRepoControlsEnabled(true);
         stateBox.hidden = true;
         changesView.hidden = activeTab !== 'changes';
@@ -3722,6 +3883,7 @@
       var unstaged = status.files.filter(function (f) { return !f.conflicted && f.unstaged; });
       if (!status.files.length) {
         list.appendChild(ui.emptyState('check', '工作区是干净的', status.head ? '最新提交：' + status.head.hash + ' ' + status.head.subject : '还没有任何提交'));
+        list.appendChild(button('按文件查看历史 / Blame', function () { toggleFileHistoryPicker(fileHistoryBtn); }, { icon: 'history', className: 'blk-btn-ghost blk-btn-small git-empty-file-history-btn' }));
         return;
       }
       if (conflicted.length) list.appendChild(group('合并冲突', conflicted, false, true));
@@ -3802,6 +3964,12 @@
           discard(file);
         }, 'blk-btn-danger'));
         actions.appendChild(iconButton('plus', '暂存', function (e) { e.stopPropagation(); act('stage', [file.path]); }));
+      }
+      if (!file.untracked) {
+        actions.appendChild(iconButton('history', '文件历史与 Blame', function (e) {
+          e.stopPropagation();
+          openFileHistory(file.path, { fileTab: 'history' });
+        }));
       }
       actions.appendChild(iconButton('file', '打开文件', function (e) {
         e.stopPropagation();
@@ -3972,9 +4140,16 @@
         var cTitle = el('div', 'git-diff-title');
         cTitle.appendChild(el('strong', '', cParts.name));
         if (cParts.dir) cTitle.appendChild(el('span', 'blk-muted', cParts.dir.replace(/\/$/, '')));
-        cHead.append(makeMobileBackButton('返回列表'), cTitle, el('span', 'blk-pill is-conflict', '合并冲突'), iconButton('file', '打开文件', function () {
-          if (window.FilePreview) FilePreview.openFile(rootPath(file.path), null);
-        }));
+        cHead.append(
+          makeMobileBackButton('返回列表'),
+          cTitle,
+          el('span', 'blk-pill is-conflict', '合并冲突'),
+          iconButton('history', '文件历史', function () { openFileHistory(file.path, { fileTab: 'history' }); }),
+          iconButton('blame', '逐行 Blame', function () { openFileHistory(file.path, { fileTab: 'blame' }); }),
+          iconButton('file', '打开文件', function () {
+            if (window.FilePreview) FilePreview.openFile(rootPath(file.path), null);
+          })
+        );
         showConflictResolver(file, cHead);
         return;
       }
@@ -4007,7 +4182,14 @@
         if (parts.dir) title.appendChild(el('span', 'blk-muted', parts.dir.replace(/\/$/, '')));
         var stats = el('span', 'blk-diff-stats');
         var scope = el('span', 'blk-pill', staged ? '已暂存' : (file.untracked ? '新文件' : '工作区'));
-        head.append(makeMobileBackButton('返回列表'), title, stats, scope, viewSwitch(versions, mode, side, fileKey, function () { showDiff(true); }), iconButton('file', '打开文件', function () {
+        head.append(makeMobileBackButton('返回列表'), title, stats, scope, viewSwitch(versions, mode, side, fileKey, function () { showDiff(true); }));
+        if (!file.untracked) {
+          head.append(
+            iconButton('history', '文件历史', function () { openFileHistory(file.path, { fileTab: 'history' }); }),
+            iconButton('blame', '逐行 Blame', function () { openFileHistory(file.path, { fileTab: 'blame' }); })
+          );
+        }
+        head.appendChild(iconButton('file', '打开文件', function () {
           if (window.FilePreview) FilePreview.openFile(rootPath(file.path), null);
         }));
         disposePreviews(main);
@@ -4793,6 +4975,7 @@
     function gitMoreEntries() {
       var noRepo = function () { return !status; };
       return [
+        { icon: 'history', label: '按文件查看历史 / Blame…', isDisabled: noRepo, run: function () { if (status) toggleFileHistoryPicker(moreBtn); } },
         { icon: 'down', label: '拉取（Pull）', isDisabled: noRepo, run: function () { if (status) sync('pull', pullBtn); } },
         { icon: 'up', label: '推送（Push）', isDisabled: noRepo, run: function () { if (status) sync('push', pushBtn); } },
         { icon: 'fetch', label: '获取远程更新', isDisabled: noRepo, run: function () { if (status) sync('fetch', refreshBtn); } },
@@ -5717,6 +5900,7 @@
       function renderDetailFileBrowser(card, res, scopeKey, loadFileDiffFn, versionBuilder, mobileTitle) {
         var diffText = res.diff || '';
         var files = res.files || [];
+        var commitAnchor = /^[0-9a-f]{7,40}$/i.test(String(scopeKey || '')) ? scopeKey : null;
         var fileRows = [];
         var diffs = el('div', 'git-commit-diffs');
         var asked = detail.__commit;
@@ -5887,6 +6071,28 @@
               menu.appendChild(wrapItem);
               menu.appendChild(el('div', 'blk-menu-sep'));
             }
+
+            var histItem = el('button', 'blk-menu-item');
+            histItem.type = 'button';
+            histItem.setAttribute('role', 'menuitem');
+            histItem.innerHTML = icon('history');
+            histItem.appendChild(el('span', 'blk-menu-label', '查看文件历史'));
+            histItem.addEventListener('click', function () {
+              closeToolMenu();
+              openFileHistory(file.path, { fileTab: 'history', commit: commitAnchor });
+            });
+            menu.appendChild(histItem);
+
+            var blameItem = el('button', 'blk-menu-item');
+            blameItem.type = 'button';
+            blameItem.setAttribute('role', 'menuitem');
+            blameItem.innerHTML = icon('blame');
+            blameItem.appendChild(el('span', 'blk-menu-label', '查看逐行 Blame'));
+            blameItem.addEventListener('click', function () {
+              closeToolMenu();
+              openFileHistory(file.path, { fileTab: 'blame' });
+            });
+            menu.appendChild(blameItem);
 
             var diskItem = el('button', 'blk-menu-item');
             diskItem.type = 'button';
@@ -6190,6 +6396,8 @@
             button('全部文件', showAll, { icon: 'chevronLeft', className: 'blk-btn-ghost blk-btn-small' }),
             title,
             viewSwitch(versions, mode, side, fileKey, function () { showFile(file); }),
+            iconButton('history', '文件历史', function () { openFileHistory(file.path, { fileTab: 'history', commit: commitAnchor }); }),
+            iconButton('blame', '逐行 Blame', function () { openFileHistory(file.path, { fileTab: 'blame' }); }),
             iconButton('file', '打开磁盘上的这个文件', function () {
               if (window.FilePreview) FilePreview.openFile(rootPath(file.path), null);
             })
@@ -6257,7 +6465,18 @@
             var stats = el('span', 'blk-diff-stats git-file-stats');
             if (file.binary) stats.appendChild(el('span', 'blk-muted', '二进制'));
             else stats.append(el('span', 'is-add', '+' + file.added), el('span', 'is-del', '−' + file.removed));
-            row.append(badge, name, stats);
+            var rowActions = el('span', 'git-file-actions');
+            rowActions.append(
+              iconButton('history', '文件历史', function (e) {
+                e.stopPropagation();
+                openFileHistory(file.path, { fileTab: 'history', commit: commitAnchor });
+              }),
+              iconButton('blame', '逐行 Blame', function (e) {
+                e.stopPropagation();
+                openFileHistory(file.path, { fileTab: 'blame' });
+              })
+            );
+            row.append(badge, name, stats, rowActions);
             row.addEventListener('click', function () { showFile(file); });
             fileRows.push({ row: row, file: file });
             rowsBox.appendChild(row);
