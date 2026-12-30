@@ -545,13 +545,25 @@ html[data-color-scheme="light"] .needs-you-pill:hover {
 .ms-app :is(.tree-session-row,.tree-window-row):has([aria-expanded="true"]) .tree-row-actions {
   opacity:1; pointer-events:auto;
 }
-.ms-app .tree-session-row:is(:hover,:focus-within):not(:has(> .preview-window-notice:is(:hover,:focus-within))) .tree-session-right,
-.ms-app .tree-session-row:has([aria-expanded="true"]) .tree-session-right,
-.ms-app .tree-window-row:is(:hover,:focus-within):not(:has(> .preview-window-notice:is(:hover,:focus-within))) .sb-win-right,
-.ms-app .tree-window-row:has([aria-expanded="true"]) .sb-win-right,
-.ms-app .tree-window-row:is(:hover,:focus-within):not(:has(> .preview-window-notice:is(:hover,:focus-within))) .sb-active-dot,
-.ms-app .tree-window-row:has([aria-expanded="true"]) .sb-active-dot {
-  opacity:0;
+body:not(.is-dragging-pane) .ms-app .tree-session-row:has(> .tree-row-actions > button):is(:hover,:focus-within):not(:has(> .preview-window-notice:is(:hover,:focus-within))) .tree-session-right,
+body:not(.is-dragging-pane) .ms-app .tree-session-row:has(> .tree-row-actions > button):has([aria-expanded="true"]) .tree-session-right,
+body:not(.is-dragging-pane) .ms-app .tree-window-row:has(> .tree-row-actions > button):is(:hover,:focus-within):not(:has(> .preview-window-notice:is(:hover,:focus-within))) .sb-win-right,
+body:not(.is-dragging-pane) .ms-app .tree-window-row:has(> .tree-row-actions > button):has([aria-expanded="true"]) .sb-win-right,
+body:not(.is-dragging-pane) .ms-app .tree-window-row:has(> .tree-row-actions > button):is(:hover,:focus-within):not(:has(> .preview-window-notice:is(:hover,:focus-within))) .sb-active-dot,
+body:not(.is-dragging-pane) .ms-app .tree-window-row:has(> .tree-row-actions > button):has([aria-expanded="true"]) .sb-active-dot {
+  display:none;
+}
+body:not(.is-dragging-pane) .ms-app :is(.tree-session-row,.tree-window-row):has(> .tree-row-actions > button):is(:hover,:focus-within):not(:has(> .preview-window-notice:is(:hover,:focus-within))) > .tree-item,
+body:not(.is-dragging-pane) .ms-app :is(.tree-session-row,.tree-window-row):has(> .tree-row-actions > button):has([aria-expanded="true"]) > .tree-item {
+  padding-right:28px;
+}
+body:not(.is-dragging-pane) .ms-app :is(.tree-session-row,.tree-window-row):has(> .tree-row-actions > button:nth-child(2)):is(:hover,:focus-within):not(:has(> .preview-window-notice:is(:hover,:focus-within))) > .tree-item,
+body:not(.is-dragging-pane) .ms-app :is(.tree-session-row,.tree-window-row):has(> .tree-row-actions > button:nth-child(2)):has([aria-expanded="true"]) > .tree-item {
+  padding-right:52px;
+}
+body:not(.is-dragging-pane) .ms-app :is(.tree-session-row,.tree-window-row):has(> .tree-row-actions > button:nth-child(3)):is(:hover,:focus-within):not(:has(> .preview-window-notice:is(:hover,:focus-within))) > .tree-item,
+body:not(.is-dragging-pane) .ms-app :is(.tree-session-row,.tree-window-row):has(> .tree-row-actions > button:nth-child(3)):has([aria-expanded="true"]) > .tree-item {
+  padding-right:76px;
 }
 .ms-app :is(.tree-session-row,.tree-window-row) > .preview-window-notice {
   flex:0 0 100%; width:100%; margin:4px 0 2px; padding:2px 6px 2px 8px; border-radius:7px;

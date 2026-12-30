@@ -761,6 +761,41 @@ describe('native window transparency', () => {
     expect(workbenchCss).toMatch(/\.seam-wing-group-wrap\s*\{[^}]*flex:\s*none/);
     expect(workbenchCss).toMatch(/\.seam-wing-card\s*\{[^}]*flex:\s*none/);
   });
+
+  it('switches hover wing actions into flex flow and clears compact member close/perf overlap without translucent pill overlays', () => {
+    const workbenchCss = readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
+
+    expect(workbenchCss).toMatch(/\.seam-wing-head\s*\{[^}]*min-height:\s*20px/);
+
+    const idleSplitsRule = workbenchCss.match(/\.seam-wing-card:not\(\.is-split\)\s+\.seam-wing-splits\s*\{[^}]*\}/)?.[0] || '';
+    expect(idleSplitsRule).toContain('position: absolute;');
+    expect(idleSplitsRule).not.toMatch(/display\s*:\s*none/);
+    expect(idleSplitsRule).not.toMatch(/background\s*:/);
+    expect(idleSplitsRule).not.toMatch(/box-shadow\s*:/);
+
+    expect(workbenchCss).toMatch(
+      /\.seam-wing-card:not\(\.is-split\):is\(:hover,\s*:focus-within\)\s+\.seam-wing-splits:has\(>\s*button\)\s*\{[^}]*position:\s*static;\s*order:\s*10;/,
+    );
+    expect(workbenchCss).toMatch(
+      /\.seam-wing-card:not\(\.is-split\):is\(:hover,\s*:focus-within\)\s+\.seam-wing-head:has\(>\s*\.seam-wing-splits\s*>\s*button\)\s*>\s*:is\(\.seam-group-count,\s*\.seam-group-perf,\s*\.seam-wing-compact-meta,\s*\.seam-wing-compact-telemetry,\s*\.seam-wing-worktree\)\s*\{\s*display:\s*none;\s*\}/,
+    );
+
+    expect(workbenchCss).toMatch(
+      /\.seam-group-member-row\.is-active:not\(:hover,\s*:focus-within\):not\(:has\(>\s*\.seam-member-close\)\):not\(:has\(>\s*\.seam-member-perf:not\(\[hidden\]\)\)\)\s*\{\s*padding-right:\s*16px;\s*\}/,
+    );
+    expect(workbenchCss).toMatch(
+      /\.seam-cockpit-wing\.is-compact\s+\.seam-group-member-row\.is-active:not\(:hover,\s*:focus-within\):not\(:has\(>\s*\.seam-member-perf:not\(\[hidden\]\)\)\)\s*\{\s*padding-right:\s*16px;\s*\}/,
+    );
+    expect(workbenchCss).toMatch(
+      /\.seam-cockpit-wing\.is-compact\s+\.seam-group-member-row:is\(:hover,\s*:focus-within\)\s*>\s*\.seam-member-close\s*\{\s*position:\s*static;\s*\}/,
+    );
+    expect(workbenchCss).toMatch(
+      /\.seam-cockpit-wing\.is-compact\s+\.seam-group-member-row:has\(>\s*\.seam-member-close\):is\(:hover,\s*:focus-within\)\s*>\s*\.seam-member-perf\s*\{\s*display:\s*none;\s*\}/,
+    );
+
+    expect(workbenchCss).not.toContain('html[data-backdrop-active] .seam-wing-card:not(.is-split) .seam-wing-splits');
+    expect(workbenchCss).not.toContain('html[data-backdrop-active] .seam-cockpit-wing.is-compact .seam-member-close');
+  });
 });
 
 describe('wallpapers, glass engine, auto scheme, custom themes & typography', () => {
