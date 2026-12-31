@@ -964,6 +964,20 @@ describe('anymux://pane URI module, CLI subcommand integration, remote capture, 
       'anymux://user@pane/local/12',
       'anymux://pane:8080/local/12',
       'anymux://window/local/nope',
+      'anymux://pane/prod/../local/42',
+      'anymux://pane/prod/%2e%2e/local/42',
+      'anymux://pane/prod/%2E%2E/local/42',
+      'anymux://pane/prod/./local/42',
+      'anymux://pane/prod/%2e/local/42',
+      'anymux://pane/local/42/.',
+      'anymux://pane/local/42/..',
+      'anymux://pane/%2e%2e/42',
+      'anymux://pane/local/%2e%2e',
+      'anymux://pane/local/42?',
+      'anymux://pane/local/42#',
+      'anymux://pane/local\\..\\42',
+      'anymux://window/prod/../local/9',
+      'anymux://window/prod/%2e%2e/local/9',
     ]) {
       expect(() => parseAnymuxUri(badUri), badUri).toThrowError(expect.objectContaining({
         code: 'invalid_argument',
@@ -1242,5 +1256,101 @@ describe('anymux://pane URI module, CLI subcommand integration, remote capture, 
     expect(guideMd).toContain('capture');
     expect(guideMd).toContain('pane wait');
     expect(guideMd).toContain('mail send');
+  });
+
+  it('switches split/viz build clients on URI serverId, rejects window URIs on pane ops, and blocks positional URI vs --addr conflicts', async () => {
+    const calls = [];
+    const prodRunner = createRunner({
+      env: { TMUX: '/tmp/sock,2222,0', TMUX_PANE: '%8', ANYMUX_SERVER: 'prod' },
+      transport: async (req) => {
+        calls.push(req);
+        if (req.path === '/api/workbench/split') {
+          return { status: 201, data: { success: true, data: { paneId: '%88', windowId: '@1', mode: 'tile', placement: 'join-group' } } };
+        }
+        if (req.path === '/api/agent-docs/draft') {
+          return { status: 200, data: { success: true, data: { path: join(req.body.cwd, 'draft.viz.html'), inProject: false } } };
+        }
+        if (req.path === '/api/open') {
+          return { status: 200, data: { success: true, data: { path: req.body.path, windowId: '@1', paneId: req.body.paneId } } };
+        }
+        if (req.path === '/api/workspace/windows/%409/panes') {
+          return { status: 201, data: { success: true, data: { paneId: '%99', windowId: '@9' } } };
+        }
+        if (req.path === '/api/orchestration/mail/check') {
+          return { status: 200, data: { success: true, data: { messages: [], formatted: '' } } };
+        }
+        return { status: 200, data: { success: true, data: { ok: true } } };
+      },
+    });
+
+    // 1. split and viz build switch client to resolved URI serverId even when ANYMUX_SERVER=prod
+    const splitLocal = await prodRunner.run(['split', '--pane', 'anymux://pane/local/7', '--json', 'echo', 'hi']);
+    expect(splitLocal.code).toBe(0);
+    expect(calls.at(-1).path).toBe('/api/workbench/split');
+    expect(calls.at(-1).headers.Authorization).toBe('Bearer node-secret-token');
+    expect(calls.at(-1).body.paneId).toBe('%7');
+
+    const tmp = mkdtempSync(join(tmpdir(), 'anymux-viz-switch-'));
+    try {
+      const irPath = join(tmp, 'arch.json');
+      writeFileSync(irPath, JSON.stringify({ type: 'architecture', title: 'Switch', nodes: [] }));
+      const fakeViz = {
+        async buildViz(_spec, opts) {
+          return { ok: true, kind: 'architecture', outputPath: opts.outputPath, html: '<html></html>', check: { stats: {}, warnings: [] } };
+        },
+      };
+      const vizLocal = await prodRunner.run(
+        ['viz', 'build', irPath, '--open', '--pane', 'anymux://pane/local/7', '--json'],
+        { cwd: tmp, loadViz: async () => fakeViz },
+      );
+      expect(vizLocal.code).toBe(0);
+      expect(calls.at(-2).path).toBe('/api/agent-docs/draft');
+      expect(calls.at(-2).headers.Authorization).toBe('Bearer node-secret-token');
+      expect(calls.at(-1).path).toBe('/api/open');
+      expect(calls.at(-1).headers.Authorization).toBe('Bearer node-secret-token');
+      expect(calls.at(-1).body.paneId).toBe('%7');
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+
+    // 2. pane clear/zoom/break reject window URIs instead of falling back to $TMUX_PANE; pane new still allows window URIs
+    const callsBeforePaneReject = calls.length;
+    for (const sub of ['clear', 'zoom', 'break']) {
+      const badPane = await prodRunner.run(['pane', sub, 'anymux://window/local/9', '--json']);
+      expect(badPane.code, sub).toBe(2);
+      expect(JSON.parse(badPane.stdout).error.code, sub).toBe('invalid_argument');
+    }
+    expect(calls.length).toBe(callsBeforePaneReject);
+
+    const paneNewWin = await prodRunner.run(['pane', 'new', 'anymux://window/local/9', '--json']);
+    expect(paneNewWin.code).toBe(0);
+    expect(calls.at(-1).path).toBe('/api/workspace/windows/%409/panes');
+
+    // 3. mail check/inbox reject positional pane URI vs --addr %<digits> conflicts while allowing matching or named addr
+    const callsBeforeMailConflict = calls.length;
+    const mailConflict = await prodRunner.run(['mail', 'check', 'anymux://pane/local/7', '--addr', '%8', '--json']);
+    expect(mailConflict.code).toBe(2);
+    expect(JSON.parse(mailConflict.stdout).error.code).toBe('invalid_argument');
+
+    const inboxConflict = await prodRunner.run(['mail', 'inbox', 'anymux://pane/local/7', '--addr', '%8', '--json']);
+    expect(inboxConflict.code).toBe(2);
+    expect(JSON.parse(inboxConflict.stdout).error.code).toBe('invalid_argument');
+
+    const uriConflict = await prodRunner.run(['mail', 'check', 'anymux://pane/local/7', '--addr', 'anymux://pane/local/8', '--json']);
+    expect(uriConflict.code).toBe(2);
+    expect(JSON.parse(uriConflict.stdout).error.code).toBe('invalid_argument');
+    expect(calls.length).toBe(callsBeforeMailConflict);
+
+    const mailMatch = await prodRunner.run(['mail', 'check', 'anymux://pane/local/7', '--addr', '%7', '--json']);
+    expect(mailMatch.code).toBe(0);
+    expect(calls.at(-1).path).toBe('/api/orchestration/mail/check');
+    expect(calls.at(-1).body.addr).toBe('%7');
+    expect(calls.at(-1).body.sourceContext.paneId).toBe('%7');
+
+    const mailNamed = await prodRunner.run(['mail', 'check', 'anymux://pane/local/7', '--addr', 'worker-1', '--json']);
+    expect(mailNamed.code).toBe(0);
+    expect(calls.at(-1).path).toBe('/api/orchestration/mail/check');
+    expect(calls.at(-1).body.addr).toBe('worker-1');
+    expect(calls.at(-1).body.sourceContext.paneId).toBe('%7');
   });
 });

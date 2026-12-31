@@ -1178,7 +1178,7 @@ async function loadVizModule(loadVizFn) {
   }
 }
 
-async function cmdViz({ args, client, serverId, explicitServerId = null, json, writeOut, env, pid, cwd, platform, scriptPath, loadViz }) {
+async function cmdViz({ args, getClient, serverId, explicitServerId = null, json, writeOut, env, pid, cwd, platform, scriptPath, loadViz }) {
   const sub = args.shift();
   if (!sub) usageError(['viz']);
   if (sub !== 'build') {
@@ -1307,12 +1307,13 @@ async function cmdViz({ args, client, serverId, explicitServerId = null, json, w
       optPane: explicitPane,
     });
     assertLocalOnly('viz build', resolvedPane.serverId, ['Visualization commands run locally; drop --server or pass `--server local`.']);
+    const activeClient = getClient(resolvedPane.serverId);
     const pos = rest(args);
     if (pos.length !== 1) usageError(['viz', 'build']);
     const spec = readVizJsonInput(pos[0], cwd);
     const repoRoot = repoRootOpt ? absolutePath(repoRootOpt, cwd) : undefined;
     const draftCwd = repoRoot || cwd;
-    const resolvedOut = await resolveVizOutputPath({ outOpt, spec, irFile: pos[0], client, cwd, draftCwd, platform });
+    const resolvedOut = await resolveVizOutputPath({ outOpt, spec, irFile: pos[0], client: activeClient, cwd, draftCwd, platform });
     const viz = await loadVizModule(loadViz);
     const built = await viz.buildViz(spec, {
       ...(repoRoot ? { repoRoot } : {}),
@@ -1334,7 +1335,7 @@ async function cmdViz({ args, client, serverId, explicitServerId = null, json, w
         background,
         replaces,
         explicitPane: resolvedPane.paneId,
-        client,
+        client: activeClient,
         env,
         pid,
         cwd,
@@ -1426,7 +1427,7 @@ async function cmdViz({ args, client, serverId, explicitServerId = null, json, w
   usageError(['viz']);
 }
 
-async function cmdSplit({ args, client, serverId, explicitServerId = null, json, writeOut, env, cwd, execTmux }) {
+async function cmdSplit({ args, getClient, serverId, explicitServerId = null, json, writeOut, env, cwd, execTmux }) {
   let horizontal = false;
   let vertical = false;
   let standalone = false;
@@ -1500,15 +1501,16 @@ async function cmdSplit({ args, client, serverId, explicitServerId = null, json,
     optPane: target,
   });
   assertLocalOnly('split', resolved.serverId, ['Use `anymux pane new --server <id>` for remote windows.']);
+  const activeClient = getClient(resolved.serverId);
   const effectiveJson = Boolean(json || localJson);
   const effectiveCwd = targetCwd || cwd;
   const effectiveTarget = resolved.paneId || currentPane(env);
   const direction = vertical && !horizontal ? 'vertical' : 'horizontal';
   const command = remaining.length > 1 ? remaining : (remaining.length === 1 ? remaining[0] : null);
 
-  if (client) {
+  if (activeClient) {
     try {
-      const apiRes = await client.postJson('/api/workbench/split', {
+      const apiRes = await activeClient.postJson('/api/workbench/split', {
         ...(effectiveTarget ? { paneId: effectiveTarget } : {}),
         direction,
         standalone,
@@ -2613,6 +2615,7 @@ async function cmdPane({ args, serverId, explicitServerId = null, getClient, jso
     optPane: rawPane,
     optWindow: rawWindow,
     posTarget,
+    expectedPosKind: probeSub === 'new' ? null : 'pane',
   });
   const activeClient = getClient(resolvedTarget.serverId);
   const parsed = parsePaneArgs(args, resolvedTarget.serverId === 'local' ? currentPane(env) : null);
@@ -2765,24 +2768,22 @@ export async function runCli(argv, deps = {}) {
       }
       return clients.get(sid);
     };
-    const client = getClient(serverId);
-
     const [command, ...restArgs] = args;
     switch (command) {
       case 'status':
-        await cmdStatus({ args: restArgs, client, json: jsonFlag, writeOut });
+        await cmdStatus({ args: restArgs, client: getClient(serverId), json: jsonFlag, writeOut });
         return 0;
       case 'agent-context':
         cmdAgentContext({ args: restArgs, serverId, json: jsonFlag, writeOut });
         return 0;
       case 'server':
       case 'servers':
-        await cmdServer({ args: restArgs, client, json: jsonFlag, writeOut });
+        await cmdServer({ args: restArgs, client: getClient(serverId), json: jsonFlag, writeOut });
         return 0;
       case 'skills':
         await cmdSkills({
           args: restArgs,
-          client,
+          client: getClient(serverId),
           json: jsonFlag,
           writeOut,
           writeErr,
@@ -2798,12 +2799,12 @@ export async function runCli(argv, deps = {}) {
         await cmdAnnotations({ args: restArgs, serverId, explicitServerId, getClient, json: jsonFlag, writeOut, env, pid });
         return 0;
       case 'doc':
-        await cmdDoc({ args: restArgs, client, json: jsonFlag, writeOut, cwd, platform });
+        await cmdDoc({ args: restArgs, client: getClient(serverId), json: jsonFlag, writeOut, cwd, platform });
         return 0;
       case 'viz':
         await cmdViz({
           args: restArgs,
-          client,
+          getClient,
           serverId,
           explicitServerId,
           json: jsonFlag,
@@ -2820,7 +2821,7 @@ export async function runCli(argv, deps = {}) {
         await cmdGit({ args: restArgs, serverId, explicitServerId, getClient, json: jsonFlag, writeOut, env, pid, cwd, scriptPath });
         return 0;
       case 'workspace':
-        await cmdWorkspace({ args: restArgs, client, serverId, explicitServerId, getClient, json: jsonFlag, writeOut, cwd, env, pid });
+        await cmdWorkspace({ args: restArgs, client: getClient(serverId), serverId, explicitServerId, getClient, json: jsonFlag, writeOut, cwd, env, pid });
         return 0;
       case 'whereami':
         await cmdWhereAmI({ args: restArgs, serverId, explicitServerId, getClient, json: jsonFlag, writeOut, env });
@@ -2829,13 +2830,13 @@ export async function runCli(argv, deps = {}) {
         await cmdContext({ args: restArgs, serverId, explicitServerId, getClient, json: jsonFlag, writeOut, env });
         return 0;
       case 'worktree':
-        await cmdWorktree({ args: restArgs, client, json: jsonFlag, writeOut, cwd });
+        await cmdWorktree({ args: restArgs, client: getClient(serverId), json: jsonFlag, writeOut, cwd });
         return 0;
       case 'sessions':
-        await cmdSessions({ args: restArgs, client, json: jsonFlag, writeOut });
+        await cmdSessions({ args: restArgs, client: getClient(serverId), json: jsonFlag, writeOut });
         return 0;
       case 'automation':
-        await cmdAutomation({ args: restArgs, client, json: jsonFlag, writeOut });
+        await cmdAutomation({ args: restArgs, client: getClient(serverId), json: jsonFlag, writeOut });
         return 0;
       case 'mail':
         await cmdMail({ args: restArgs, serverId, explicitServerId, getClient, json: jsonFlag, writeOut, env, pid });
@@ -2847,16 +2848,16 @@ export async function runCli(argv, deps = {}) {
         await cmdWorker({ args: restArgs, serverId, explicitServerId, getClient, json: jsonFlag, writeOut, env, pid, cwd });
         return 0;
       case 'team':
-        await cmdTeam({ args: restArgs, client, json: jsonFlag, writeOut, cwd });
+        await cmdTeam({ args: restArgs, client: getClient(serverId), json: jsonFlag, writeOut, cwd });
         return 0;
       case 'pane':
         await cmdPane({ args: restArgs, serverId, explicitServerId, getClient, json: jsonFlag, writeOut, env });
         return 0;
       case 'browser':
-        await cmdBrowser({ args: restArgs, client, json: jsonFlag, writeOut, env });
+        await cmdBrowser({ args: restArgs, client: getClient(serverId), json: jsonFlag, writeOut, env });
         return 0;
       case 'split':
-        await cmdSplit({ args: restArgs, client, serverId, explicitServerId, json: jsonFlag, writeOut, env, cwd, execTmux });
+        await cmdSplit({ args: restArgs, getClient, serverId, explicitServerId, json: jsonFlag, writeOut, env, cwd, execTmux });
         return 0;
       case 'run':
         cmdRun({ args: restArgs, serverId, explicitServerId, json: jsonFlag, writeOut, env, execTmux });
