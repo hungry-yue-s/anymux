@@ -3949,4 +3949,46 @@ describe('file history and blame mode', () => {
     await settled();
     expect(ctx.doc.querySelector('.git-file-picker-menu .git-file-picker-row').dataset.path).toBe('src/index.js');
   });
+
+  it('persists Git commit message drafts per (serverId, instanceId, windowId, repoRoot) across reloads and clears after commit', async () => {
+    const ctx = setup({
+      '/api/git/status': () => ({
+        root: '/repo', branch: 'main', upstream: null, ahead: 0, behind: 0, detached: false,
+        head: { hash: C3.slice(0, 7), subject: 'clean repo' },
+        files: [{ path: 'a.js', staged: true, unstaged: false, index: 'M', worktree: ' ' }],
+      }),
+    });
+    await settled();
+    const msgInput = ctx.frame().querySelector('textarea.git-message');
+    msgInput.value = 'feat: 保存的提交草稿';
+    msgInput.dispatchEvent(new ctx.win.Event('input', { bubbles: true }));
+
+    const saved = JSON.parse(ctx.win.localStorage.getItem('anymux_git_drafts_v1'));
+    const draftKey = JSON.stringify(['local', INSTANCE, '@0', '/repo']);
+    expect(saved[draftKey]).toMatchObject({ text: 'feat: 保存的提交草稿', amend: false });
+
+    // Simulate cache eviction / fresh reload in same (serverId, instanceId, windowId, repoRoot)
+    const savedStorage = ctx.win.localStorage.getItem('anymux_git_drafts_v1');
+    ctx.win.close();
+    const ctx2 = setup({
+      '/api/git/status': () => ({
+        root: '/repo', branch: 'main', upstream: null, ahead: 0, behind: 0, detached: false,
+        head: { hash: C3.slice(0, 7), subject: 'clean repo' },
+        files: [{ path: 'a.js', staged: true, unstaged: false, index: 'M', worktree: ' ' }],
+      }),
+    });
+    ctx2.win.BlockHost.close(ctx2.win.BlockHost._test.instances()[0].id);
+    ctx2.win.localStorage.setItem('anymux_git_drafts_v1', savedStorage);
+    ctx2.win.BlockHost.open('git', { path: '/repo' });
+    await settled();
+    const restoredInput = ctx2.frame().querySelector('textarea.git-message');
+    expect(restoredInput.value).toBe('feat: 保存的提交草稿');
+
+    // Successful commit removes the persisted draft
+    ctx2.send.mockResolvedValueOnce({ hash: 'abc1234', subject: 'feat: 保存的提交草稿' });
+    ctx2.frame().querySelector('.git-commit-btn').click();
+    await settled();
+    expect(restoredInput.value).toBe('');
+    expect(ctx2.win.localStorage.getItem('anymux_git_drafts_v1')).toBeNull();
+  });
 });

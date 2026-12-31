@@ -254,6 +254,9 @@
   function populateMenu(menu, normalized, menuOpts) {
     var doc = global.document;
     var isSubmenu = Boolean(menuOpts && menuOpts.isSubmenu);
+    var hasCheckColumn = normalized.some(function (entry) {
+      return !entry.separator && typeof entry.checked === 'boolean';
+    });
     normalized.forEach(function (entry) {
       if (entry.separator) {
         var sep = doc.createElement('div');
@@ -264,12 +267,25 @@
       }
       var childItems = !isSubmenu && Array.isArray(entry.children) ? normalizeItems(entry.children) : [];
       var hasSubmenu = childItems.length > 0;
+      var hasCheck = typeof entry.checked === 'boolean';
       var btn = doc.createElement('button');
       btn.type = 'button';
       btn.setAttribute('role', 'menuitem');
-      btn.className = 'seam-ctx-item' + (entry.danger ? ' is-danger' : '') + (hasSubmenu ? ' has-submenu' : '');
+      if (hasCheck) btn.setAttribute('aria-checked', entry.checked ? 'true' : 'false');
+      btn.className = 'seam-ctx-item'
+        + (entry.danger ? ' is-danger' : '')
+        + (entry.checked === true ? ' is-checked' : '')
+        + (hasSubmenu ? ' has-submenu' : '');
       if (entry.id) btn.dataset.ctxAction = entry.id;
       if (entry.disabled) btn.disabled = true;
+
+      if (hasCheckColumn) {
+        var checkSpan = doc.createElement('span');
+        checkSpan.className = 'seam-ctx-check';
+        checkSpan.setAttribute('aria-hidden', 'true');
+        if (entry.checked === true) checkSpan.textContent = '✓';
+        btn.appendChild(checkSpan);
+      }
 
       if (entry.icon) {
         var iconSpan = doc.createElement('span');
@@ -284,6 +300,13 @@
       labelSpan.className = 'seam-ctx-label';
       labelSpan.textContent = entry.label || '';
       btn.appendChild(labelSpan);
+
+      if (entry.hint) {
+        var hintSpan = doc.createElement('span');
+        hintSpan.className = 'seam-ctx-hint';
+        hintSpan.textContent = entry.hint;
+        btn.appendChild(hintSpan);
+      }
 
       if (hasSubmenu) {
         btn.setAttribute('aria-haspopup', 'menu');
@@ -469,6 +492,12 @@
     } else {
       menu.setAttribute('role', 'menu');
       menu.removeAttribute('aria-modal');
+      if (typeof opts.header === 'string' && opts.header) {
+        var head = doc.createElement('div');
+        head.className = 'seam-ctx-head';
+        head.textContent = opts.header;
+        menu.appendChild(head);
+      }
       populateMenu(menu, normalized, { isSubmenu: false });
       positionMenu(menu, opts);
     }

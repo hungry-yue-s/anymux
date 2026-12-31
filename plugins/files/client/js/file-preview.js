@@ -190,14 +190,33 @@ var FilePreview = (function () {
   var DOCK_CACHE_DESKTOP = { maxWindows: 8, maxWeight: 24, maxIframes: 2, ttlMs: 5 * 60 * 1000 };
   var DOCK_CACHE_CONSTRAINED = { maxWindows: 3, maxWeight: 10, maxIframes: 1, ttlMs: 3 * 60 * 1000 };
 
-  function _syncDockOpenWidth(px) {
+  function _syncDockOpenWidth(px, cachedAvailable) {
     var root = document.documentElement;
+    var numeric = Number(px) || 0;
+    var open = numeric > 0;
+    var rounded = open ? Math.round(numeric) : 0;
     if (root && root.style) {
-      if (px && px > 0) root.style.setProperty('--fp-dock-open-width', Math.round(px) + 'px');
+      if (open) root.style.setProperty('--fp-dock-open-width', rounded + 'px');
       else root.style.removeProperty('--fp-dock-open-width');
     }
-    if (typeof window !== 'undefined' && typeof window.Event === 'function' && typeof window.dispatchEvent === 'function') {
-      window.dispatchEvent(new window.Event('anymux-dock-layout'));
+    if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+      var avail = typeof cachedAvailable === 'number' && cachedAvailable > 0 ? cachedAvailable : 0;
+      if (!avail) {
+        var layout = _dockLayout();
+        avail = (layout && typeof layout.getBoundingClientRect === 'function' ? layout.getBoundingClientRect().width : 0)
+          || (window.innerWidth || 0);
+      }
+      var detail = {
+        open: open,
+        width: rounded,
+        availableWidth: Math.round(avail),
+        mainWidth: open ? Math.max(0, Math.round(avail - rounded)) : Math.round(avail),
+      };
+      if (typeof window.CustomEvent === 'function') {
+        window.dispatchEvent(new window.CustomEvent('anymux-dock-layout', { detail: detail }));
+      } else if (typeof window.Event === 'function') {
+        window.dispatchEvent(new window.Event('anymux-dock-layout'));
+      }
     }
   }
   // Arrivals not rendered yet. Keep them when a modal or another window owns
@@ -213,10 +232,16 @@ var FilePreview = (function () {
 
   function _sourceForPane(paneId) {
     var context = _terminalContext();
-    return {
-      serverId: context && context.serverId || (window.Api && window.Api.activeServerId ? window.Api.activeServerId() : 'local'),
+    var serverId = context && context.serverId || (window.Api && window.Api.activeServerId ? window.Api.activeServerId() : 'local');
+    var src = {
+      serverId: serverId,
       paneId: paneId || (context ? context.paneId : _currentPaneId),
     };
+    var ws = window.AppShell && typeof window.AppShell.workspace === 'function' ? window.AppShell.workspace(serverId) : null;
+    if (ws && typeof ws.instanceId === 'string' && ws.instanceId) {
+      src.instanceId = ws.instanceId;
+    }
+    return src;
   }
 
   /**
@@ -392,11 +417,12 @@ var FilePreview = (function () {
     var key = _currentDockStateKey();
     if (_persistenceSuspended || !key) return;
     var bounds = _sideWidthBounds();
-    var sideCapable = !_isMobileReader() && (window.innerWidth || 0) >= 900
+    var sideCapable = !_isMobileReader() && (window.innerWidth || 0) >= 768
       && !!_dockContextKey && !!_dockLayout()
       && !!document.querySelector('.terminal-view, .wb-stage, #ms-workbench-host')
+      && bounds.available >= 448
       && bounds.max >= bounds.min;
-    var overlayMode = !sideCapable && (_isMobileReader() || (window.innerWidth || 0) < 900)
+    var overlayMode = !sideCapable && (_isMobileReader() || (window.innerWidth || 0) < 768)
       && !!_dockContextKey && !!_dockLayout()
       && !!document.querySelector('.terminal-view, .wb-stage, #ms-workbench-host');
     if (overlayMode && !_overlayDirty) return;
@@ -465,20 +491,29 @@ var FilePreview = (function () {
     _mergeDocumentArrivals(state, _queuedDockDocuments[_dockContextKey] || []);
     if (state.tabs.length === 0) {
       _clearPersistedDock();
+      if (!overlayMode || preservedDesktop) {
+        _savePrefs(_dockContextKey, {
+          hidden: hiddenToPersist,
+          width: state.width,
+          ratio: state.ratio || 0,
+          order: state.order,
+          activeBlock: state.activeBlock || null,
+        });
+      } else {
+        _savePrefs(_dockContextKey, {
+          order: state.order,
+          activeBlock: state.activeBlock || null,
+        });
+      }
+      return;
+    }
+    if (!overlayMode || preservedDesktop) {
       _savePrefs(_dockContextKey, {
         hidden: hiddenToPersist,
         width: state.width,
         ratio: state.ratio || 0,
-        order: state.order,
-        activeBlock: state.activeBlock || null,
       });
-      return;
     }
-    _savePrefs(_dockContextKey, {
-      hidden: hiddenToPersist,
-      width: state.width,
-      ratio: state.ratio || 0,
-    });
     try { window.localStorage.setItem(key, JSON.stringify(state)); } catch (_) {}
   }
 
@@ -609,15 +644,16 @@ var FilePreview = (function () {
 
   function _canDockSideBySide() {
     var bounds = _sideWidthBounds();
-    return !_isMobileReader() && window.innerWidth >= 900
+    return !_isMobileReader() && (window.innerWidth || 0) >= 768
       && !!_dockContextKey
       && !!_dockLayout()
       && !!document.querySelector('.terminal-view, .wb-stage, #ms-workbench-host')
+      && bounds.available >= 448
       && bounds.max >= bounds.min;
   }
 
   function _canDockOverlay() {
-    return (_isMobileReader() || (window.innerWidth || 0) < 900)
+    return (_isMobileReader() || (window.innerWidth || 0) < 768)
       && !_canDockSideBySide()
       && !!_dockContextKey
       && !!_dockLayout()
@@ -708,7 +744,7 @@ var FilePreview = (function () {
       sideOverlay.style.flexBasis = next + 'px';
       sideOverlay.style.width = next + 'px';
       if (sideOverlay === _dockOverlay && !sideOverlay.classList.contains('fp-side-maximized')) {
-        _syncDockOpenWidth(next);
+        _syncDockOpenWidth(next, bounds.available);
       }
       sideOverlay.style.setProperty('--fp-side-max-width', bounds.max + 'px');
       grip.setAttribute('aria-valuemin', String(bounds.min));
@@ -843,8 +879,9 @@ var FilePreview = (function () {
       }
       lastObservedAvail = bounds.available;
       lastObservedWinW = winW;
-      if (_isMobileReader() || winW < 900 || !_dockContextKey || !_dockLayout()
+      if (_isMobileReader() || winW < 768 || !_dockContextKey || !_dockLayout()
         || !document.querySelector('.terminal-view, .wb-stage, #ms-workbench-host')
+        || bounds.available < 448
         || bounds.max < bounds.min) {
         _hideDock();
         return;
@@ -2859,13 +2896,20 @@ var FilePreview = (function () {
         if (match) _openDockTabContextMenu(match, coords.clientX, coords.clientY);
       });
     }
+    var viewport = document.createElement('div');
+    viewport.className = 'fp-dock-viewport';
     var panels = document.createElement('div');
     panels.className = 'fp-dock-panels';
+    viewport.appendChild(panels);
     _dockOverlay.appendChild(arrivalBanner);
     _dockOverlay.appendChild(drawerBar);
     _dockOverlay.appendChild(tabs);
-    _dockOverlay.appendChild(panels);
+    _dockOverlay.appendChild(viewport);
     _bindDockReclaimDrop(_dockOverlay);
+  }
+
+  function _dockRestoreHost() {
+    return document.getElementById('ms-fp-dock-restore-slot') || _dockLayout();
   }
 
   function _removeDockRestoreButton() {
@@ -2948,7 +2992,7 @@ var FilePreview = (function () {
     _dockOverlay.classList.toggle('fp-restoring', _restoringDock);
     if (!_restoringHidden) {
       document.body.classList.add('fp-side-open');
-      if (!_dockOverlay.classList.contains('fp-side-maximized')) _syncDockOpenWidth(dockWidth);
+      if (!_dockOverlay.classList.contains('fp-side-maximized')) _syncDockOpenWidth(dockWidth, bounds.available);
     }
     _activateDockTab(targetTabId != null ? targetTabId : (_activeDockTabId || _dockTabs[0].id), preserveRequest, { instant: !wasVisibleDesktop });
     _installSideResize();
@@ -2977,7 +3021,7 @@ var FilePreview = (function () {
     _dockOverlay.classList.add('fp-restoring');
     layout.appendChild(_dockOverlay);
     document.body.classList.add('fp-side-open');
-    _syncDockOpenWidth(dockWidth);
+    _syncDockOpenWidth(dockWidth, bounds.available);
   }
 
   function _hideDock(persistHidden) {
@@ -3076,9 +3120,14 @@ var FilePreview = (function () {
         var active = document.getElementById('fp-tab-' + _activeDockTabId);
         if (active) active.focus();
       });
-      var layout = _dockLayout();
-      if (layout) layout.appendChild(_dockRestoreButton);
+      var host = _dockRestoreHost();
+      if (host) host.appendChild(_dockRestoreButton);
       _bindDockReclaimDrop(_dockRestoreButton);
+    } else {
+      var targetHost = _dockRestoreHost();
+      if (targetHost && _dockRestoreButton.parentNode !== targetHost) {
+        targetHost.appendChild(_dockRestoreButton);
+      }
     }
     if (_fileTabs().length < _dockTabs.length) _dockRestoreButton.setAttribute('aria-label', '\u5C55\u5F00\u53F3\u4FA7\u8FB9\u680F');
     _syncRestoreButton();
@@ -3588,24 +3637,54 @@ var FilePreview = (function () {
     return null;
   }
 
+  function _buildSidebarRightIcon() {
+    var ns = 'http://www.w3.org/2000/svg';
+    var svg = document.createElementNS(ns, 'svg');
+    svg.setAttribute('class', 'fp-restore-ico');
+    svg.setAttribute('viewBox', '0 0 18 18');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '1.6');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    var rect = document.createElementNS(ns, 'rect');
+    rect.setAttribute('x', '2');
+    rect.setAttribute('y', '3');
+    rect.setAttribute('width', '14');
+    rect.setAttribute('height', '12');
+    rect.setAttribute('rx', '2.5');
+    var divider = document.createElementNS(ns, 'line');
+    divider.setAttribute('x1', '11.5');
+    divider.setAttribute('y1', '3');
+    divider.setAttribute('x2', '11.5');
+    divider.setAttribute('y2', '15');
+    svg.appendChild(rect);
+    svg.appendChild(divider);
+    return svg;
+  }
+
   function _syncRestoreButton() {
     if (!_dockRestoreButton) return;
     var unread = _dockTabs.some(function (tab) { return tab.unread; });
     var unreadBlock = _dockTabs.some(function (tab) { return tab.block && tab.unread; });
     _dockRestoreButton.replaceChildren();
-    _dockRestoreButton.appendChild(document.createTextNode('预览 '));
+    _dockRestoreButton.appendChild(_buildSidebarRightIcon());
     var countEl = document.createElement('span');
-    countEl.className = 'fp-dock-restore-count';
+    countEl.className = 'fp-dock-restore-count tnum';
     countEl.textContent = String(_dockTabs.length);
     _dockRestoreButton.appendChild(countEl);
     if (unread) {
-      var unreadEl = document.createElement('span');
-      unreadEl.className = 'fp-dock-restore-unread';
-      unreadEl.textContent = unreadBlock ? ' · 新内容' : ' · 新文档';
-      _dockRestoreButton.appendChild(unreadEl);
+      var dotEl = document.createElement('span');
+      dotEl.className = 'fp-restore-dot';
+      dotEl.setAttribute('aria-hidden', 'true');
+      _dockRestoreButton.appendChild(dotEl);
     }
     _dockRestoreButton.classList.toggle('has-unread', unread);
-    _dockRestoreButton.title = unread ? (unreadBlock ? '有新内容' : '有新文档') : '';
+    _dockRestoreButton.dataset.count = String(_dockTabs.length);
+    _dockRestoreButton.title = unread
+      ? (unreadBlock ? '展开右侧边栏（有新内容）' : '展开右侧预览（有新文档）')
+      : '展开右侧预览';
   }
 
   /**
@@ -15288,6 +15367,9 @@ var FilePreview = (function () {
     var source = opts && opts !== true && opts.source || _sourceForPane(paneId);
     _currentPaneId = source.paneId || paneId || null;
     _currentSource = { serverId: source.serverId, paneId: _currentPaneId };
+    if (typeof source.instanceId === 'string' && source.instanceId) {
+      _currentSource.instanceId = source.instanceId;
+    }
     _currentOpenPath = filePath;
     if (!keepDir) _dirContext = null;
     var requestId = ++_previewGeneration;

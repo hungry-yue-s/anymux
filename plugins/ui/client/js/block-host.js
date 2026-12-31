@@ -25,7 +25,7 @@ var BlockHost = (function () {
   var FLOAT_Z_BASE = 40;
   var FLOAT_Z_MAX = 78;
   var MAX_Z = 80;
-  var COMPACT_WIDTH = 900;
+  var COMPACT_WIDTH = 768;
 
   var kinds = {};
   var instances = [];

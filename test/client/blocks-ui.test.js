@@ -721,4 +721,42 @@ describe('BlockHost & inline diff review note regressions', () => {
       dom.window.close();
     }
   });
+
+  it('lowers BlockHost desktop compact threshold to 768px while forcing float on non-terminal pages', () => {
+    const dom = new JSDOM(
+      '<!doctype html><body><div class="ms-app mode-terminal"><main class="ms-main"><div class="terminal-view"></div></main></div></body>',
+      { url: 'https://panel.test/', runScripts: 'outside-only' },
+    );
+    try {
+      const win = dom.window;
+      Object.defineProperty(win, 'innerWidth', { value: 800, writable: true, configurable: true });
+      win.Api = { activeServerId: () => 'local', nodeUrl: (_id, p) => p };
+      win.eval(fs.readFileSync('plugins/ui/client/js/blocks-kit.js', 'utf8'));
+      win.eval(fs.readFileSync('plugins/ui/client/js/slots.js', 'utf8'));
+      win.eval(fs.readFileSync('plugins/ui/client/js/block-host.js', 'utf8'));
+      let dockAvail = true;
+      win.FilePreview = {
+        blockDock: {
+          available: () => dockAvail,
+          context: () => 'local\0test:1\0@0',
+          sync: () => {},
+          hide: () => {},
+          activate: () => {},
+        },
+      };
+      win.BlockHost.register('sample', {
+        title: () => 'Sample',
+        mount: () => ({ element: win.document.createElement('div') }),
+      });
+      win.BlockHost.open('sample', {});
+      expect(win.BlockHost._test.instances()[0].mode).toBe('dock');
+
+      // Leaving terminal disables dock capability and forces desktop mode back to float
+      dockAvail = false;
+      win.BlockHost.open('sample', { key: 'second' }, { mode: 'dock' });
+      expect(win.BlockHost._test.instances()[1].mode).toBe('float');
+    } finally {
+      dom.window.close();
+    }
+  });
 });

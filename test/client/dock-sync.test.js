@@ -16,8 +16,7 @@ afterEach(() => {
 
 function createClient({ serverState = null, serverStatus = 200, storage = {}, context = ['local', '@0'] } = {}) {
   const dom = new JSDOM(
-    '<!doctype html><body><div class="ms-app mode-terminal"><main class="ms-main"><div class="terminal-view"></div></main></div>'
-      + '<div class="tree-window-row" data-server-id="local" data-window="@5" data-window-index="5"><button class="tree-item">review</button></div></body>',
+    '<!doctype html><body><div class="ms-app mode-terminal"><main class="ms-main"><div class="terminal-view"></div></main></div></body>',
     { url: 'https://panel.test/', runScripts: 'outside-only', pretendToBeVisual: true },
   );
   doms.push(dom);
@@ -208,7 +207,10 @@ describe('DockSync client integration', () => {
     await flush();
 
     expect([...client.doc.querySelectorAll('.fp-dock-tab-label')].map((n) => n.textContent)).toEqual(['offline.md', 'Git']);
-    expect(client.doc.querySelector('[data-window="@5"] .preview-window-notice')).not.toBeNull();
+    const reminders = client.win.NotificationPanel.previewReminders({ windowId: '@5' });
+    expect(reminders).toHaveLength(1);
+    expect(reminders[0]).toMatchObject({ id: 'git-offline', type: 'git', commit: 'WORKTREE' });
+    expect(client.win.NotificationPanel.getAll().some((n) => n.id === 'git-offline' && !n.read)).toBe(true);
   });
 
   it('performs one-time cold import of localStorage data and degrades gracefully on 404/501', async () => {

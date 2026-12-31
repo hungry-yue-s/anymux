@@ -124,11 +124,55 @@
     return false;
   }
 
-  /** Types `text` into the pane; the terminal gets the keyboard back when it shows that pane. */
-  function reply(serverId, paneId, text) {
+  function isValidBoundPaneId(paneId) {
+    return typeof paneId === 'string' && /^%\d+$/.test(paneId);
+  }
+
+  function sanitizeSingleLineReply(text) {
+    return String(text == null ? '' : text).replace(/[\r\n\u0000-\u001f\u007f]+/g, ' ');
+  }
+
+  function workspaceHasPane(workspace, paneId) {
+    var sessions = (workspace && Array.isArray(workspace.sessions)) ? workspace.sessions : [];
+    for (var si = 0; si < sessions.length; si++) {
+      var wins = (sessions[si] && Array.isArray(sessions[si].windows)) ? sessions[si].windows : [];
+      for (var wi = 0; wi < wins.length; wi++) {
+        var panes = (wins[wi] && Array.isArray(wins[wi].panes)) ? wins[wi].panes : [];
+        for (var pi = 0; pi < panes.length; pi++) {
+          if (panes[pi] && panes[pi].id === paneId) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function isBoundSourceValid(serverId, paneId, instanceId) {
+    if (typeof serverId !== 'string' || !serverId || !isValidBoundPaneId(paneId)) return false;
+    var shell = window.AppShell;
+    var workspace = shell && typeof shell.workspace === 'function' ? shell.workspace(serverId) : null;
+    if (workspace) {
+      if (typeof instanceId === 'string' && instanceId
+        && typeof workspace.instanceId === 'string' && workspace.instanceId
+        && workspace.instanceId !== instanceId) {
+        return false;
+      }
+      if (workspace.complete === true && Array.isArray(workspace.sessions) && !workspaceHasPane(workspace, paneId)) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  /** Types `text` into the bound source pane without sending Enter; never falls back to active focus. */
+  function reply(serverId, paneId, text, instanceId) {
+    if (!isBoundSourceValid(serverId, paneId, instanceId)) {
+      toast('来源窗格无效或已失效，已禁用回复', true);
+      return;
+    }
     var api = client(serverId);
     if (!api) return;
-    api.send('POST', '/api/agent-docs/reply', { paneId: paneId, text: text }).then(function () {
+    var payloadText = sanitizeSingleLineReply(text);
+    api.send('POST', '/api/agent-docs/reply', { paneId: paneId, text: payloadText }).then(function () {
       var pane = sourceParts({ source: { serverId: serverId }, paneId: paneId }).pop();
       toast('已填入' + (pane === '窗格' ? pane : ' ' + pane) + '，在终端里补充后按回车发送');
       var ctx = Blocks.ui.selectedContext ? Blocks.ui.selectedContext() : null;
@@ -162,7 +206,12 @@
 
   function render(bar, info, context) {
     var doc = info && info.doc;
-    var paneId = context.paneId;
+    var boundSource = context && context.source ? Object.assign({}, context.source) : null;
+    var serverId = boundSource && typeof boundSource.serverId === 'string' ? boundSource.serverId : '';
+    var instanceId = boundSource && typeof boundSource.instanceId === 'string' ? boundSource.instanceId : '';
+    var paneId = context && context.paneId != null
+      ? context.paneId
+      : (boundSource && boundSource.paneId != null ? boundSource.paneId : null);
     var modal = bar.parentElement;
     bar.replaceChildren();
     if (!doc && !paneId) {
@@ -174,9 +223,9 @@
     bar.hidden = false;
     if (doc) bar.setAttribute('data-kind', doc.kind);
     else bar.removeAttribute('data-kind');
-    var serverId = context.source && context.source.serverId;
     var file = name(context.file.absPath);
-    var fullSource = paneId ? sourceLabel(context) : '';
+    var sourceValid = paneId ? isBoundSourceValid(serverId, paneId, instanceId) : false;
+    var fullSource = paneId ? (sourceValid ? sourceLabel(context) : '来源窗格无效或已失效') : '';
     var hasProposal = !!(doc && doc.proposal && doc.proposal.status === 'proposed' && doc.proposal.target);
 
     var mobile = isMobileViewport();
@@ -195,15 +244,17 @@
       row.appendChild(chip);
     }
     if (paneId) {
-      var sourceEl = el('span', 'ad-source', fullSource);
+      var sourceEl = el('span', 'ad-source' + (sourceValid ? '' : ' is-invalid'), fullSource);
       sourceEl.title = fullSource;
       row.appendChild(sourceEl);
     }
     row.appendChild(el('span', 'ad-spacer'));
     if (doc && paneId) {
-      row.appendChild(button('回复…', '在 Agent 的输入框里填入"关于 ' + file + '："，不发送', function () {
-        reply(serverId, paneId, '关于 ' + file + '：');
-      }));
+      var replyBtn = button('回复…', sourceValid ? ('在 Agent 的输入框里填入"关于 ' + file + '："，不发送') : '来源窗格无效或已失效，已禁用回复', function () {
+        reply(serverId, paneId, '关于 ' + file + '：', instanceId);
+      });
+      if (!sourceValid) replyBtn.disabled = true;
+      row.appendChild(replyBtn);
     }
     bar.appendChild(row);
     if (!hasProposal) return;
@@ -223,15 +274,24 @@
     }
     if (paneId) {
       var actions = el('div', 'ad-actions');
-      actions.appendChild(button('确认', '填入确认的答复，不发送', function () {
-        reply(serverId, paneId, '确认：把 ' + file + ' 放到 ' + proposal.target);
-      }));
-      actions.appendChild(button('改位置…', '填入开头，由你写位置', function () {
-        reply(serverId, paneId, '把 ' + file + ' 放到 ');
-      }));
-      actions.appendChild(button('保持草稿', '填入保持草稿的答复，不发送', function () {
-        reply(serverId, paneId, '先保持草稿：' + file);
-      }));
+      var disabledHint = '来源窗格无效或已失效，已禁用回复';
+      var confirmBtn = button('确认', sourceValid ? '填入确认的答复，不发送' : disabledHint, function () {
+        reply(serverId, paneId, '确认：把 ' + file + ' 放到 ' + proposal.target, instanceId);
+      });
+      var moveBtn = button('改位置…', sourceValid ? '填入开头，由你写位置' : disabledHint, function () {
+        reply(serverId, paneId, '把 ' + file + ' 放到 ', instanceId);
+      });
+      var keepBtn = button('保持草稿', sourceValid ? '填入保持草稿的答复，不发送' : disabledHint, function () {
+        reply(serverId, paneId, '先保持草稿：' + file, instanceId);
+      });
+      if (!sourceValid) {
+        confirmBtn.disabled = true;
+        moveBtn.disabled = true;
+        keepBtn.disabled = true;
+      }
+      actions.appendChild(confirmBtn);
+      actions.appendChild(moveBtn);
+      actions.appendChild(keepBtn);
       box.appendChild(actions);
     }
     if (mobile) {

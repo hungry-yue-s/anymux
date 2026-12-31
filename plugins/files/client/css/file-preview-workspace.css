@@ -1,4 +1,13 @@
 /* One reading surface for the workspace. Existing renderers and file state stay intact. */
+:root {
+  --term-code: #7dd3fc;
+}
+html[data-color-scheme="light"] {
+  --term-code: #0f4c5c;
+}
+.term-line.is-code {
+  color: var(--term-code, #7dd3fc);
+}
 .fp-overlay,
 .fp-menu,
 .fp-mermaid-dialog,
@@ -61,40 +70,116 @@
   scrollbar-width: thin;
   scrollbar-color: var(--ui-scrollbar-thumb, color-mix(in srgb, var(--fp-muted) 42%, transparent)) transparent;
 }
-/* The border is the only visible seam; its 12px hit target overlaps both panes. */
-.fp-overlay.fp-side {
+/* Transparent shared backdrop removes the hard vertical wall; .fp-dock-viewport holds the 14px floating glass card. */
+.fp-overlay.fp-side,
+.ms-app.mode-terminal .fp-dock:not(.fp-dock-mobile-drawer):not(.fp-dock-mobile-drawer-closing):not(.fp-side-maximized),
+html[data-backdrop-active] .ms-app.mode-terminal .fp-dock:not(.fp-dock-mobile-drawer):not(.fp-dock-mobile-drawer-closing):not(.fp-side-maximized) {
   min-width: 320px;
   max-width: var(--fp-side-max-width, 70vw);
   margin: 0;
-  border-left: 1px solid var(--fp-line);
+  border-left: 0;
   box-shadow: none;
-  background: var(--fp-bg);
+  background: transparent;
 }
-.fp-overlay.fp-side .fp-modal { border: 0; border-radius: 0; background: var(--fp-bg); }
-.fp-side-resizer { width: 12px; left: -6px; outline-offset: -3px; }
-.fp-side-resizer::after { width: 2px; left: 5px; background: transparent; transition: background 120ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.fp-dock-viewport {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  margin: 8px 10px 10px 10px;
+  border: 1px solid var(--workspace-line, var(--fp-line));
+  border-radius: var(--radius-float, 14px);
+  background: var(--fp-panel);
+  box-shadow: var(--shadow-card, 0 10px 26px -6px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.22));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.fp-overlay.fp-side .fp-modal,
+.fp-overlay.fp-side .fp-dock-viewport .fp-modal {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  height: 100%;
+}
+.fp-dock:is(.fp-dock-mobile-drawer, .fp-dock-mobile-drawer-closing, .fp-side-maximized) .fp-dock-viewport {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.fp-side-resizer {
+  width: 12px;
+  left: -2px;
+  top: var(--workspace-chrome-height, 44px);
+  bottom: 10px;
+  outline-offset: -3px;
+}
+.fp-side-resizer::after {
+  left: 4.5px;
+  top: 50%;
+  bottom: auto;
+  transform: translateY(-50%);
+  width: 3px;
+  height: 48px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fp-text) 14%, transparent);
+  opacity: 0;
+  transition: opacity 150ms ease, background 150ms ease, height 150ms ease, box-shadow 150ms ease;
+}
 .fp-side-resizer:hover::after,
 .fp-side-resizer:focus-visible::after,
-body.fp-side-resizing .fp-side-resizer::after { width: 2px; left: 5px; background: var(--fp-accent); }
+body.fp-side-resizing .fp-side-resizer::after {
+  left: 4.5px;
+  width: 3px;
+  height: 64px;
+  opacity: 1;
+  background: var(--fp-accent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--fp-accent) 45%, transparent);
+}
 .fp-side-resizer:focus-visible { outline: 2px solid var(--fp-accent); outline-offset: -3px; }
 .fp-dock-tabs {
+  position: relative;
   min-width: 0;
   min-height: var(--workspace-chrome-height, 44px);
   height: var(--workspace-chrome-height, 44px);
-  gap: 1px;
-  padding: 0 6px;
+  gap: 5px;
+  padding: 0 10px;
   overscroll-behavior-x: contain;
   scroll-padding-inline: 12px;
-  background: color-mix(in srgb, var(--workspace-sidebar, var(--fp-panel)) 55%, var(--fp-bg));
-  border-bottom: 1px solid var(--fp-line);
-  border-color: var(--fp-line);
+  background: linear-gradient(180deg, color-mix(in srgb, #fff 4%, transparent) 0%, transparent 100%);
+  border-bottom: 1px solid var(--workspace-line, var(--fp-line));
+  border-color: var(--workspace-line, var(--fp-line));
   scrollbar-width: thin;
   scrollbar-color: var(--ui-scrollbar-thumb, color-mix(in srgb, var(--fp-muted) 42%, transparent)) transparent;
 }
-.fp-dock-tab-item { border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--fp-muted); transition: background 120ms cubic-bezier(0.2, 0.8, 0.2, 1), color 120ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.fp-dock-tabs::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 1px;
+  height: 16px;
+  background: var(--workspace-line-strong, var(--fp-line));
+  pointer-events: none;
+}
+.fp-dock:is(.fp-dock-mobile-drawer, .fp-dock-mobile-drawer-closing) .fp-dock-tabs::before { display: none; }
+.fp-dock-tab-item {
+  height: 28px;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fp-text) 6%, transparent);
+  color: var(--fp-muted);
+  transition: background 120ms cubic-bezier(0.2, 0.8, 0.2, 1), color 120ms cubic-bezier(0.2, 0.8, 0.2, 1), border-color 120ms ease, box-shadow 120ms ease;
+}
 .fp-dock-tab-item:hover { background: var(--fp-hover); color: var(--fp-text); }
-.fp-dock-tab-item.active { background: var(--fp-bg); color: var(--fp-text); border-color: var(--fp-accent); }
-.fp-dock-tab { padding: 8px 8px; font: 500 12.5px/1.4 var(--font-ui); }
+.fp-dock-tab-item.active {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--fp-accent) 22%, rgba(255, 255, 255, 0.12)) 0%, color-mix(in srgb, var(--fp-accent) 12%, var(--fp-panel)) 100%);
+  color: var(--fp-text);
+  border-color: color-mix(in srgb, var(--fp-accent) 48%, transparent);
+  box-shadow: var(--shadow-card, 0 4px 12px -4px rgba(0, 0, 0, 0.28));
+}
+.fp-dock-tab { height: 100%; padding: 0 8px 0 10px; font: 500 12.5px/1 var(--font-ui); }
 /* Dragging a tab: where it lands, before or after the one under the pointer. */
 .fp-dock-tab-item.fp-dragging { opacity: .45; }
 .fp-dock-tab-item.fp-drop-before { box-shadow: inset 2px 0 0 var(--fp-accent); }
@@ -253,23 +338,82 @@ body.fp-side-resizing .fp-side-resizer::after { width: 2px; left: 5px; backgroun
   background: color-mix(in srgb, var(--fp-text) 10%, transparent);
   color: var(--fp-text);
 }
-.fp-dock-restore {
+.fp-dock-restore,
+#ms-fp-dock-restore-slot .fp-dock-restore,
+.workspace-chrome .fp-dock-restore {
+  position: relative;
+  top: auto;
+  right: auto;
+  transform: none;
+  writing-mode: horizontal-tb;
+  height: 28px;
+  padding: 0 8px 0 7px;
   margin: 0;
-  border-color: var(--workspace-line-strong, var(--fp-line));
-  background: var(--fp-panel);
+  border: 1px solid var(--workspace-line-strong, var(--fp-line));
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fp-text) 6%, var(--fp-panel));
+  color: var(--fp-text);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  line-height: 1;
+  animation: none;
+  transition: background 140ms ease, color 140ms ease, border-color 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+}
+.fp-dock-restore:hover,
+#ms-fp-dock-restore-slot .fp-dock-restore:hover {
+  background: color-mix(in srgb, var(--fp-accent) 18%, var(--fp-panel));
+  border-color: color-mix(in srgb, var(--fp-accent) 52%, transparent);
+  box-shadow: var(--shadow-card, 0 4px 12px -4px rgba(0, 0, 0, 0.28));
+  transform: translateY(-0.5px);
+}
+.fp-dock-restore:active { transform: scale(0.96); }
+.fp-restore-ico {
+  width: 15px;
+  height: 15px;
+  opacity: 0.88;
+  flex: none;
+  transition: color 140ms ease, opacity 140ms ease;
+}
+.fp-dock-restore.has-unread .fp-restore-ico,
+.fp-dock-restore:hover .fp-restore-ico {
   color: var(--fp-accent);
-  box-shadow: none;
-  transition: background 140ms ease, color 140ms ease, border-color 140ms ease, transform 100ms ease;
+  opacity: 1;
 }
-.fp-dock-restore:hover {
-  background: var(--fp-hover);
-  border-color: var(--fp-accent);
-}
-.fp-dock-restore:active { transform: translateX(-1px); }
 .fp-dock-restore-count {
   text-combine-upright: all;
+  font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;
-  font-weight: 600;
+  font-size: 11px;
+  font-weight: 650;
+  padding: 0 5px;
+  height: 17px;
+  line-height: 17px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--fp-text) 10%, var(--fp-bg));
+  color: var(--fp-text);
+  flex: none;
+}
+.fp-dock-restore.has-unread .fp-dock-restore-count {
+  background: color-mix(in srgb, var(--fp-accent) 22%, var(--fp-bg));
+  color: var(--fp-accent);
+}
+.fp-restore-dot {
+  width: 5.5px;
+  height: 5.5px;
+  border-radius: 999px;
+  background: var(--fp-accent);
+  box-shadow: 0 0 6px color-mix(in srgb, var(--fp-accent) 65%, transparent);
+  flex: none;
+}
+html[data-color-scheme="light"] .fp-dock-restore {
+  background: rgba(255, 255, 255, 0.72);
+}
+html[data-color-scheme="light"] .fp-dock-tab-item.active {
+  background: linear-gradient(135deg, color-mix(in srgb, var(--fp-accent) 18%, rgba(255, 255, 255, 0.92)) 0%, color-mix(in srgb, var(--fp-accent) 10%, var(--fp-panel)) 100%);
+  box-shadow: var(--shadow-card, 0 8px 20px -6px rgba(15, 23, 42, 0.12));
 }
 /* A tab opened behind the current one, or into a collapsed dock, until it is looked at. */
 .fp-dock-tab-item.is-unread .fp-dock-tab-label::after {
@@ -776,6 +920,7 @@ html[data-color-scheme="light"] :is(.fp-md-wrap, .fp-code-wrap) pre .hljs-emphas
 html[data-color-scheme="light"] :is(.fp-md-wrap, .fp-code-wrap) pre .hljs-strong { font-weight: 700; }
 html[data-color-scheme="light"] :is(.fp-md-wrap, .fp-code-wrap) pre .hljs-addition { color: var(--accent-green, var(--fp-text)); background: color-mix(in srgb, var(--accent-green, var(--fp-text)) 14%, transparent); }
 html[data-color-scheme="light"] :is(.fp-md-wrap, .fp-code-wrap) pre .hljs-deletion { color: var(--accent-red, var(--fp-text)); background: color-mix(in srgb, var(--accent-red, var(--fp-text)) 14%, transparent); }
+html[data-color-scheme="light"] :is(.fp-md-wrap :not(pre) > code, .fp-code-wrap pre .hljs-code, .term-line.is-code) { color: var(--term-code, #0f4c5c); }
 .fp-mermaid-embed { background: color-mix(in srgb, var(--fp-panel) 94%, var(--fp-bg)); border-color: var(--fp-line); }
 .fp-mermaid-dialog { z-index: var(--z-fp-lightbox, 12800); background: var(--ui-scrim, var(--ui-backdrop-scrim)); }
 .fp-mermaid-dialog-panel, .fp-mermaid-dialog-header { background: var(--fp-panel); border-color: var(--fp-line); }
@@ -797,10 +942,17 @@ html[data-native-transparency] .fp-dock .fp-embedded {
 }
 html[data-native-transparency] .fp-dock .fp-dock-tab-item.active {
   background-color: transparent;
-  background-image: linear-gradient(180deg, var(--glass-pill-bg, color-mix(in srgb, var(--fp-accent) 12%, transparent)), var(--glass-pill-bg, color-mix(in srgb, var(--fp-accent) 12%, transparent)));
-  box-shadow: inset 0 1px 0 var(--glass-specular-soft, transparent);
+  background-image: linear-gradient(135deg, color-mix(in srgb, var(--fp-accent) 22%, rgba(255, 255, 255, 0.14)) 0%, var(--glass-pill-bg, color-mix(in srgb, var(--fp-accent) 12%, transparent)) 100%);
+  box-shadow: inset 0 1px 0 var(--glass-specular-soft, transparent), var(--shadow-card, none);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
+}
+html[data-backdrop-active] .fp-dock:not(.fp-dock-mobile-drawer):not(.fp-dock-mobile-drawer-closing):not(.fp-side-maximized) .fp-dock-viewport {
+  border-color: var(--glass-outer-stroke, var(--workspace-line, var(--fp-line)));
+  background: var(--glass-card-sheen, var(--glass-float-sheen, none)), color-mix(in srgb, var(--fp-panel) 84%, transparent);
+  -webkit-backdrop-filter: blur(var(--glass-chrome-blur, 14px)) saturate(var(--glass-chrome-sat, 165%));
+  backdrop-filter: blur(var(--glass-chrome-blur, 14px)) saturate(var(--glass-chrome-sat, 165%));
+  box-shadow: var(--shadow-card), inset 0 1px 0 var(--glass-specular-soft, transparent);
 }
 html:is([data-native-transparency], [data-wallpaper-active]) :is(.fp-dock-tabs, .fp-dir-crumb) {
   background: transparent;
@@ -922,12 +1074,17 @@ html[data-wallpaper-active] .fp-dock .fp-embedded {
 }
 html[data-wallpaper-active] .fp-dock .fp-dock-tab-item.active {
   background-color: transparent;
-  background-image: linear-gradient(180deg, var(--glass-pill-bg, color-mix(in srgb, var(--fp-accent) 12%, transparent)), var(--glass-pill-bg, color-mix(in srgb, var(--fp-accent) 12%, transparent)));
-  box-shadow: inset 0 1px 0 var(--glass-specular-soft, transparent);
+  background-image: linear-gradient(135deg, color-mix(in srgb, var(--fp-accent) 22%, rgba(255, 255, 255, 0.14)) 0%, var(--glass-pill-bg, color-mix(in srgb, var(--fp-accent) 12%, transparent)) 100%);
+  box-shadow: inset 0 1px 0 var(--glass-specular-soft, transparent), var(--shadow-card, none);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
 }
-html[data-wallpaper-active] .fp-overlay.fp-side:not(.fp-side-maximized) {
+html[data-wallpaper-active] .fp-overlay.fp-side:not(.fp-side-maximized):not(.fp-dock-mobile-drawer):not(.fp-dock-mobile-drawer-closing) {
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+html[data-wallpaper-active] .fp-overlay.fp-side:not(.fp-side-maximized):not(.fp-dock-mobile-drawer):not(.fp-dock-mobile-drawer-closing) .fp-dock-viewport {
   background: var(--glass-pane-sheen, linear-gradient(142deg, color-mix(in srgb, var(--fp-text) 4%, transparent), transparent 45%)), color-mix(in srgb, var(--fp-bg) var(--anymux-sidebar-alpha, 18%), transparent);
   -webkit-backdrop-filter: blur(var(--glass-chrome-blur, 14px)) saturate(var(--glass-chrome-sat, 165%)) brightness(var(--glass-chrome-bright, 1.05));
   backdrop-filter: blur(var(--glass-chrome-blur, 14px)) saturate(var(--glass-chrome-sat, 165%)) brightness(var(--glass-chrome-bright, 1.05));

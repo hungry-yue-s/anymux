@@ -375,4 +375,33 @@ describe('Unified 5-zone ContextMenu', () => {
     expect(w.ContextMenu.isOpen()).toBe(false);
     dispose();
   });
+
+  it('renders header, checked checkmarks, secondary hints, and 135-degree glass CSS contracts', () => {
+    const w = setupDom();
+    const menu = w.ContextMenu.open({
+      x: 120,
+      y: 120,
+      header: '分配到分类',
+      items: [
+        { id: 'cat-dev', label: '开发', checked: true, hint: '当前', action: vi.fn() },
+        { id: 'cat-ops', label: '运维', checked: false, action: vi.fn() },
+      ],
+    });
+    expect(menu.querySelector('.seam-ctx-head').textContent).toBe('分配到分类');
+    const devItem = menu.querySelector('[data-ctx-action="cat-dev"]');
+    const opsItem = menu.querySelector('[data-ctx-action="cat-ops"]');
+    expect(devItem.getAttribute('role')).toBe('menuitem');
+    expect(devItem.getAttribute('aria-checked')).toBe('true');
+    expect(devItem.classList.contains('is-checked')).toBe(true);
+    expect(devItem.querySelector('.seam-ctx-check').textContent).toBe('✓');
+    expect(devItem.querySelector('.seam-ctx-hint').textContent).toBe('当前');
+    expect(opsItem.getAttribute('aria-checked')).toBe('false');
+    expect(opsItem.querySelector('.seam-ctx-check').textContent).toBe('');
+
+    const ctxCss = source('plugins/ui/client/css/context-menu.css');
+    expect(ctxCss).toContain('linear-gradient(135deg');
+    expect(ctxCss).toContain('--shadow-card');
+    expect(ctxCss).toContain('.seam-ctx-check');
+    expect(ctxCss).toContain('.seam-ctx-head');
+  });
 });

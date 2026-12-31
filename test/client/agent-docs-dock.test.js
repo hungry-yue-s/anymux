@@ -317,23 +317,18 @@ describe('documents announced by a pane', () => {
   it('clears the source reminder immediately when the real dock context switches to its window', async () => {
     const { window, preview } = setup();
     window.eval(readFileSync('plugins/notifications/client/js/notifications.js', 'utf8'));
-    const row = window.document.createElement('div');
-    row.className = 'tree-window-row'; row.dataset.serverId = 'local'; row.dataset.window = '@5';
-    window.document.body.appendChild(row);
     window.NotificationPanel.addDocument({ id: 'context-switch', type: 'document', serverId: 'local', path: '/w/pending.html', read: false,
       target: { instanceId: INSTANCE, windowId: '@5' } });
-    expect(row.querySelector('.preview-window-notice')).not.toBeNull();
+    expect(window.NotificationPanel.previewReminders({ windowId: '@5' })).toHaveLength(1);
+    expect(window.NotificationPanel.getAll().some((n) => n.id === 'context-switch' && !n.read)).toBe(true);
     await preview.switchDockContext('local', '@5', INSTANCE);
-    expect(row.querySelector('.preview-window-notice')).toBeNull();
+    expect(window.NotificationPanel.previewReminders({ windowId: '@5' })).toEqual([]);
     expect(window.NotificationPanel.unreadCount()).toBe(1);
   });
 
   it('does not acknowledge a newer same-file notice when an older real preview finishes loading', async () => {
     const { window, preview, fetch } = setup();
     window.eval(readFileSync('plugins/notifications/client/js/notifications.js', 'utf8'));
-    const row = window.document.createElement('div');
-    row.className = 'tree-window-row'; row.dataset.serverId = 'local'; row.dataset.window = '@0';
-    window.document.body.appendChild(row);
     const panel = window.NotificationPanel;
     const notice = { id: 'slow-file', type: 'document', serverId: 'local', path: '/w/slow.html', read: false,
       target: { instanceId: INSTANCE, windowId: '@0' } };
@@ -348,7 +343,8 @@ describe('documents announced by a pane', () => {
       opened = preview.switchDockContext('local', '@0', INSTANCE).then(() => preview.openDocked(notice.path, '%1'));
       return opened;
     });
-    row.querySelector('.preview-window-view').click();
+    expect(panel.previewReminders({ windowId: '@0' })).toHaveLength(1);
+    panel.openPreview(notice.id);
     await contentStarted;
     panel.addDocument({ ...notice, fragment: 'new-section' }, async () => false);
     finish(); await opened; await settle();
@@ -838,5 +834,61 @@ describe('the bar above an agent document', () => {
     expect(css).toMatch(/\.ad-bar \.ad-row\s*\{[^}]*min-height:\s*44px;/);
     expect(css).toMatch(/\.ad-bar \.ad-btn\s*\{[^}]*min-height:\s*44px;[^}]*min-width:\s*44px;/);
     expect(css).toMatch(/\.ad-proposal \.ad-actions \.ad-btn\s*\{[^}]*min-height:\s*44px;/);
+  });
+
+  it('strictly binds reply source at creation time and disables buttons when source server/pane/instance is invalid or stale', async () => {
+    const proposal = { status: 'proposed', target: 'docs/plan.md', reason: '规范位置', alternatives: [], also: null };
+    const { window, preview, sent } = setup({ docInfo: { kind: 'draft', label: '草稿', owner: 'anymux', proposal } });
+    let activePane = '%1';
+    let liveInstance = INSTANCE;
+    window.AppShell.workspace = (sid) => sid === 'remote-a'
+      ? { complete: true, instanceId: liveInstance, sessions: [{ name: 'dev', windows: [{ id: '@0', panes: [{ id: '%9', index: 9, command: 'codex' }] }] }] }
+      : { complete: true, instanceId: INSTANCE, sessions: [{ name: 'main', windows: [{ id: '@0', panes: [{ id: '%1', index: 1, command: 'zsh' }] }] }] };
+    window.Blocks.ui.selectedContext = () => ({ serverId: 'local', paneId: activePane });
+
+    // Open doc from remote-a:%9 while active focus shifts to local:%1 — reply must stay bound to remote-a:%9 and stay single-line without Enter
+    await preview.openDocked('/w/p/.anymux/docs/bound\nline.html', '%9', {
+      source: { serverId: 'remote-a', paneId: '%9', instanceId: INSTANCE },
+    });
+    await settle();
+    activePane = '%1';
+    const replyBtn = Array.from(window.document.querySelectorAll('.ad-bar button')).find((b) => b.textContent === '回复…');
+    expect(replyBtn.disabled).toBe(false);
+    replyBtn.click();
+    await settle();
+    expect(sent.at(-1)).toEqual(['POST', '/api/agent-docs/reply', { paneId: '%9', text: '关于 bound line.html：' }]);
+    expect(sent.at(-1)[2].text).not.toMatch(/[\r\n]/);
+
+    // Confirm trailing space in "把 ... 放到 " is still preserved while newlines stay stripped
+    const moveBtn = Array.from(window.document.querySelectorAll('.ad-bar button')).find((b) => b.textContent === '改位置…');
+    moveBtn.click();
+    await settle();
+    expect(sent.at(-1)[2].text).toBe('把 bound line.html 放到 ');
+
+    // Invalid paneId (not %<digits>) or stale instanceId disables all reply buttons and refuses POST
+    await preview.openFile('/w/p/.anymux/docs/bad-pane.html', 'invalid-pane', {
+      source: { serverId: 'remote-a', paneId: 'invalid-pane', instanceId: INSTANCE },
+    });
+    await settle();
+    const invalidModal = window.document.querySelector('.fp-overlay:not(.fp-dock) .fp-modal');
+    const invalidButtons = Array.from(invalidModal.querySelectorAll('.ad-bar button'));
+    expect(invalidButtons.length).toBeGreaterThanOrEqual(4);
+    expect(invalidButtons.every((b) => b.disabled)).toBe(true);
+    expect(invalidModal.querySelector('.ad-source').classList.contains('is-invalid')).toBe(true);
+    const prevSentCount = sent.length;
+    invalidButtons[0].click();
+    await settle();
+    expect(sent.length).toBe(prevSentCount);
+
+    // Stale instanceId (tmux restart) also disables reply buttons
+    preview.close();
+    liveInstance = 'restarted:999';
+    await preview.openFile('/w/p/.anymux/docs/stale.html', '%9', {
+      source: { serverId: 'remote-a', paneId: '%9', instanceId: INSTANCE },
+    });
+    await settle();
+    const staleModal = window.document.querySelector('.fp-overlay:not(.fp-dock) .fp-modal');
+    const staleButtons = Array.from(staleModal.querySelectorAll('.ad-bar button'));
+    expect(staleButtons.every((b) => b.disabled)).toBe(true);
   });
 });

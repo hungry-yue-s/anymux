@@ -4449,4 +4449,70 @@ describe('mobile file-preview audit fixes (A-GIT-6, A-GIT-8, A-GIT-9, A-GIT-11, 
     window.FilePreview.close();
     dom.window.close();
   });
+
+  it('mounts 3-zone .fp-dock-viewport, supports >=768px side-by-side + #ms-fp-dock-restore-slot custom width restore, isolates <768px mobile drawer state, and provides light-theme --term-code contrast', async () => {
+    const { dom, preview } = createPreview();
+    const doc = dom.window.document;
+    const slot = doc.createElement('div');
+    slot.id = 'ms-fp-dock-restore-slot';
+    doc.body.appendChild(slot);
+
+    const main = doc.querySelector('.ms-app.mode-terminal .ms-main');
+    main.getBoundingClientRect = () => ({ width: 800 });
+    Object.defineProperty(dom.window, 'innerWidth', { value: 800, writable: true, configurable: true });
+
+    const layoutEvents = [];
+    dom.window.addEventListener('anymux-dock-layout', (e) => { if (e.detail) layoutEvents.push(e.detail); });
+
+    // 800px desktop allows side-by-side dock (M >= 448) inside .fp-dock-viewport
+    await preview.openFile('/tmp/one.md', '%1');
+    dockCurrent(dom);
+    const dock = doc.querySelector('.fp-dock');
+    expect(dock).not.toBeNull();
+    expect(dock.querySelector(':scope > .fp-dock-viewport > .fp-dock-panels')).not.toBeNull();
+    expect(layoutEvents.at(-1)).toMatchObject({ open: true, width: 360, availableWidth: 800, mainWidth: 440 });
+
+    // Resize to custom 480px (60%), collapse into #ms-fp-dock-restore-slot, verify icon/count/dot & custom width restore (never hardcoded 42%)
+    const grip = dock.querySelector('.fp-side-resizer');
+    dock.getBoundingClientRect = () => ({ width: parseFloat(dock.style.width) });
+    grip.dispatchEvent(new dom.window.MouseEvent('pointerdown', { clientX: 600, bubbles: true }));
+    dom.window.dispatchEvent(new dom.window.MouseEvent('pointermove', { clientX: 480, bubbles: true }));
+    dom.window.dispatchEvent(new dom.window.MouseEvent('pointerup', { bubbles: true }));
+    expect(dock.style.width).toBe('480px');
+
+    doc.querySelector('[aria-label="隐藏右侧预览"]').click();
+    await preview.openDocked('/tmp/two.md', '%1', { activate: false });
+    const restoreBtn = slot.querySelector('.fp-dock-restore');
+    expect(restoreBtn).not.toBeNull();
+    expect(restoreBtn.querySelector('.fp-restore-ico')).not.toBeNull();
+    expect(restoreBtn.querySelector('.fp-dock-restore-count').textContent).toBe('2');
+    expect(restoreBtn.querySelector('.fp-restore-dot')).not.toBeNull();
+
+    restoreBtn.click();
+    expect(slot.querySelector('.fp-dock-restore')).toBeNull();
+    expect(doc.querySelector('.fp-dock').style.width).toBe('480px');
+
+    // <768px switches to mobile drawer and never writes desktop width/42 state
+    const desktopKey = preview._test.dockStateKey('local', '@0', INSTANCE);
+    const beforeMobile = JSON.parse(dom.window.localStorage.getItem(desktopKey));
+    Object.defineProperty(dom.window, 'innerWidth', { value: 760, writable: true, configurable: true });
+    dom.window.dispatchEvent(new dom.window.Event('resize'));
+    expect(doc.querySelector('.fp-dock')).toBeNull();
+    await preview.openDocked('/tmp/three.md', '%1');
+    const edgeHandle = doc.querySelector('.fp-mobile-edge-handle');
+    expect(edgeHandle).not.toBeNull();
+    edgeHandle.click();
+    expect(doc.querySelector('.fp-dock.fp-dock-mobile-drawer')).not.toBeNull();
+    const afterMobile = JSON.parse(dom.window.localStorage.getItem(desktopKey));
+    expect(afterMobile.width).toBe(beforeMobile.width);
+    expect(afterMobile.hidden).toBe(false);
+
+    const wsCss = fs.readFileSync('plugins/files/client/css/file-preview-workspace.css', 'utf8');
+    expect(wsCss).toContain('--term-code: #0f4c5c;');
+    expect(wsCss).toContain('.fp-dock-viewport');
+    expect(wsCss).toContain('#ms-fp-dock-restore-slot .fp-dock-restore');
+
+    preview.closeDocked();
+    dom.window.close();
+  });
 });

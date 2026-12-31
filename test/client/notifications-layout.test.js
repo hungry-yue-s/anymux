@@ -13,13 +13,18 @@ afterEach(() => {
 
 describe('window preview feedback', () => {
   function setup() {
-    dom = new JSDOM('<div class="tree-session-group"><div class="tree-session-row" data-server-id="local" data-session="$1" data-entity-name="work"><button class="tree-item">work</button></div>'
-      + '<div class="tree-window-list"><div id="source" class="tree-window-row" data-server-id="local" data-window="@5" data-window-index="5"><button class="tree-item">review</button></div>'
-      + '<div id="other" class="tree-window-row" data-server-id="local" data-window="@0" data-window-index="0"><button class="tree-item">current</button></div></div></div>',
+    dom = new JSDOM('<button class="workspace-notification">通知 <span class="notification-bell-count">0</span></button>',
     { url: 'https://panel.example/', runScripts: 'outside-only', pretendToBeVisual: true });
     const win = dom.window;
     win.Date.now = () => Date.now();
     let context = ['local', 'test:1', '@0'];
+    const events = [];
+    win.addEventListener('notifications-changed', () => {
+      events.push({
+        all: win.NotificationPanel ? win.NotificationPanel.getAll().length : 0,
+        reminders: win.NotificationPanel ? win.NotificationPanel.previewReminders().length : 0,
+      });
+    });
     win.FilePreview = { blockDock: { context: () => context.join('\0') } };
     win.Api = { activeServerId: () => 'local' };
     win.AppShell = { workspace: () => ({ instanceId: 'test:1' }) };
@@ -27,53 +32,55 @@ describe('window preview feedback', () => {
     win.eval(source);
     const notice = { id: 'git-source', type: 'git', path: '/repo', commit: 'abcd1234', serverId: 'local', session: 'work', windowIndex: 5,
       windowName: 'review', message: '提交预览已加入所属窗口的侧栏：abcd1234', target: { serverId: 'local', sessionId: '$1', instanceId: 'test:1', windowId: '@5', paneId: '%7' } };
-    return { win, panel: win.NotificationPanel, notice, visit: () => { context = ['local', 'test:1', '@5']; } };
+    return { win, panel: win.NotificationPanel, notice, events, visit: () => { context = ['local', 'test:1', '@5']; } };
   }
 
-  it('puts a persistent View action on the exact source row and acknowledges a successful open', async () => {
-    const { win, panel, notice } = setup();
+  it('exposes a persistent reminder for the source window, emits notifications-changed, and acknowledges a successful open', async () => {
+    const { win, panel, notice, events } = setup();
     notice.type = 'document';
     const open = vi.fn(async () => true);
     panel.addPreview(notice, open);
-    const row = win.document.querySelector('#source');
-    const view = row.querySelector('.preview-window-view');
-    expect(view?.textContent).toBe('查看');
-    expect(win.document.querySelector('#other .preview-window-notice')).toBeNull();
+    const reminders = panel.previewReminders();
+    expect(reminders).toHaveLength(1);
+    expect(reminders[0].id).toBe('git-source');
+    expect(panel.previewReminders({ windowId: '@0' })).toEqual([]);
+    expect(panel.getAll().some((n) => n.id === 'git-source' && !n.read)).toBe(true);
+    expect(events.length).toBeGreaterThan(0);
+
     panel.syncAttention();
-    expect(row.querySelector('.preview-window-view')).toBe(view);
-    view.click(); await new Promise(resolve => setTimeout(resolve, 0));
+    expect(panel.previewReminders({ windowId: '@5' })).toHaveLength(1);
+    await panel.openPreview(notice);
     expect(open).toHaveBeenCalledOnce();
     expect(panel.unreadCount()).toBe(0);
-    expect(row.querySelector('.preview-window-notice')).toBeNull();
+    expect(panel.previewReminders()).toEqual([]);
     expect(win.api.post).not.toHaveBeenCalled();
   });
 
   it('suppresses document and Git reminders for the visible current window without marking history read', () => {
     const { win, panel, notice, visit } = setup();
     panel.addPreview(notice);
-    expect(win.document.querySelector('#source .preview-window-notice')).not.toBeNull();
+    expect(panel.previewReminders({ windowId: '@5' })).toHaveLength(1);
     visit(); panel.syncAttention();
-    expect(win.document.querySelector('#source .preview-window-notice')).toBeNull();
+    expect(panel.previewReminders({ windowId: '@5' })).toEqual([]);
     panel.addDocument({ ...notice, id: 'current-document', type: 'document', path: '/report.md' });
-    expect(win.document.querySelector('#source .preview-window-notice')).toBeNull();
-    expect(win.document.querySelector('.notify-breathe')).toBeNull();
+    expect(panel.previewReminders({ windowId: '@5' })).toEqual([]);
     expect(panel.unreadCount()).toBe(2);
     expect(JSON.parse(win.localStorage.getItem('anymux_document_notifications_v1')).every(n => !n.read)).toBe(true);
   });
 
-  it('clears a background arrival when the current window becomes visible', () => {
+  it('clears a background arrival reminder when the current window becomes visible without marking unread as read', () => {
     const { win, panel, notice, visit } = setup();
     visit();
     Object.defineProperty(win.document, 'visibilityState', { value: 'hidden', configurable: true });
     panel.addPreview(notice);
-    expect(win.document.querySelector('#source .preview-window-notice')).not.toBeNull();
+    expect(panel.previewReminders({ windowId: '@5' })).toHaveLength(1);
     Object.defineProperty(win.document, 'visibilityState', { value: 'visible', configurable: true });
     win.document.dispatchEvent(new win.Event('visibilitychange'));
-    expect(win.document.querySelector('#source .preview-window-notice')).toBeNull();
+    expect(panel.previewReminders({ windowId: '@5' })).toEqual([]);
     expect(panel.unreadCount()).toBe(1);
   });
 
-  it('merges commits from one repository into the newest View action and saved history entry', async () => {
+  it('merges commits from one repository into the newest reminder and saved history entry', async () => {
     const { win, panel, notice } = setup();
     const older = vi.fn(async () => false);
     const newest = vi.fn(async () => false);
@@ -81,16 +88,15 @@ describe('window preview feedback', () => {
     const next = { ...notice, id: 'next-commit', commit: '22222222' };
     panel.addPreview(next, newest);
     expect(panel.unreadCount()).toBe(1);
-    expect(win.document.querySelector('.preview-window-label').textContent).toBe('提交 22222222');
+    expect(panel.previewReminders({ windowId: '@5' })[0].commit).toBe('22222222');
     const saved = JSON.parse(win.localStorage.getItem('anymux_document_notifications_v1'));
     expect(saved).toHaveLength(1);
     expect(saved[0].commit).toBe('22222222');
-    win.document.querySelector('.preview-window-view').click();
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await panel.openPreview(next.id);
     expect(newest).toHaveBeenCalledOnce();
     expect(older).not.toHaveBeenCalled();
     panel.addPreview(next, newest);
-    expect(win.document.querySelector('.preview-window-notice')).toBeNull();
+    expect(panel.previewReminders()).toEqual([]);
   });
 
   it('refreshes one file notice without allowing an older open to mark its new arrival read', async () => {
@@ -100,15 +106,15 @@ describe('window preview feedback', () => {
     const newest = vi.fn(async () => false);
     const file = { ...notice, type: 'document', path: '/report.md' };
     panel.addDocument(file, first);
-    win.document.querySelector('.preview-window-view').click();
+    const opening = panel.openPreview(file.id);
     panel.addDocument({ ...file, fragment: 'new-section', read: false }, newest);
     finish(true);
-    await new Promise(resolve => setTimeout(resolve, 0));
+    await opening;
     expect(panel.unreadCount()).toBe(1);
     const saved = JSON.parse(win.localStorage.getItem('anymux_document_notifications_v1'));
     expect(saved).toHaveLength(1);
     expect(saved[0].fragment).toBe('new-section');
-    win.document.querySelector('.preview-window-view').click();
+    await panel.openPreview(file.id);
     expect(newest).toHaveBeenCalledOnce();
   });
 
@@ -131,29 +137,28 @@ describe('window preview feedback', () => {
     expect(saved[0].commit).toBe('22222222');
   });
 
-  it('dismisses the current window reminder batch on View, preserving unread history and later arrivals', async () => {
+  it('dismisses the current window reminder batch on openPreview, preserving unread history and later arrivals', async () => {
     const { win, panel, notice } = setup();
     let finish;
     const open = vi.fn(() => new Promise(resolve => { finish = resolve; }));
     panel.addPreview({ ...notice, id: 'older', type: 'document', path: '/older.md' });
     panel.addPreview(notice, open);
-    const row = win.document.querySelector('#source');
-    row.querySelector('.preview-window-view').click();
+    const opening = panel.openPreview(notice.id);
     expect(open).toHaveBeenCalledOnce();
-    expect(row.querySelector('.preview-window-notice')).toBeNull();
+    expect(panel.previewReminders({ windowId: '@5' })).toEqual([]);
     expect(panel.unreadCount()).toBe(2);
     const newer = { ...notice, id: 'newer', commit: '22222222' };
     panel.addPreview(newer);
     finish(false);
-    await new Promise(resolve => setTimeout(resolve, 0));
-    expect(row.querySelector('.preview-window-label').textContent).toBe('提交 22222222');
+    await opening;
+    expect(panel.previewReminders({ windowId: '@5' })[0].commit).toBe('22222222');
     expect(panel.unreadCount()).toBe(2);
     win.eval(source);
     win.NotificationPanel.syncAttention();
-    expect(row.querySelector('.preview-window-label').textContent).toBe('提交 22222222');
+    expect(win.NotificationPanel.previewReminders({ windowId: '@5' })[0].commit).toBe('22222222');
     expect(win.NotificationPanel.unreadCount()).toBe(2);
     win.NotificationPanel.previewViewed({ type: 'git', path: '/repo', commit: '22222222', contextKey: ['local', 'test:1', '@5'].join('\0') });
-    expect(row.querySelector('.preview-window-notice')).toBeNull();
+    expect(win.NotificationPanel.previewReminders({ windowId: '@5' })).toEqual([]);
     expect(win.NotificationPanel.unreadCount()).toBe(1);
   });
 
@@ -163,7 +168,7 @@ describe('window preview feedback', () => {
     panel.addPreview(notice);
     for (let i = 0; i < 50; i += 1) panel.addPreview({ ...notice, id: 'recent-' + i, path: '/repo-' + i, read: true });
     expect(panel.unreadCount()).toBe(1);
-    expect(win.document.querySelector('.preview-window-notice')).toBeNull();
+    expect(panel.previewReminders()).toEqual([]);
     expect(JSON.parse(win.localStorage.getItem('anymux_document_notifications_v1'))).toHaveLength(50);
   });
 
@@ -173,91 +178,80 @@ describe('window preview feedback', () => {
     panel.addPreview({ ...notice, id: 'old-instance', target: { ...notice.target, instanceId: 'old:1' } });
     panel.addPreview({ ...notice, id: 'other-window', target: { ...notice.target, windowId: '@0' } });
     panel.addPreview(notice, async () => false);
-    win.document.querySelector('#source .preview-window-view').click();
+    panel.openPreview(notice.id);
     const saved = JSON.parse(win.localStorage.getItem('anymux_document_notifications_v1'));
     expect(saved.filter(n => n.reminderSeen).map(n => n.id)).toEqual([notice.id]);
-    expect(win.document.querySelector('#other .preview-window-notice')).toBeNull();
+    expect(panel.previewReminders({ windowId: '@0' })).toEqual([]);
   });
 
-  it('stops pulsing after its deadline even when the sidebar keeps refreshing', () => {
+  it('stops arrival pulsing after its deadline while retaining the reminder', () => {
     vi.useFakeTimers();
-    const { win, panel, notice } = setup();
+    const { panel, notice } = setup();
     panel.addPreview(notice, () => true);
-    expect(win.document.querySelector('#source').classList.contains('notify-breathe')).toBe(true);
+    expect(panel.previewReminders({ windowId: '@5' })[0].pulsing).toBe(true);
     vi.advanceTimersByTime(10000);
     panel.syncAttention(); panel.syncAttention();
-    expect(win.document.querySelector('.notify-breathe')).toBeNull();
-    expect(win.document.querySelector('#source .preview-window-notice')).not.toBeNull();
+    const after = panel.previewReminders({ windowId: '@5' });
+    expect(after).toHaveLength(1);
+    expect(after[0].pulsing).toBe(false);
   });
 
-  it('stops the source window animation when it is visited and clears a viewed preview', () => {
+  it('stops the source window attention when visited and clears a viewed preview', () => {
     const { win, panel, notice, visit } = setup();
     panel.addPreview(notice);
     visit(); panel.syncAttention();
-    expect(win.document.querySelector('.notify-breathe')).toBeNull();
+    expect(panel.previewReminders()).toEqual([]);
     panel.previewViewed({ type: 'git', path: '/repo', commit: 'abcd1234', contextKey: ['local', 'test:1', '@5'].join('\0') });
     expect(panel.unreadCount()).toBe(0);
     expect(JSON.parse(win.localStorage.getItem('anymux_document_notifications_v1'))[0].read).toBe(true);
   });
 
-  it('attaches a collapsed window reminder to its session and preserves failed opens for retry', async () => {
+  it('publishes reminder via getAll/previewReminders for collapsed or moved windows and preserves failed opens for retry', async () => {
     const { win, panel, notice } = setup();
-    win.document.querySelector('.tree-window-list').remove();
+    win.AppShell.workspace = () => ({ instanceId: 'test:1', sessions: [{ id: '$9', windows: [{ id: '@5' }] }] });
     panel.addPreview(notice, async () => false);
-    const view = win.document.querySelector('.tree-session-row .preview-window-view');
-    expect(view).not.toBeNull();
-    view.click(); await new Promise(resolve => setTimeout(resolve, 0));
+    expect(panel.previewReminders({ windowId: '@5' })).toHaveLength(1);
+    expect(panel.getAll().some((n) => n.id === notice.id && !n.read)).toBe(true);
+    await panel.openPreview(notice.id);
     expect(panel.unreadCount()).toBe(1);
-    expect(view.disabled).toBe(false);
+    expect(panel.getAll().some((n) => n.id === notice.id && n.reminderSeen && !n.read)).toBe(true);
   });
 
   it('closes the mobile workspace menu before opening a preview', async () => {
     const { win, panel, notice } = setup();
     win.AppShell.closeMobileWorkspaceSheet = vi.fn();
     panel.addPreview(notice, async () => true);
-    win.document.querySelector('.preview-window-view').click();
+    await panel.openPreview(notice.id);
     expect(win.AppShell.closeMobileWorkspaceSheet).toHaveBeenCalledWith({ restoreFocus: false });
   });
 
-  it('finds a moved window in its current collapsed session', () => {
-    const { win, panel, notice } = setup();
-    win.document.querySelector('.tree-window-list').remove();
-    win.document.querySelector('.tree-session-row').dataset.session = '$9';
-    win.AppShell.workspace = () => ({ instanceId: 'test:1', sessions: [{ id: '$9', windows: [{ id: '@5' }] }] });
+  it('dismisses reminders cleanly without marking bell history read, and ignores WORKTREE ping-pong', async () => {
+    const { win, panel, notice, events } = setup();
     panel.addPreview(notice, async () => true);
-    expect(win.document.querySelector('.tree-session-row .preview-window-view')).not.toBeNull();
-  });
+    const eventsBefore = events.length;
 
-  it('dismisses floating reminders with the × button without marking bell history read, and ignores WORKTREE ping-pong', () => {
-    const { win, panel, notice } = setup();
-    panel.addPreview(notice, async () => true);
-    const row = win.document.querySelector('#source');
-    const dismissBtn = row.querySelector('.preview-window-dismiss');
-    expect(dismissBtn).not.toBeNull();
-
-    dismissBtn.click();
-    expect(row.querySelector('.preview-window-notice')).toBeNull();
+    expect(panel.dismissPreviewReminder(notice.id)).toBe(true);
+    expect(panel.previewReminders({ windowId: '@5' })).toEqual([]);
     expect(panel.unreadCount()).toBe(1);
+    expect(events.length).toBeGreaterThan(eventsBefore);
     const saved = JSON.parse(win.localStorage.getItem('anymux_document_notifications_v1'));
     expect(saved.every(n => n.reminderSeen)).toBe(true);
 
     // Subsequent WORKTREE ping-pong does not resurrect an already-seen repo batch
     panel.addPreview({ ...notice, id: 'git-worktree', commit: 'WORKTREE', message: '工作区有 1 处待审阅变更' });
-    expect(row.querySelector('.preview-window-notice')).toBeNull();
+    expect(panel.previewReminders({ windowId: '@5' })).toEqual([]);
 
-    // New real commit brings a fresh reminder, clickable on the card body too
+    // New real commit brings a fresh reminder, openable via openPreview
     const openNewest = vi.fn(async () => true);
     panel.addPreview({ ...notice, id: 'git-commit-2', commit: '99998888', message: '新提交' }, openNewest);
-    const nextCard = row.querySelector('.preview-window-notice');
-    expect(nextCard).not.toBeNull();
-    nextCard.click();
+    expect(panel.previewReminders({ windowId: '@5' })[0].id).toBe('git-commit-2');
+    await panel.openPreview('git-commit-2');
     expect(openNewest).toHaveBeenCalledOnce();
-    expect(row.querySelector('.preview-window-notice')).toBeNull();
+    expect(panel.previewReminders({ windowId: '@5' })).toEqual([]);
   });
 
   it('updates WORKTREE notice target pane when a newer pane reports changes without resurrecting dismissed reminders', () => {
     const { win, panel, notice } = setup();
-    const row = win.document.querySelector('#source');
     const worktreeBase = {
       ...notice,
       id: 'git-worktree',
@@ -267,7 +261,7 @@ describe('window preview feedback', () => {
       message: '工作区有 1 处待审阅变更',
     };
     panel.addPreview(worktreeBase);
-    expect(row.querySelector('.preview-window-notice')).not.toBeNull();
+    expect(panel.previewReminders({ windowId: '@5' })).toHaveLength(1);
 
     // Another pane in the same window finishes with dirty worktree while reminder is still visible
     panel.addPreview({
@@ -284,14 +278,14 @@ describe('window preview feedback', () => {
     expect(saved[0].reminderSeen).toBe(false);
 
     // Dismissing keeps reminder hidden even if another pane later triggers WORKTREE, while keeping latest paneId
-    row.querySelector('.preview-window-dismiss').click();
-    expect(row.querySelector('.preview-window-notice')).toBeNull();
+    panel.dismissPreviewReminder('git-worktree');
+    expect(panel.previewReminders({ windowId: '@5' })).toEqual([]);
     panel.addPreview({
       ...worktreeBase,
       paneId: '%18',
       target: { ...notice.target, paneId: '%18' },
     });
-    expect(row.querySelector('.preview-window-notice')).toBeNull();
+    expect(panel.previewReminders({ windowId: '@5' })).toEqual([]);
     saved = JSON.parse(win.localStorage.getItem('anymux_document_notifications_v1'));
     expect(saved[0].paneId).toBe('%18');
     expect(saved[0].target.paneId).toBe('%18');

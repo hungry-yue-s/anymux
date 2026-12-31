@@ -1851,53 +1851,9 @@ var NotificationPanel = (function () {
     _syncAttention();
   }
 
-  function _previewReminder(row, notices) {
-    var notice = notices[0];
-    var card = row.querySelector('.preview-window-notice');
-    if (card && card.__notice === notice && card.dataset.count === String(notices.length)) return;
-    if (card) card.remove();
-    card = document.createElement('div');
-    card.className = 'preview-window-notice';
-    card.__notice = notice;
-    card.dataset.noticeId = notice.id;
-    card.dataset.count = String(notices.length);
-    var label = document.createElement('span');
-    label.className = 'preview-window-label';
-    var labelText = notice.type === 'git'
-      ? (notice.commit === 'WORKTREE' ? '工作区变更' : '提交 ' + String(notice.commit || '').slice(0, 8))
-      : notice.path.split('/').pop();
-    label.textContent = labelText + (notices.length > 1 ? ' · +' + (notices.length - 1) : '');
-    label.title = notice.message || notice.path;
-    var view = document.createElement('button');
-    view.type = 'button'; view.className = 'preview-window-view'; view.textContent = '查看';
-    view.setAttribute('aria-label', '查看' + (notice.type === 'git' ? '提交 ' + notice.commit : '文档 ' + notice.path.split('/').pop()));
-    function openFromCard(event) {
-      event.stopPropagation();
-      view.disabled = true;
-      _openPreview(notice).finally(function () { view.disabled = false; });
-    }
-    card.addEventListener('click', openFromCard);
-    view.addEventListener('click', openFromCard);
-    var dismiss = document.createElement('button');
-    dismiss.type = 'button'; dismiss.className = 'preview-window-dismiss';
-    dismiss.textContent = '×';
-    dismiss.title = '关闭提醒';
-    dismiss.setAttribute('aria-label', '关闭提醒');
-    dismiss.addEventListener('click', function (event) {
-      event.stopPropagation();
-      _dismissPreviewBatch(notice);
-    });
-    card.append(label, view, dismiss);
-    row.appendChild(card);
-  }
+  var _lastReminderSignature = '';
 
-  // Motion belongs to an arrival, not to the lifetime of an unread notice.
-  // A sidebar rebuild must not start an old notice's animation again.
-  function _syncAttention() {
-    clearTimeout(_attentionTimer);
-    _attentionTimer = null;
-    var now = Date.now();
-    Object.keys(_attentionUntil).forEach(function (id) { if (_attentionUntil[id] <= now) delete _attentionUntil[id]; });
+  function _computeEligiblePreviews() {
     var context = window.FilePreview && FilePreview.blockDock && FilePreview.blockDock.context();
     var activeServer = window.Api && typeof Api.activeServerId === 'function' ? Api.activeServerId() : null;
     var eligiblePreviews = [];
@@ -1912,61 +1868,26 @@ var NotificationPanel = (function () {
         delete _attentionUntil[n.id];
         return;
       }
-      eligiblePreviews.push({ notice: n, target: target, workspace: workspace });
+      eligiblePreviews.push(n);
     });
+    return eligiblePreviews;
+  }
 
-    var rowNotices = new Map();
-    var pulseRows = new Set();
-    if (eligiblePreviews.length > 0) {
-      var windowRowsByKey = new Map();
-      var sessionRowsByKey = new Map();
-      document.querySelectorAll('.tree-window-row, .tree-session-row').forEach(function (row) {
-        if (row.classList.contains('tree-window-row')) {
-          var wk = (row.dataset.serverId || '') + '\u0000' + (row.dataset.window || '');
-          var wlist = windowRowsByKey.get(wk);
-          if (!wlist) { wlist = []; windowRowsByKey.set(wk, wlist); }
-          wlist.push(row);
-        } else {
-          var sk = (row.dataset.serverId || '') + '\u0000' + (row.dataset.session || '');
-          var slist = sessionRowsByKey.get(sk);
-          if (!slist) { slist = []; sessionRowsByKey.set(sk, slist); }
-          slist.push(row);
-        }
-      });
-      eligiblePreviews.forEach(function (item) {
-        var n = item.notice;
-        var target = item.target;
-        var workspace = item.workspace;
-        var rows = windowRowsByKey.get(n.serverId + '\u0000' + target.windowId) || [];
-        if (!rows.length) {
-          var sessionId = target.sessionId;
-          (workspace && workspace.sessions || []).forEach(function (session) {
-            if ((session.windows || []).some(function (win) { return win.id === target.windowId; })) sessionId = session.id;
-          });
-          rows = sessionRowsByKey.get(n.serverId + '\u0000' + sessionId) || [];
-        }
-        rows.forEach(function (row) {
-          if (!rowNotices.has(row)) rowNotices.set(row, []);
-          rowNotices.get(row).push(n);
-          if (_attentionUntil[n.id]) pulseRows.add(row);
-        });
-      });
+  // Motion belongs to an arrival, not to the lifetime of an unread notice.
+  // Publish reminder/pulse updates via notifications-changed rather than deleted sidebar rows.
+  function _syncAttention() {
+    clearTimeout(_attentionTimer);
+    _attentionTimer = null;
+    var now = Date.now();
+    Object.keys(_attentionUntil).forEach(function (id) { if (_attentionUntil[id] <= now) delete _attentionUntil[id]; });
+    var eligiblePreviews = _computeEligiblePreviews();
+    var signature = eligiblePreviews.map(function (n) {
+      return [n.id, n.dirtyCount || '', n.message || '', _attentionUntil[n.id] ? 1 : 0].join(':');
+    }).join('|');
+    if (signature !== _lastReminderSignature) {
+      _lastReminderSignature = signature;
+      _notifyChanged();
     }
-
-    document.querySelectorAll('.preview-window-notice, .notify-breathe, .has-preview-notice, .notify-unread').forEach(function (el) {
-      if (el.classList.contains('preview-window-notice')) {
-        if (!rowNotices.has(el.parentElement)) el.remove();
-        return;
-      }
-      if (el.classList.contains('notify-unread')) el.classList.remove('notify-unread');
-      if (el.classList.contains('notify-breathe') && !pulseRows.has(el)) el.classList.remove('notify-breathe');
-      if (el.classList.contains('has-preview-notice') && !rowNotices.has(el)) el.classList.remove('has-preview-notice');
-    });
-    rowNotices.forEach(function (notices, row) {
-      _previewReminder(row, notices);
-      row.classList.add('has-preview-notice');
-    });
-    pulseRows.forEach(function (row) { row.classList.add('notify-breathe'); });
     var deadlines = Object.keys(_attentionUntil).map(function (id) { return _attentionUntil[id]; });
     if (deadlines.length) _attentionTimer = setTimeout(_syncAttention, Math.max(1, Math.min.apply(null, deadlines) - now));
   }
@@ -2152,9 +2073,50 @@ var NotificationPanel = (function () {
     if (_isOpen) _rerenderPanel();
   }
 
+  function getAll() {
+    return _notifications.slice();
+  }
+
+  function _resolveNotice(noticeOrId) {
+    if (!noticeOrId) return null;
+    var id = typeof noticeOrId === 'string' ? noticeOrId : noticeOrId.id;
+    if (id) {
+      var found = _notifications.find(function (n) { return n && n.id === id; });
+      if (found) return found;
+    }
+    return typeof noticeOrId === 'object' ? noticeOrId : null;
+  }
+
+  function previewReminders(opts) {
+    var list = _computeEligiblePreviews();
+    if (opts && opts.windowId) {
+      list = list.filter(function (n) { return n.target && n.target.windowId === opts.windowId; });
+    }
+    return list.map(function (n) {
+      return Object.assign({}, n, { pulsing: Boolean(_attentionUntil[n.id]) });
+    });
+  }
+
+  function openPreview(noticeOrId) {
+    var notice = _resolveNotice(noticeOrId);
+    if (!notice) return Promise.resolve(false);
+    return _openPreview(notice);
+  }
+
+  function dismissPreviewReminder(noticeOrId) {
+    var notice = _resolveNotice(noticeOrId);
+    if (!notice) return false;
+    _dismissPreviewBatch(notice);
+    return true;
+  }
+
   return {
     addDocument: addDocument,
     addPreview: addDocument,
+    getAll: getAll,
+    previewReminders: previewReminders,
+    openPreview: openPreview,
+    dismissPreviewReminder: dismissPreviewReminder,
     previewSnapshot: previewSnapshot,
     previewViewed: previewViewed,
     markRead: markRead,

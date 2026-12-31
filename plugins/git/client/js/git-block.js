@@ -12,6 +12,78 @@
   var el = ui.el, button = ui.button, iconButton = ui.iconButton, icon = Blocks.icon;
   var toast = ui.toast, errorText = ui.errorText;
 
+  var GIT_DRAFTS_KEY = 'anymux_git_drafts_v1';
+  var MAX_GIT_DRAFTS = 64;
+
+  function makeGitDraftKey(scope, repoRoot) {
+    if (!scope || !repoRoot) return '';
+    return JSON.stringify([
+      String(scope.serverId || 'local'),
+      String(scope.instanceId || ''),
+      String(scope.windowId || ''),
+      String(repoRoot),
+    ]);
+  }
+
+  function readGitDraftMap() {
+    try {
+      var raw = window.localStorage && window.localStorage.getItem(GIT_DRAFTS_KEY);
+      if (!raw) return {};
+      var parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function writeGitDraftMap(map) {
+    try {
+      if (!window.localStorage) return;
+      var entries = Object.entries(map || {});
+      if (entries.length > MAX_GIT_DRAFTS) {
+        entries.sort(function (a, b) {
+          return Number((b[1] && b[1].updatedAt) || 0) - Number((a[1] && a[1].updatedAt) || 0);
+        });
+        var trimmed = {};
+        entries.slice(0, MAX_GIT_DRAFTS).forEach(function (pair) { trimmed[pair[0]] = pair[1]; });
+        map = trimmed;
+      }
+      if (Object.keys(map).length === 0) window.localStorage.removeItem(GIT_DRAFTS_KEY);
+      else window.localStorage.setItem(GIT_DRAFTS_KEY, JSON.stringify(map));
+    } catch (_) {}
+  }
+
+  function loadGitDraft(scope, repoRoot) {
+    var key = makeGitDraftKey(scope, repoRoot);
+    if (!key) return null;
+    var map = readGitDraftMap();
+    var item = map[key];
+    return item && typeof item === 'object' ? item : null;
+  }
+
+  function saveGitDraft(scope, repoRoot, text, amend) {
+    var key = makeGitDraftKey(scope, repoRoot);
+    if (!key) return;
+    var map = readGitDraftMap();
+    if (!text && !amend) {
+      if (!(key in map)) return;
+      delete map[key];
+      writeGitDraftMap(map);
+      return;
+    }
+    map[key] = { text: String(text || ''), amend: !!amend, updatedAt: Date.now() };
+    writeGitDraftMap(map);
+  }
+
+  function deleteGitDraft(scope, repoRoot) {
+    var key = makeGitDraftKey(scope, repoRoot);
+    if (!key) return;
+    var map = readGitDraftMap();
+    if (!(key in map)) return;
+    delete map[key];
+    writeGitDraftMap(map);
+  }
+
   function relativeBranchName(name) { return String(name || '').replace(/^origin\//, ''); }
 
   function splitPath(path) {
@@ -2668,6 +2740,40 @@
     var savedCommit = api.params.commit || null;
     var pendingCommit = savedCommit;
     var historyAnchor = null;
+
+    function resolveDraftScope(prev) {
+      var serverId = api.serverId || (prev && prev.serverId) || 'local';
+      var instanceId = prev && prev.instanceId ? prev.instanceId : '';
+      var windowId = prev && prev.windowId ? prev.windowId : '';
+      if (!instanceId || !windowId) {
+        var ctx = window.FilePreview && FilePreview.blockDock && typeof FilePreview.blockDock.context === 'function'
+          ? FilePreview.blockDock.context()
+          : '';
+        if (ctx) {
+          var parts = String(ctx).split('\u0000');
+          if (parts.length === 3 && (!api.serverId || parts[0] === api.serverId)) {
+            if (!instanceId && parts[1]) instanceId = parts[1];
+            if (!windowId && parts[2]) windowId = parts[2];
+          }
+        }
+      }
+      if (!instanceId || !windowId) {
+        var uiCtx = window.Blocks && Blocks.ui && typeof Blocks.ui.currentContext === 'function'
+          ? Blocks.ui.currentContext()
+          : null;
+        if (uiCtx && (!api.serverId || uiCtx.serverId === api.serverId)) {
+          if (!instanceId && uiCtx.instanceId) instanceId = uiCtx.instanceId;
+          if (!windowId && uiCtx.windowId) windowId = uiCtx.windowId;
+        }
+      }
+      if (!instanceId && window.AppShell && typeof window.AppShell.workspace === 'function') {
+        var ws = window.AppShell.workspace(serverId);
+        if (ws && typeof ws.instanceId === 'string' && ws.instanceId) instanceId = ws.instanceId;
+      }
+      return { serverId: serverId, instanceId: instanceId, windowId: windowId };
+    }
+    var draftWindowScope = resolveDraftScope(null);
+    var hydratedDraftRoot = null;
     function setSavedCommit(hash) {
       var next = hash || null;
       if (next === savedCommit) return;
@@ -3388,6 +3494,29 @@
       };
     }
 
+    function activeDraftRepoRoot() {
+      if (status && status.root) return status.root;
+      return target.path && target.path !== '.' ? target.path : '';
+    }
+
+    function persistCurrentDraft() {
+      var repoRoot = activeDraftRepoRoot();
+      if (!repoRoot) return;
+      draftWindowScope = resolveDraftScope(draftWindowScope);
+      saveGitDraft(draftWindowScope, repoRoot, message.value, amend.checked);
+    }
+
+    function hydrateDraftForRoot(repoRoot) {
+      if (!repoRoot || hydratedDraftRoot === repoRoot) return;
+      hydratedDraftRoot = repoRoot;
+      if (message.value || amend.checked) return;
+      draftWindowScope = resolveDraftScope(draftWindowScope);
+      var draft = loadGitDraft(draftWindowScope, repoRoot);
+      if (!draft) return;
+      if (typeof draft.text === 'string' && draft.text) message.value = draft.text;
+      if (draft.amend) amend.checked = true;
+    }
+
     function syncCounter() {
       var subject = message.value.split('\n')[0];
       counter.textContent = subject.length ? String(subject.length) : '';
@@ -3396,13 +3525,21 @@
       counter.title = subject.length > 72 ? '标题建议不超过 72 个字符' : '';
       syncCommitButton();
     }
-    message.addEventListener('input', syncCounter);
+    if (target.path && target.path !== '.') {
+      hydrateDraftForRoot(target.path);
+      if (message.value || amend.checked) syncCounter();
+    }
+    message.addEventListener('input', function () {
+      syncCounter();
+      persistCurrentDraft();
+    });
     message.addEventListener('keydown', function (e) {
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); doCommit(); }
     });
     amend.addEventListener('change', function () {
       if (amend.checked && !message.value.trim() && status && status.head) message.value = status.head.subject;
       syncCounter();
+      persistCurrentDraft();
     });
 
     function stagedCount() { return status ? status.files.filter(function (f) { return f.staged; }).length : 0; }
@@ -3459,6 +3596,8 @@
           target = { path: data.root };
           api.setParams({ path: data.root, paneId: null });
         }
+        hydrateDraftForRoot(data.root);
+        syncCounter();
         renderContextBar();
         syncAllGitTitles();
         renderBar();
@@ -4260,10 +4399,12 @@
       var done = ui.busy(commitBtn, '提交中');
       c.send('POST', '/api/git/commit', Object.assign({ message: message.value, amend: amend.checked }, target))
         .then(function (data) {
+          var repoRoot = activeDraftRepoRoot();
           message.value = '';
           amend.checked = false;
           selection = null;
           done();
+          if (repoRoot) deleteGitDraft(draftWindowScope, repoRoot);
           syncCounter();
           toast('已提交 ' + data.hash + ' · ' + data.subject, { action: { label: '撤销', run: function () { undoCommit(true); } } });
           historyAnchor = null;
@@ -4281,6 +4422,7 @@
         c.send('POST', '/api/git/undo-commit', target).then(function (data) {
           message.value = data.message || '';
           syncCounter();
+          persistCurrentDraft();
           toast('已撤销上次提交，改动保留在暂存区');
           historyAnchor = null;
           return load(true);
@@ -4293,6 +4435,7 @@
       c.send('POST', '/api/git/commit-message', target).then(function (data) {
         message.value = data.message;
         syncCounter();
+        persistCurrentDraft();
         message.focus();
         if (data.source !== 'claude') toast('没有找到可用的 claude CLI，已按改动文件生成摘要');
       }).catch(function (err) { toast(errorText(err), { error: true }); }).finally(done);
