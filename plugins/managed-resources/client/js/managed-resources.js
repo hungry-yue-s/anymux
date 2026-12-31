@@ -172,6 +172,20 @@
       target.disabled = true;
       try {
         if (action === 'refresh') { await remount(); return; }
+        if (action === 'anymux-verify') {
+          reading = null;
+          const fresh = await read();
+          const summary = summarizeAnymuxVerify(fresh);
+          page.feedback(summary);
+          global.AppShell.toast(summary);
+          reading = Promise.resolve(fresh);
+          try {
+            await remount();
+          } finally {
+            reading = null;
+          }
+          return;
+        }
         const confirmOpts = confirmationForAction(action, target);
         if (confirmOpts && !await confirmDestructive(confirmOpts)) return;
         reading = null;
@@ -183,7 +197,11 @@
             ? '已导入，新开窗格生效'
             : action === 'line-editor-uninstall'
               ? '已移除'
-              : '操作完成';
+              : action === 'anymux-sync'
+                ? '已同步 anymux Skill 与全局指令'
+                : action === 'anymux-sync-rules'
+                  ? '已同步全局指令'
+                  : '操作完成';
         global.AppShell.toast(message);
         await remount();
       } catch (error) {
@@ -313,21 +331,113 @@
       + pairedRows + extraRows + '</div></div>';
   }
 
+  function summarizeAnymuxVerify(resources) {
+    const paneUri = resources && resources.paneUri;
+    const cliOk = paneUri?.cli ? Boolean(paneUri.cli.ready) : Boolean(resources?.cli);
+    const anymuxSkills = (resources?.skills || []).filter((s) => s.name === 'anymux');
+    const skillsOk = paneUri?.skills
+      ? Boolean(paneUri.skills.ready)
+      : (anymuxSkills.length > 0 && anymuxSkills.every((s) => s.status === 'managed'));
+    const rules = resources?.instructions || [];
+    const rulesOk = paneUri?.instructions
+      ? Boolean(paneUri.instructions.ready)
+      : (rules.length > 0 && rules.every((r) => r.status === 'managed'));
+    const scheme = paneUri?.urlScheme;
+    const schemeNote = !scheme || !scheme.supported
+      ? ''
+      : (scheme.registered
+        ? '，macOS URL Scheme 已注册'
+        : (scheme.sourceDeclared ? '，macOS URL Scheme 仅源码声明' : '，macOS URL Scheme 未注册'));
+    if (cliOk && skillsOk && rulesOk) {
+      return '校验通过：anymux Skill、全局指令与 CLI 解析就绪' + schemeNote;
+    }
+    return '校验完成：' + [
+      cliOk ? 'CLI 就绪' : 'CLI 异常',
+      skillsOk ? 'anymux 已同步' : 'anymux 待同步',
+      rulesOk ? '全局指令已同步' : '全局指令待同步',
+    ].join('，') + schemeNote;
+  }
+
   function anymuxSkillsSection(resources) {
     const anymuxSkills = resources.skills.filter((skill) => skill.name === 'anymux');
     if (!anymuxSkills.length) return '';
+    const paneUri = resources.paneUri || null;
+    const rules = resources.instructions || [];
     const allInstalled = anymuxSkills.every((skill) => skill.status === 'managed');
     const anyBlocked = anymuxSkills.some((skill) => skill.status === 'conflict');
     const needsUpdate = !allInstalled && anymuxSkills.some((skill) => skill.status === 'outdated');
     const bulkLabel = allInstalled ? '从全部 Agent 移除' : (needsUpdate ? '为全部 Agent 更新' : '为全部 Agent 安装');
+
+    const rulesBlocked = rules.some((r) => r.status === 'conflict') || (paneUri?.instructions?.conflict > 0);
+    const rulesOutdated = rules.some((r) => r.status === 'outdated') || (paneUri?.instructions?.outdated > 0);
+    const rulesTotal = paneUri?.instructions?.total ?? rules.length;
+    const rulesInstalled = paneUri?.instructions?.installed ?? rules.filter((r) => r.status === 'managed').length;
+    const rulesReady = rulesTotal > 0 && rulesInstalled === rulesTotal && !rulesBlocked && !rulesOutdated;
+    const syncLabel = (allInstalled && rulesReady) ? '重新同步' : '一键更新 / 同步';
+
+    const statusRows = [];
+    const cliCmd = paneUri?.cli?.command || resources.cli || '';
+    if (paneUri?.cli || cliCmd) {
+      const cliReady = paneUri?.cli ? Boolean(paneUri.cli.ready) : Boolean(cliCmd);
+      statusRows.push('<div class="managed-skill"><div>'
+        + '<div class="managed-skill-head"><strong>CLI · anymux://pane/&lt;serverId&gt;/&lt;paneNum&gt;</strong>'
+        + badge(cliReady ? '就绪' : '异常', cliReady ? 'green' : 'red') + '</div>'
+        + (cliCmd ? '<small class="mono">' + esc(cliCmd) + '</small>' : '')
+        + '</div></div>');
+    }
+
+    if (rulesTotal > 0) {
+      const rulesBadgeText = rulesBlocked
+        ? '标记异常'
+        : (rulesReady
+          ? '已同步 ' + String(rulesInstalled) + '/' + String(rulesTotal)
+          : (rulesOutdated || rulesInstalled > 0
+            ? '可更新 ' + String(rulesInstalled) + '/' + String(rulesTotal)
+            : '未配置'));
+      const rulesTone = rulesBlocked ? 'red' : (rulesReady ? 'green' : (rulesOutdated || rulesInstalled > 0 ? 'yellow' : 'muted'));
+      const targetNames = rules.map((r) => agentName(r.target)).join(' · ');
+      statusRows.push('<div class="managed-skill"><div>'
+        + '<div class="managed-skill-head"><strong>全局指令（CLI 入口）</strong>'
+        + badge(rulesBadgeText, rulesTone) + '</div>'
+        + (targetNames ? '<small class="managed-skill-meta">' + esc(targetNames) + '</small>' : '')
+        + '</div>'
+        + button(rulesReady ? '重新同步' : (rulesOutdated || rulesInstalled > 0 ? '更新' : '同步'), 'anymux-sync-rules', rulesBlocked ? ' disabled' : '')
+        + '</div>');
+    }
+
+    if (paneUri?.urlScheme) {
+      const scheme = paneUri.urlScheme;
+      const schemeText = !scheme.supported
+        ? '仅 macOS'
+        : (scheme.registered
+          ? '已注册'
+          : (scheme.sourceDeclared
+            ? '待打包安装'
+            : (scheme.status === 'outdated' ? '缺少声明' : '未检测到')));
+      const schemeTone = !scheme.supported
+        ? 'muted'
+        : (scheme.registered ? 'green' : (scheme.sourceDeclared || scheme.status === 'outdated' ? 'yellow' : 'muted'));
+      const schemePath = scheme.appPath || scheme.plistPath || '';
+      statusRows.push('<div class="managed-skill"><div>'
+        + '<div class="managed-skill-head"><strong>macOS URL Scheme（anymux://）</strong>'
+        + badge(schemeText, schemeTone) + '</div>'
+        + (schemePath ? '<small class="mono">' + esc(schemePath) + '</small>' : '')
+        + '</div></div>');
+    }
+
     return '<div class="section"><div class="section-head"><h3>AnyMux 技能</h3></div><div class="ms-card managed-card">'
-      + '<p>覆盖 Anymux CLI、tmux 工作区、多 Agent 编排与 Worktree；不覆盖已有同名目录。</p>'
-      + '<div class="managed-actions">' + button(
+      + '<p>覆盖 Anymux CLI、anymux://pane/&lt;serverId&gt;/&lt;paneNum&gt; 原生识别、tmux 工作区与多 Agent 编排；不覆盖已有同名目录。</p>'
+      + '<div class="managed-actions">'
+      + button(
         bulkLabel,
         allInstalled ? 'skill-uninstall' : 'skill-install',
         'data-name="anymux" data-target="all"' + (anyBlocked ? ' disabled' : ''),
         allInstalled ? 'danger' : '',
-      ) + '</div>'
+      )
+      + button(syncLabel, 'anymux-sync', (anyBlocked || rulesBlocked) ? ' disabled' : '')
+      + button('校验识别状态', 'anymux-verify')
+      + '</div>'
+      + statusRows.join('')
       + skillRows(anymuxSkills)
       + '</div></div>';
   }
@@ -406,7 +516,14 @@
       } finally { box.disabled = false; }
     };
 
-    actions(host, page, remount, (action, target) => {
+    actions(host, page, remount, async (action, target) => {
+      if (action === 'anymux-sync') {
+        await global.Api.post(api + '/skills/anymux/all/install');
+        return global.Api.post(api + '/instructions/all/install');
+      }
+      if (action === 'anymux-sync-rules') {
+        return global.Api.post(api + '/instructions/all/install');
+      }
       if (action === 'hooks-install' || action === 'hooks-uninstall') {
         const hookTarget = target.dataset.hookTarget || 'all';
         return global.Api.post(api + '/hooks/' + hookTarget + '/' + (action === 'hooks-install' ? 'install' : 'uninstall'));

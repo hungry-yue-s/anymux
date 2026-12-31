@@ -167,7 +167,7 @@ describe('the dock taking its final space before the terminal measures', () => {
   });
 
   it('takes no space on a narrow window', () => {
-    const { dock, win } = restoring(saved(), { width: 800, release: false });
+    const { dock, win } = restoring(saved(), { width: 720, release: false });
     expect(dock()).toBeNull();
     expect(win.document.body.classList.contains('fp-side-open')).toBe(false);
   });
@@ -1104,7 +1104,7 @@ describe('tabs in the order the user puts them', () => {
   });
 
   it('preserves persisted file tabs and prefs when visiting a window on a narrow viewport and switching away', async () => {
-    const { win, preview } = setup({ context: null, width: 800 });
+    const { win, preview } = setup({ context: null, width: 720 });
     const fileKey = preview._test.dockStateKey('local', '@0', INSTANCE);
     const prefsKey = 'anymux_dock_prefs_v1';
     const savedFile = JSON.stringify({

@@ -92,7 +92,14 @@ describe('global UI system', () => {
     expect(styles).not.toMatch(/@media \(min-width:768px\) and \(max-width:950px\)\s*\{\s*\.workspace-chrome \.ms-topbar \.crumb \{ display:none; \}/);
     expect(styles).toContain('html.tmux-native-titlebar:not(.tmux-native-fullscreen) .ms-app .mobile-header');
     expect(styles).toMatch(/\.mobile-keyboard-open \.ms-app \.mobile-header\s*\{[^}]*padding-top:\s*env\(safe-area-inset-top,\s*0px\)/);
-    expect(styles).toContain('.ms-app .mobile-dock,.mobile-dock { display:none!important; }');
+    expect(styles).toContain('.mobile-dock,.mobile-settings-nav,.mobile-header-action,.mobile-back-btn,.mobile-push-center { display:none; }');
+    expect(styles).toMatch(/\.ms-app \.mobile-dock\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\)/);
+    expect(styles).toMatch(/html\.mobile-keyboard-open \.ms-app \.mobile-dock,\s*html\.status-standalone \.ms-app \.mobile-dock\s*\{\s*display:\s*none!important;\s*\}/);
+    const mobileDockMatch = indexSource.match(/<nav class="mobile-dock"[\s\S]*?<\/nav>/);
+    expect(mobileDockMatch).not.toBeNull();
+    for (const route of ['#/terminal/local', '#/ssh', '#/servers', '#/settings']) {
+      expect(mobileDockMatch[0]).toContain(`data-route="${route}"`);
+    }
     expect(styles).not.toContain('.ms-app:not(.mode-terminal) .mobile-header { padding-right:240px; }');
     expect(indexSource).toContain('id="ms-mobile-back"');
     expect(indexSource).toContain('id="ms-mobile-status-host"');

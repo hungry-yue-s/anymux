@@ -477,8 +477,8 @@ describe('ScratchDrawer Option B UI, triggers, keyboard, and page manifest', () 
     expect(css).toContain('z-index: 11490');
     expect(css).toContain('width: min(780px, calc(100vw - 96px))');
     expect(css).toContain('.sd-drawer.is-positioned');
-    expect(css).toContain('.sd-drawer.is-deck-detached');
-    expect(css).toContain('.sd-drawer.is-workplane');
+    expect(css).not.toContain('.sd-drawer.is-deck-detached');
+    expect(css).not.toContain('.sd-drawer.is-workplane');
     expect(css).toContain('.sd-drawer.is-compact');
     expect(css).toContain('body:has(.ms-app.mode-terminal)');
     expect(css).toContain('prefers-reduced-motion: reduce');
@@ -1779,80 +1779,40 @@ describe('ScratchDrawer Option B UI, triggers, keyboard, and page manifest', () 
     expect(backdropEl.style.getPropertyValue('--sd-scrim-left')).toBe('0px');
     expect(backdropEl.style.getPropertyValue('--sd-scrim-width')).toBe('1440px');
 
-    // 5. Deck view: unpinned drops from topbar (44px); pinned snaps cleanly to .seam-deck-front top (194px)
+    // 5. Converged workbench: pinning keeps cockpit anchor (--sd-top: 44px) and ignores retired deck/ribbon/workplane classes
     mockRect(chrome, 0, 0, 1440, 44);
     mockRect(topbar, 272, 0, 1168, 44);
     mockRect(msContent, 272, 44, 1168, 816);
     mockRect(activeWb, 272, 44, 1168, 816);
     treeHost.replaceChildren();
-    const deckStage = doc.createElement('div');
-    deckStage.className = 'seam-deck-stage';
-    const deckBack = doc.createElement('div');
-    deckBack.className = 'seam-deck-back';
-    const deckFront = doc.createElement('div');
-    deckFront.className = 'seam-deck-front';
-    mockRect(deckStage, 280, 52, 1152, 800);
-    mockRect(deckFront, 280, 194, 1152, 658);
-    deckStage.append(deckBack, deckFront);
-    treeHost.appendChild(deckStage);
+    cockpitLayout.replaceChildren(cockpitStage);
+    mockRect(cockpitStage, 280, 52, 1152, 800);
+    treeHost.appendChild(cockpitLayout);
 
     drawer.syncLayout();
-    expect(drawerEl.dataset.sdStageKind).toBe('deck');
+    expect(drawerEl.dataset.sdStageKind).toBe('cockpit');
     expect(drawerEl.classList.contains('is-deck-detached')).toBe(false);
+    expect(drawerEl.classList.contains('is-workplane')).toBe(false);
     expect(drawerEl.style.getPropertyValue('--sd-top')).toBe('44px');
 
     doc.querySelector('[data-sd-action="pin"]').click();
     await new Promise((r) => setTimeout(r, 0));
-    expect(drawerEl.classList.contains('is-deck-detached')).toBe(true);
-    expect(drawerEl.style.getPropertyValue('--sd-top')).toBe('194px');
-
-    // Deck pinned with too little vertical height left (< 260px) falls back to topbar
-    mockRect(deckFront, 280, 640, 1152, 212);
-    drawer.syncLayout();
+    expect(drawerEl.classList.contains('is-pinned')).toBe(true);
     expect(drawerEl.classList.contains('is-deck-detached')).toBe(false);
     expect(drawerEl.style.getPropertyValue('--sd-top')).toBe('44px');
 
-    // 6. Ribbon view (68% active column + bottom minimap)
-    treeHost.replaceChildren();
-    const ribbonWrap = doc.createElement('div');
-    ribbonWrap.className = 'seam-ribbon-wrap';
-    const ribbonTrack = doc.createElement('div');
-    ribbonTrack.className = 'seam-ribbon-track';
-    const ribbonCol = doc.createElement('div');
-    ribbonCol.className = 'seam-ribbon-col';
-    const ribbonPane = doc.createElement('div');
-    ribbonPane.className = 'seam-pane is-active';
-    ribbonCol.appendChild(ribbonPane);
-    const ribbonMini = doc.createElement('div');
-    ribbonMini.className = 'seam-ribbon-minimap';
-    mockRect(ribbonWrap, 280, 52, 1152, 800);
-    mockRect(ribbonTrack, 280, 52, 1152, 760);
-    mockRect(ribbonCol, 536, 52, 640, 760);
-    mockRect(ribbonMini, 656, 820, 400, 32);
-    ribbonTrack.appendChild(ribbonCol);
-    ribbonWrap.append(ribbonTrack, ribbonMini);
-    treeHost.appendChild(ribbonWrap);
-
-    drawer.syncLayout();
-    expect(drawerEl.dataset.sdStageKind).toBe('ribbon');
-    expect(drawerEl.style.getPropertyValue('--sd-width')).toBe('616px'); // 640 - 24
-    expect(drawerEl.style.getPropertyValue('--sd-left')).toBe('548px'); // centered on track center 856
-
-    // 7. Workplane view (max 680px, subtle translucency class, zoom controls clearance)
-    treeHost.replaceChildren();
-    const wp = doc.createElement('div');
-    wp.className = 'seam-workplane-viewport';
-    const wpZoom = doc.createElement('div');
-    wpZoom.className = 'seam-wp-zoom-controls';
-    mockRect(wp, 272, 44, 1168, 816);
-    mockRect(wpZoom, 1240, 816, 180, 32);
-    wp.appendChild(wpZoom);
-    treeHost.appendChild(wp);
-
-    drawer.syncLayout();
-    expect(drawerEl.dataset.sdStageKind).toBe('workplane');
-    expect(drawerEl.classList.contains('is-workplane')).toBe(true);
-    expect(drawerEl.style.getPropertyValue('--sd-width')).toBe('680px');
+    // Legacy deck/ribbon/workplane DOM hooks fall back to 'tile' without applying deprecated classes
+    for (const legacyCls of ['seam-deck-stage', 'seam-ribbon-wrap', 'seam-workplane-viewport']) {
+      treeHost.replaceChildren();
+      const legacyEl = doc.createElement('div');
+      legacyEl.className = legacyCls;
+      mockRect(legacyEl, 272, 44, 1168, 816);
+      treeHost.appendChild(legacyEl);
+      drawer.syncLayout();
+      expect(drawerEl.dataset.sdStageKind).toBe('tile');
+      expect(drawerEl.classList.contains('is-deck-detached')).toBe(false);
+      expect(drawerEl.classList.contains('is-workplane')).toBe(false);
+    }
 
     // 8. Maximized right dock (.fp-side-maximized) -> Tier 3 viewport centered below maximized header
     const maxDock = doc.createElement('div');

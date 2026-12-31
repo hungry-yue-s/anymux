@@ -479,6 +479,8 @@ describe('native window transparency', () => {
     expect(workspaceCss).toContain(
       'html[data-native-transparency] .ms-app .ms-sidebar .sidebar-footer,html[data-native-transparency] .ms-app.sidebar-collapsed .ms-sidebar .sidebar-footer { background:transparent; }',
     );
+    expect(previewWorkspaceCss).toMatch(/\.fp-overlay\.fp-side[\s\S]*?background:\s*transparent;/);
+    expect(previewWorkspaceCss).toMatch(/\.fp-dock-viewport\s*\{[\s\S]*?background:\s*var\(--fp-panel\);/);
     expect(previewWorkspaceCss).toMatch(/html\[data-native-transparency\] \.fp-overlay\.fp-side:not\(\.fp-side-maximized\)/);
     expect(previewWorkspaceCss).toMatch(/html\[data-native-transparency\] \.fp-dock \.fp-dock-tab-item\.active/);
     expect(previewWorkspaceCss).toMatch(/html\[data-native-transparency\] \.fp-dock \.fp-embedded/);
@@ -504,11 +506,13 @@ describe('native window transparency', () => {
         <aside class="ms-sidebar"><div class="sidebar-footer"></div></aside>
         <main class="ms-main">
           <div class="fp-overlay fp-side fp-dock">
-            <div class="fp-modal">
-              <div class="fp-dock-tabs">
-                <div class="fp-dock-tab-item active"></div>
+            <div class="fp-dock-viewport">
+              <div class="fp-modal">
+                <div class="fp-dock-tabs">
+                  <div class="fp-dock-tab-item active"></div>
+                </div>
+                <div class="fp-embedded"></div>
               </div>
-              <div class="fp-embedded"></div>
             </div>
           </div>
         </main>
@@ -528,7 +532,9 @@ describe('native window transparency', () => {
     }
 
     doc.documentElement.removeAttribute('data-native-transparency');
-    expect(dom.window.getComputedStyle(doc.querySelector('.fp-overlay.fp-side.fp-dock')).backgroundColor).toBe('rgb(26, 27, 38)');
+    doc.documentElement.removeAttribute('data-backdrop-active');
+    expect(dom.window.getComputedStyle(doc.querySelector('.fp-overlay.fp-side.fp-dock')).backgroundColor).toBe('rgba(0, 0, 0, 0)');
+    expect(dom.window.getComputedStyle(doc.querySelector('.fp-dock .fp-dock-viewport')).backgroundColor).toBe('rgb(36, 40, 59)');
     expect(dom.window.getComputedStyle(doc.querySelector('.ms-sidebar .sidebar-footer')).backgroundColor).toBe('rgb(22, 22, 30)');
     expect(dom.window.getComputedStyle(doc.querySelector('.workspace-chrome .brand')).backgroundColor).toBe('rgb(22, 22, 30)');
   });
@@ -538,8 +544,8 @@ describe('native window transparency', () => {
     const workbenchCss = readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
     const layoutPickerJs = readFileSync('plugins/layouts/client/js/layout-picker.js', 'utf8');
 
-    expect(workbenchCss).toContain('.seam-wing-card, .seam-deck-back, .seam-wp-sheet');
-    expect(workbenchCss).toContain('.seam-edge-drawer, .seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-ratio-bubble');
+    expect(workbenchCss).toContain('html:is([data-native-transparency], [data-wallpaper-active]) .seam-wing-card');
+    expect(workbenchCss).toContain('html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-edge-drawer, .seam-ratio-bubble, .seam-batch-bar)');
     expect(layoutPickerJs).toContain('html[data-backdrop-active] .lp-view-popover');
 
     const Theme = loadTheme('tokyo-night', { native: true, transparency: '25' });
@@ -565,27 +571,27 @@ describe('native window transparency', () => {
     doc.body.innerHTML = `
       <div class="ms-app mode-terminal">
         <aside class="ms-sidebar"><div class="sidebar-footer"></div></aside>
-        <main class="ms-main"><div class="seam-workplane-viewport"></div></main>
+        <main class="ms-main"><div class="wb-stage terminal-view"></div></main>
       </div>
     `;
 
     const footer = doc.querySelector('.sidebar-footer');
-    const wp = doc.querySelector('.seam-workplane-viewport');
+    const stage = doc.querySelector('.wb-stage.terminal-view');
     expect(doc.documentElement.hasAttribute('data-native-transparency')).toBe(true);
     expect(doc.documentElement.hasAttribute('data-backdrop-active')).toBe(true);
     expect(dom.window.getComputedStyle(footer).backgroundColor).toBe('rgba(0, 0, 0, 0)');
-    expect(dom.window.getComputedStyle(wp).backgroundColor).toBe('rgba(0, 0, 0, 0)');
+    expect(dom.window.getComputedStyle(stage).backgroundColor).toBe('rgba(0, 0, 0, 0)');
 
     Theme.setSurface({ mode: 'wallpaper', wallpaperSource: 'builtin', wallpaperId: 'aurora-starlight' });
     expect(doc.documentElement.hasAttribute('data-wallpaper-active')).toBe(true);
     expect(dom.window.getComputedStyle(footer).backgroundColor).toBe('rgba(0, 0, 0, 0)');
-    expect(dom.window.getComputedStyle(wp).backgroundColor).toBe('rgba(0, 0, 0, 0)');
+    expect(dom.window.getComputedStyle(stage).backgroundColor).toBe('rgba(0, 0, 0, 0)');
 
     Theme.setSurface({ mode: 'solid', transparency: 0 });
     doc.documentElement.removeAttribute('data-native-transparency');
     doc.documentElement.removeAttribute('data-wallpaper-active');
     expect(dom.window.getComputedStyle(footer).backgroundColor).toBe('rgb(22, 22, 30)');
-    expect(dom.window.getComputedStyle(wp).backgroundColor).toBe('rgb(26, 27, 38)');
+    expect(dom.window.getComputedStyle(stage).backgroundColor).toBe('rgb(26, 27, 38)');
   });
 
   it('defines dark and light Liquid Glass optical tokens, 135deg Fresnel rims, and calibrated blur variables', () => {
@@ -600,14 +606,13 @@ describe('native window transparency', () => {
 
     expect(workbenchCss).toContain('.seam-pane:not(.is-locate-flash)::after');
     expect(workbenchCss).toContain('.seam-pane.is-active:not(.is-locate-flash)::after');
-    expect(workbenchCss).toContain(':is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)::after');
+    expect(workbenchCss).toContain('html[data-backdrop-active] .seam-wing-card::after');
     expect(workbenchCss).toContain('.seam-pane.is-locate-flash::after');
     expect(workbenchCss).toContain('transform-origin: right center');
-    expect(workbenchCss).toContain('rotateY(-8deg)');
-    expect(workbenchCss).toContain('rotateY(8deg)');
-    expect(workbenchCss).toContain(':is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status]:not(.is-group-inner)::before');
-    expect(workbenchCss).toContain('html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)');
-    expect(workbenchCss).toContain('html[data-backdrop-active] .seam-deck-back:not(:hover, :focus-within) .seam-deck-body {\n  opacity: 0.62;');
+    expect(workbenchCss).toContain('perspective(1250px) rotateY(-4.8deg)');
+    expect(workbenchCss).toContain('perspective(1250px) rotateY(4.8deg)');
+    expect(workbenchCss).toContain('.seam-wing-card[data-status]:not(.is-group-inner)::before');
+    expect(workbenchCss).toContain('html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] .seam-wing-card');
     expect(workbenchCss).toContain('#lp-view-popover:not([hidden])');
 
     const Theme = loadTheme('tokyo-night');
@@ -673,14 +678,13 @@ describe('native window transparency', () => {
     expect(managedCss).not.toMatch(/(^|\n)\.ms-btn\.danger\b/);
   });
 
-  it('preserves shared 3D cockpit perspective while keeping hover geometry stationary to prevent boundary jitter', () => {
+  it('preserves minimal 3D cockpit perspective while keeping hover geometry stationary to prevent boundary jitter', () => {
     const workbenchCss = readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
 
-    expect(workbenchCss).toMatch(/\.seam-cockpit-wing\s*\{[^}]*perspective:\s*1100px/);
-    expect(workbenchCss).toMatch(/\.seam-wing-group\s*\{[^}]*transform-style:\s*preserve-3d/);
-    expect(workbenchCss).toMatch(/\.seam-edge-drawer\s+\.seam-wing-group\s*\{[^}]*transform-style:\s*flat/);
-    expect(workbenchCss).toContain('transform: rotateY(-8deg);');
-    expect(workbenchCss).toContain('transform: rotateY(8deg);');
+    expect(workbenchCss).not.toMatch(/\.seam-cockpit-wing\s*\{[^}]*perspective:/);
+    expect(workbenchCss).toContain('transform: perspective(1250px) rotateY(-4.8deg);');
+    expect(workbenchCss).toContain('transform: perspective(1250px) rotateY(4.8deg);');
+    expect(workbenchCss).toMatch(/\.seam-edge-drawer\s+:is\(\.seam-wing-card,\s*\.seam-wing-group-wrap,\s*\.seam-wing-add-slot\)\s*\{\s*transform:\s*none\s*!important;\s*\}/);
     expect(workbenchCss).toMatch(/\.seam-wing-card:is\(:hover, :focus-within\)\s*\{[^}]*z-index:\s*6/);
     expect(workbenchCss).toMatch(/\.seam-wing-group-wrap:is\(:hover, :focus-within\)\s*\{[^}]*z-index:\s*6/);
 
@@ -698,8 +702,8 @@ describe('native window transparency', () => {
     const layoutPickerJs = readFileSync('plugins/layouts/client/js/layout-picker.js', 'utf8');
     const keypadCss = readFileSync('plugins/keypad/client/css/keypad.css', 'utf8');
 
-    expect(workbenchCss).toMatch(/\.seam-cockpit-wing\s*>\s*\.seam-wing-group\s*\{\s*pointer-events:\s*none;\s*\}/);
-    expect(workbenchCss).toMatch(/\.seam-cockpit-wing\s*>\s*\.seam-wing-group\s*>\s*\*\s*\{\s*pointer-events:\s*auto;\s*\}/);
+    expect(workbenchCss).toMatch(/\.seam-wing-scroll\s+\.seam-wing-group\s*\{\s*pointer-events:\s*none;\s*\}/);
+    expect(workbenchCss).toMatch(/\.seam-wing-scroll\s+\.seam-wing-group\s*>\s*\*\s*\{\s*pointer-events:\s*auto;\s*\}/);
     expect(workbenchCss).not.toMatch(/(?:^|\n)\s*\.seam-wing-group\s*>\s*\*/);
 
     expect(workbenchCss).toMatch(/\.seam-edge-drawer:not\(\.is-open\)\s+:is\(\.seam-wing-splits,\s*\.seam-member-close\)\s*\{\s*pointer-events:\s*none;\s*\}/);
@@ -724,9 +728,9 @@ describe('native window transparency', () => {
   it('balances cockpit wing optical margins for 3D foreshortening and aligns glass add-slot corners', () => {
     const workbenchCss = readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
     expect(workbenchCss).toMatch(/\.seam-cockpit-layout\s*\{[^}]*gap:\s*4px/);
-    expect(workbenchCss).toMatch(/\.seam-cockpit-wing\s*\{[^}]*gap:\s*8px[^}]*padding:\s*2px 4px 10px 0/);
-    expect(workbenchCss).toMatch(/\.seam-cockpit-layout\.wing-left\s+\.seam-cockpit-wing,\s*\.seam-cockpit-wing\.wing-side-left\s*\{\s*padding:\s*2px 0 10px 4px;\s*\}/);
-    expect(workbenchCss).toMatch(/html:is\(\[data-native-transparency\],\s*\[data-wallpaper-active\]\)\s*:is\(\.seam-wing-add-slot,\s*\.seam-wing-add-rail\)\s*\{\s*border-radius:\s*14px;\s*\}/);
+    expect(workbenchCss).toMatch(/\.seam-wing-scroll\s*\{[^}]*gap:\s*8px;[^}]*padding:\s*2px 4px 10px 0/);
+    expect(workbenchCss).toMatch(/\.seam-cockpit-layout\.wing-left\s+\.seam-wing-scroll,\s*\.seam-cockpit-wing\.wing-side-left\s+\.seam-wing-scroll\s*\{\s*padding:\s*2px 0 10px 4px;\s*\}/);
+    expect(workbenchCss).toMatch(/html:is\(\[data-native-transparency\],\s*\[data-wallpaper-active\]\)\s*:is\(\.seam-wing-add-slot,\s*\.seam-wing-add-rail\)\s*\{[^}]*border-radius:\s*14px;/);
   });
 
   it('highlights active cockpit wing cards and sidebar live strip items cleanly in standard and Liquid Glass themes', () => {
@@ -734,11 +738,10 @@ describe('native window transparency', () => {
     const workspaceCss = readFileSync('plugins/ui/client/css/workspace.css', 'utf8');
 
     expect(workbenchCss).toContain('.seam-wing-card.is-active');
-    expect(workbenchCss).toContain('.seam-wing-card.is-active .seam-wing-num');
     expect(workbenchCss).toContain('.seam-wing-card.is-pane-group.is-active .seam-group-count');
     expect(workbenchCss).toContain('.seam-group-member-row.is-active');
     expect(workbenchCss).toContain('.seam-edge-seg.is-active');
-    expect(workbenchCss).toMatch(/html\[data-backdrop-active\]\s*:is\([^)]*\.seam-wing-card\.is-active[^)]*\)::after/);
+    expect(workbenchCss).toContain('html[data-backdrop-active] .seam-wing-card:is(.is-active, :hover)::after');
     expect(workbenchCss).toContain('html[data-backdrop-active] .seam-wing-card.is-active');
     expect(workbenchCss).toContain('html[data-backdrop-active][data-color-scheme="light"] .seam-group-member-row.is-active');
     expect(workbenchCss).not.toMatch(/\.seam-wing-card\.is-active[^{]*\{[^}]*transform\s*:/);
@@ -1236,10 +1239,9 @@ describe('wallpapers, glass engine, auto scheme, custom themes & typography', ()
       expect(src).not.toMatch(/mask-composite\s*:\s*(?:xor|exclude)/);
     }
     const cardGlassRules = [
-      workbenchCss.match(/html:is\(\[data-native-transparency\],\s*\[data-wallpaper-active\]\)\s*:is\(\.seam-wing-card,\s*\.seam-deck-back,\s*\.seam-wp-sheet\)\s*\{[^}]*\}/)?.[0] || '',
+      workbenchCss.match(/html:is\(\[data-native-transparency\],\s*\[data-wallpaper-active\]\)\s*\.seam-wing-card\s*\{[^}]*\}/)?.[0] || '',
       workbenchCss.match(/html:is\(\[data-native-transparency\],\s*\[data-wallpaper-active\]\)\s*\.seam-wing-group-wrap::before\s*\{[^}]*\}/)?.[0] || '',
-      workbenchCss.match(/html:is\(\[data-native-transparency\],\s*\[data-wallpaper-active\]\)\s*:is\(\.seam-wing-add-slot,\s*\.seam-wing-add-rail,\s*\.seam-deck-add-cap,\s*\.seam-ribbon-add-col\)\s*\{[^}]*\}/)?.[0] || '',
-      workbenchCss.match(/html:is\(\[data-native-transparency\],\s*\[data-wallpaper-active\]\)\s*\.seam-deck-front\s*>\s*:is\(\.seam-pane,\s*\.seam-split\)\s*\{[^}]*\}/)?.[0] || '',
+      workbenchCss.match(/html:is\(\[data-native-transparency\],\s*\[data-wallpaper-active\]\)\s*:is\(\.seam-wing-add-slot,\s*\.seam-wing-add-rail\)\s*\{[^}]*\}/)?.[0] || '',
     ];
     for (const rule of cardGlassRules) {
       expect(rule.length).toBeGreaterThan(0);
@@ -1255,7 +1257,7 @@ describe('wallpapers, glass engine, auto scheme, custom themes & typography', ()
     expect(workbenchCss).not.toContain('stroke-dashoffset');
   });
 
-  it('styles all 8 agent states and question/plan variants consistently across stage cards, edge strip, minimap, and Liquid Glass themes', () => {
+  it('styles all 8 agent states and question/plan variants consistently across stage cards, edge strip, and Liquid Glass themes', () => {
     const workbenchCss = readFileSync('plugins/workbench/client/css/workbench.css', 'utf8');
     const workspaceCss = readFileSync('plugins/ui/client/css/workspace.css', 'utf8');
 
@@ -1270,7 +1272,6 @@ describe('wallpapers, glass engine, auto scheme, custom themes & typography', ()
       '[data-status="interrupted"].is-unread:not(.is-group-inner)::before',
       '[data-status="needs_you"].is-question .seam-wing-verb',
       '.seam-wing-summary.is-question',
-      '.seam-minimap-cell.is-question',
       '.seam-edge-seg.needs_you.is-question',
       '.seam-wing-card.is-needs-you.is-question',
       '.seam-wing-card[data-status="failed"]',

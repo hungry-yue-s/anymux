@@ -1,8 +1,14 @@
 import { describe, it, expect } from 'vitest';
 import { spawnSync } from 'node:child_process';
-import { mkdtempSync, mkdirSync, existsSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, mkdirSync, existsSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import {
+  resolveRuntimeInfoPlist,
+  verifyBundledCliAndSkills,
+  verifyInfoPlistUrlScheme,
+} from '../../scripts/verify-macos-runtime.mjs';
+import { REPO_ROOT } from '../../lib/paths.js';
 
 describe('macOS distribution build guards', () => {
   it('uses only credential-free public npm HTTPS tarballs in the lockfile', () => {
@@ -278,5 +284,47 @@ verify_macos_build_version /tmp/Anymux 13.5 27.2
       expect(downgraded.status).not.toBe(0);
       expect(downgraded.stderr).toContain('Unexpected macOS SDK version');
     } finally { rmSync(temp, { recursive: true, force: true }); }
+  });
+
+  it.skipIf(process.platform !== 'darwin')('verifies bundled CLI anymux://pane URI parsing, skills get anymux content, and Info.plist URL Scheme contract', () => {
+    const temp = mkdtempSync(join(tmpdir(), 'anymux-runtime-verify-'));
+    try {
+      const appDir = join(temp, 'Anymux.app');
+      const contentsDir = join(appDir, 'Contents');
+      const runtimeDir = join(contentsDir, 'Resources', 'runtime');
+      const appRoot = join(runtimeDir, 'app');
+      mkdirSync(join(runtimeDir, 'bin'), { recursive: true });
+      mkdirSync(appRoot, { recursive: true });
+      cpSync(join(REPO_ROOT, 'macos', 'Anymux', 'Resources', 'Info.plist'), join(contentsDir, 'Info.plist'));
+      cpSync(join(REPO_ROOT, 'package.json'), join(appRoot, 'package.json'));
+      for (const rel of ['bin', 'lib', 'skills']) {
+        cpSync(join(REPO_ROOT, rel), join(appRoot, rel), { recursive: true });
+      }
+      symlinkSync(join(REPO_ROOT, 'node_modules'), join(appRoot, 'node_modules'), 'dir');
+
+      const plistInfo = resolveRuntimeInfoPlist(runtimeDir);
+      expect(plistInfo).toEqual({ path: join(contentsDir, 'Info.plist'), required: true });
+      const parsedPlist = verifyInfoPlistUrlScheme(plistInfo.path);
+      expect(parsedPlist.CFBundleIdentifier).toBe('com.anymux.app');
+
+      // Missing 'anymux' URL scheme in Info.plist fails verification
+      const badPlist = join(temp, 'BadInfo.plist');
+      writeFileSync(badPlist, `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>com.anymux.app</string>
+<key>CFBundleURLTypes</key><array/>
+</dict></plist>\n`);
+      expect(() => verifyInfoPlistUrlScheme(badPlist)).toThrow(/anymux/);
+
+      // Bundled CLI parsing + skills get anymux + agent-context checks succeed
+      expect(() => verifyBundledCliAndSkills(runtimeDir, { nodeBin: process.execPath })).not.toThrow();
+
+      // Missing anymux://pane/ guidance in bundled SKILL.md fails verification
+      writeFileSync(join(appRoot, 'skills', 'anymux', 'SKILL.md'), '# Anymux\nNo URI guidance\n');
+      expect(() => verifyBundledCliAndSkills(runtimeDir, { nodeBin: process.execPath })).toThrow(/anymux:\/\/pane\//);
+    } finally {
+      rmSync(temp, { recursive: true, force: true });
+    }
   });
 });
