@@ -305,7 +305,6 @@
     maxHeight: null,
     stageKind: 'default',
     tier: 0,
-    deckDetached: false,
   };
 
   function clampDrawerHeight(rawHeight) {
@@ -358,26 +357,6 @@
     return null;
   }
 
-  function findRibbonColumnWidth(ribbonWrap, trackRect) {
-    if (!ribbonWrap) return Math.round(trackRect.width * 0.68);
-    var cols = ribbonWrap.querySelectorAll('.seam-ribbon-col:not(.seam-ribbon-add-col)');
-    var target = null;
-    for (var i = 0; i < cols.length; i += 1) {
-      if (cols[i].querySelector && cols[i].querySelector('.seam-pane.is-active')) {
-        target = cols[i];
-        break;
-      }
-    }
-    if (!target && cols.length) target = cols[0];
-    var colW = 0;
-    if (target) {
-      var rect = readVisibleRect(target);
-      colW = Number(target.offsetWidth) || (rect ? rect.width : 0);
-    }
-    if (!(colW > 0)) colW = Math.round(trackRect.width * 0.68);
-    return Math.min(Math.round(trackRect.width), Math.round(colW));
-  }
-
   function computeSpatialLayout(doc) {
     if (!doc) return { mode: 'fallback' };
     var vw = Number(global.innerWidth) || (doc.documentElement && doc.documentElement.clientWidth) || 0;
@@ -410,8 +389,6 @@
         maxHeight: maxDockH,
         bottomClearance: 24,
         compact: maxW < COMPACT_THRESHOLD,
-        deckDetached: false,
-        workplane: false,
         backdropTop: maxTop,
         scrimLeft: 0,
         scrimWidth: vw,
@@ -433,61 +410,16 @@
     var padFocus = isTerminalView ? 24 : 32;
     var bottomClearance = 24;
     var drawerTop = chromeBottom;
-    var deckDetached = false;
-    var workplane = false;
 
     if (isTerminalView) {
       var wbRoot = findActiveWorkbench(doc, stageEl);
       if (wbRoot) {
-        var wpEl = wbRoot.querySelector('.seam-workplane-viewport');
-        var wpRect = readVisibleRect(wpEl);
-        var cockpitEl = !wpRect ? wbRoot.querySelector('.seam-cockpit-stage') : null;
-        var cockpitRect = !wpRect ? readVisibleRect(cockpitEl) : null;
-        var deckEl = (!wpRect && !cockpitRect) ? wbRoot.querySelector('.seam-deck-stage') : null;
-        var deckRect = (!wpRect && !cockpitRect) ? readVisibleRect(deckEl) : null;
-        var ribbonWrap = (!wpRect && !cockpitRect && !deckRect) ? wbRoot.querySelector('.seam-ribbon-wrap') : null;
-        var ribbonTrack = ribbonWrap ? ribbonWrap.querySelector('.seam-ribbon-track') : null;
-        var ribbonTrackRect = readVisibleRect(ribbonTrack);
-
-        if (wpRect) {
-          stageKind = 'workplane';
-          workplane = true;
-          focusRect = wpRect;
-          prefMax = WORKPLANE_MAX_WIDTH;
-          padFocus = 56;
-          var zoomRect = readVisibleRect(wpEl.querySelector('.seam-wp-zoom-controls'));
-          bottomClearance = zoomRect ? Math.round(zoomRect.height + 24) : 54;
-        } else if (cockpitRect) {
+        var cockpitEl = wbRoot.querySelector('.seam-cockpit-stage');
+        var cockpitRect = readVisibleRect(cockpitEl);
+        if (cockpitRect) {
           stageKind = 'cockpit';
           focusRect = cockpitRect;
           padFocus = 24;
-        } else if (deckRect) {
-          stageKind = 'deck';
-          focusRect = deckRect;
-          padFocus = 24;
-          var hasBackCards = Boolean(deckEl.querySelector('.seam-deck-back'));
-          var deckFrontRect = readVisibleRect(deckEl.querySelector('.seam-deck-front'));
-          if (hasBackCards && state.prefs.pinned && deckFrontRect) {
-            var frontTop = Math.round(deckFrontRect.top);
-            if (frontTop > chromeBottom + 12 && (vh - frontTop) >= DECK_MIN_REMAINING_HEIGHT) {
-              drawerTop = frontTop;
-              deckDetached = true;
-            }
-          }
-        } else if (ribbonTrackRect) {
-          stageKind = 'ribbon';
-          var colW = findRibbonColumnWidth(ribbonWrap, ribbonTrackRect);
-          var trackCenterX = ribbonTrackRect.left + ribbonTrackRect.width / 2;
-          focusRect = {
-            left: trackCenterX - colW / 2,
-            width: colW,
-            right: trackCenterX + colW / 2,
-            top: ribbonTrackRect.top,
-            bottom: ribbonTrackRect.bottom,
-            height: ribbonTrackRect.height,
-          };
-          var miniRect = readVisibleRect(ribbonWrap.querySelector('.seam-ribbon-minimap'));
-          bottomClearance = miniRect ? Math.round(miniRect.height + 20) : 48;
         }
       }
     }
@@ -548,8 +480,6 @@
       maxHeight: maxH,
       bottomClearance: bottomClearance,
       compact: drawerW < COMPACT_THRESHOLD,
-      deckDetached: deckDetached,
-      workplane: workplane,
       backdropTop: chromeBottom,
       scrimLeft: scrimLeft,
       scrimWidth: scrimWidth,
@@ -604,25 +534,10 @@
         observeLayoutNode(cockpitLayout, 'resize');
         observeLayoutNode(cockpitLayout, 'mutation', { childList: true, attributes: true, attributeFilter: ['class', 'style'] });
       }
-      var stageNode = wbRoot.querySelector('.seam-cockpit-stage, .seam-deck-stage, .seam-ribbon-wrap, .seam-workplane-viewport');
+      var stageNode = wbRoot.querySelector('.seam-cockpit-stage');
       if (stageNode) {
         observeLayoutNode(stageNode, 'resize');
-        var watchStageChildren = !(stageNode.classList && stageNode.classList.contains('seam-cockpit-stage'));
-        observeLayoutNode(stageNode, 'mutation', { childList: watchStageChildren, attributes: true, attributeFilter: ['class', 'style'] });
-      }
-      var ribbonTrack = wbRoot.querySelector('.seam-ribbon-track');
-      if (ribbonTrack) {
-        observeLayoutNode(ribbonTrack, 'resize');
-        observeLayoutNode(ribbonTrack, 'mutation', { childList: true });
-      }
-      var ribbonCol = wbRoot.querySelector('.seam-ribbon-col:not(.seam-ribbon-add-col)');
-      if (ribbonCol) {
-        observeLayoutNode(ribbonCol, 'resize');
-        observeLayoutNode(ribbonCol, 'mutation', { attributes: true, attributeFilter: ['style', 'class'] });
-      }
-      var deckFront = wbRoot.querySelector('.seam-deck-front');
-      if (deckFront) {
-        observeLayoutNode(deckFront, 'mutation', { attributes: true, attributeFilter: ['style', 'class'] });
+        observeLayoutNode(stageNode, 'mutation', { childList: false, attributes: true, attributeFilter: ['class', 'style'] });
       }
     }
   }
@@ -640,12 +555,11 @@
         maxHeight: null,
         stageKind: layout.mode,
         tier: 0,
-        deckDetached: false,
       };
       var resetSig = layout.mode;
       if (resetSig !== lastLayoutSig) {
         lastLayoutSig = resetSig;
-        drawerEl.classList.remove('is-positioned', 'is-compact', 'is-deck-detached', 'is-workplane');
+        drawerEl.classList.remove('is-positioned', 'is-compact');
         drawerEl.style.removeProperty('--sd-left');
         drawerEl.style.removeProperty('--sd-width');
         drawerEl.style.removeProperty('--sd-top');
@@ -670,7 +584,6 @@
       maxHeight: layout.maxHeight,
       stageKind: layout.stageKind,
       tier: layout.tier,
-      deckDetached: layout.deckDetached,
     };
 
     var sig = [
@@ -681,8 +594,6 @@
       layout.top,
       layout.maxHeight,
       layout.compact ? 1 : 0,
-      layout.deckDetached ? 1 : 0,
-      layout.workplane ? 1 : 0,
       layout.backdropTop,
       layout.scrimLeft,
       layout.scrimWidth,
@@ -693,8 +604,6 @@
       lastLayoutSig = sig;
       drawerEl.classList.add('is-positioned');
       drawerEl.classList.toggle('is-compact', Boolean(layout.compact));
-      drawerEl.classList.toggle('is-deck-detached', Boolean(layout.deckDetached));
-      drawerEl.classList.toggle('is-workplane', Boolean(layout.workplane));
       drawerEl.dataset.sdStageKind = layout.stageKind;
       drawerEl.dataset.sdTier = String(layout.tier);
       drawerEl.style.setProperty('--sd-left', layout.left + 'px');

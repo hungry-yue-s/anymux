@@ -308,16 +308,12 @@ async function populateSuggestions({ global, serverId, paneId, defaultCwd, param
   }
 }
 
-const STAGE_HOST_SELECTOR = '.seam-cockpit-layout, .seam-edge-stage, .seam-deck-stage, .seam-ribbon-wrap, .seam-workplane-viewport, .wb-stage';
-const SCROLL_CLIP_SELECTOR = '.seam-cockpit-wing, .seam-edge-drawer, .seam-ribbon-track, .seam-ribbon-mini-panes';
+const STAGE_HOST_SELECTOR = '.seam-cockpit-layout, .seam-edge-stage, .wb-stage';
+const SCROLL_CLIP_SELECTOR = '.seam-cockpit-wing, .seam-wing-scroll, .seam-edge-drawer';
 const TRIGGER_SELECTOR_CANDIDATES = Object.freeze([
   '.seam-wing-add-slot',
   '.seam-wing-add-rail',
   '.seam-edge-add',
-  '.seam-deck-add-cap',
-  '.seam-ribbon-add-col',
-  '.seam-ribbon-mini-add',
-  '.seam-wp-pill.is-add',
   '[data-stage-action="add-pane"]',
 ]);
 
@@ -335,12 +331,12 @@ function normalizeAnchorRect(raw) {
 
 function classifyAnchorTrigger(anchorEl, rect, winW) {
   const isSideTrigger = Boolean(
-    anchorEl.matches?.('.seam-wing-add-slot, .seam-wing-add-rail, .seam-edge-add, .seam-ribbon-add-col')
+    anchorEl.matches?.('.seam-wing-add-slot, .seam-wing-add-rail, .seam-edge-add')
     || anchorEl.closest?.('.seam-cockpit-wing, .seam-edge-strip, .seam-edge-drawer'),
   );
   if (isSideTrigger) {
     let side;
-    if (anchorEl.closest?.('.seam-cockpit-layout.wing-left, .seam-cockpit-wing.wing-side-left')) {
+    if (anchorEl.closest?.('.seam-cockpit-layout.wing-left, .seam-cockpit-wing.wing-side-left, .seam-edge-stage.is-left')) {
       side = 'left';
     } else if (anchorEl.closest?.('.seam-cockpit-wing, .seam-cockpit-layout, .seam-edge-strip, .seam-edge-drawer, .seam-edge-stage')) {
       side = 'right';
@@ -349,8 +345,7 @@ function classifyAnchorTrigger(anchorEl, rect, winW) {
     }
     return { placementKind: 'side', side };
   }
-  const placementKind = anchorEl.matches?.('.seam-deck-add-cap') ? 'center-below' : 'vertical';
-  return { placementKind, side: null };
+  return { placementKind: 'vertical', side: null };
 }
 
 function captureAnchorMeta(anchorEl) {

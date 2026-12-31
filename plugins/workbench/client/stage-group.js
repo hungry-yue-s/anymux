@@ -316,7 +316,13 @@ export function planStageGroupJoins(root, seedPaneId) {
   return steps;
 }
 
-export function computeDropZone(rect, clientX, clientY, { railHeight = 30, edgeRatio = 0.2, sideRatio = edgeRatio } = {}) {
+export function computeDropZone(rect, clientX, clientY, {
+  railHeight = 30,
+  edgeRatio = 0.32,
+  sideRatio = edgeRatio,
+  prevZone = null,
+  hysteresis = 0.035,
+} = {}) {
   if (!rect || ![rect.left, rect.top, rect.width, rect.height, clientX, clientY].every(Number.isFinite)) return null;
   const { left, top, width, height } = rect;
   if (width <= 0 || height <= 0) return null;
@@ -324,19 +330,233 @@ export function computeDropZone(rect, clientX, clientY, { railHeight = 30, edgeR
   const y = clientY - top;
   if (x < 0 || x > width || y < 0 || y < railHeight || y > height) return null;
   const bodyHeight = Math.max(1, height - railHeight);
-  const edges = [
-    ['left', x / width, sideRatio], ['right', (width - x) / width, sideRatio],
-    ['top', (y - railHeight) / bodyHeight, edgeRatio], ['bottom', (height - y) / bodyHeight, edgeRatio],
-  ];
+  const dist = {
+    left: x / width,
+    right: (width - x) / width,
+    top: (y - railHeight) / bodyHeight,
+    bottom: (height - y) / bodyHeight,
+  };
+  const limit = {
+    left: sideRatio,
+    right: sideRatio,
+    top: edgeRatio,
+    bottom: edgeRatio,
+  };
+  const sides = ['left', 'right', 'top', 'bottom'];
+  if (prevZone && Object.prototype.hasOwnProperty.call(dist, prevZone) && dist[prevZone] <= limit[prevZone] + hysteresis) {
+    let better = null;
+    let bestBeat = dist[prevZone] - hysteresis;
+    for (const side of sides) {
+      if (side === prevZone) continue;
+      if (dist[side] <= limit[side] && dist[side] < bestBeat) {
+        bestBeat = dist[side];
+        better = side;
+      }
+    }
+    return better || prevZone;
+  }
   let zone = 'center';
   let closest = Infinity;
-  for (const [side, distance, limit] of edges) {
-    if (distance <= limit && distance < closest) {
+  for (const side of sides) {
+    if (dist[side] <= limit[side] && dist[side] < closest) {
       zone = side;
-      closest = distance;
+      closest = dist[side];
     }
   }
   return zone;
+}
+
+export function resolveStageDropTarget({
+  stageRect,
+  leafRects = [],
+  clientX,
+  clientY,
+  sourcePaneIds = [],
+  prevTarget = null,
+  railHeight = 30,
+  edgeRatio = 0.32,
+  sideRatio = edgeRatio,
+  hysteresis = 0.035,
+} = {}) {
+  if (!stageRect || ![stageRect.left, stageRect.top, stageRect.width, stageRect.height, clientX, clientY].every(Number.isFinite)) {
+    return null;
+  }
+  const { left, top, width, height } = stageRect;
+  if (width <= 0 || height <= 0) return null;
+  const right = left + width;
+  const bottom = top + height;
+  if (clientX < left || clientX > right || clientY < top || clientY > bottom) return null;
+
+  const srcSet = new Set((Array.isArray(sourcePaneIds) ? sourcePaneIds : []).filter(Boolean));
+  const stagePaneIds = leafRects.map((item) => item?.paneId).filter(Boolean);
+  const hasRemainingStagePanes = stagePaneIds.some((id) => !srcSet.has(id));
+
+  if (leafRects.length >= 2 && hasRemainingStagePanes) {
+    const band = Math.max(16, Math.min(26, Math.min(width, height) * 0.055));
+    const bandHyst = 8;
+    const d = {
+      left: clientX - left,
+      right: right - clientX,
+      top: clientY - top,
+      bottom: bottom - clientY,
+    };
+    const rootSides = ['left', 'right', 'top', 'bottom'];
+    if (prevTarget?.scope === 'root' && Object.prototype.hasOwnProperty.call(d, prevTarget.zone) && d[prevTarget.zone] <= band + bandHyst) {
+      let better = null;
+      let bestDist = d[prevTarget.zone] - bandHyst;
+      for (const side of rootSides) {
+        if (side === prevTarget.zone) continue;
+        if (d[side] <= band && d[side] < bestDist) {
+          bestDist = d[side];
+          better = side;
+        }
+      }
+      return { scope: 'root', zone: better || prevTarget.zone, targetPaneId: null };
+    }
+    let rootZone = null;
+    let bestRoot = Infinity;
+    for (const side of rootSides) {
+      if (d[side] <= band && d[side] < bestRoot) {
+        bestRoot = d[side];
+        rootZone = side;
+      }
+    }
+    if (rootZone) {
+      return { scope: 'root', zone: rootZone, targetPaneId: null };
+    }
+  }
+
+  for (const item of leafRects) {
+    const rect = item?.rect;
+    const targetPaneId = item?.paneId;
+    if (!rect || !targetPaneId) continue;
+    if (clientX < rect.left || clientX > rect.left + rect.width || clientY < rect.top || clientY > rect.top + rect.height) {
+      continue;
+    }
+    if (srcSet.has(targetPaneId)) return null;
+    const prevLeafZone = (prevTarget?.scope === 'leaf' && prevTarget?.targetPaneId === targetPaneId) ? prevTarget.zone : null;
+    const zone = computeDropZone(rect, clientX, clientY, {
+      railHeight,
+      edgeRatio,
+      sideRatio,
+      prevZone: prevLeafZone,
+      hysteresis,
+    });
+    if (!zone) return null;
+    return { scope: 'leaf', zone, targetPaneId };
+  }
+  return null;
+}
+
+export function buildBalancedStageGroup(paneIds, layoutMode = 'grid') {
+  const unique = [];
+  const seen = new Set();
+  for (const pid of (Array.isArray(paneIds) ? paneIds : [])) {
+    if (typeof pid !== 'string' || !pid || seen.has(pid)) continue;
+    seen.add(pid);
+    unique.push(pid);
+  }
+  if (!unique.length) return null;
+  if (unique.length === 1) return createStageGroup(unique[0]);
+  if (layoutMode === 'row' || layoutMode === 'col') {
+    return {
+      type: 'split',
+      dir: layoutMode,
+      ratios: normalizeRatios(null, unique.length),
+      children: unique.map(createStageGroup),
+    };
+  }
+  const cols = Math.ceil(Math.sqrt(unique.length));
+  const rowNodes = [];
+  for (let i = 0; i < unique.length; i += cols) {
+    const slice = unique.slice(i, i + cols);
+    if (slice.length === 1) rowNodes.push(createStageGroup(slice[0]));
+    else {
+      rowNodes.push({
+        type: 'split',
+        dir: 'row',
+        ratios: normalizeRatios(null, slice.length),
+        children: slice.map(createStageGroup),
+      });
+    }
+  }
+  if (rowNodes.length === 1) return rowNodes[0];
+  return {
+    type: 'split',
+    dir: 'col',
+    ratios: normalizeRatios(null, rowNodes.length),
+    children: rowNodes,
+  };
+}
+
+export function insertSubtreeIntoStageGroup(root, targetPaneId, subtree, placement = 'right') {
+  const cleanSub = serializeStageGroup(subtree);
+  if (!cleanSub) return root ?? null;
+  const draggedIds = collectStagePaneIds(cleanSub);
+  if (draggedIds.has(targetPaneId)) return root ?? null;
+  let working = root ? serializeStageGroup(root) : null;
+  if (working) {
+    for (const pid of draggedIds) {
+      if (containsStagePane(working, pid)) working = removePaneFromStageGroup(working, pid).root;
+    }
+  }
+  if (!working) return cleanSub;
+  const firstPaneId = leafIds(working).next().value;
+  if (!firstPaneId) return cleanSub;
+  const resolvedTarget = containsStagePane(working, targetPaneId) ? targetPaneId : firstPaneId;
+  const dir = placement === 'top' || placement === 'bottom' ? 'col' : 'row';
+  const before = placement === 'left' || placement === 'top';
+  if (countStagePanes(cleanSub) === 1 && isPane(cleanSub)) {
+    return insertPaneIntoStageGroup(working, resolvedTarget, cleanSub.paneId, placement);
+  }
+  const path = findPanePath(working, resolvedTarget);
+  if (!path || !path.length) {
+    return {
+      type: 'split',
+      dir,
+      ratios: [0.5, 0.5],
+      children: before ? [cleanSub, working] : [working, cleanSub],
+    };
+  }
+  const targetIndex = path.at(-1);
+  return updateAtPath(working, path.slice(0, -1), (parent) => {
+    const children = parent.children.slice();
+    if (parent.dir !== dir) {
+      children[targetIndex] = {
+        type: 'split',
+        dir,
+        ratios: [0.5, 0.5],
+        children: before ? [cleanSub, children[targetIndex]] : [children[targetIndex], cleanSub],
+      };
+      return { ...parent, children };
+    }
+    const ratios = normalizeRatios(parent.ratios, children.length);
+    const half = ratios[targetIndex] / 2;
+    ratios.splice(targetIndex, 1, half, half);
+    children.splice(targetIndex + (before ? 0 : 1), 0, cleanSub);
+    return { ...parent, children, ratios: half > 0 ? ratios : normalizeRatios(ratios, children.length) };
+  });
+}
+
+export function wrapStageRootWithSubtree(root, subtree, edge = 'right') {
+  const cleanSub = serializeStageGroup(subtree);
+  if (!cleanSub) return root ?? null;
+  const draggedIds = collectStagePaneIds(cleanSub);
+  let remaining = root ? serializeStageGroup(root) : null;
+  if (remaining) {
+    for (const pid of draggedIds) {
+      if (containsStagePane(remaining, pid)) remaining = removePaneFromStageGroup(remaining, pid).root;
+    }
+  }
+  if (!remaining) return cleanSub;
+  const dir = edge === 'top' || edge === 'bottom' ? 'col' : 'row';
+  const before = edge === 'left' || edge === 'top';
+  return {
+    type: 'split',
+    dir,
+    ratios: [0.5, 0.5],
+    children: before ? [cleanSub, remaining] : [remaining, cleanSub],
+  };
 }
 
 const VALID_GROUP_ID = /^[A-Za-z0-9_-]{1,64}$/;

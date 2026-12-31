@@ -54,10 +54,10 @@ export function createNativeTerminalSocket(global, url, onNativeEvent) {
   return socket;
 }
 
-const MODALS = '[aria-modal="true"], dialog[open], .modal-overlay, .fp-overlay:not(.fp-dock), .fp-side-maximized, .blk-dialog-overlay, .blk-picker-overlay, .seam-workplane-viewport';
-const MENUS = '.seam-context-menu, .context-menu, .workspace-terminal-menu, .wb-workbench-menu[open] > .wb-command-menu, .workspace-pane-picker[open] > .workspace-pane-menu, .wb-pane-picker-popover, .pane-git-popover, .rail-radar-popover:not([hidden]), .fp-menu, .fp-colfilter-pop, .notification-panel, .am-roster-popover:not([hidden]), #ms-server-popover:not([hidden]), .lp-view-popover:not([hidden]), .seam-edge-drawer.is-open, .sd-drawer.is-open:not(.is-pinned), .sd-drawer-backdrop.is-open';
+const MODALS = '[aria-modal="true"], dialog[open], .modal-overlay, .fp-overlay:not(.fp-dock), .fp-side-maximized, .blk-dialog-overlay, .blk-picker-overlay, #ms-window-matrix:not([hidden])';
+const MENUS = '.seam-context-menu:not([hidden]), .context-menu, .workspace-terminal-menu, .wb-workbench-menu[open] > .wb-command-menu, .workspace-pane-picker[open] > .workspace-pane-menu, .wb-pane-picker-popover, .pane-git-popover, .rail-radar-popover:not([hidden]), .fp-menu, .fp-colfilter-pop, .notification-panel, .am-roster-popover:not([hidden]), #ms-server-popover:not([hidden]), .lp-view-popover:not([hidden]), .seam-edge-drawer.is-open, .seam-rail-drawer.is-open, .rail-drawer.is-open, .tag-pop:not([hidden]), .sd-drawer.is-open:not(.is-pinned), .sd-drawer-backdrop.is-open';
 const OBSTRUCTIONS = [
-  MENUS, '.sd-drawer.is-open', '.blk-mode-float', '.blk-mode-max', '.blk-window-menu[open] > .blk-menu', '.fp-menu-scrim',
+  MENUS, '.sd-drawer.is-open', '.seam-batch-bar:not([hidden])', '.blk-mode-float', '.blk-mode-max', '.blk-window-menu[open] > .blk-menu', '.fp-menu-scrim',
   '.seam-takeover-card', '.seam-takeover-chip', '.seam-chromeless-bar', '.seam-junction', '.wb-window-message', '.pane-rename-input', '.wb-history-pill',
 ].join(', ');
 

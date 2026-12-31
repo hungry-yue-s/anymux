@@ -16,9 +16,15 @@ export function validateWindowTarget(value) {
   if (!plain(value) || !text(value.serverId) || !text(value.instanceId) || !/^\$\d+$/.test(value.sessionId) || !/^@\d+$/.test(value.windowId) || !validId(value.clientId)) return null;
   return Object.freeze(Object.fromEntries(['serverId', 'instanceId', 'sessionId', 'windowId', 'clientId'].map((key) => [key, value[key]])));
 }
+function normalizeStageMode(mode) {
+  if (mode === 'tile' || mode === 'cockpit') return mode;
+  if (mode === 'deck' || mode === 'ribbon' || mode === 'workplane') return 'cockpit';
+  return null;
+}
+
 function cleanStageView(raw) {
   if (!plain(raw)) return null;
-  const mode = ['tile', 'cockpit', 'deck', 'ribbon', 'workplane'].includes(raw.mode) ? raw.mode : null;
+  const mode = normalizeStageMode(raw.mode);
   if (!mode) return null;
   const cockpitLayout = ['right', 'left', 'both', 'edge'].includes(raw.cockpitLayout) ? raw.cockpitLayout : 'right';
   const ribbonWidthPct = [55, 68, 82].includes(Number(raw.ribbonWidthPct)) ? Number(raw.ribbonWidthPct) : 68;

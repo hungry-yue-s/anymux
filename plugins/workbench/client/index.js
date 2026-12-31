@@ -145,8 +145,12 @@ export function createWorkbench(global, options = {}) {
     }
     return selected;
   }
-  const VALID_STAGE_MODES = new Set(['tile', 'cockpit', 'deck', 'ribbon', 'workplane']);
-  const normalizeStageMode = (raw) => (VALID_STAGE_MODES.has(raw) ? raw : null);
+  const VALID_STAGE_MODES = new Set(['tile', 'cockpit']);
+  const normalizeStageMode = (raw) => {
+    if (raw === 'tile' || raw === 'cockpit') return raw;
+    if (raw === 'deck' || raw === 'ribbon' || raw === 'workplane') return 'cockpit';
+    return null;
+  };
   function syncSidebarStageMode(owner, st) {
     if (mounted !== owner) return;
     const mode = normalizeStageMode(st?.mode) || normalizeStageMode(owner?.session?.stageMode) || normalizeStageMode(store.get(owner?.viewId)?.stageView?.mode);
@@ -187,7 +191,7 @@ export function createWorkbench(global, options = {}) {
   const viewNow = () => mounted && store.get(mounted.viewId);
   function normalizeStageViewSnapshot(st) {
     if (!st || typeof st !== 'object') return null;
-    const mode = ['tile', 'cockpit', 'deck', 'ribbon', 'workplane'].includes(st.mode) ? st.mode : null;
+    const mode = normalizeStageMode(st.mode);
     if (!mode) return null;
     const stageGroups = Array.isArray(st.stageGroups) && st.stageGroups.length ? st.stageGroups : null;
     const activeStageGroupId = typeof st.activeStageGroupId === 'string' && st.activeStageGroupId ? st.activeStageGroupId : null;
@@ -536,7 +540,7 @@ export function createWorkbench(global, options = {}) {
       ? stageView.activeStageGroupId
       : null;
     return {
-      mode: ['tile', 'cockpit', 'deck', 'ribbon', 'workplane'].includes(stageView.mode) ? stageView.mode : 'tile',
+      mode: normalizeStageMode(stageView.mode) || 'tile',
       cockpitLayout: ['right', 'left', 'both', 'edge'].includes(stageView.cockpitLayout) ? stageView.cockpitLayout : 'right',
       ribbonWidthPct: [55, 68, 82].includes(Number(stageView.ribbonWidthPct)) ? Number(stageView.ribbonWidthPct) : 68,
       ...(cleanStageGroup ? { stageGroup: cleanStageGroup } : {}),
@@ -1389,7 +1393,7 @@ export function createWorkbench(global, options = {}) {
     owner.initialTargetPaneId = initialPaneId;
     owner.stageViewDirty = false;
     owner.session = new Session(global, { container: owner.terminal, target,
-      stageMode: savedStageView?.mode || 'tile',
+      stageMode: normalizeStageMode(savedStageView?.mode) || 'tile',
       cockpitLayout: savedStageView?.cockpitLayout || 'right',
       ribbonWidthPct: savedStageView?.ribbonWidthPct || 68,
       stageGroup: savedStageView?.stageGroup || null,
@@ -1435,7 +1439,7 @@ export function createWorkbench(global, options = {}) {
         if (meta?.persist && st && store.get(view.id)) {
           owner.stageViewDirty = true;
           const nextStageView = {
-            mode: ['tile', 'cockpit', 'deck', 'ribbon', 'workplane'].includes(st.mode) ? st.mode : 'tile',
+            mode: normalizeStageMode(st.mode) || 'tile',
             cockpitLayout: ['right', 'left', 'both', 'edge'].includes(st.cockpitLayout) ? st.cockpitLayout : 'right',
             ribbonWidthPct: [55, 68, 82].includes(Number(st.ribbonWidthPct)) ? Number(st.ribbonWidthPct) : 68,
             ...(st.stageGroup ? { stageGroup: st.stageGroup } : {}),
@@ -3082,8 +3086,8 @@ export function createWorkbench(global, options = {}) {
               root: cleanedGroup,
               activePaneId: resolvedPrimaryPaneId,
             });
-            const targetMode = (baseStageView?.mode === 'cockpit' || baseStageView?.mode === 'deck')
-              ? baseStageView.mode
+            const targetMode = normalizeStageMode(baseStageView?.mode) === 'cockpit'
+              ? 'cockpit'
               : 'cockpit';
             const nextTargetStageView = {
               mode: targetMode,

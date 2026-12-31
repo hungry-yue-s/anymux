@@ -1,4 +1,4 @@
-// Spatial Stage View Engine: 5 stage modes, 3-tier Spatial Zoom, and 60fps WAAPI FLIP transitions.
+// Spatial Stage View Engine: unified Workbench (tile + cockpit), Scheme 1 drag-drop, and 60fps WAAPI FLIP transitions.
 
 import {
   actionTargetFor,
@@ -9,30 +9,26 @@ import {
   parseInteractivePromptMeta,
   resolveWorkerSummary,
 } from './stage-card-model.js';
-import { collectStagePaneIds, computeDropZone, serializeStageGroup } from './stage-group.js';
+import {
+  collectStagePaneIds,
+  computeDropZone,
+  resolveStageDropTarget,
+  serializeStageGroup,
+} from './stage-group.js';
 
 export const STAGE_MODES = [
   ['tile', '平铺', '1'],
   ['cockpit', '驾驶舱', '2'],
-  ['deck', '纵深卡', '3'],
-  ['ribbon', '卷轴', '4'],
-  ['workplane', '画布', '5'],
 ];
 
 export const STAGE_MODE_LABELS = {
   tile: '平铺',
   cockpit: '驾驶舱',
-  deck: '纵深卡',
-  ribbon: '卷轴',
-  workplane: '画布',
 };
 
 export const STAGE_MODE_ICONS = {
   tile: '<svg class="wb-mode-thumb" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="18" height="15" rx="2.5"/><path d="M13.5 4.5v15M13.5 12H21"/></svg>',
   cockpit: '<svg class="wb-mode-thumb" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="12" height="15" rx="2.5"/><path d="M19.5 6v4.5M19.5 13.5V18"/></svg>',
-  deck: '<svg class="wb-mode-thumb" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7.5 4.5h9M5.25 7.5h13.5"/><rect x="3" y="10.5" width="18" height="9" rx="2.2"/></svg>',
-  ribbon: '<svg class="wb-mode-thumb" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="7.5" y="4.5" width="9" height="15" rx="2.2"/><path d="M3.75 7.5v9M20.25 7.5v9"/></svg>',
-  workplane: '<svg class="wb-mode-thumb" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4.5" width="7.5" height="6" rx="1.6"/><rect x="13.5" y="4.5" width="7.5" height="6" rx="1.6"/><rect x="8.25" y="13.5" width="7.5" height="6" rx="1.6"/><path d="M10.5 7.5h3M12 7.5v6"/></svg>',
 };
 
 export const STAGE_PRESET_ICONS = {
@@ -473,7 +469,7 @@ function dispatchStageInteractiveReply(win, serverId, payload) {
 
 function openStageHoverDetailCard(win, anchorEl, { serverId = '', paneId = '' } = {}) {
   if (!paneId || typeof win?.AppShell?.showAgentHoverCard !== 'function') return false;
-  const anchor = anchorEl?.closest?.('.seam-wing-card, .seam-deck-back, .seam-wp-sheet') || anchorEl;
+  const anchor = anchorEl?.closest?.('.seam-wing-card') || anchorEl;
   if (!anchor) return false;
   try {
     return Boolean(win.AppShell.showAgentHoverCard(anchor, {
@@ -559,7 +555,7 @@ function appendPaneInteractiveActions(doc, parent, {
 } = {}) {
   if (!paneId) return null;
   const win = doc.defaultView;
-  const hoverAnchor = anchorCard || parent?.closest?.('.seam-wing-card, .seam-deck-back, .seam-wp-sheet') || parent;
+  const hoverAnchor = anchorCard || parent?.closest?.('.seam-wing-card') || parent;
   const parsed = parseStageInteractivePrompt(win, interactivePrompt, {
     agentType,
     toolName,
@@ -845,7 +841,7 @@ export function captureFlipRects(root, { reducedMotion = false } = {}) {
       }
     }
   });
-  root.querySelectorAll('.seam-wing-group-wrap[data-flip-role], .seam-deck-back[data-flip-role]').forEach((card) => {
+  root.querySelectorAll('.seam-wing-group-wrap[data-flip-role]').forEach((card) => {
     const r = card.getBoundingClientRect?.();
     if (!r || r.width <= 0 || r.height <= 0) return;
     const role = card.dataset.flipRole || '';
@@ -912,7 +908,7 @@ export function flushActiveFlipAnimations(root, { keepTransitioning = false } = 
 
 export function captureOutgoingStageGhost(root, { reducedMotion = false, nativeMode = false, nativeTransitions = false, getPaneLines = null, preserveRealStage = false } = {}) {
   if (!root || reducedMotion || (nativeMode && !nativeTransitions)) return null;
-  const stageEl = root.querySelector?.('.seam-cockpit-stage, .seam-deck-front');
+  const stageEl = root.querySelector?.('.seam-cockpit-stage');
   if (!stageEl) return null;
   const r = stageEl.getBoundingClientRect?.();
   if (!r || r.width <= 0 || r.height <= 0) return null;
@@ -980,7 +976,7 @@ export function captureOutgoingStageGhost(root, { reducedMotion = false, nativeM
 
   return {
     ghostEl,
-    mode: stageEl.classList.contains('seam-deck-front') ? 'deck' : 'cockpit',
+    mode: 'cockpit',
     stagePaneIds,
     primaryPaneId,
     rect: { left: r.left, top: r.top, width: r.width, height: r.height, cx: r.left + r.width / 2, cy: r.top + r.height / 2 },
@@ -1004,7 +1000,6 @@ function isWebKitEngine(win) {
 }
 
 function resolveStageRoleVector(root, stageEl, prev, next, { nativeMode = false } = {}) {
-  const isDeckStage = Boolean(stageEl?.classList?.contains('seam-deck-front'));
   const cxDiff = prev
     ? (prev.left + prev.width / 2) - (next.left + next.width / 2)
     : (root.querySelector?.('.seam-cockpit-layout.wing-left') ? -560 : 560);
@@ -1023,7 +1018,7 @@ function resolveStageRoleVector(root, stageEl, prev, next, { nativeMode = false 
       kind: 'wing',
     };
   }
-  if (prev?.role === 'deck-back' || (!prev && isDeckStage)) {
+  if (prev?.role === 'deck-back') {
     return {
       tx: 0,
       ty: prev ? clampVal(prev.top - next.top, -100, -48) : -72,
@@ -1057,12 +1052,8 @@ function resolveStageRoleVector(root, stageEl, prev, next, { nativeMode = false 
 }
 
 function resolveOutgoingStageVector(root, stageEl, outgoingGhost, { nativeMode = false } = {}) {
-  const isDeck = outgoingGhost.mode === 'deck' || Boolean(stageEl?.classList?.contains('seam-deck-front'));
-  if (isDeck) {
-    return { tx: 0, ty: -72, scale: 0.92, opacity: 0, tilt: 0, duration: nativeMode ? 300 : 200, isDeck: true };
-  }
   const destEl = outgoingGhost.primaryPaneId
-    ? (root.querySelector?.('.seam-cockpit-wing [data-flip-id="seam-pane-' + outgoingGhost.primaryPaneId + '"], .seam-cockpit-wing [data-pane-id="' + outgoingGhost.primaryPaneId + '"], .seam-deck-back[data-flip-id="seam-pane-' + outgoingGhost.primaryPaneId + '"]')
+    ? (root.querySelector?.('.seam-cockpit-wing [data-flip-id="seam-pane-' + outgoingGhost.primaryPaneId + '"], .seam-cockpit-wing [data-pane-id="' + outgoingGhost.primaryPaneId + '"]')
       || [...(root.querySelectorAll?.('[data-flip-id="seam-pane-' + outgoingGhost.primaryPaneId + '"]') || [])].find((n) => !n.closest?.('.seam-stage-ghost')))
     : null;
   const dr = destEl?.getBoundingClientRect?.();
@@ -1086,7 +1077,7 @@ function resolveOutgoingStageVector(root, stageEl, outgoingGhost, { nativeMode =
 
 export function computeNativeStageTransition(root, beforeMap, { reducedMotion = false, nativeTransitions = false, outgoingGhost = null } = {}) {
   if (!root || reducedMotion || !nativeTransitions || !beforeMap || !beforeMap.size) return null;
-  const stageEl = root.querySelector?.('.seam-cockpit-stage, .seam-deck-front');
+  const stageEl = root.querySelector?.('.seam-cockpit-stage');
   if (!stageEl) return null;
   const stageRect = stageEl.getBoundingClientRect?.();
   if (!stageRect || stageRect.width <= 0 || stageRect.height <= 0) return null;
@@ -1222,7 +1213,7 @@ export function playFlip(root, beforeMap, { reducedMotion = false, activePaneId 
     }
   };
 
-  const stageEl = root.querySelector?.('.seam-cockpit-stage, .seam-deck-front');
+  const stageEl = root.querySelector?.('.seam-cockpit-stage');
   const hasGhostPlan = Boolean(!skipNativeDom && outgoingGhost?.ghostEl && stageEl);
   let ghostNewStageIds = null;
   let ghostDisjoint = false;
@@ -2004,7 +1995,7 @@ function createSplitActions(doc, onSplit, placeMode, onClose = null) {
   return splits;
 }
 
-function bindPaneCardSelection(card, paneId, onSelect, onSplitIn) {
+function bindPaneCardSelection(card, paneId, onSelect, onSplitIn, onToggleSelect = null) {
   card.setAttribute('role', 'button');
   card.tabIndex = 0;
   card.addEventListener('keydown', (event) => {
@@ -2016,6 +2007,10 @@ function bindPaneCardSelection(card, paneId, onSelect, onSplitIn) {
   card.addEventListener('click', (event) => {
     if (event.target.closest('button')) return;
     event.stopPropagation();
+    if (onToggleSelect && (event.metaKey || event.ctrlKey)) {
+      onToggleSelect(paneId, { paneIds: [paneId], additive: true });
+      return;
+    }
     if (onSplitIn && event.altKey) onSplitIn(paneId, 'right');
     else if (onSplitIn && event.shiftKey) onSplitIn(paneId, 'bottom');
     else onSelect?.(paneId);
@@ -2093,6 +2088,8 @@ function bindCardMicroDrag(card, { onMicroClick = null, onDragStart, onDragEnd =
         time: Date.now(),
         altKey: Boolean(event.altKey),
         shiftKey: Boolean(event.shiftKey),
+        metaKey: Boolean(event.metaKey),
+        ctrlKey: Boolean(event.ctrlKey),
         memberRow: event.target?.closest?.('.seam-group-member-row') || null,
       };
     });
@@ -2307,7 +2304,22 @@ function appendStageActionBadge(doc, container, { verb = '', target = '', waitin
   return targetEl;
 }
 
-export function createWingCard(doc, entry, { status, cardModel, onSelect, onSplitIn, onOpenUrl, onClosePane, enableDrag = false, isActive = false, getDragPayload = null } = {}) {
+function createCardSelectCheck(doc, label, onToggle) {
+  const btn = doc.createElement('button');
+  btn.type = 'button';
+  btn.className = 'seam-card-check';
+  btn.setAttribute('aria-label', label);
+  btn.setAttribute('aria-pressed', 'false');
+  btn.innerHTML = '<svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="2.5 6.2 5 8.7 9.5 3.5"/></svg>';
+  btn.addEventListener('click', (event) => {
+    event.preventDefault();
+    event.stopPropagation();
+    onToggle?.();
+  });
+  return btn;
+}
+
+export function createWingCard(doc, entry, { status, cardModel, onSelect, onSplitIn, onOpenUrl, onClosePane, onToggleSelect = null, isSelected = false, enableDrag = false, isActive = false, getDragPayload = null } = {}) {
   const model = cardModel || buildPaneCardModel(entry, { status });
   status = normalizeStageStatus(status ?? model.status);
   const interactiveKind = status === 'needs_you' ? (model.interactiveKind || '') : '';
@@ -2315,6 +2327,7 @@ export function createWingCard(doc, entry, { status, cardModel, onSelect, onSpli
   const card = doc.createElement('div');
   card.className = 'seam-wing-card'
     + (isActive ? ' is-active' : '')
+    + (isSelected ? ' is-selected' : '')
     + (model.compact ? ' is-compact' : '')
     + (status === 'needs_you' ? ' is-needs-you' : '')
     + (isQuestion ? ' is-question' : '')
@@ -2331,13 +2344,13 @@ export function createWingCard(doc, entry, { status, cardModel, onSelect, onSpli
 
   const head = doc.createElement('div');
   head.className = 'seam-wing-head';
-  const idx = doc.createElement('span');
-  idx.className = 'seam-wing-num';
-  idx.textContent = '#' + (model.index + 1);
+  const checkBtn = createCardSelectCheck(doc, '选择窗格', () => onToggleSelect?.(entry.paneId, { paneIds: [entry.paneId], additive: true }));
+  if (isSelected) checkBtn.setAttribute('aria-pressed', 'true');
   const title = doc.createElement('span');
   title.className = 'seam-wing-title';
   title.textContent = model.title;
   head.append(
+    checkBtn,
     createStagePaneIcon(doc, {
       status,
       interactiveKind,
@@ -2346,7 +2359,6 @@ export function createWingCard(doc, entry, { status, cardModel, onSelect, onSpli
       updatedAt: model.updatedAt,
       iconSvg: model.iconSvg,
     }),
-    idx,
     title,
   );
   if (model.openUrl && onOpenUrl) {
@@ -2442,11 +2454,15 @@ export function createWingCard(doc, entry, { status, cardModel, onSelect, onSpli
       onJump: onSelect ? () => onSelect(entry.paneId) : null,
     });
   }
-  bindPaneCardSelection(card, entry.paneId, onSelect, effectiveSplitIn);
+  bindPaneCardSelection(card, entry.paneId, onSelect, effectiveSplitIn, onToggleSelect);
   if (enableDrag) {
     enablePaneDrag(card, entry.paneId, {
       getPayload: getDragPayload,
       onMicroClick: (p) => {
+        if (onToggleSelect && (p.metaKey || p.ctrlKey)) {
+          onToggleSelect(entry.paneId, { paneIds: [entry.paneId], additive: true });
+          return;
+        }
         if (effectiveSplitIn && p.altKey) effectiveSplitIn(entry.paneId, 'right');
         else if (effectiveSplitIn && p.shiftKey) effectiveSplitIn(entry.paneId, 'bottom');
         else onSelect?.(entry.paneId);
@@ -2670,7 +2686,7 @@ function createTeamWingCard(doc, worker, { gates = [], onTeamAction, onSelect, t
   title.className = 'seam-wing-title';
   title.textContent = worker.name || worker.id;
   const wt = doc.createElement('span');
-  wt.className = 'seam-wing-num seam-wing-worktree';
+  wt.className = 'seam-wing-worktree';
   wt.textContent = shortWorktreeBadge(worker.worktree_path);
   wt.title = [worker.worktree_path, worker.branch].filter(Boolean).join(' · ');
 
@@ -2766,7 +2782,7 @@ function resolveCardTeam({ doc, activeEntry, teamWorkers, pendingGates, onTeamAc
   };
 }
 
-function bindGroupCardSelection(card, groupModel, { onSelectGroup, onSelect, onSplitIn } = {}) {
+function bindGroupCardSelection(card, groupModel, { onSelectGroup, onSelect, onSplitIn, onToggleSelect = null, realPaneIds = [] } = {}) {
   const triggerSelect = () => {
     if (typeof onSelectGroup === 'function') onSelectGroup(groupModel.groupId);
     else if (groupModel.primaryPaneId) onSelect?.(groupModel.primaryPaneId);
@@ -2782,6 +2798,10 @@ function bindGroupCardSelection(card, groupModel, { onSelectGroup, onSelect, onS
   card.addEventListener('click', (event) => {
     if (event.target.closest('button, .seam-group-member-row')) return;
     event.stopPropagation();
+    if (onToggleSelect && (event.metaKey || event.ctrlKey) && realPaneIds.length) {
+      onToggleSelect(realPaneIds[0], { paneIds: realPaneIds, groupId: groupModel.groupId, additive: true });
+      return;
+    }
     if (groupModel.isImplicit && onSplitIn && groupModel.primaryPaneId) {
       if (event.altKey) {
         onSplitIn(groupModel.primaryPaneId, 'right');
@@ -2794,36 +2814,6 @@ function bindGroupCardSelection(card, groupModel, { onSelectGroup, onSelect, onS
     }
     triggerSelect();
   });
-}
-
-export function createGroupMinimapSvg(doc, groupModel) {
-  const ns = 'http://www.w3.org/2000/svg';
-  const svg = doc.createElementNS(ns, 'svg');
-  svg.setAttribute('class', 'seam-group-minimap');
-  svg.setAttribute('viewBox', '0 0 24 16');
-  svg.setAttribute('aria-hidden', 'true');
-  const rects = Array.isArray(groupModel?.minimapRects) ? groupModel.minimapRects : [];
-  for (const r of rects) {
-    const rect = doc.createElementNS(ns, 'rect');
-    const cellStatus = r.isQuestion ? 'question' : (r.status || 'idle');
-    rect.setAttribute('class', 'seam-minimap-cell is-' + cellStatus);
-    rect.setAttribute('x', Number(r.x || 0).toFixed(2));
-    rect.setAttribute('y', Number(r.y || 0).toFixed(2));
-    rect.setAttribute('width', Number(r.width || 2).toFixed(2));
-    rect.setAttribute('height', Number(r.height || 2).toFixed(2));
-    rect.setAttribute('rx', '2');
-    svg.append(rect);
-  }
-  if (rects.length === 1 && groupModel?.hasBackgroundSubagents) {
-    const dot = doc.createElementNS(ns, 'circle');
-    const dotStatus = groupModel?.hasQuestion ? 'question' : (groupModel.status || 'idle');
-    dot.setAttribute('class', 'seam-minimap-team-dot is-' + dotStatus);
-    dot.setAttribute('cx', '19.5');
-    dot.setAttribute('cy', '11.5');
-    dot.setAttribute('r', '2.4');
-    svg.append(dot);
-  }
-  return svg;
 }
 
 function selectGroupAttentionMember(groupModel) {
@@ -2939,6 +2929,8 @@ export function createGroupWingCard(doc, groupModel, {
   onSplitIn,
   onClosePane,
   onTeamAction,
+  onToggleSelect = null,
+  selectedPaneIds = null,
   enableDrag = false,
   isActive = false,
   activePaneId = null,
@@ -2947,10 +2939,20 @@ export function createGroupWingCard(doc, groupModel, {
   dragGroupId = null,
   getDragPayload = null,
 } = {}) {
+  const realPaneIds = collectRealGroupPaneIds(groupModel, stageGroup, paneIds);
+  const selSet = selectedPaneIds instanceof Set
+    ? selectedPaneIds
+    : (Array.isArray(selectedPaneIds) ? new Set(selectedPaneIds) : null);
+  const groupSelected = Boolean(selSet && realPaneIds.length && realPaneIds.every((id) => selSet.has(id)));
   const wrap = doc.createElement('div');
-  wrap.className = 'seam-wing-group-wrap' + (isActive ? ' is-active' : '');
+  wrap.className = 'seam-wing-group-wrap'
+    + (isActive ? ' is-active' : '')
+    + (groupSelected ? ' is-selected' : '');
   wrap.dataset.groupId = groupModel.groupId;
   wrap.dataset.status = groupModel.status;
+  if (!groupModel.isImplicit) {
+    wrap.dataset.stack = (realPaneIds.length >= 3 || groupModel.memberCount >= 3) ? '3' : '2';
+  }
   wrap.dataset.flipId = groupModel.isImplicit && groupModel.primaryPaneId
     ? ('seam-pane-' + groupModel.primaryPaneId)
     : ('seam-group-' + groupModel.groupId);
@@ -2963,7 +2965,8 @@ export function createGroupWingCard(doc, groupModel, {
   const card = doc.createElement('div');
   card.className = 'seam-wing-card is-pane-group'
     + (isActive ? ' is-active' : '')
-    + (groupModel.isImplicit ? ' is-implicit-group' : '')
+    + (groupSelected ? ' is-selected' : '')
+    + (groupModel.isImplicit ? ' is-implicit-group' : ' is-explicit-group')
     + (groupModel.hasTeam ? ' is-team' : '')
     + (groupModel.hasNeedsYou ? ' is-needs-you' : '')
     + (groupIsQuestion ? ' is-question' : '')
@@ -2972,6 +2975,7 @@ export function createGroupWingCard(doc, groupModel, {
     + (groupModel.staleDone ? ' is-stale-done' : '');
   card.dataset.groupId = groupModel.groupId;
   card.dataset.status = groupModel.status;
+  card.dataset.paneIds = realPaneIds.join(',');
   if (groupModel.interactiveKind) card.dataset.interactiveKind = groupModel.interactiveKind;
   if (groupModel.isImplicit && groupModel.primaryPaneId) {
     card.dataset.paneId = groupModel.primaryPaneId;
@@ -2983,10 +2987,27 @@ export function createGroupWingCard(doc, groupModel, {
 
   const head = doc.createElement('div');
   head.className = 'seam-wing-head';
+  const checkBtn = createCardSelectCheck(doc, '选择窗格组', () => {
+    if (realPaneIds.length) {
+      onToggleSelect?.(realPaneIds[0], { paneIds: realPaneIds, groupId: groupModel.groupId, additive: true });
+    }
+  });
+  if (groupSelected) checkBtn.setAttribute('aria-pressed', 'true');
   const title = doc.createElement('span');
   title.className = 'seam-wing-title';
   title.textContent = groupModel.title;
-  head.append(createGroupMinimapSvg(doc, groupModel), title);
+  head.append(
+    checkBtn,
+    createStagePaneIcon(doc, {
+      status: groupModel.status,
+      interactiveKind: groupModel.interactiveKind,
+      unread: groupModel.hasUnreadDone || groupModel.hasUnreadInterrupted,
+      staleDone: groupModel.staleDone,
+      updatedAt: groupModel.updatedAt,
+      size: 'sm',
+    }),
+    title,
+  );
 
   if (groupModel.canDissolve && onDissolveGroup) {
     const splits = doc.createElement('span');
@@ -3024,9 +3045,11 @@ export function createGroupWingCard(doc, groupModel, {
   for (const member of (groupModel.visibleMembers || [])) {
     const isActiveMember = Boolean(isActive && activePaneId && member.paneId === activePaneId);
     const memberIsQuestion = Boolean(member.isQuestion || (member.status === 'needs_you' && isQuestionInteractiveKind(member.interactiveKind)));
+    const isMemberSelected = Boolean(selSet && member.paneId && !member.isSubagent && selSet.has(member.paneId));
     const row = doc.createElement('div');
     row.className = 'seam-group-member-row'
       + (isActiveMember ? ' is-active' : '')
+      + (isMemberSelected ? ' is-selected' : '')
       + (member.isSubagent && !member.unparented ? ' is-subagent' : '')
       + (member.status === 'needs_you' || member.needsAttention ? ' is-needs-you' : '')
       + (memberIsQuestion ? ' is-question' : '')
@@ -3048,6 +3071,10 @@ export function createGroupWingCard(doc, groupModel, {
     row.addEventListener('click', (event) => {
       if (event.target.closest('button')) return;
       event.stopPropagation();
+      if (onToggleSelect && (event.metaKey || event.ctrlKey) && member.paneId && !member.isSubagent) {
+        onToggleSelect(member.paneId, { paneIds: [member.paneId], additive: true });
+        return;
+      }
       triggerMember();
     });
     row.addEventListener('keydown', (event) => {
@@ -3153,8 +3180,7 @@ export function createGroupWingCard(doc, groupModel, {
     });
   }
 
-  bindGroupCardSelection(card, groupModel, { onSelectGroup, onSelect, onSplitIn: isActive ? null : onSplitIn });
-  const realPaneIds = collectRealGroupPaneIds(groupModel, stageGroup, paneIds);
+  bindGroupCardSelection(card, groupModel, { onSelectGroup, onSelect, onSplitIn: isActive ? null : onSplitIn, onToggleSelect, realPaneIds });
   const dragPrimaryPaneId = (groupModel.primaryPaneId && realPaneIds.includes(groupModel.primaryPaneId))
     ? groupModel.primaryPaneId
     : (realPaneIds[0] || '');
@@ -3175,6 +3201,16 @@ export function createGroupWingCard(doc, groupModel, {
         };
       },
       onMicroClick: (p) => {
+        if (onToggleSelect && (p.metaKey || p.ctrlKey)) {
+          if (p.memberRow && p.memberRow.isConnected && !p.memberRow.classList.contains('is-subagent') && p.memberRow.dataset.paneId) {
+            onToggleSelect(p.memberRow.dataset.paneId, { paneIds: [p.memberRow.dataset.paneId], additive: true });
+            return;
+          }
+          if (realPaneIds.length) {
+            onToggleSelect(realPaneIds[0], { paneIds: realPaneIds, groupId: groupModel.groupId, additive: true });
+            return;
+          }
+        }
         if (p.memberRow && p.memberRow.isConnected) {
           p.memberRow.click();
           return;
@@ -3286,7 +3322,23 @@ function buildWingCardSignature(entry, { model, status, isActive, enableDrag, ha
 }
 
 function buildWingItemNodes(container, items, options) {
-  const { doc, getStatus, getCardModel, onSelect, onSelectGroup, onSelectGroupMember, onDissolveGroup, onSplitIn, onOpenUrl, onClosePane, onDropOnStage, onTeamAction, dragContext = null } = options;
+  const {
+    doc,
+    getStatus,
+    getCardModel,
+    onSelect,
+    onSelectGroup,
+    onSelectGroupMember,
+    onDissolveGroup,
+    onSplitIn,
+    onOpenUrl,
+    onClosePane,
+    onDropOnStage,
+    onTeamAction,
+    onToggleSelect,
+    selectedPaneIds = null,
+    dragContext = null,
+  } = options;
   const canDrag = dragContext ? (dragContext.canMovePane !== false) : Boolean(onDropOnStage);
   let cache = wingCardCache.get(container);
   if (!cache) {
@@ -3306,6 +3358,8 @@ function buildWingItemNodes(container, items, options) {
         onSplitIn,
         onClosePane,
         onTeamAction,
+        onToggleSelect,
+        selectedPaneIds,
         enableDrag: canDrag,
         isActive,
         activePaneId: item.activePaneId || null,
@@ -3340,12 +3394,13 @@ function buildWingItemNodes(container, items, options) {
       cached.handlers.onSplitIn = onSplitIn;
       cached.handlers.onOpenUrl = onOpenUrl;
       cached.handlers.onClosePane = onClosePane;
+      cached.handlers.onToggleSelect = onToggleSelect;
       cached.handlers.dragContext = dragContext;
       usedKeys.add(key);
       nodes.push(cached.el);
       return;
     }
-    const handlers = { onSelect, onSplitIn, onOpenUrl, onClosePane, dragContext };
+    const handlers = { onSelect, onSplitIn, onOpenUrl, onClosePane, onToggleSelect, dragContext };
     const card = createWingCard(doc, entry, {
       status,
       cardModel: model,
@@ -3353,6 +3408,8 @@ function buildWingItemNodes(container, items, options) {
       onSplitIn: onSplitIn ? (pid, dir) => handlers.onSplitIn?.(pid, dir) : null,
       onOpenUrl: onOpenUrl ? (url) => handlers.onOpenUrl?.(url) : null,
       onClosePane: onClosePane ? (pid) => handlers.onClosePane?.(pid) : null,
+      onToggleSelect: (pid, meta) => handlers.onToggleSelect?.(pid, meta),
+      isSelected: Boolean(selectedPaneIds?.has?.(entry.paneId)),
       enableDrag,
       isActive,
       getDragPayload: () => handlers.dragContext,
@@ -3427,17 +3484,8 @@ function appendWingContents(wing, items, { workers, gates, onTeamAction }, optio
 }
 
 const cockpitViews = new WeakMap();
-const deckViews = new WeakMap();
-const ribbonViews = new WeakMap();
-const workplaneDrags = new WeakMap();
 
-export function cancelWorkplaneDrag(host) {
-  const cleanup = workplaneDrags.get(host);
-  if (typeof cleanup === 'function') {
-    workplaneDrags.delete(host);
-    cleanup();
-  }
-}
+export function cancelWorkplaneDrag() {}
 
 function mountStageContent(stage, { activeEntry, stageNode, renderStageNode }) {
   const active = activeEntry.el;
@@ -3531,56 +3579,201 @@ function readTeamWorkerDrag(transfer, win = null, workers = null) {
 }
 
 function bindStageDrop(stage, view) {
-  let overlay = null;
+  let bpLayer = null;
+  let prevTarget = null;
+  const bpSlots = new Map();
+
   const clear = () => {
-    overlay?.remove();
-    overlay = null;
+    prevTarget = null;
+    bpSlots.clear();
+    bpLayer?.remove();
+    bpLayer = null;
   };
-  const showOverlay = ({ rect, railHeight, sideRatio, zone }, dropKind = null) => {
-    if (!overlay) {
-      overlay = stage.ownerDocument.createElement('div');
-      overlay.className = 'seam-stage-drop-overlay';
-      overlay.setAttribute('aria-hidden', 'true');
+
+  const resolveLeafRects = () => {
+    const out = [];
+    for (const pane of stage.querySelectorAll('.seam-pane[data-pane-id]')) {
+      if (pane.closest('.seam-stage-ghost-pane')) continue;
+      const pid = pane.dataset.paneId;
+      if (!pid) continue;
+      const rect = pane.getBoundingClientRect();
+      if (!(rect.width > 0 && rect.height > 0)) continue;
+      const railHeight = pane.querySelector('.seam-rail')?.getBoundingClientRect().height || 0;
+      const title = pane.querySelector('.pane-title')?.textContent?.trim() || pid;
+      out.push({ paneId: pid, el: pane, rect, railHeight, title });
     }
-    if (overlay.parentNode !== stage) stage.append(overlay);
-    const stageRect = stage.getBoundingClientRect();
-    overlay.dataset.zone = zone;
-    if (dropKind) overlay.dataset.dropKind = dropKind;
-    else delete overlay.dataset.dropKind;
-    overlay.style.setProperty('--seam-drop-side', (sideRatio * 100) + '%');
-    Object.assign(overlay.style, {
-      left: (rect.left - stageRect.left) + 'px',
-      top: (rect.top - stageRect.top + railHeight) + 'px',
-      width: rect.width + 'px',
-      height: (rect.height - railHeight) + 'px',
+    if (!out.length && view.options?.activeEntry?.paneId) {
+      const rect = stage.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const pid = view.options.activeEntry.paneId;
+        const railHeight = stage.querySelector('.seam-rail')?.getBoundingClientRect().height || 0;
+        out.push({
+          paneId: pid,
+          el: stage,
+          rect,
+          railHeight,
+          title: paneDisplayLabel(view.options.activeEntry) || pid,
+        });
+      }
+    }
+    return out;
+  };
+
+  const upsertBpSlot = (key, box, { title = '', incoming = false, replace = false } = {}) => {
+    const doc = stage.ownerDocument;
+    let slot = bpSlots.get(key);
+    if (!slot) {
+      slot = doc.createElement('div');
+      slot.className = 'seam-bp-slot';
+      const lbl = doc.createElement('span');
+      lbl.className = 'seam-bp-label';
+      slot.append(lbl);
+      bpLayer.append(slot);
+      bpSlots.set(key, slot);
+    }
+    slot.classList.toggle('is-incoming', Boolean(incoming));
+    slot.classList.toggle('is-replace', Boolean(replace));
+    const lbl = slot.firstElementChild;
+    if (lbl && lbl.textContent !== title) lbl.textContent = title;
+    Object.assign(slot.style, {
+      left: Math.round(box.left) + 'px',
+      top: Math.round(box.top) + 'px',
+      width: Math.max(24, Math.round(box.width)) + 'px',
+      height: Math.max(24, Math.round(box.height)) + 'px',
     });
   };
+
+  const showBlueprint = (stageRect, leafRects, targetInfo, incomingTitle, dropKind = null) => {
+    const doc = stage.ownerDocument;
+    if (!bpLayer) {
+      bpLayer = doc.createElement('div');
+      bpLayer.className = 'seam-bp-layer seam-stage-drop-overlay';
+      bpLayer.setAttribute('aria-hidden', 'true');
+    }
+    if (bpLayer.parentNode !== stage) stage.append(bpLayer);
+    bpLayer.dataset.zone = targetInfo.zone;
+    bpLayer.dataset.scope = targetInfo.scope;
+    bpLayer.dataset.targetPaneId = targetInfo.targetPaneId || '';
+    if (dropKind) bpLayer.dataset.dropKind = dropKind;
+    else delete bpLayer.dataset.dropKind;
+
+    const w = Math.max(1, stageRect.width);
+    const h = Math.max(1, stageRect.height);
+    const rel = (r) => ({
+      left: r.left - stageRect.left,
+      top: r.top - stageRect.top,
+      width: r.width,
+      height: r.height,
+    });
+    const wantedKeys = new Set(['incoming']);
+
+    if (targetInfo.scope === 'root') {
+      const zone = targetInfo.zone;
+      let incBox;
+      const scaleExisting = (box) => {
+        if (zone === 'left') return { left: w * 0.5 + box.left * 0.5, top: box.top, width: box.width * 0.5, height: box.height };
+        if (zone === 'right') return { left: box.left * 0.5, top: box.top, width: box.width * 0.5, height: box.height };
+        if (zone === 'top') return { left: box.left, top: h * 0.5 + box.top * 0.5, width: box.width, height: box.height * 0.5 };
+        return { left: box.left, top: box.top * 0.5, width: box.width, height: box.height * 0.5 };
+      };
+      if (zone === 'left') incBox = { left: 0, top: 0, width: w * 0.5, height: h };
+      else if (zone === 'right') incBox = { left: w * 0.5, top: 0, width: w * 0.5, height: h };
+      else if (zone === 'top') incBox = { left: 0, top: 0, width: w, height: h * 0.5 };
+      else incBox = { left: 0, top: h * 0.5, width: w, height: h * 0.5 };
+      for (const leaf of leafRects) {
+        const key = 'leaf:' + leaf.paneId;
+        wantedKeys.add(key);
+        upsertBpSlot(key, scaleExisting(rel(leaf.rect)), { title: leaf.title });
+      }
+      upsertBpSlot('incoming', incBox, { title: incomingTitle, incoming: true });
+    } else {
+      const targetLeaf = leafRects.find((item) => item.paneId === targetInfo.targetPaneId) || leafRects[0];
+      const base = targetLeaf ? rel(targetLeaf.rect) : { left: 0, top: 0, width: w, height: h };
+      const zone = targetInfo.zone;
+      for (const leaf of leafRects) {
+        if (leaf === targetLeaf) continue;
+        const key = 'leaf:' + leaf.paneId;
+        wantedKeys.add(key);
+        upsertBpSlot(key, rel(leaf.rect), { title: leaf.title });
+      }
+      if (zone === 'center') {
+        upsertBpSlot('incoming', base, { title: incomingTitle, incoming: true, replace: true });
+      } else {
+        let keepBox;
+        let incBox;
+        if (zone === 'left') {
+          incBox = { left: base.left, top: base.top, width: base.width * 0.5, height: base.height };
+          keepBox = { left: base.left + base.width * 0.5, top: base.top, width: base.width * 0.5, height: base.height };
+        } else if (zone === 'right') {
+          keepBox = { left: base.left, top: base.top, width: base.width * 0.5, height: base.height };
+          incBox = { left: base.left + base.width * 0.5, top: base.top, width: base.width * 0.5, height: base.height };
+        } else if (zone === 'top') {
+          incBox = { left: base.left, top: base.top, width: base.width, height: base.height * 0.5 };
+          keepBox = { left: base.left, top: base.top + base.height * 0.5, width: base.width, height: base.height * 0.5 };
+        } else {
+          keepBox = { left: base.left, top: base.top, width: base.width, height: base.height * 0.5 };
+          incBox = { left: base.left, top: base.top + base.height * 0.5, width: base.width, height: base.height * 0.5 };
+        }
+        if (targetLeaf) {
+          const key = 'leaf:' + targetLeaf.paneId;
+          wantedKeys.add(key);
+          upsertBpSlot(key, keepBox, { title: targetLeaf.title });
+        }
+        upsertBpSlot('incoming', incBox, { title: incomingTitle, incoming: true });
+      }
+    }
+    for (const [key, node] of bpSlots.entries()) {
+      if (!wantedKeys.has(key)) {
+        node.remove();
+        bpSlots.delete(key);
+      }
+    }
+  };
+
   const resolveTeamState = () => (view.options?.activeEntry
     ? resolveCardTeam(view.options)
     : { workers: view.options?.teamWorkers || [], gates: view.options?.pendingGates || [], onTeamAction: view.options?.onTeamAction });
-  const targetAt = (event) => {
-    const { activeEntry, stageNode } = view.options;
-    const pane = event.target.closest?.('.seam-pane[data-pane-id]');
-    const target = pane && stage.contains(pane) ? pane : stage;
-    const rect = target.getBoundingClientRect();
-    const railHeight = target.querySelector('.seam-rail')?.getBoundingClientRect().height || 0;
-    const sideRatio = stage.classList.contains('seam-cockpit-stage') && stageNode?.type !== 'split' ? 1 / 3 : 0.2;
-    const zone = computeDropZone(rect, event.clientX, event.clientY, { railHeight, sideRatio });
-    return { rect, railHeight, sideRatio, zone, targetPaneId: target.dataset.paneId || activeEntry.paneId };
+
+  const resolveIncomingTitle = (paneId, paneIds = [], fallback = '') => {
+    if (Array.isArray(paneIds) && paneIds.length >= 2) return fallback || ('窗格组 (' + paneIds.length + ')');
+    const card = paneId ? view.layout?.querySelector?.(`.seam-wing-card[data-pane-id="${paneId}"] .seam-wing-title`) : null;
+    if (card?.textContent?.trim()) return card.textContent.trim();
+    const onStage = paneId ? stage.querySelector(`.seam-pane[data-pane-id="${paneId}"] .pane-title`) : null;
+    return onStage?.textContent?.trim() || fallback || paneId || '新窗格';
   };
+
+  const targetAt = (event, sourcePaneIds = []) => {
+    const stageRect = stage.getBoundingClientRect();
+    const leafRects = resolveLeafRects();
+    const targetInfo = resolveStageDropTarget({
+      stageRect,
+      leafRects,
+      clientX: event.clientX,
+      clientY: event.clientY,
+      sourcePaneIds,
+      prevTarget,
+      railHeight: leafRects[0]?.railHeight || 0,
+      edgeRatio: 0.32,
+      hysteresis: 0.035,
+    });
+    return { stageRect, leafRects, targetInfo };
+  };
+
   stage.addEventListener('dragover', (event) => {
     const transfer = event.dataTransfer;
     const win = stage.ownerDocument?.defaultView;
     const dockDrag = readDockDrag(transfer, win);
     if (dockDrag && view.options.onDropDockTab && transfer) {
-      const targetInfo = targetAt(event);
-      if (!targetInfo.zone || !targetInfo.targetPaneId) {
+      const { stageRect, leafRects, targetInfo } = targetAt(event, []);
+      if (!targetInfo?.zone) {
         clear();
         return;
       }
+      prevTarget = targetInfo;
       event.preventDefault();
       transfer.dropEffect = 'move';
-      showOverlay(targetInfo, 'dock-tab');
+      const label = dockDrag.label || dockDrag.path || '文档标签';
+      showBlueprint(stageRect, leafRects, targetInfo, label, 'dock-tab');
       return;
     }
     const dragContext = view.options.dragContext || null;
@@ -3593,15 +3786,16 @@ function bindStageDrop(stage, view) {
         clear();
         return;
       }
-      const targetInfo = targetAt(event);
-      if (!targetInfo.zone || !targetInfo.targetPaneId
-        || (teamDrag?.paneId && teamDrag.paneId === targetInfo.targetPaneId)) {
+      const srcIds = teamDrag?.paneId ? [teamDrag.paneId] : [];
+      const { stageRect, leafRects, targetInfo } = targetAt(event, srcIds);
+      if (!targetInfo?.zone || (targetInfo.scope === 'leaf' && teamDrag?.paneId && teamDrag.paneId === targetInfo.targetPaneId)) {
         clear();
         return;
       }
+      prevTarget = targetInfo;
       event.preventDefault();
       transfer.dropEffect = 'move';
-      showOverlay(targetInfo);
+      showBlueprint(stageRect, leafRects, targetInfo, teamDrag?.worker?.name || teamDrag?.workerId || '子代理');
       return;
     }
     const liveDrag = win?.__anymuxPaneDrag?.kind === 'stage-pane' ? win.__anymuxPaneDrag : null;
@@ -3615,35 +3809,46 @@ function bindStageDrop(stage, view) {
       clear();
       return;
     }
-    if (Array.isArray(dragInfo?.paneIds) && dragInfo.paneIds.length >= 2) {
+    const srcIds = Array.isArray(dragInfo?.paneIds) && dragInfo.paneIds.length
+      ? dragInfo.paneIds
+      : (dragInfo?.paneId ? [dragInfo.paneId] : []);
+    const { stageRect, leafRects, targetInfo } = targetAt(event, srcIds);
+    if (!targetInfo?.zone) {
       clear();
       return;
     }
-    const targetInfo = targetAt(event);
-    if (!targetInfo.zone || (dragInfo?.paneId && dragInfo.paneId === targetInfo.targetPaneId)) {
-      clear();
-      return;
-    }
+    prevTarget = targetInfo;
     event.preventDefault();
     transfer.dropEffect = 'move';
-    showOverlay(targetInfo);
+    const incomingTitle = resolveIncomingTitle(dragInfo?.paneId, srcIds);
+    showBlueprint(stageRect, leafRects, targetInfo, incomingTitle);
   });
+
   stage.addEventListener('dragleave', (event) => {
     if (!event.relatedTarget || !stage.contains(event.relatedTarget)) clear();
   });
   (view.layout || view.stage).addEventListener('dragend', clear);
+
   stage.addEventListener('drop', (event) => {
+    const rememberedPrev = prevTarget;
     clear();
     const { onDropOnStage, onDropDockTab, dragContext = null } = view.options;
     const win = stage.ownerDocument?.defaultView;
     const dockDrag = readDockDrag(event.dataTransfer, win);
     if (dockDrag && onDropDockTab && event.dataTransfer) {
-      const { zone, targetPaneId } = targetAt(event);
-      if (!zone || !targetPaneId) return;
+      prevTarget = rememberedPrev;
+      const { targetInfo } = targetAt(event, []);
+      prevTarget = null;
+      const targetPaneId = targetInfo?.targetPaneId || view.options?.activeEntry?.paneId;
+      if (!targetInfo?.zone || !targetPaneId) return;
       event.preventDefault();
       event.stopPropagation();
       if (win) win.__anymuxDockDrag = null;
-      onDropDockTab({ dockDrag, targetPaneId, zone });
+      if (targetInfo.scope === 'root') {
+        onDropDockTab({ dockDrag, targetPaneId, zone: targetInfo.zone, scope: 'root' });
+      } else {
+        onDropDockTab({ dockDrag, targetPaneId, zone: targetInfo.zone });
+      }
       return;
     }
     const team = resolveTeamState();
@@ -3653,31 +3858,307 @@ function bindStageDrop(stage, view) {
         win.__anymuxTeamWorkerDrag = null;
       }
       if (!event.dataTransfer || isForeignStageDrag(teamDrag, dragContext)) return;
-      const { zone, targetPaneId } = targetAt(event);
-      if (!zone || !targetPaneId || (teamDrag.paneId && teamDrag.paneId === targetPaneId)) return;
+      const srcIds = teamDrag.paneId ? [teamDrag.paneId] : [];
+      prevTarget = rememberedPrev;
+      const { targetInfo } = targetAt(event, srcIds);
+      prevTarget = null;
+      const targetPaneId = targetInfo?.targetPaneId || view.options?.activeEntry?.paneId;
+      if (!targetInfo?.zone || !targetPaneId || (targetInfo.scope === 'leaf' && teamDrag.paneId && teamDrag.paneId === targetPaneId)) return;
       event.preventDefault();
       event.stopPropagation();
-      if (teamDrag.paneId && typeof onDropOnStage === 'function' && onDropOnStage(teamDrag.paneId, targetPaneId, zone)) {
-        return;
-      }
+      const handled = teamDrag.paneId && typeof onDropOnStage === 'function'
+        ? (targetInfo.scope === 'root'
+          ? onDropOnStage(teamDrag.paneId, targetPaneId, targetInfo.zone, { scope: 'root' })
+          : onDropOnStage(teamDrag.paneId, targetPaneId, targetInfo.zone))
+        : false;
+      if (handled) return;
       const worker = teamDrag.worker
         || team.workers.find((item) => String(item?.id || '') === String(teamDrag.workerId || ''));
       if (!worker || typeof team.onTeamAction !== 'function') return;
-      const direction = ['left', 'right', 'top', 'bottom'].includes(zone) ? zone : 'right';
+      const direction = ['left', 'right', 'top', 'bottom'].includes(targetInfo.zone) ? targetInfo.zone : 'right';
       team.onTeamAction('join', { worker, direction, targetPaneId });
       return;
     }
     if (!onDropOnStage || !event.dataTransfer) return;
     const payload = stageDragPayload(event.dataTransfer, stage.ownerDocument?.defaultView);
     if (!payload || isForeignStageDrag(payload, dragContext)) return;
-    if (Array.isArray(payload.paneIds) && payload.paneIds.length >= 2) return;
-    const paneId = payload.paneId || '';
-    const { zone, targetPaneId } = targetAt(event);
-    if (!paneId || !zone || paneId === targetPaneId) return;
+    const srcIds = Array.isArray(payload.paneIds) && payload.paneIds.length
+      ? payload.paneIds
+      : (payload.paneId ? [payload.paneId] : []);
+    const paneId = payload.paneId || srcIds[0] || '';
+    prevTarget = rememberedPrev;
+    const { targetInfo } = targetAt(event, srcIds);
+    prevTarget = null;
+    if (!paneId || !targetInfo?.zone) return;
+    const targetPaneId = targetInfo.targetPaneId || view.options?.activeEntry?.paneId || '';
+    if (targetInfo.scope === 'leaf' && srcIds.includes(targetPaneId)) return;
     event.preventDefault();
     event.stopPropagation();
-    // The source pane is inserted relative to the target pane.
-    onDropOnStage(paneId, targetPaneId, zone);
+    const isMultiPane = srcIds.length >= 2 && Boolean(payload.stageGroup);
+    if (isMultiPane || targetInfo.scope === 'root') {
+      onDropOnStage(paneId, targetPaneId, targetInfo.zone, {
+        scope: targetInfo.scope,
+        paneIds: srcIds,
+        groupId: payload.groupId || null,
+        stageGroup: payload.stageGroup || null,
+      });
+    } else {
+      onDropOnStage(paneId, targetPaneId, targetInfo.zone);
+    }
+  });
+}
+
+function resolveViewSelectedSet(view) {
+  const opt = view?.options?.selectedPaneIds;
+  if (opt instanceof Set) return opt;
+  if (Array.isArray(opt)) return new Set(opt.filter(Boolean));
+  if (!view.localSelectedIds) view.localSelectedIds = new Set();
+  return view.localSelectedIds;
+}
+
+function syncContainerSelectionClasses(container, selectedSet) {
+  if (!container) return;
+  for (const card of container.querySelectorAll('.seam-wing-card[data-pane-id]')) {
+    if (card.classList.contains('is-pane-group')) continue;
+    const selected = selectedSet.has(card.dataset.paneId);
+    card.classList.toggle('is-selected', selected);
+    card.querySelector('.seam-card-check')?.setAttribute('aria-pressed', String(selected));
+  }
+  for (const wrap of container.querySelectorAll('.seam-wing-group-wrap')) {
+    const card = wrap.querySelector('.seam-wing-card.is-pane-group');
+    const ids = String(card?.dataset?.paneIds || '').split(',').filter(Boolean);
+    const groupSelected = ids.length > 0 && ids.every((id) => selectedSet.has(id));
+    wrap.classList.toggle('is-selected', groupSelected);
+    if (card) {
+      card.classList.toggle('is-selected', groupSelected);
+      card.querySelector('.seam-card-check')?.setAttribute('aria-pressed', String(groupSelected));
+    }
+    for (const row of wrap.querySelectorAll('.seam-group-member-row[data-pane-id]')) {
+      if (row.classList.contains('is-subagent')) continue;
+      row.classList.toggle('is-selected', selectedSet.has(row.dataset.paneId));
+    }
+  }
+}
+
+function renderBatchBar(batchBar, view) {
+  if (!batchBar) return;
+  const doc = batchBar.ownerDocument;
+  const selected = [...resolveViewSelectedSet(view)];
+  if (!selected.length) {
+    batchBar.hidden = true;
+    batchBar.replaceChildren();
+    return;
+  }
+  batchBar.hidden = false;
+  const layoutMode = view.batchLayoutMode || 'grid';
+  const stageIds = new Set(collectStagePaneIds(view.options?.stageNode));
+  const stagedSelected = selected.filter((id) => stageIds.has(id));
+  const canUnstageSome = stagedSelected.length > 0 && (stageIds.size - stagedSelected.length) >= 1;
+
+  batchBar.replaceChildren();
+  const topRow = doc.createElement('div');
+  topRow.className = 'seam-batch-row';
+  const countEl = doc.createElement('span');
+  countEl.className = 'seam-batch-count';
+  countEl.textContent = '已选 ' + selected.length;
+  const clearBtn = doc.createElement('button');
+  clearBtn.type = 'button';
+  clearBtn.className = 'seam-batch-close';
+  clearBtn.title = '取消多选';
+  clearBtn.setAttribute('aria-label', '取消多选');
+  clearBtn.textContent = '×';
+  clearBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (typeof view.options?.onClearSelection === 'function') {
+      view.options.onClearSelection();
+    } else {
+      resolveViewSelectedSet(view).clear();
+      refreshWingSelectionVisuals(view);
+    }
+  });
+  topRow.append(countEl, clearBtn);
+
+  const modesRow = doc.createElement('div');
+  modesRow.className = 'seam-batch-modes';
+  [['grid', '网格'], ['row', '横排'], ['col', '竖排']].forEach(([mode, label]) => {
+    const btn = doc.createElement('button');
+    btn.type = 'button';
+    btn.className = 'seam-batch-pill' + (layoutMode === mode ? ' is-active' : '');
+    btn.dataset.batchLayout = mode;
+    btn.textContent = label;
+    btn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      view.batchLayoutMode = mode;
+      renderBatchBar(batchBar, view);
+    });
+    modesRow.append(btn);
+  });
+
+  const actionRow = doc.createElement('div');
+  actionRow.className = 'seam-batch-actions';
+  const applyBtn = doc.createElement('button');
+  applyBtn.type = 'button';
+  applyBtn.className = 'seam-batch-apply';
+  applyBtn.disabled = selected.length < 2;
+  applyBtn.textContent = '均匀排布';
+  applyBtn.addEventListener('click', (event) => {
+    event.stopPropagation();
+    if (selected.length < 2) return;
+    view.options?.onApplyBatchLayout?.(selected, view.batchLayoutMode || 'grid');
+  });
+  actionRow.append(applyBtn);
+
+  if (canUnstageSome && typeof view.options?.onUnstageSelection === 'function') {
+    const unstageBtn = doc.createElement('button');
+    unstageBtn.type = 'button';
+    unstageBtn.className = 'seam-batch-pill';
+    unstageBtn.textContent = '移回侧边';
+    unstageBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      view.options.onUnstageSelection(stagedSelected);
+    });
+    actionRow.append(unstageBtn);
+  }
+
+  batchBar.append(topRow, modesRow, actionRow);
+}
+
+function refreshWingSelectionVisuals(view) {
+  if (!view) return;
+  const sel = resolveViewSelectedSet(view);
+  const targets = [view.wingScroll, view.rightWing, view.drawer].filter(Boolean);
+  for (const el of targets) syncContainerSelectionClasses(el, sel);
+  renderBatchBar(view.batchBar, view);
+}
+
+function bindWingInteractions(wing, scrollEl, view) {
+  const doc = wing.ownerDocument;
+  const win = doc.defaultView;
+  let dropSlot = null;
+
+  const removeDropSlot = () => {
+    dropSlot?.remove();
+    dropSlot = null;
+  };
+
+  const resolveStageDropPaneId = (transfer) => {
+    const liveDrag = win?.__anymuxPaneDrag?.kind === 'stage-pane' ? win.__anymuxPaneDrag : null;
+    const info = liveDrag || stageDragPayload(transfer, win);
+    if (!info || isForeignStageDrag(info, view.options?.dragContext || null)) return '';
+    if (Array.isArray(info.paneIds) && info.paneIds.length >= 2) return '';
+    const pid = info.paneId || '';
+    if (!pid) return '';
+    const stageIds = collectStagePaneIds(view.options?.stageNode);
+    if (!stageIds.has(pid) || stageIds.size <= 1) return '';
+    return pid;
+  };
+
+  wing.addEventListener('dragover', (event) => {
+    if (!view.options?.onUnstagePane) return;
+    const pid = resolveStageDropPaneId(event.dataTransfer);
+    if (!pid) {
+      removeDropSlot();
+      return;
+    }
+    event.preventDefault();
+    if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+    if (!dropSlot) {
+      dropSlot = doc.createElement('div');
+      dropSlot.className = 'seam-wing-drop-slot wing-drop-slot';
+      dropSlot.setAttribute('aria-hidden', 'true');
+      dropSlot.textContent = '松手退回侧翼';
+    }
+    const cards = [...scrollEl.querySelectorAll(':scope > .seam-wing-card, :scope > .seam-wing-group-wrap')];
+    let beforeNode = scrollEl.querySelector(':scope > .seam-wing-add-slot') || null;
+    for (const card of cards) {
+      const r = card.getBoundingClientRect();
+      if (event.clientY < r.top + r.height / 2) {
+        beforeNode = card;
+        break;
+      }
+    }
+    if (beforeNode) scrollEl.insertBefore(dropSlot, beforeNode);
+    else scrollEl.append(dropSlot);
+  });
+
+  wing.addEventListener('dragleave', (event) => {
+    if (!event.relatedTarget || !wing.contains(event.relatedTarget)) removeDropSlot();
+  });
+  wing.addEventListener('dragend', removeDropSlot);
+  wing.addEventListener('drop', (event) => {
+    const pid = resolveStageDropPaneId(event.dataTransfer);
+    removeDropSlot();
+    if (!pid || !view.options?.onUnstagePane) return;
+    event.preventDefault();
+    event.stopPropagation();
+    view.options.onUnstagePane(pid);
+  });
+
+  // Wing marquee lasso multi-select on empty space inside wing
+  wing.addEventListener('pointerdown', (event) => {
+    if (event.button !== 0 && event.button !== undefined) return;
+    if (event.target.closest('.seam-wing-card, .seam-wing-group-wrap, button, .seam-batch-bar, .seam-wing-nav-slot, .seam-wing-add-slot')) {
+      return;
+    }
+    const startX = Number(event.clientX) || 0;
+    const startY = Number(event.clientY) || 0;
+    let lasso = null;
+    let moved = false;
+
+    const cleanup = () => {
+      win?.removeEventListener?.('pointermove', onMove, true);
+      win?.removeEventListener?.('pointerup', onUp, true);
+      win?.removeEventListener?.('pointercancel', onUp, true);
+      lasso?.remove();
+      lasso = null;
+    };
+
+    const rectsOverlap = (a, b) => a.left < b.right && a.right > b.left && a.top < b.bottom && a.bottom > b.top;
+
+    const onMove = (ev) => {
+      const curX = Number(ev.clientX) || 0;
+      const curY = Number(ev.clientY) || 0;
+      if (!moved && Math.hypot(curX - startX, curY - startY) < 6) return;
+      moved = true;
+      const wr = wing.getBoundingClientRect();
+      if (!lasso) {
+        lasso = doc.createElement('div');
+        lasso.className = 'seam-wing-marquee wing-marquee';
+        wing.append(lasso);
+      }
+      const left = Math.min(startX, curX);
+      const right = Math.max(startX, curX);
+      const top = Math.min(startY, curY);
+      const bottom = Math.max(startY, curY);
+      Object.assign(lasso.style, {
+        left: (left - wr.left) + 'px',
+        top: (top - wr.top) + 'px',
+        width: (right - left) + 'px',
+        height: (bottom - top) + 'px',
+      });
+      const box = { left, right, top, bottom };
+      const picked = new Set();
+      for (const el of scrollEl.querySelectorAll('.seam-wing-card[data-pane-id], .seam-wing-card.is-pane-group')) {
+        const cr = el.getBoundingClientRect();
+        if (!rectsOverlap(box, cr)) continue;
+        if (el.classList.contains('is-pane-group')) {
+          String(el.dataset.paneIds || '').split(',').filter(Boolean).forEach((id) => picked.add(id));
+        } else if (el.dataset.paneId) {
+          picked.add(el.dataset.paneId);
+        }
+      }
+      if (typeof view.options?.onSetSelection === 'function') {
+        view.options.onSetSelection([...picked]);
+      } else {
+        view.localSelectedIds = picked;
+        refreshWingSelectionVisuals(view);
+      }
+    };
+
+    const onUp = () => cleanup();
+    win?.addEventListener?.('pointermove', onMove, true);
+    win?.addEventListener?.('pointerup', onUp, true);
+    win?.addEventListener?.('pointercancel', onUp, true);
   });
 }
 
@@ -3693,9 +4174,10 @@ function bindWingHover(wing, view) {
   });
 }
 
-function updateEdgeControls(view, items, team, preRead = null) {
+function updateEdgeControls(view, items, team, preRead = null, edgeSide = 'right') {
   const { doc, edgeOpen, onSelect, onSelectGroup, getStatus, onAddPane } = view.options;
-  let { zone, strip, drawer } = view;
+  let { zone, strip, drawer, railNavSlot } = view;
+  const isLeftEdge = edgeSide === 'left';
   if (!drawer) {
     zone = doc.createElement('div');
     zone.className = 'seam-edge-hover-zone';
@@ -3710,7 +4192,9 @@ function updateEdgeControls(view, items, team, preRead = null) {
     const win = doc.defaultView;
     let hideTimer;
     const cancelClose = () => win?.clearTimeout(hideTimer);
-    const openDrawer = () => {
+    const isNavOrigin = (event) => Boolean(event?.target?.closest?.('.seam-edge-rail-nav-slot, .edge-rail-nav'));
+    const openDrawer = (event) => {
+      if (isNavOrigin(event)) return;
       cancelClose();
       drawer.classList.add('is-open');
       drawer.removeAttribute('inert');
@@ -3727,6 +4211,7 @@ function updateEdgeControls(view, items, team, preRead = null) {
     };
     zone.addEventListener('mouseenter', openDrawer);
     strip.addEventListener('mouseenter', openDrawer);
+    strip.addEventListener('mouseover', openDrawer);
     drawer.addEventListener('mouseenter', cancelClose);
     zone.addEventListener('mouseleave', closeDrawer);
     strip.addEventListener('mouseleave', closeDrawer);
@@ -3734,8 +4219,11 @@ function updateEdgeControls(view, items, team, preRead = null) {
     strip.addEventListener('focusin', openDrawer);
     bindWingHover(drawer, view);
     view.layout.append(zone, strip, drawer);
-    Object.assign(view, { zone, strip, drawer, openDrawer });
+    Object.assign(view, { zone, strip, drawer, openDrawer, closeDrawer });
   }
+  zone.classList.toggle('is-left', isLeftEdge);
+  strip.classList.toggle('is-left', isLeftEdge);
+  drawer.classList.toggle('is-left', isLeftEdge);
 
   const addSegment = (label, status, onClick, { isQuestion = false } = {}) => {
     const button = doc.createElement('button');
@@ -3802,9 +4290,40 @@ function updateEdgeControls(view, items, team, preRead = null) {
     }
   });
   if (onAddPane) strip.append(createAddPaneButton(doc, 'seam-edge-add', 'standalone', onAddPane));
+  const win = doc.defaultView;
+  if (typeof win?.AppShell?.renderNavDockSlot === 'function') {
+    if (!railNavSlot) {
+      railNavSlot = doc.createElement('div');
+      railNavSlot.className = 'seam-edge-rail-nav-slot';
+      railNavSlot.addEventListener('mouseenter', (event) => { event.stopPropagation(); view.closeDrawer?.(); });
+      railNavSlot.addEventListener('pointerdown', (event) => event.stopPropagation());
+      railNavSlot.addEventListener('click', (event) => event.stopPropagation());
+      view.railNavSlot = railNavSlot;
+    }
+    win.AppShell.renderNavDockSlot(railNavSlot, { variant: 'rail' });
+    strip.append(railNavSlot);
+  } else if (railNavSlot) {
+    railNavSlot.remove();
+    view.railNavSlot = null;
+  }
   const preScroll = preRead?.drawerScrollTop;
   const prevDrawerScrollTop = Number.isFinite(preScroll) ? preScroll : (drawer.scrollTop || 0);
-  appendWingContents(drawer, items, team, view.options);
+  appendWingContents(drawer, items, team, {
+    ...view.options,
+    onToggleSelect: (pid, meta) => {
+      if (typeof view.options.onToggleSelect === 'function') {
+        view.options.onToggleSelect(pid, meta);
+      } else {
+        const set = resolveViewSelectedSet(view);
+        const ids = meta?.paneIds?.length ? meta.paneIds : [pid];
+        const allIn = ids.every((id) => set.has(id));
+        ids.forEach((id) => (allIn ? set.delete(id) : set.add(id)));
+        refreshWingSelectionVisuals(view);
+      }
+    },
+    selectedPaneIds: resolveViewSelectedSet(view),
+  });
+  syncContainerSelectionClasses(drawer, resolveViewSelectedSet(view));
   if (prevDrawerScrollTop > 0) drawer.scrollTop = prevDrawerScrollTop;
 }
 
@@ -3814,13 +4333,12 @@ export function renderCockpitView(options) {
   const existing = cockpitViews.get(host);
   if (existing && existing.layout.parentNode === host) {
     const skipWingFlip = Boolean(options._skipWingFlip);
-    // Read scrollTop (and wing FLIP metrics when needed) before mutating stage DOM to avoid forced reflow.
+    const wingNode = existing.rightWing;
     const preRead = {
-      leftScrollTop: existing.leftWing ? (existing.leftWing.scrollTop || 0) : 0,
-      rightScrollTop: existing.rightWing ? (existing.rightWing.scrollTop || 0) : 0,
+      rightScrollTop: wingNode ? (wingNode.scrollTop || 0) : 0,
+      wingInnerScrollTop: existing.wingScroll ? (existing.wingScroll.scrollTop || 0) : 0,
       drawerScrollTop: existing.drawer ? (existing.drawer.scrollTop || 0) : 0,
-      leftCards: (!skipWingFlip && existing.leftWing) ? captureWingCards(existing.leftWing) : null,
-      rightCards: (!skipWingFlip && existing.rightWing) ? captureWingCards(existing.rightWing) : null,
+      rightCards: (!skipWingFlip && wingNode) ? captureWingCards(wingNode) : null,
     };
     existing.options = { ...options };
     existing.stage.replaceChildren();
@@ -3916,6 +4434,23 @@ function animateWingCards({ wing, before, hadWing, hovered }, opts = {}) {
   }
 }
 
+function resolveEffectiveWingPlacement(doc, { cockpitLayout, viewportWidth, forceRightEdge = false }) {
+  const configured = cockpitLayout === 'left' || cockpitLayout === 'edge' ? cockpitLayout : 'right';
+  const dockExpanded = Boolean(
+    forceRightEdge
+    || (doc?.body?.classList?.contains('fp-side-open')
+      && !doc.querySelector('.fp-dock.fp-side-maximized')
+      && !doc.querySelector('.fp-dock.fp-dock-mobile-drawer')),
+  );
+  if (configured === 'edge') return { edge: true, side: 'right' };
+  if (configured === 'left') {
+    if (viewportWidth > 0 && viewportWidth < 720) return { edge: true, side: 'left' };
+    return { edge: false, side: 'left' };
+  }
+  if (dockExpanded) return { edge: true, side: 'right' };
+  return { edge: false, side: 'right' };
+}
+
 export function refreshWingContainer(host, opts = {}) {
   const view = cockpitViews.get(host);
   if (!view || view.layout.parentNode !== host) return false;
@@ -3924,20 +4459,21 @@ export function refreshWingContainer(host, opts = {}) {
   const { _skipWingFlip = false, _preRead = null, ...persistOpts } = opts;
   Object.assign(view.options, persistOpts);
   const animOpts = { _skipWingFlip: Boolean(_skipWingFlip) };
-  const { doc, cockpitLayout, onAddPane } = view.options;
+  const { doc, cockpitLayout, onAddPane, viewportWidth = 0, forceRightEdge = false } = view.options;
   const team = resolveCardTeam(view.options);
   const items = resolveWingItems(view.options, team);
   const hasCards = items.length + team.workers.length > 0;
-  const edge = cockpitLayout === 'edge' && (hasCards || Boolean(onAddPane));
-  const both = cockpitLayout === 'both' && items.length > 0 && items.length + team.workers.length >= 2;
+  const placement = resolveEffectiveWingPlacement(doc, { cockpitLayout, viewportWidth, forceRightEdge });
+  const edge = placement.edge && (hasCards || Boolean(onAddPane));
   const preRead = _preRead || {
-    leftScrollTop: (both && view.leftWing) ? (view.leftWing.scrollTop || 0) : 0,
     rightScrollTop: (!edge && hasCards && view.rightWing) ? (view.rightWing.scrollTop || 0) : 0,
+    wingInnerScrollTop: (!edge && hasCards && view.wingScroll) ? (view.wingScroll.scrollTop || 0) : 0,
     drawerScrollTop: (edge && view.drawer) ? (view.drawer.scrollTop || 0) : 0,
-    leftCards: (both && !_skipWingFlip && view.leftWing) ? captureWingCards(view.leftWing) : null,
     rightCards: (!edge && hasCards && !_skipWingFlip && view.rightWing) ? captureWingCards(view.rightWing) : null,
   };
-  const nextLayoutClass = edge ? 'seam-edge-stage' : 'seam-cockpit-layout' + (cockpitLayout === 'left' ? ' wing-left' : '');
+  const nextLayoutClass = edge
+    ? ('seam-edge-stage' + (placement.side === 'left' ? ' is-left' : ''))
+    : ('seam-cockpit-layout' + (placement.side === 'left' ? ' wing-left' : ''));
   if (layout.className !== nextLayoutClass) layout.className = nextLayoutClass;
 
   const remove = (key) => {
@@ -3950,12 +4486,16 @@ export function refreshWingContainer(host, opts = {}) {
     element.remove();
     view[key] = null;
   };
-  if (!edge) ['zone', 'strip', 'drawer'].forEach(remove);
-  if (!both) remove('leftWing');
-  if (edge || !hasCards) remove('rightWing');
+  if (!edge) ['zone', 'strip', 'drawer', 'railNavSlot'].forEach(remove);
+  if (edge || !hasCards) {
+    remove('rightWing');
+    view.wingScroll = null;
+    view.batchBar = null;
+    view.wingNavSlot = null;
+  }
   if (hasCards || edge || !onAddPane) remove('addRail');
   if (edge) {
-    updateEdgeControls(view, items, team, preRead);
+    updateEdgeControls(view, items, team, preRead, placement.side);
     if (Object.hasOwn(opts, 'edgeOpen')) {
       view.drawer.classList.toggle('is-open', Boolean(opts.edgeOpen));
       view.drawer.toggleAttribute('inert', !opts.edgeOpen);
@@ -3974,1204 +4514,75 @@ export function refreshWingContainer(host, opts = {}) {
     return true;
   }
 
-  const getWing = (key, classNames, before) => {
-    const hadWing = Boolean(view[key]);
-    if (!view[key]) {
-      const wing = doc.createElement('aside');
-      wing.setAttribute('aria-label', '后台窗格');
-      bindWingHover(wing, view);
-      layout.insertBefore(wing, before);
-      view[key] = wing;
+  const hadWing = Boolean(view.rightWing);
+  if (!view.rightWing) {
+    const wing = doc.createElement('aside');
+    wing.setAttribute('aria-label', '后台窗格');
+    const wingScroll = doc.createElement('div');
+    wingScroll.className = 'seam-wing-scroll';
+    const batchBar = doc.createElement('div');
+    batchBar.className = 'seam-batch-bar';
+    batchBar.setAttribute('role', 'toolbar');
+    batchBar.setAttribute('aria-label', '多选编排');
+    batchBar.hidden = true;
+    wing.append(wingScroll, batchBar);
+    const win = doc.defaultView;
+    if (typeof win?.AppShell?.renderNavDockSlot === 'function') {
+      const wingNavSlot = doc.createElement('div');
+      wingNavSlot.className = 'seam-wing-nav-slot';
+      win.AppShell.renderNavDockSlot(wingNavSlot, { variant: 'wing' });
+      wing.append(wingNavSlot);
+      view.wingNavSlot = wingNavSlot;
     }
-    const wing = view[key];
-    const isLeft = key === 'leftWing';
-    const prevScrollTop = hadWing ? (isLeft ? preRead.leftScrollTop : preRead.rightScrollTop) : 0;
-    const previousCards = (hadWing && !_skipWingFlip) ? (isLeft ? preRead.leftCards : preRead.rightCards) : null;
-    const nextClass = 'seam-cockpit-wing' + classNames;
-    if (wing.className !== nextClass) wing.className = nextClass;
-    return { wing, before: previousCards, hadWing, prevScrollTop };
-  };
-  const leftCount = both ? Math.ceil(items.length / 2) : 0;
-  if (both) {
-    const left = getWing('leftWing', ' is-compact wing-side-left', stage);
-    renderWingItems(left.wing, items.slice(0, leftCount), { ...view.options, onTeamAction: team.onTeamAction });
-    if (left.prevScrollTop > 0) left.wing.scrollTop = left.prevScrollTop;
-    animateWingCards({ ...left, hovered: Boolean(view.hovered) }, animOpts);
+    bindWingHover(wing, view);
+    bindWingInteractions(wing, wingScroll, view);
+    layout.append(wing);
+    view.rightWing = wing;
+    view.wingScroll = wingScroll;
+    view.batchBar = batchBar;
+  } else if (doc.defaultView?.AppShell?.renderNavDockSlot) {
+    if (!view.wingNavSlot) {
+      const wingNavSlot = doc.createElement('div');
+      wingNavSlot.className = 'seam-wing-nav-slot';
+      view.rightWing.append(wingNavSlot);
+      view.wingNavSlot = wingNavSlot;
+    }
+    doc.defaultView.AppShell.renderNavDockSlot(view.wingNavSlot, { variant: 'wing' });
   }
-  const right = getWing('rightWing', both ? ' is-compact' : '', null);
-  appendWingContents(right.wing, items.slice(leftCount), team, view.options);
-  if (right.prevScrollTop > 0) right.wing.scrollTop = right.prevScrollTop;
-  animateWingCards({ ...right, hovered: Boolean(view.hovered) }, animOpts);
+  const wing = view.rightWing;
+  const nextWingClass = 'seam-cockpit-wing' + (placement.side === 'left' ? ' wing-side-left' : '');
+  if (wing.className !== nextWingClass) wing.className = nextWingClass;
+
+  const toggleSelectHandler = (pid, meta) => {
+    if (typeof view.options.onToggleSelect === 'function') {
+      view.options.onToggleSelect(pid, meta);
+    } else {
+      const set = resolveViewSelectedSet(view);
+      const ids = meta?.paneIds?.length ? meta.paneIds : [pid];
+      const allIn = ids.every((id) => set.has(id));
+      ids.forEach((id) => (allIn ? set.delete(id) : set.add(id)));
+      refreshWingSelectionVisuals(view);
+    }
+  };
+  const selectedSet = resolveViewSelectedSet(view);
+  appendWingContents(view.wingScroll, items, team, {
+    ...view.options,
+    onToggleSelect: toggleSelectHandler,
+    selectedPaneIds: selectedSet,
+  });
+  syncContainerSelectionClasses(view.wingScroll, selectedSet);
+  renderBatchBar(view.batchBar, view);
+  if (preRead.rightScrollTop > 0) wing.scrollTop = preRead.rightScrollTop;
+  if (preRead.wingInnerScrollTop > 0) view.wingScroll.scrollTop = preRead.wingInnerScrollTop;
+  animateWingCards({
+    wing,
+    before: hadWing && !_skipWingFlip ? preRead.rightCards : null,
+    hadWing,
+    hovered: Boolean(view.hovered),
+  }, animOpts);
   restoreWingFocus(view, focusedWing);
   doc.defaultView?.PerfTelemetry?.schedulePatch?.(host);
   return true;
-}
-
-export function renderDeckView(options) {
-  const { doc, host } = options;
-  cancelWorkplaneDrag(host);
-  const existing = deckViews.get(host);
-  if (existing && existing.stage.parentNode === host) {
-    existing.options = { ...options };
-    existing.front.replaceChildren();
-    mountStageContent(existing.front, options);
-    refreshDeckBackCards(host);
-    return;
-  }
-  const stage = doc.createElement('div');
-  stage.className = 'seam-deck-stage';
-  const front = doc.createElement('div');
-  front.className = 'seam-deck-front';
-  mountStageContent(front, options);
-  const view = { stage, front, options: { ...options } };
-  bindStageDrop(front, view);
-  const isBackCard = (target) => Boolean(target?.closest?.('.seam-deck-back'));
-  stage.addEventListener('pointerover', (event) => {
-    if (isBackCard(event.target) && !isBackCard(event.relatedTarget)) {
-      view.hovered = true;
-      view.options.onHoverFreezeChange?.(true);
-    }
-  });
-  stage.addEventListener('pointerout', (event) => {
-    if (isBackCard(event.target) && !isBackCard(event.relatedTarget)) {
-      view.hovered = false;
-      view.options.onHoverFreezeChange?.(false);
-    }
-  });
-  stage.append(front);
-  host.replaceChildren(stage);
-  deckViews.set(host, view);
-  refreshDeckBackCards(host);
-}
-
-export function refreshDeckBackCards(host, opts = {}) {
-  const view = deckViews.get(host);
-  if (!view || view.stage.parentNode !== host) return false;
-  const { stage, front } = view;
-  const focusedAdd = getFocusedAddButton(stage);
-  Object.assign(view.options, opts);
-  const {
-    doc,
-    activeEntry,
-    bgEntries,
-    viewportWidth,
-    getStatus,
-    getCardModel,
-    onSelect,
-    onSelectGroup,
-    onDissolveGroup,
-    onAddPane,
-    onSplitIn,
-    onOpenUrl,
-    onClosePane,
-    onDropOnStage,
-    dragContext = null,
-  } = view.options;
-  const canDrag = dragContext ? (dragContext.canMovePane !== false) : Boolean(onDropOnStage);
-  const team = resolveCardTeam(view.options);
-  const paneEntries = new Map((bgEntries || []).map((entry) => [entry.paneId, entry]));
-  const items = resolveWingItems(view.options, team);
-  const visibleBack = [
-    ...team.workers.map((worker) => ({ kind: 'worker', worker, entry: paneEntries.get(worker.pane_id) })),
-    ...items.map((item) => (item.kind === 'group' ? item : { kind: 'pane', entry: item.entry || item })),
-  ].slice(0, 5).reverse();
-  const narrow = viewportWidth > 0 && viewportWidth < 760;
-  const stepY = narrow ? 34 : 38;
-  const stepX = narrow ? 12 : 18;
-  const capOffset = onAddPane ? 28 : 0;
-  const cards = doc.createDocumentFragment();
-  if (onAddPane) cards.append(createAddPaneButton(doc, 'seam-deck-add-cap', 'standalone', onAddPane));
-
-  visibleBack.forEach((backItem, i) => {
-    const depth = visibleBack.length - i;
-    const card = doc.createElement('div');
-    Object.assign(card.style, {
-      top: (capOffset + i * stepY) + 'px',
-      left: (depth * stepX) + 'px',
-      right: (depth * stepX) + 'px',
-      bottom: (depth * 8) + 'px',
-      zIndex: String(i + 1),
-    });
-    card.style.setProperty('--deck-depth', String(depth));
-
-    if (backItem.kind === 'group' && backItem.groupModel) {
-      const gm = backItem.groupModel;
-      const attnMember = selectGroupAttentionMember(gm);
-      const groupIsQuestion = Boolean(gm.hasQuestion || (gm.status === 'needs_you' && isQuestionInteractiveKind(gm.interactiveKind)));
-      const groupServerId = (gm.members || gm.visibleMembers || []).find((m) => m?.serverId)?.serverId || '';
-      card.className = 'seam-deck-back is-pane-group'
-        + (gm.isImplicit ? ' is-implicit-group' : '')
-        + (gm.hasTeam ? ' is-team' : '')
-        + (gm.hasNeedsYou ? ' is-needs-you' : '')
-        + (groupIsQuestion ? ' is-question' : '')
-        + (gm.status === 'done' ? (gm.hasUnreadDone ? ' is-unread' : ' is-read') : '')
-        + (gm.status === 'interrupted' ? (gm.hasUnreadInterrupted ? ' is-unread' : ' is-read') : '')
-        + (gm.staleDone ? ' is-stale-done' : '');
-      card.dataset.groupId = gm.groupId;
-      card.dataset.status = gm.status;
-      if (gm.interactiveKind) card.dataset.interactiveKind = gm.interactiveKind;
-      if (groupServerId) card.dataset.serverId = groupServerId;
-      card.dataset.flipId = gm.isImplicit && gm.primaryPaneId
-        ? ('seam-pane-' + gm.primaryPaneId)
-        : ('seam-group-' + gm.groupId);
-      card.dataset.flipRole = 'deck-back';
-      if (gm.isImplicit && gm.primaryPaneId) {
-        card.dataset.paneId = gm.primaryPaneId;
-      }
-      const realPaneIds = collectRealGroupPaneIds(gm, backItem.stageGroup || null, backItem.paneIds || null);
-      const dragPrimaryPaneId = (gm.primaryPaneId && realPaneIds.includes(gm.primaryPaneId))
-        ? gm.primaryPaneId
-        : (realPaneIds[0] || '');
-      if (canDrag && dragPrimaryPaneId) {
-        const isMultiPaneGroup = !gm.isImplicit && realPaneIds.length >= 2;
-        const serializedGroup = isMultiPaneGroup && backItem.stageGroup ? serializeStageGroup(backItem.stageGroup) : null;
-        const resolvedGroupId = isMultiPaneGroup ? (backItem.dragGroupId ?? gm.groupId ?? null) : null;
-        enablePaneDrag(card, dragPrimaryPaneId, {
-          getPayload: () => ({
-            ...(view.options.dragContext || {}),
-            paneId: dragPrimaryPaneId,
-            paneIds: realPaneIds,
-            groupId: resolvedGroupId,
-            stageGroup: serializedGroup,
-          }),
-          onMicroClick: (p) => {
-            if (gm.isImplicit && onSplitIn && p.altKey) onSplitIn(dragPrimaryPaneId, 'right');
-            else if (gm.isImplicit && onSplitIn && p.shiftKey) onSplitIn(dragPrimaryPaneId, 'bottom');
-            else if (typeof onSelectGroup === 'function') onSelectGroup(gm.groupId);
-            else onSelect?.(dragPrimaryPaneId);
-          },
-        });
-      }
-      card.setAttribute('aria-label', gm.title);
-      bindGroupCardSelection(card, gm, { onSelectGroup, onSelect, onSplitIn: gm.isImplicit ? onSplitIn : null });
-
-      const row = doc.createElement('div');
-      row.className = 'seam-deck-spine';
-      const title = doc.createElement('strong');
-      title.textContent = gm.title;
-      const tail = doc.createElement('span');
-      tail.className = 'seam-deck-tail';
-      tail.textContent = gm.spineSnippet;
-      const count = doc.createElement('span');
-      count.className = 'seam-group-count';
-      count.textContent = String(gm.memberCount);
-      row.append(createGroupMinimapSvg(doc, gm), title, tail, count);
-      const groupPaneIds = collectGroupMemberPaneIds(gm);
-      if (groupPaneIds.length > 0) {
-        row.append(createPerfChip(doc, null, { groupIds: groupPaneIds.join(','), clickable: false }));
-      }
-      if (gm.canDissolve && onDissolveGroup) {
-        const splits = doc.createElement('span');
-        splits.className = 'seam-wing-splits';
-        splits.append(createStageAction(doc, 'dissolve', '解散窗格组', STAGE_ACTION_ICONS.dissolve,
-          () => onDissolveGroup(gm.groupId), ' is-dissolve'));
-        row.append(splits);
-      } else if (gm.isImplicit && gm.primaryPaneId && (onSplitIn || onClosePane)) {
-        row.append(createSplitActions(
-          doc,
-          onSplitIn ? (direction) => onSplitIn(gm.primaryPaneId, direction) : null,
-          null,
-          onClosePane ? () => onClosePane(gm.primaryPaneId) : null,
-        ));
-      }
-
-      const body = doc.createElement('div');
-      body.className = 'seam-deck-body';
-      if (gm.spineSnippet) {
-        const text = doc.createElement('span');
-        text.className = 'seam-deck-summary';
-        text.textContent = gm.spineSnippet;
-        body.append(text);
-      }
-      if (gm.hasNeedsYou && attnMember) {
-        appendGroupAttentionActions(doc, body, gm, attnMember, {
-          onTeamAction: team.onTeamAction,
-          onSelectGroup,
-          onSelect,
-          anchorCard: card,
-        });
-      }
-      card.append(row, body);
-      cards.append(card);
-      return;
-    }
-
-    const { entry, worker } = backItem;
-    const paneId = worker?.pane_id || entry?.paneId;
-    const gate = worker && findWorkerGate(worker, team.gates);
-    const entryStatus = entry && getStatus?.(entry);
-    const model = entry && (getCardModel?.(entry) || buildPaneCardModel(entry, { status: entryStatus }));
-    const status = normalizeStageStatus(worker ? teamWorkerStatus(doc, worker) : (entryStatus ?? model.status));
-    const workerMeta = worker ? resolveWorkerVisualMeta(doc.defaultView, worker, gate, status) : null;
-    const needsAttention = worker ? workerMeta.needsAttention : status === 'needs_you';
-    const effectiveStatus = worker ? workerMeta.effectiveStatus : status;
-    const interactiveKind = effectiveStatus === 'needs_you'
-      ? (worker ? workerMeta.interactiveKind : (model?.interactiveKind || ''))
-      : '';
-    const isQuestion = effectiveStatus === 'needs_you' && isQuestionInteractiveKind(interactiveKind);
-    const label = worker ? worker.name || worker.id : model.title;
-    const actionVerb = worker ? workerMeta.actionVerb : (model?.actionVerb || '');
-    const actionTarget = worker ? workerMeta.actionTarget : (model?.actionTarget || '');
-    const waitingChildWork = worker ? Boolean(workerMeta.waitingChildWork) : Boolean(model?.waitingChildWork);
-    const summary = (worker ? workerMeta.summary : '') || model?.primaryText || '';
-    const snippet = worker ? summary.replace(/\s+/g, ' ') || shortWorktreeBadge(worker.worktree_path) : model.spineSnippet;
-    const backServerId = worker ? String(worker.server_id || '') : (model?.serverId || '');
-    card.className = 'seam-deck-back'
-      + (needsAttention ? ' is-needs-you' : '')
-      + (isQuestion ? ' is-question' : '')
-      + (!worker && (effectiveStatus === 'done' || effectiveStatus === 'interrupted') ? (model?.unread ? ' is-unread' : ' is-read') : '')
-      + (!worker && model?.staleDone ? ' is-stale-done' : '');
-    card.dataset.status = effectiveStatus;
-    if (interactiveKind) card.dataset.interactiveKind = interactiveKind;
-    if (backServerId) card.dataset.serverId = backServerId;
-    if (worker) card.dataset.workerId = worker.id;
-    if (paneId) {
-      card.dataset.paneId = paneId;
-      card.dataset.flipId = 'seam-pane-' + paneId;
-      card.dataset.flipRole = 'deck-back';
-      card.setAttribute('aria-label', label);
-      bindPaneCardSelection(card, paneId, onSelect, worker ? null : onSplitIn);
-      if (!worker && canDrag) {
-        enablePaneDrag(card, paneId, {
-          getPayload: () => view.options.dragContext,
-          onMicroClick: (p) => {
-            if (onSplitIn && p.altKey) onSplitIn(paneId, 'right');
-            else if (onSplitIn && p.shiftKey) onSplitIn(paneId, 'bottom');
-            else onSelect?.(paneId);
-          },
-        });
-      } else if (worker && canDrag && worker.id && paneId) {
-        enableTeamWorkerDrag(card, worker, {
-          getContext: () => view.options.dragContext,
-          onMicroClick: (p) => {
-            if (p.altKey) team.onTeamAction?.('join', { worker, direction: 'right', targetPaneId: activeEntry.paneId });
-            else if (p.shiftKey) team.onTeamAction?.('join', { worker, direction: 'bottom', targetPaneId: activeEntry.paneId });
-            else if (typeof onSelect === 'function' && onSelect(paneId) !== false) return;
-            else team.onTeamAction?.('join', { worker, direction: 'right', targetPaneId: activeEntry.paneId });
-          },
-        });
-      }
-    }
-
-    const row = doc.createElement('div');
-    row.className = 'seam-deck-spine';
-    const title = doc.createElement('strong');
-    title.textContent = model ? '#' + (model.index + 1) + ' ' + label : label;
-    const tail = doc.createElement('span');
-    tail.className = 'seam-deck-tail';
-    tail.textContent = snippet;
-    row.append(
-      createStagePaneIcon(doc, {
-        status: effectiveStatus,
-        interactiveKind,
-        unread: worker ? Boolean(worker?.agentStatus?.unread) : Boolean(model?.unread),
-        staleDone: Boolean(!worker && model?.staleDone),
-        updatedAt: worker ? workerMeta.metaModel.updatedAt : (model?.updatedAt || 0),
-        iconSvg: worker ? (workerMeta.iconSvg || model?.iconSvg) : model?.iconSvg,
-      }),
-      title,
-      tail,
-    );
-    if (paneId) {
-      row.append(createPerfChip(doc, paneId));
-    }
-    if (model?.openUrl && onOpenUrl) {
-      row.append(createStageAction(doc, 'open-url', '打开链接', STAGE_ACTION_ICONS.externalUrl,
-        () => onOpenUrl(model.openUrl), ' seam-wing-url-btn'));
-    }
-    if (worker) {
-      row.append(createTeamSplitActions(doc, worker, activeEntry.paneId, team.onTeamAction));
-    } else if (paneId && (onSplitIn || onClosePane)) {
-      row.append(createSplitActions(
-        doc,
-        onSplitIn ? (direction) => onSplitIn(paneId, direction) : null,
-        null,
-        onClosePane ? () => onClosePane(paneId) : null,
-      ));
-    }
-
-    const body = doc.createElement('div');
-    body.className = 'seam-deck-body';
-    appendStageActionBadge(doc, body, {
-      verb: actionVerb,
-      target: actionTarget,
-      waitingChildWork,
-    });
-    if (summary) {
-      const text = doc.createElement('span');
-      text.className = 'seam-deck-summary';
-      text.textContent = summary;
-      body.append(text);
-    }
-    if (ACTIVE_CHILD_STAGE_STATUSES.has(effectiveStatus)) {
-      const childSource = worker ? workerMeta.metaModel : model;
-      const childStrip = createStageChildStrip(doc, doc.defaultView, childSource, 2, { anchorCard: card });
-      if (childStrip) body.append(childStrip);
-    }
-    if (worker) {
-      appendWorkerActions(doc, body, worker, gate, status, team.onTeamAction, { anchorCard: card });
-    } else if (effectiveStatus === 'needs_you' && paneId) {
-      appendPaneInteractiveActions(doc, body, {
-        paneId,
-        serverId: model?.serverId || '',
-        interactivePrompt: model?.interactivePrompt || '',
-        interactiveKind,
-        agentType: model?.agentType || '',
-        toolName: model?.toolName || '',
-        reason: model?.primaryText || '',
-        asyncAttention: Boolean(model?.asyncAttention),
-        updatedAt: model?.updatedAt || 0,
-        stateStartedAt: model?.stateStartedAt || 0,
-        anchorCard: card,
-        onJump: onSelect ? () => onSelect(paneId) : null,
-      });
-    }
-    card.append(row, body);
-    cards.append(card);
-  });
-
-  Array.from(stage.children).forEach((child) => {
-    if (child.matches('.seam-deck-back, .seam-deck-add-cap')) child.remove();
-  });
-  if (!visibleBack.length && view.hovered) {
-    view.hovered = false;
-    view.options.onHoverFreezeChange?.(false);
-  }
-  stage.insertBefore(cards, front);
-  stage.style.setProperty('--seam-deck-step', stepY + 'px');
-  front.style.top = (capOffset + visibleBack.length * stepY) + 'px';
-  restoreAddButtonFocus(stage, focusedAdd);
-  doc.defaultView?.PerfTelemetry?.schedulePatch?.(host);
-  return true;
-}
-
-export function focusRibbonPane(host, activePaneId, { smooth = true } = {}) {
-  const view = ribbonViews.get(host);
-  if (!view || view.wrap.parentNode !== host) return false;
-  const { track, miniPanes, cols, miniItems, updatePerspective, options } = view;
-  options.activePaneId = activePaneId;
-  const entryMap = new Map((options.entries || []).map((e) => [e.paneId, e]));
-  miniItems.forEach(({ paneId, item, dot }) => {
-    item.classList.toggle('is-active', paneId === activePaneId);
-    const entry = entryMap.get(paneId);
-    if (entry && typeof options.getStatus === 'function') {
-      const meta = options.getStatusMeta?.(entry) || {};
-      const model = options.getCardModel?.(entry) || null;
-      updateStagePaneIcon(dot, {
-        status: options.getStatus(entry),
-        interactiveKind: meta.interactiveKind || '',
-        unread: Boolean(meta.unread),
-        staleDone: Boolean(meta.staleDone),
-        updatedAt: meta.updatedAt ?? model?.updatedAt ?? 0,
-        iconSvg: model?.iconSvg || resolveEntryIconSvg(track.ownerDocument?.defaultView, entry),
-        size: 'sm',
-      });
-    }
-  });
-  const reducedMotion = Boolean(track.ownerDocument?.defaultView?.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches);
-  const targetCol = cols.find((c) => c.dataset.paneId === activePaneId);
-  if (targetCol && track.clientWidth > 0) {
-    const targetLeft = Math.max(0, targetCol.offsetLeft - (track.clientWidth - targetCol.offsetWidth) / 2);
-    if (smooth && typeof track.scrollTo === 'function') {
-      track.scrollTo({ left: targetLeft, behavior: reducedMotion ? 'auto' : 'smooth' });
-    } else {
-      track.scrollLeft = targetLeft;
-    }
-  }
-  const activeMini = miniPanes.querySelector('.seam-ribbon-mini-item.is-active');
-  if (activeMini && miniPanes.scrollWidth > miniPanes.clientWidth) {
-    const left = activeMini.getBoundingClientRect().left - miniPanes.getBoundingClientRect().left
-      - (miniPanes.clientWidth - activeMini.offsetWidth) / 2;
-    if (smooth && typeof miniPanes.scrollTo === 'function') {
-      miniPanes.scrollTo({ left: Math.max(0, miniPanes.scrollLeft + left), behavior: reducedMotion ? 'auto' : 'smooth' });
-    } else {
-      miniPanes.scrollLeft += left;
-    }
-  }
-  updatePerspective();
-  return true;
-}
-
-export function focusWorkplanePane(host, activePaneId) {
-  const wp = host?.querySelector?.('.seam-workplane-viewport');
-  if (!wp) return false;
-  wp.querySelectorAll('.seam-wp-sheet[data-pane-id]').forEach((sheet) => {
-    sheet.classList.toggle('is-active', sheet.dataset.paneId === activePaneId);
-  });
-  return true;
-}
-
-export function renderRibbonView({ doc, host, entries, activePaneId, ribbonWidthPct, nativeMode, getStatus, getStatusMeta = null, getCardModel = null, onSelect, onAddPane }) {
-  cancelWorkplaneDrag(host);
-  const paneKey = entries.map((e) => e.paneId).join(',');
-  const hasAdd = Boolean(onAddPane);
-  const existing = ribbonViews.get(host);
-  if (existing && existing.wrap.parentNode === host && existing.paneKey === paneKey
-    && existing.ribbonWidthPct === ribbonWidthPct && existing.hasAdd === hasAdd
-    && entries.every((e, i) => existing.cols[i]?.contains(e.el))) {
-    existing.options = { doc, host, entries, activePaneId, ribbonWidthPct, nativeMode, getStatus, getStatusMeta, getCardModel, onSelect, onAddPane };
-    focusRibbonPane(host, activePaneId, { smooth: true });
-    doc.defaultView?.PerfTelemetry?.schedulePatch?.(host);
-    return;
-  }
-
-  const wrap = doc.createElement('div');
-  wrap.className = 'seam-ribbon-wrap';
-  const track = doc.createElement('div');
-  track.className = 'seam-ribbon-track';
-  const cols = [];
-
-  entries.forEach((entry) => {
-    const col = doc.createElement('div');
-    col.className = 'seam-ribbon-col';
-    col.style.width = ribbonWidthPct + '%';
-    col.dataset.paneId = entry.paneId;
-    col.dataset.flipId = 'seam-pane-' + entry.paneId;
-    col.dataset.flipRole = 'ribbon';
-    delete entry.el.dataset.flipId;
-    entry.el.style.flex = '1 1 auto';
-    col.append(entry.el);
-    track.append(col);
-    cols.push(col);
-  });
-
-  const minimap = doc.createElement('div');
-  minimap.className = 'seam-ribbon-minimap';
-  const miniPanes = onAddPane ? doc.createElement('div') : minimap;
-  if (onAddPane) {
-    miniPanes.className = 'seam-ribbon-mini-panes';
-    minimap.append(miniPanes);
-  }
-  const miniItems = [];
-  entries.forEach((entry) => {
-    const item = doc.createElement('button');
-    item.type = 'button';
-    item.className = 'seam-ribbon-mini-item' + (entry.paneId === activePaneId ? ' is-active' : '');
-    item.dataset.paneId = entry.paneId;
-    const meta = getStatusMeta?.(entry) || {};
-    const cardModel = getCardModel?.(entry) || null;
-    const dot = createStagePaneIcon(doc, {
-      status: getStatus(entry),
-      interactiveKind: meta.interactiveKind || '',
-      unread: Boolean(meta.unread),
-      staleDone: Boolean(meta.staleDone),
-      updatedAt: meta.updatedAt ?? cardModel?.updatedAt ?? 0,
-      iconSvg: cardModel?.iconSvg || resolveEntryIconSvg(doc.defaultView, entry),
-      size: 'sm',
-    });
-    const label = doc.createElement('span');
-    label.textContent = '#' + ((entry.meta?.index ?? 0) + 1) + ' ' + paneDisplayLabel(entry);
-    const perf = doc.createElement('span');
-    perf.className = 'seam-ribbon-mini-perf';
-    perf.dataset.perfPane = entry.paneId;
-    perf.dataset.perfVariant = 'inline';
-    perf.dataset.perfSingle = '1';
-    perf.hidden = true;
-    item.append(dot, label, perf);
-    item.addEventListener('click', (e) => {
-      e.stopPropagation();
-      const latest = ribbonViews.get(host)?.options?.onSelect || onSelect;
-      latest?.(entry.paneId);
-      if (ribbonViews.get(host)?.options?.activePaneId !== entry.paneId) {
-        focusRibbonPane(host, entry.paneId, { smooth: true });
-      }
-    });
-    miniPanes.append(item);
-    miniItems.push({ paneId: entry.paneId, item, dot, label });
-  });
-  if (onAddPane) {
-    const addCol = createAddPaneButton(doc, 'seam-ribbon-col seam-ribbon-add-col', 'ribbon', onAddPane);
-    cols.push(addCol);
-    track.append(addCol);
-    minimap.append(
-      createStageSeparator(doc, 'seam-ribbon-mini-sep'),
-      createAddPaneButton(doc, 'seam-ribbon-mini-item seam-ribbon-mini-add', 'ribbon', onAddPane),
-    );
-  }
-
-  const updatePerspective = () => {
-    const tr = track.getBoundingClientRect?.();
-    if (!tr || !tr.width) return;
-    const centerX = tr.left + tr.width / 2;
-    const denom = Math.max(240, tr.width * 0.55);
-    // Pass 1 (read-only): batch all column geometry reads into a flat array before mutating styles.
-    const norms = new Array(cols.length);
-    for (let i = 0; i < cols.length; i += 1) {
-      const r = cols[i].getBoundingClientRect?.();
-      norms[i] = r ? Math.max(-1.4, Math.min(1.4, ((r.left + r.width / 2) - centerX) / denom)) : NaN;
-    }
-    // Pass 2 (write-only): apply perspective transforms and opacity without forcing synchronous layouts.
-    const isNative = Boolean(ribbonViews.get(host)?.options?.nativeMode ?? nativeMode);
-    for (let i = 0; i < cols.length; i += 1) {
-      const norm = norms[i];
-      if (!Number.isFinite(norm)) continue;
-      const col = cols[i];
-      const absNorm = Math.abs(norm);
-      if (absNorm < 0.16) {
-        col.style.transform = 'none';
-        col.style.opacity = '1';
-      } else if (isNative) {
-        col.style.transform = 'none';
-        col.style.opacity = String(Math.max(0.68, 1 - absNorm * 0.2).toFixed(2));
-      } else {
-        col.style.transform = `rotateY(${(-norm * 13).toFixed(2)}deg) scale(${Math.max(0.88, 1 - absNorm * 0.08).toFixed(3)})`;
-        col.style.opacity = String(Math.max(0.64, 1 - absNorm * 0.25).toFixed(2));
-      }
-    }
-  };
-
-  let scrollRaf = null;
-  let scrollIdleTimer = null;
-  track.addEventListener('scroll', () => {
-    track.classList.add('is-scrolling');
-    if (scrollIdleTimer != null) doc.defaultView?.clearTimeout?.(scrollIdleTimer);
-    if (typeof doc.defaultView?.setTimeout === 'function') {
-      scrollIdleTimer = doc.defaultView.setTimeout(() => {
-        scrollIdleTimer = null;
-        track.classList.remove('is-scrolling');
-      }, 140);
-    } else {
-      track.classList.remove('is-scrolling');
-    }
-    if (scrollRaf != null) return;
-    const raf = doc.defaultView?.requestAnimationFrame;
-    if (typeof raf === 'function') {
-      scrollRaf = raf(() => {
-        scrollRaf = null;
-        if (wrap.parentNode !== host) return;
-        updatePerspective();
-      });
-    } else {
-      updatePerspective();
-    }
-  });
-  wrap.append(track, minimap);
-  host.replaceChildren(wrap);
-  ribbonViews.set(host, {
-    wrap,
-    track,
-    minimap,
-    miniPanes,
-    cols,
-    miniItems,
-    paneKey,
-    ribbonWidthPct,
-    hasAdd,
-    updatePerspective,
-    options: { doc, host, entries, activePaneId, ribbonWidthPct, nativeMode, getStatus, getStatusMeta, getCardModel, onSelect, onAddPane },
-  });
-  focusRibbonPane(host, activePaneId, { smooth: false });
-  doc.defaultView?.PerfTelemetry?.schedulePatch?.(host);
-}
-
-function bezierEdgeD(fromPos, toPos, toW = 300, fromW = 340, fromH = 232, toH = 164) {
-  const x1 = Math.round(fromPos.x + fromW);
-  const y1 = Math.round(fromPos.y + fromH / 2);
-  const x2 = Math.round(toPos.x);
-  const y2 = Math.round(toPos.y + toH / 2);
-  const dx = Math.max(48, Math.round(Math.abs(x2 - x1) * 0.45));
-  return `M ${x1} ${y1} C ${x1 + dx} ${y1}, ${x2 - dx} ${y2}, ${x2} ${y2}`;
-}
-
-function workplanePanePosition(x, y, { panX, panY, zoom }) {
-  return {
-    x: Math.max(20, Math.round((x - panX) / zoom - 170)),
-    y: Math.max(20, Math.round((y - panY) / zoom - 116)),
-  };
-}
-
-export function computeWorkplaneCenterPos(viewport, state) {
-  const pos = workplanePanePosition((viewport.clientWidth || 1000) / 2, (viewport.clientHeight || 700) / 2, state);
-  const existing = [...state.positions.values()];
-  for (let i = 0; i < 24 && existing.some(({ x, y }) => Math.abs(pos.x - x) < 24 && Math.abs(pos.y - y) < 24); i++) {
-    pos.x += 28;
-    pos.y += 28;
-  }
-  return pos;
-}
-
-function workplanePaneTailSig(model, status, interactiveKind) {
-  return JSON.stringify([
-    status,
-    interactiveKind || '',
-    model.actionVerb || '',
-    model.actionTarget || '',
-    model.waitingChildWork ? 1 : 0,
-    model.primaryText || '',
-    model.interactivePrompt || '',
-    model.unread ? 1 : 0,
-    model.staleDone ? 1 : 0,
-    model.updatedAt || 0,
-    model.stateStartedAt || 0,
-    model.metaItems || [],
-    model.contextLevel || '',
-    model.contextLevel ? Math.round(model.contextPct) : null,
-    Array.isArray(model.subagents) ? model.subagents : [],
-    Array.isArray(model.backgroundCommands) ? model.backgroundCommands : [],
-  ]);
-}
-
-function syncWorkplanePaneSheetBody(doc, win, sheet, tail, { entry, model, status, interactiveKind, onZoomPane }) {
-  const sig = workplanePaneTailSig(model, status, interactiveKind);
-  if (tail.dataset.tailSig === sig) return false;
-  if (doc.activeElement && tail.contains(doc.activeElement)) return false;
-  tail.dataset.tailSig = sig;
-  tail.textContent = '';
-  appendStageActionBadge(doc, tail, {
-    verb: model.actionVerb,
-    target: model.actionTarget,
-    waitingChildWork: Boolean(model.waitingChildWork),
-  });
-  if (model.primaryText) {
-    const text = doc.createElement('span');
-    text.className = 'seam-wing-tail-text';
-    text.textContent = model.primaryText;
-    tail.append(text);
-  }
-  if (ACTIVE_CHILD_STAGE_STATUSES.has(status)) {
-    const childStrip = createStageChildStrip(doc, win, model, 2, { anchorCard: sheet });
-    if (childStrip) tail.append(childStrip);
-  }
-  if (status === 'needs_you' && entry.paneId) {
-    appendPaneInteractiveActions(doc, tail, {
-      paneId: entry.paneId,
-      serverId: model.serverId || '',
-      interactivePrompt: model.interactivePrompt || '',
-      interactiveKind,
-      agentType: model.agentType || '',
-      toolName: model.toolName || '',
-      reason: model.primaryText || '',
-      asyncAttention: Boolean(model.asyncAttention),
-      updatedAt: model.updatedAt || 0,
-      stateStartedAt: model.stateStartedAt || 0,
-      anchorCard: sheet,
-      onJump: onZoomPane ? () => onZoomPane(entry.paneId) : null,
-    });
-  }
-  const { meta } = createCardMetaRow(doc, { model, status, paneId: entry.paneId });
-  tail.append(meta);
-  return true;
-}
-
-function workplaneWorkerTailSig(worker, matchedGate, st, workerMeta) {
-  return JSON.stringify([
-    st,
-    workerMeta.effectiveStatus,
-    workerMeta.interactiveKind || '',
-    workerMeta.actionVerb || '',
-    workerMeta.actionTarget || '',
-    workerMeta.waitingChildWork ? 1 : 0,
-    workerMeta.summary || '',
-    matchedGate?.id || '',
-    matchedGate?.status || '',
-    worker?.agentStatus?.interactivePrompt || '',
-    worker?.agentStatus?.updatedAt || worker?.updated_at || 0,
-    workerMeta.metaModel?.metaItems || [],
-    workerMeta.metaModel?.contextLevel || '',
-    workerMeta.metaModel?.contextLevel ? Math.round(workerMeta.metaModel.contextPct) : null,
-    workerMeta.metaModel?.subagents || [],
-    workerMeta.metaModel?.backgroundCommands || [],
-  ]);
-}
-
-function syncWorkplaneWorkerSheetBody(doc, win, wSheet, wTail, { worker, matchedGate, st, workerMeta, teamActionHandler }) {
-  const sig = workplaneWorkerTailSig(worker, matchedGate, st, workerMeta);
-  if (wTail.dataset.tailSig === sig) return false;
-  if (doc.activeElement && wTail.contains(doc.activeElement)) return false;
-  wTail.dataset.tailSig = sig;
-  wTail.textContent = '';
-  appendStageActionBadge(doc, wTail, {
-    verb: workerMeta.actionVerb,
-    target: workerMeta.actionTarget,
-    waitingChildWork: workerMeta.waitingChildWork,
-  });
-  if (workerMeta.summary) {
-    const text = doc.createElement('span');
-    text.className = 'seam-wing-tail-text';
-    text.textContent = workerMeta.summary;
-    wTail.append(text);
-  }
-  if (ACTIVE_CHILD_STAGE_STATUSES.has(workerMeta.effectiveStatus)) {
-    const childStrip = createStageChildStrip(doc, win, workerMeta.metaModel, 2, { anchorCard: wSheet });
-    if (childStrip) wTail.append(childStrip);
-  }
-  appendWorkerActions(doc, wTail, worker, matchedGate, st, teamActionHandler, { anchorCard: wSheet });
-  const { meta: wMeta, hasMetaOther: wHasMetaOther } = createCardMetaRow(doc, {
-    model: workerMeta.metaModel,
-    status: workerMeta.effectiveStatus,
-    paneId: worker.pane_id || '',
-  });
-  if (worker.pane_id || wHasMetaOther) {
-    wTail.append(wMeta);
-  }
-  return true;
-}
-
-function applyWorkplanePaneSheetClasses(sheet, { status, isActive, isQuestion, model }) {
-  sheet.className = 'seam-wp-sheet'
-    + (isActive ? ' is-active' : '')
-    + (status === 'needs_you' ? ' is-needs-you' : '')
-    + (isQuestion ? ' is-question' : '')
-    + ((status === 'done' || status === 'interrupted') ? (model.unread ? ' is-unread' : ' is-read') : '')
-    + (model.staleDone ? ' is-stale-done' : '');
-  sheet.dataset.status = status;
-  if (interactiveKindVal(interactiveKindFor(status, model))) {
-    sheet.dataset.interactiveKind = model.interactiveKind;
-  } else {
-    delete sheet.dataset.interactiveKind;
-  }
-}
-
-function interactiveKindFor(status, model) {
-  return status === 'needs_you' ? (model?.interactiveKind || '') : '';
-}
-
-function interactiveKindVal(kind) {
-  return kind ? String(kind) : '';
-}
-
-export function refreshWorkplaneStatus(host, {
-  entries = [],
-  activePaneId = null,
-  getStatus,
-  getCardModel = null,
-  gitInfo = null,
-  ports = null,
-  onZoomPane = null,
-  teamWorkers = null,
-  pendingGates = null,
-  onTeamAction = null,
-} = {}) {
-  const wp = host?.querySelector?.('.seam-workplane-viewport');
-  if (!wp) return false;
-  const doc = wp.ownerDocument;
-  const win = doc.defaultView;
-  const entryMap = new Map(entries.map((e) => [e.paneId, e]));
-  let patched = false;
-
-  wp.querySelectorAll('.seam-wp-sheet[data-pane-id]:not(.is-team-worker)').forEach((sheet) => {
-    const pid = sheet.dataset.paneId;
-    const entry = entryMap.get(pid);
-    if (!entry) return;
-    const status = normalizeStageStatus(getStatus ? getStatus(entry) : undefined);
-    const paneGitInfo = typeof gitInfo === 'function' ? gitInfo(entry.paneId) : gitInfo;
-    const model = getCardModel?.(entry) || buildPaneCardModel(entry, { status, gitInfo: paneGitInfo, ports });
-    const interactiveKind = status === 'needs_you' ? (model.interactiveKind || '') : '';
-    const isQuestion = status === 'needs_you' && isQuestionInteractiveKind(interactiveKind);
-    const isActive = activePaneId !== null ? (entry.paneId === activePaneId) : sheet.classList.contains('is-active');
-    applyWorkplanePaneSheetClasses(sheet, { status, isActive, isQuestion, model });
-    const ico = sheet.querySelector('.seam-wp-head > .seam-stage-ico');
-    if (ico) {
-      updateStagePaneIcon(ico, {
-        status,
-        interactiveKind,
-        unread: model.unread,
-        staleDone: model.staleDone,
-        updatedAt: model.updatedAt,
-        iconSvg: model.iconSvg,
-      });
-    }
-    const tail = sheet.querySelector(':scope > .seam-wp-tail');
-    if (tail && syncWorkplanePaneSheetBody(doc, win, sheet, tail, { entry, model, status, interactiveKind, onZoomPane })) {
-      patched = true;
-    }
-  });
-
-  const dockSnap = win?.AnymuxTeamDock?.getSnapshot?.();
-  const entryPaneIds = new Set(entries.map((e) => e.paneId));
-  const resolvedWorkers = (Array.isArray(teamWorkers) ? teamWorkers : (dockSnap?.workers || []))
-    .filter((w) => w && !w.settled_at && w.state !== 'stopped' && w.parent_pane_id && entryPaneIds.has(w.parent_pane_id));
-  const resolvedGates = Array.isArray(pendingGates) ? pendingGates : (dockSnap?.gates || []);
-  const workerMap = new Map(resolvedWorkers.map((w) => [String(w.id), w]));
-  const teamActionHandler = onTeamAction || ((action, payload) => win?.AnymuxTeamDock?.performAction?.(action, payload));
-
-  wp.querySelectorAll('.seam-wp-sheet.is-team-worker[data-worker-id]').forEach((wSheet) => {
-    const w = workerMap.get(String(wSheet.dataset.workerId || ''));
-    if (!w) return;
-    const st = teamWorkerStatus(doc, w);
-    const matchedGate = findWorkerGate(w, resolvedGates);
-    const workerMeta = resolveWorkerVisualMeta(win, w, matchedGate, st);
-    wSheet.className = 'seam-wp-sheet is-team-worker'
-      + (workerMeta.needsAttention ? ' is-needs-you' : '')
-      + (workerMeta.isQuestion ? ' is-question' : '');
-    wSheet.dataset.status = workerMeta.effectiveStatus;
-    if (workerMeta.interactiveKind) wSheet.dataset.interactiveKind = workerMeta.interactiveKind;
-    else delete wSheet.dataset.interactiveKind;
-    const wIco = wSheet.querySelector('.seam-wp-head > .seam-stage-ico');
-    if (wIco) {
-      updateStagePaneIcon(wIco, {
-        status: workerMeta.effectiveStatus,
-        interactiveKind: workerMeta.interactiveKind,
-        unread: Boolean(w?.agentStatus?.unread),
-        updatedAt: workerMeta.metaModel.updatedAt,
-        iconSvg: workerMeta.iconSvg,
-      });
-    }
-    const wTail = wSheet.querySelector(':scope > .seam-wp-tail');
-    if (wTail && syncWorkplaneWorkerSheetBody(doc, win, wSheet, wTail, { worker: w, matchedGate, st, workerMeta, teamActionHandler })) {
-      patched = true;
-    }
-    const edge = wp.querySelector(`.seam-wp-edge[data-worker-id="${w.id}"]`);
-    if (edge) {
-      edge.setAttribute('class', 'seam-wp-edge ' + (workerMeta.needsAttention ? 'is-attention' : 'is-lineage'));
-    }
-  });
-
-  if (patched) win?.PerfTelemetry?.schedulePatch?.(host);
-  return true;
-}
-
-export function renderWorkplaneView({ doc, host, entries, activePaneId, workplaneState, getStatus, getCardModel = null, gitInfo = null, ports = null, onZoomPane, onZoomChange, onReset, teamWorkers = null, pendingGates = null, onTeamAction = null, onAddPane = null, onClosePane = null }) {
-  cancelWorkplaneDrag(host);
-  const dockSnap = doc.defaultView?.AnymuxTeamDock?.getSnapshot?.();
-  const entryPaneIds = new Set(entries.map((e) => e.paneId));
-  const resolvedWorkers = (Array.isArray(teamWorkers) ? teamWorkers : (dockSnap?.workers || []))
-    .filter((w) => w && !w.settled_at && w.state !== 'stopped' && w.parent_pane_id && entryPaneIds.has(w.parent_pane_id));
-  const resolvedGates = Array.isArray(pendingGates) ? pendingGates : (dockSnap?.gates || []);
-  const teamActionHandler = onTeamAction || ((action, payload) => doc.defaultView?.AnymuxTeamDock?.performAction?.(action, payload));
-
-  const wp = doc.createElement('div');
-  wp.className = 'seam-workplane-viewport';
-  wp.dataset.stageOverview = '1';
-  const canvas = doc.createElement('div');
-  canvas.className = 'seam-workplane-canvas';
-  const applyT = () => {
-    canvas.style.transform = `translate(${workplaneState.panX}px, ${workplaneState.panY}px) scale(${workplaneState.zoom})`;
-  };
-  applyT();
-
-  const edgeBindings = [];
-  const updateEdges = () => {
-    for (const b of edgeBindings) {
-      b.path.setAttribute('d', bezierEdgeD(b.fromPos, b.toPos, 340, 340, 232, b.toHeight));
-    }
-  };
-
-  let svgEl = null;
-  if (resolvedWorkers.length > 0) {
-    svgEl = doc.createElementNS('http://www.w3.org/2000/svg', 'svg');
-    svgEl.setAttribute('class', 'seam-wp-edges');
-    svgEl.setAttribute('width', '2200');
-    svgEl.setAttribute('height', '1400');
-    svgEl.setAttribute('viewBox', '0 0 2200 1400');
-    svgEl.setAttribute('aria-hidden', 'true');
-    canvas.append(svgEl);
-  }
-
-  const win = doc.defaultView;
-  const startDrag = (target, handleMove, onEnd = null) => {
-    cancelWorkplaneDrag(host);
-    if (!win) return;
-    const wasConnected = Boolean(target?.isConnected);
-    let active = true;
-    let rafId = null;
-    let dirty = false;
-    let flushPending = null;
-    const flushFrame = () => {
-      rafId = null;
-      if (!active || !dirty || !isTargetAlive()) return;
-      dirty = false;
-      flushPending?.();
-    };
-    const scheduleFlush = (fn) => {
-      flushPending = fn;
-      dirty = true;
-      if (typeof win.requestAnimationFrame !== 'function') {
-        flushFrame();
-        return;
-      }
-      if (rafId === null) rafId = win.requestAnimationFrame(flushFrame);
-    };
-    const isTargetAlive = () => (
-      wp.parentNode === host
-      && (!target || (wp.contains(target) && (!wasConnected || target.isConnected)))
-    );
-    const cleanup = () => {
-      if (!active) return;
-      active = false;
-      if (rafId !== null && typeof win.cancelAnimationFrame === 'function') {
-        win.cancelAnimationFrame(rafId);
-      }
-      rafId = null;
-      dirty = false;
-      win.removeEventListener?.('mousemove', onMove);
-      win.removeEventListener?.('mouseup', cleanup);
-      win.removeEventListener?.('pointerup', cleanup);
-      win.removeEventListener?.('pointercancel', cleanup);
-      win.removeEventListener?.('blur', cleanup);
-      doc.removeEventListener?.('visibilitychange', onVisibilityChange);
-      if (workplaneDrags.get(host) === cleanup) {
-        workplaneDrags.delete(host);
-      }
-      onEnd?.();
-      doc.body?.classList?.remove('is-workplane-dragging');
-      doc.defaultView?.PerfTelemetry?.schedulePatch?.(host);
-    };
-    const onVisibilityChange = () => {
-      if (doc.hidden) cleanup();
-    };
-    const onMove = (ev) => {
-      if (!active) return;
-      if (!isTargetAlive()) {
-        cleanup();
-        return;
-      }
-      handleMove(ev, scheduleFlush);
-    };
-    workplaneDrags.set(host, cleanup);
-    doc.body?.classList?.add('is-workplane-dragging');
-    win.addEventListener?.('mousemove', onMove);
-    win.addEventListener?.('mouseup', cleanup);
-    win.addEventListener?.('pointerup', cleanup);
-    win.addEventListener?.('pointercancel', cleanup);
-    win.addEventListener?.('blur', cleanup);
-    doc.addEventListener?.('visibilitychange', onVisibilityChange);
-  };
-  entries.forEach((entry, i) => {
-    if (!workplaneState.positions.has(entry.paneId)) {
-      workplaneState.positions.set(entry.paneId, { x: 56 + (i % 3) * 380, y: 52 + Math.floor(i / 3) * 276 });
-    }
-    const pos = workplaneState.positions.get(entry.paneId);
-    const status = normalizeStageStatus(getStatus(entry));
-    const paneGitInfo = typeof gitInfo === 'function' ? gitInfo(entry.paneId) : gitInfo;
-    const model = getCardModel?.(entry) || buildPaneCardModel(entry, { status, gitInfo: paneGitInfo, ports });
-    const interactiveKind = status === 'needs_you' ? (model.interactiveKind || '') : '';
-    const isQuestion = status === 'needs_you' && isQuestionInteractiveKind(interactiveKind);
-    const sheet = doc.createElement('div');
-    sheet.className = 'seam-wp-sheet' + (entry.paneId === activePaneId ? ' is-active' : '')
-      + (status === 'needs_you' ? ' is-needs-you' : '')
-      + (isQuestion ? ' is-question' : '')
-      + ((status === 'done' || status === 'interrupted') ? (model.unread ? ' is-unread' : ' is-read') : '')
-      + (model.staleDone ? ' is-stale-done' : '');
-    sheet.dataset.paneId = entry.paneId;
-    if (model.serverId) sheet.dataset.serverId = model.serverId;
-    sheet.dataset.status = status;
-    if (interactiveKind) sheet.dataset.interactiveKind = interactiveKind;
-    sheet.dataset.flipId = 'seam-pane-' + entry.paneId;
-    sheet.dataset.flipRole = 'sheet';
-    sheet.setAttribute('role', 'button');
-    sheet.tabIndex = 0;
-    sheet.setAttribute('aria-label', '#' + ((entry.meta?.index ?? i) + 1) + ' ' + paneDisplayLabel(entry));
-    sheet.style.left = pos.x + 'px';
-    sheet.style.top = pos.y + 'px';
-
-    const head = doc.createElement('div');
-    head.className = 'seam-wp-head';
-    const dot = createStagePaneIcon(doc, {
-      status,
-      interactiveKind,
-      unread: model.unread,
-      staleDone: model.staleDone,
-      updatedAt: model.updatedAt,
-      iconSvg: model.iconSvg,
-    });
-    const title = doc.createElement('strong');
-    title.textContent = '#' + ((entry.meta?.index ?? i) + 1) + ' ' + paneDisplayLabel(entry);
-    const focusBtn = doc.createElement('button');
-    focusBtn.type = 'button';
-    focusBtn.className = 'pane-btn seam-wp-focus';
-    focusBtn.title = '聚焦';
-    focusBtn.setAttribute('aria-label', '聚焦 ' + paneDisplayLabel(entry));
-    focusBtn.innerHTML = '<svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3H3v5M16 3h5v5M8 21H3v-5M16 21h5v-5"/></svg>';
-    focusBtn.addEventListener('click', (e) => { e.stopPropagation(); onZoomPane(entry.paneId); });
-    head.append(dot, title, focusBtn);
-    if (onClosePane) {
-      const closeBtn = doc.createElement('button');
-      closeBtn.type = 'button';
-      closeBtn.className = 'pane-btn seam-wp-close is-close';
-      closeBtn.dataset.wingAction = 'close';
-      closeBtn.title = '关闭窗格';
-      closeBtn.setAttribute('aria-label', '关闭 ' + paneDisplayLabel(entry));
-      closeBtn.innerHTML = '<svg class="icon-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg>';
-      closeBtn.addEventListener('click', (e) => { e.stopPropagation(); onClosePane(entry.paneId); });
-      head.append(closeBtn);
-    }
-
-    const tail = doc.createElement('div');
-    tail.className = 'seam-wp-tail';
-    syncWorkplanePaneSheetBody(doc, win, sheet, tail, { entry, model, status, interactiveKind, onZoomPane });
-
-    sheet.append(head, tail);
-    sheet.addEventListener('keydown', (e) => {
-      if (e.target !== sheet || (e.key !== 'Enter' && e.key !== ' ')) return;
-      e.preventDefault();
-      e.stopPropagation();
-      onZoomPane(entry.paneId);
-    });
-    sheet.addEventListener('dblclick', (e) => {
-      if (e.target.closest('button')) return;
-      e.stopPropagation();
-      onZoomPane(entry.paneId);
-    });
-    sheet.addEventListener('mousedown', (e) => {
-      if ((e.button !== undefined && e.button !== 0) || e.target.closest('button')) return;
-      e.stopPropagation();
-      const sx = e.clientX, sy = e.clientY, ox = pos.x, oy = pos.y;
-      startDrag(sheet, (ev, scheduleFlush) => {
-        pos.x = Math.round(ox + (ev.clientX - sx) / workplaneState.zoom);
-        pos.y = Math.round(oy + (ev.clientY - sy) / workplaneState.zoom);
-        scheduleFlush(() => {
-          sheet.style.transform = `translate3d(${pos.x - ox}px, ${pos.y - oy}px, 0)`;
-          updateEdges();
-        });
-      }, () => {
-        sheet.style.transform = '';
-        sheet.style.left = pos.x + 'px';
-        sheet.style.top = pos.y + 'px';
-        updateEdges();
-      });
-    });
-    canvas.append(sheet);
-  });
-
-  if (resolvedWorkers.length > 0 && svgEl) {
-    const workersByParent = new Map();
-    resolvedWorkers.forEach((w) => {
-      const list = workersByParent.get(w.parent_pane_id) || [];
-      list.push(w);
-      workersByParent.set(w.parent_pane_id, list);
-    });
-
-    workersByParent.forEach((list, parentPaneId) => {
-      const parentPos = workplaneState.positions.get(parentPaneId);
-      if (!parentPos) return;
-      list.forEach((w, idx) => {
-        const key = 'worker:' + w.id;
-        let toPos = w.pane_id && entryPaneIds.has(w.pane_id) ? workplaneState.positions.get(w.pane_id) : null;
-        let toHeight = 232;
-
-        if (!toPos) {
-          toHeight = 164;
-          if (!workplaneState.positions.has(key)) {
-            workplaneState.positions.set(key, { x: parentPos.x + 410, y: parentPos.y + idx * 186 });
-          }
-          toPos = workplaneState.positions.get(key);
-
-          const st = teamWorkerStatus(doc, w);
-          const matchedGate = findWorkerGate(w, resolvedGates);
-          const workerMeta = resolveWorkerVisualMeta(win, w, matchedGate, st);
-          const {
-            needsAttention,
-            effectiveStatus,
-            interactiveKind: workerInteractiveKind,
-            isQuestion: workerIsQuestion,
-            iconSvg: workerIconSvg,
-            metaModel: workerMetaModel,
-          } = workerMeta;
-
-          const wSheet = doc.createElement('div');
-          wSheet.className = 'seam-wp-sheet is-team-worker'
-            + (needsAttention ? ' is-needs-you' : '')
-            + (workerIsQuestion ? ' is-question' : '');
-          wSheet.dataset.workerId = w.id;
-          if (w.pane_id) wSheet.dataset.paneId = w.pane_id;
-          if (w.server_id) wSheet.dataset.serverId = w.server_id;
-          wSheet.dataset.status = effectiveStatus;
-          if (workerInteractiveKind) wSheet.dataset.interactiveKind = workerInteractiveKind;
-          wSheet.tabIndex = 0;
-          wSheet.setAttribute('aria-label', (w.name || w.id) + ' · ' + shortWorktreeBadge(w.worktree_path));
-          wSheet.style.left = toPos.x + 'px';
-          wSheet.style.top = toPos.y + 'px';
-
-          const wHead = doc.createElement('div');
-          wHead.className = 'seam-wp-head';
-          const wDot = createStagePaneIcon(doc, {
-            status: effectiveStatus,
-            interactiveKind: workerInteractiveKind,
-            unread: Boolean(w?.agentStatus?.unread),
-            updatedAt: workerMetaModel.updatedAt,
-            iconSvg: workerIconSvg,
-          });
-          const wTitle = doc.createElement('strong');
-          wTitle.textContent = (w.name || w.id) + ' · ' + shortWorktreeBadge(w.worktree_path);
-          wHead.append(wDot, wTitle);
-
-          const wTail = doc.createElement('div');
-          wTail.className = 'seam-wp-tail';
-          syncWorkplaneWorkerSheetBody(doc, win, wSheet, wTail, { worker: w, matchedGate, st, workerMeta, teamActionHandler });
-
-          wSheet.append(wHead, wTail);
-
-          wSheet.addEventListener('mousedown', (e) => {
-            if ((e.button !== undefined && e.button !== 0) || e.target.closest('button')) return;
-            e.stopPropagation();
-            const sx = e.clientX, sy = e.clientY, ox = toPos.x, oy = toPos.y;
-            startDrag(wSheet, (ev, scheduleFlush) => {
-              toPos.x = Math.round(ox + (ev.clientX - sx) / workplaneState.zoom);
-              toPos.y = Math.round(oy + (ev.clientY - sy) / workplaneState.zoom);
-              scheduleFlush(() => {
-                wSheet.style.transform = `translate3d(${toPos.x - ox}px, ${toPos.y - oy}px, 0)`;
-                updateEdges();
-              });
-            }, () => {
-              wSheet.style.transform = '';
-              wSheet.style.left = toPos.x + 'px';
-              wSheet.style.top = toPos.y + 'px';
-              updateEdges();
-            });
-          });
-
-          canvas.append(wSheet);
-        }
-
-        const st = teamWorkerStatus(doc, w);
-        const matchedGate = findWorkerGate(w, resolvedGates);
-        const isAttention = st === 'needs_you' || Boolean(matchedGate);
-        const path = doc.createElementNS('http://www.w3.org/2000/svg', 'path');
-        path.setAttribute('class', 'seam-wp-edge ' + (isAttention ? 'is-attention' : 'is-lineage'));
-        path.dataset.workerId = w.id;
-        svgEl.append(path);
-        edgeBindings.push({ path, fromPos: parentPos, toPos, toHeight });
-      });
-    });
-    updateEdges();
-  }
-
-  wp.addEventListener('mousedown', (e) => {
-    if ((e.button !== undefined && e.button !== 0)
-      || e.target.closest('.seam-wp-sheet') || e.target.closest('.seam-wp-zoom-controls')) return;
-    const sx = e.clientX, sy = e.clientY, px = workplaneState.panX, py = workplaneState.panY;
-    startDrag(canvas, (ev, scheduleFlush) => {
-      workplaneState.panX = px + (ev.clientX - sx);
-      workplaneState.panY = py + (ev.clientY - sy);
-      scheduleFlush(applyT);
-    }, applyT);
-  });
-
-  const ctrls = doc.createElement('div');
-  ctrls.className = 'seam-wp-zoom-controls';
-  if (onAddPane) {
-    ctrls.append(
-      createAddPaneButton(doc, 'seam-wp-pill icon-only is-add', 'workplane', onAddPane, () => computeWorkplaneCenterPos(wp, workplaneState)),
-      createStageSeparator(doc, 'seam-wp-pill-sep'),
-    );
-    wp.addEventListener('dblclick', (event) => {
-      if (event.target.closest('.seam-wp-sheet, .seam-wp-zoom-controls')) return;
-      const { left, top } = wp.getBoundingClientRect?.() || { left: 0, top: 0 };
-      const pos = workplanePanePosition(event.clientX - left, event.clientY - top, workplaneState);
-      onAddPane({ mode: 'workplane', pos });
-    });
-  }
-  [0.75, 1, 1.25].forEach((z) => {
-    const b = doc.createElement('button');
-    b.type = 'button';
-    b.className = 'seam-wp-pill' + (workplaneState.zoom === z ? ' is-active' : '');
-    b.textContent = Math.round(z * 100) + '%';
-    b.addEventListener('click', (e) => { e.stopPropagation(); onZoomChange(z); });
-    ctrls.append(b);
-  });
-  const resetBtn = doc.createElement('button');
-  resetBtn.type = 'button';
-  resetBtn.className = 'seam-wp-pill icon-only';
-  resetBtn.title = '重置视角';
-  resetBtn.setAttribute('aria-label', '重置视角');
-  resetBtn.innerHTML = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>';
-  resetBtn.addEventListener('click', (e) => { e.stopPropagation(); onReset(); });
-  ctrls.append(resetBtn);
-
-  wp.append(canvas, ctrls);
-  host.replaceChildren(wp);
-  doc.defaultView?.PerfTelemetry?.schedulePatch?.(host);
 }
 
 export function createRatioBubble(doc) {

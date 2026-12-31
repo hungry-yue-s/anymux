@@ -1213,7 +1213,7 @@ describe('native workbench UI', () => {
     // Icon-only mode cards keep accessible Chinese labels without visible text captions
     expect(pop.querySelectorAll('.lp-mode-label')).toHaveLength(0);
     const ariaLabels = [...pop.querySelectorAll('.lp-mode-card')].map((el) => el.getAttribute('aria-label'));
-    expect(ariaLabels).toEqual(['平铺', '驾驶舱', '纵深卡', '卷轴', '画布']);
+    expect(ariaLabels).toEqual(['平铺', '驾驶舱']);
 
     // Pressing '2' switches mode to cockpit and never leaks to xterm textarea
     const k2 = new win.KeyboardEvent('keydown', { key: '2', bubbles: true, cancelable: true });
@@ -1222,10 +1222,10 @@ describe('native workbench UI', () => {
     expect(session.setStageMode).toHaveBeenCalledWith('cockpit');
     expect(leaked).toEqual([]);
 
-    // ArrowRight navigates mode cards cleanly
-    const arrow = new win.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true });
+    // ArrowLeft navigates mode cards back cleanly
+    const arrow = new win.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true });
     win.document.activeElement.dispatchEvent(arrow);
-    expect(win.document.activeElement.dataset.vmode).toBe('deck');
+    expect(win.document.activeElement.dataset.vmode).toBe('tile');
 
     // Escape closes popover and restores focus back to terminal textarea
     win.document.activeElement.dispatchEvent(new win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
@@ -1726,7 +1726,7 @@ describe('native workbench UI', () => {
 
     expect(f.api.isWarm(targetView.id)).toBe(false); // stale warmCache evicted for clean remount
     const updatedTarget = f.api.get(targetView.id);
-    expect(updatedTarget.stageView.mode).toBe('deck'); // preserves existing spatial mode
+    expect(updatedTarget.stageView.mode).toBe('cockpit'); // legacy deck normalizes to cockpit
     expect(updatedTarget.stageView.stageGroup).toEqual(groupTree);
     expect(updatedTarget.stageView.activeStageGroupId).toBe('sg-transfer');
     expect(updatedTarget.stageView.stageGroups.map((g) => g.id)).toEqual(['sg-old', 'sg-transfer']);
@@ -1844,7 +1844,7 @@ describe('native workbench UI', () => {
 
     expect(f.api.getStageMode('dev', '@99')).toBeNull();
 
-    // Saved view mode before mount
+    // Saved view mode before mount (legacy deck normalizes silently to cockpit)
     const savedOnly = await f.api.create({
       serverId: 'dev',
       instanceId: '42:123',
@@ -1852,7 +1852,7 @@ describe('native workbench UI', () => {
       windowId: '@2',
       stageView: { mode: 'deck', cockpitLayout: 'right', ribbonWidthPct: 68 },
     });
-    expect(f.api.getStageMode('dev', '@2')).toBe('deck');
+    expect(f.api.getStageMode('dev', '@2')).toBe('cockpit');
 
     // Mount @1 -> triggers AppShell.render once with initial mode
     const view1 = await f.api.create({
@@ -1868,10 +1868,10 @@ describe('native workbench UI', () => {
     expect(f.api.getStageMode('dev', '@1')).toBe('tile');
     expect(renderSpy).toHaveBeenCalledTimes(1);
 
-    // Server stage-views hydrated cache answers unknown local window @3
+    // Server stage-views hydrated cache normalizes legacy workplane -> cockpit for @3
     await Promise.resolve();
     await Promise.resolve();
-    expect(f.api.getStageMode('dev', '@3')).toBe('workplane');
+    expect(f.api.getStageMode('dev', '@3')).toBe('cockpit');
 
     // Switching stageMode via onStageViewChange updates getStageMode and triggers AppShell.render
     renderSpy.mockClear();
@@ -1889,7 +1889,7 @@ describe('native workbench UI', () => {
     await f.api.render('dev', savedOnly.id, { container: f.host });
     expect(f.api.isWarm(view1.id)).toBe(true);
     expect(f.api.getStageMode('dev', '@1')).toBe('cockpit');
-    expect(f.api.getStageMode('dev', '@2')).toBe('deck');
+    expect(f.api.getStageMode('dev', '@2')).toBe('cockpit');
     expect(renderSpy).toHaveBeenCalledTimes(1);
     f.close();
   });

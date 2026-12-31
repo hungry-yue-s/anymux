@@ -2,15 +2,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import { JSDOM } from 'jsdom';
 import {
-  cancelWorkplaneDrag,
   createWingCard,
   createGroupWingCard,
   renderCockpitView,
-  renderDeckView,
-  renderRibbonView,
-  renderWorkplaneView,
   refreshWingContainer,
-  refreshDeckBackCards,
 } from '../../plugins/workbench/client/stage-view.js';
 import { buildPaneGroupCardModel } from '../../plugins/workbench/client/stage-card-model.js';
 import { SeamWindowSession } from '../../plugins/workbench/client/seam-window-session.js';
@@ -389,7 +384,7 @@ describe('Task 7: Declarative perf telemetry mounts across all workbench & termi
     expect(wrap.querySelector('.seam-group-member-row[data-pane-id="%2"] .seam-member-perf').textContent).toContain('100M');
   });
 
-  it('mounts edge, deck, ribbon, and workplane hooks + toggles body.is-workplane-dragging during workplane drag', () => {
+  it('mounts edge, wing, and group hooks + toggles edge drawer telemetry in Cockpit view', () => {
     const { win, doc, host, PerfTelemetry } = createPerfViewEnv({ syncRaf: false });
     const e1 = makeMockEntry(doc, '%1', 0, 'main');
     const e2 = makeMockEntry(doc, '%2', 1, 'claude');
@@ -418,7 +413,7 @@ describe('Task 7: Declarative perf telemetry mounts across all workbench & termi
       }
     };
 
-    // 1. Cockpit edge strip
+    // 1. Cockpit edge strip & edge drawer hooks
     const onSelect = vi.fn();
     const onSelectGroup = vi.fn();
     renderCockpitView({
@@ -428,7 +423,7 @@ describe('Task 7: Declarative perf telemetry mounts across all workbench & termi
       bgEntries: [e2, e3, e4],
       wingItems,
       cockpitLayout: 'edge',
-      edgeOpen: false,
+      edgeOpen: true,
       getStatus: () => 'working',
       onSelect,
       onSelectGroup,
@@ -439,116 +434,47 @@ describe('Task 7: Declarative perf telemetry mounts across all workbench & termi
     expect(edgeSegPane.dataset.perfVariant).toBe('edge');
     expect(edgeSegGroup.dataset.perfGroup).toBe('%3,%4');
     expect(edgeSegGroup.dataset.perfVariant).toBe('edge');
+    const drawerPaneChip = host.querySelector('.seam-edge-drawer .seam-wing-card[data-pane-id="%2"] .seam-perf-chip[data-perf-pane="%2"][data-perf-variant="chip"][data-perf-clickable="1"]');
+    const drawerGroupChip = host.querySelector('.seam-edge-drawer .seam-wing-card[data-group-id="sg-1"] .seam-group-perf[data-perf-group="%3,%4"][data-perf-variant="group-pill"]');
+    expect(drawerPaneChip).not.toBeNull();
+    expect(drawerGroupChip).not.toBeNull();
     flush();
     expect(edgeSegPane.hidden).toBe(false);
     expect(edgeSegPane.classList.contains('is-hot')).toBe(true);
     expect(edgeSegGroup.hidden).toBe(false);
     expect(edgeSegGroup.classList.contains('is-warn')).toBe(true); // sum cpu=60 >= 50, mem=1280 >= 1024
+    expect(drawerPaneChip.hidden).toBe(false);
+    expect(drawerPaneChip.textContent).toContain('110%');
+    expect(drawerGroupChip.hidden).toBe(false);
+    expect(drawerGroupChip.textContent).toContain('60%');
+    expect(drawerGroupChip.textContent).toContain('1.3G');
     edgeSegPane.click();
     expect(onSelect).toHaveBeenCalledWith('%2');
 
-    // 2. Deck back spines (single pane + group)
+    // 2. Cockpit standard wing cards & group card hooks
     onSelect.mockClear();
-    renderDeckView({
-      doc,
-      host,
+    refreshWingContainer(host, {
+      cockpitLayout: 'right',
       activeEntry: e1,
       bgEntries: [e2, e3, e4],
       wingItems,
-      viewportWidth: 900,
-      getStatus: () => 'working',
-      onSelect,
-      onSelectGroup,
       onSplitIn: vi.fn(),
       onDissolveGroup: vi.fn(),
     });
-    const deckPaneChip = host.querySelector('.seam-deck-back[data-pane-id="%2"] .seam-deck-spine .seam-perf-chip[data-perf-pane="%2"][data-perf-variant="chip"][data-perf-clickable="1"]');
-    const deckGroupChip = host.querySelector('.seam-deck-back[data-group-id="sg-1"] .seam-deck-spine .seam-perf-chip[data-perf-group="%3,%4"][data-perf-variant="chip"]');
-    expect(deckPaneChip).not.toBeNull();
-    expect(deckGroupChip).not.toBeNull();
-    expect(deckGroupChip.dataset.perfClickable).toBeUndefined();
+    const wingPaneChip = host.querySelector('.seam-cockpit-wing .seam-wing-card[data-pane-id="%2"] .seam-perf-chip[data-perf-pane="%2"][data-perf-variant="chip"][data-perf-clickable="1"]');
+    const wingGroupChip = host.querySelector('.seam-cockpit-wing .seam-wing-card[data-group-id="sg-1"] .seam-group-perf[data-perf-group="%3,%4"][data-perf-variant="group-pill"]');
+    expect(wingPaneChip).not.toBeNull();
+    expect(wingGroupChip).not.toBeNull();
+    expect(wingGroupChip.dataset.perfClickable).toBeUndefined();
     flush();
-    expect(deckPaneChip.hidden).toBe(false);
-    expect(deckPaneChip.textContent).toContain('110%');
-    expect(deckGroupChip.hidden).toBe(false);
-    expect(deckGroupChip.textContent).toContain('60%');
-    expect(deckGroupChip.textContent).toContain('1.3G');
-    deckPaneChip.click();
+    expect(wingPaneChip.hidden).toBe(false);
+    expect(wingPaneChip.textContent).toContain('110%');
+    expect(wingGroupChip.hidden).toBe(false);
+    expect(wingGroupChip.textContent).toContain('60%');
+    expect(wingGroupChip.textContent).toContain('1.3G');
+    wingPaneChip.click();
     expect(doc.querySelector('[data-perf-popover="pane"][data-pane-id="%2"]')).not.toBeNull();
     expect(onSelect).not.toHaveBeenCalled();
-
-    // 3. Ribbon minimap (single-metric inline)
-    renderRibbonView({
-      doc,
-      host,
-      entries: [e1, e2],
-      activePaneId: '%1',
-      ribbonWidthPct: 68,
-      nativeMode: false,
-      getStatus: () => 'working',
-      onSelect,
-    });
-    const mini1Perf = host.querySelector('.seam-ribbon-mini-item[data-pane-id="%1"] .seam-ribbon-mini-perf');
-    const mini2Perf = host.querySelector('.seam-ribbon-mini-item[data-pane-id="%2"] .seam-ribbon-mini-perf');
-    expect(mini1Perf?.dataset.perfPane).toBe('%1');
-    expect(mini1Perf?.dataset.perfVariant).toBe('inline');
-    expect(mini1Perf?.dataset.perfSingle).toBe('1');
-    expect(mini2Perf?.dataset.perfPane).toBe('%2');
-    flush();
-    expect(mini1Perf.hidden).toBe(false);
-    expect(mini1Perf.textContent).toBe('256M');
-    expect(mini2Perf.hidden).toBe(false);
-    expect(mini2Perf.textContent).toBe('110%');
-
-    // 4. Workplane sheets + drag guard
-    const wpState = { panX: 0, panY: 0, zoom: 1, positions: new Map() };
-    renderWorkplaneView({
-      doc,
-      host,
-      entries: [e1, e2],
-      activePaneId: '%1',
-      workplaneState: wpState,
-      getStatus: () => 'idle',
-      getCardModel: (entry) => ({
-        paneId: entry.paneId,
-        index: entry.meta.index,
-        title: entry.meta.title,
-        status: 'idle',
-        primaryText: '',
-        metaItems: [],
-        contextLevel: null,
-      }),
-      onZoomPane: vi.fn(),
-      onZoomChange: vi.fn(),
-      onReset: vi.fn(),
-    });
-    const sheet1 = host.querySelector('.seam-wp-sheet[data-pane-id="%1"]');
-    const sheet1Meta = sheet1.querySelector('.seam-wp-tail .seam-wing-meta.is-perf-only');
-    const sheet1Chip = sheet1Meta?.querySelector('.seam-wing-meta-right .seam-perf-chip[data-perf-pane="%1"][data-perf-variant="chip"][data-perf-clickable="1"]');
-    expect(sheet1Chip).not.toBeNull();
-    flush();
-    expect(sheet1Chip.hidden).toBe(false);
-    expect(sheet1Chip.textContent).toContain('8%');
-    expect(sheet1Chip.textContent).toContain('256M');
-
-    // Drag start adds body.is-workplane-dragging and defers PerfTelemetry patches until drag ends
-    sheet1.dispatchEvent(new win.MouseEvent('mousedown', { clientX: 100, clientY: 100, button: 0, bubbles: true }));
-    expect(doc.body.classList.contains('is-workplane-dragging')).toBe(true);
-    PerfTelemetry.setSnapshot('local', makeSnapshot({
-      '%1': { cpu: 92, memMB: 1024, procs: 2, orphanCount: 0, top: [] },
-      '%2': { cpu: 110, memMB: 640, procs: 5, orphanCount: 0, top: [] },
-    }));
-    flush();
-    // Deferred during drag: old text preserved
-    expect(sheet1Chip.textContent).toContain('8%');
-    expect(sheet1Chip.textContent).not.toContain('92%');
-
-    // End drag via pointerup -> removes class and reschedules patch
-    win.dispatchEvent(new win.MouseEvent('pointerup', { bubbles: true }));
-    expect(doc.body.classList.contains('is-workplane-dragging')).toBe(false);
-    flush();
-    expect(sheet1Chip.textContent).toContain('92%');
-    expect(sheet1Chip.textContent).toContain('1.0G');
   });
 
   it('mounts seam-stage data-perf-server, rail, chromeless bar, and mobile bar/drawer perf hooks in SeamWindowSession', async () => {
@@ -662,69 +588,7 @@ describe('Task 7: Declarative perf telemetry mounts across all workbench & termi
     expect(p1Perf.textContent).toBe('96M');
   });
 
-  it('clears body.is-workplane-dragging and resumes PerfTelemetry patching on pointercancel, cancelWorkplaneDrag, tile switch, and dispose', async () => {
-    const { win, doc, host, PerfTelemetry, flushRaf } = createPerfViewEnv({ syncRaf: false });
-    const e1 = makeMockEntry(doc, '%1', 0, 'shell');
-    const wpState = { panX: 0, panY: 0, zoom: 1, positions: new Map() };
-
-    PerfTelemetry.setSnapshot('local', makeSnapshot({
-      '%1': { cpu: 10, memMB: 128, procs: 1, orphanCount: 0, top: [] },
-    }));
-
-    renderWorkplaneView({
-      doc,
-      host,
-      entries: [e1],
-      activePaneId: '%1',
-      workplaneState: wpState,
-      getStatus: () => 'idle',
-      getCardModel: (entry) => ({
-        paneId: entry.paneId,
-        index: entry.meta.index,
-        title: entry.meta.title,
-        status: 'idle',
-        primaryText: '',
-        metaItems: [],
-        contextLevel: null,
-      }),
-      onZoomPane: vi.fn(),
-      onZoomChange: vi.fn(),
-      onReset: vi.fn(),
-    });
-    const sheet1 = host.querySelector('.seam-wp-sheet[data-pane-id="%1"]');
-    const sheet1Chip = sheet1.querySelector('.seam-perf-chip[data-perf-pane="%1"]');
-    flushRaf();
-    expect(sheet1Chip.textContent).toContain('10%');
-
-    // 1. pointercancel must end drag and resume patching
-    sheet1.dispatchEvent(new win.MouseEvent('mousedown', { clientX: 50, clientY: 50, button: 0, bubbles: true }));
-    expect(doc.body.classList.contains('is-workplane-dragging')).toBe(true);
-    PerfTelemetry.setSnapshot('local', makeSnapshot({
-      '%1': { cpu: 55, memMB: 512, procs: 2, orphanCount: 0, top: [] },
-    }));
-    flushRaf();
-    expect(sheet1Chip.textContent).toContain('10%');
-
-    win.dispatchEvent(new win.Event('pointercancel'));
-    expect(doc.body.classList.contains('is-workplane-dragging')).toBe(false);
-    flushRaf();
-    expect(sheet1Chip.textContent).toContain('55%');
-
-    // 2. cancelWorkplaneDrag(host) must end drag and resume patching
-    sheet1.dispatchEvent(new win.MouseEvent('mousedown', { clientX: 60, clientY: 60, button: 0, bubbles: true }));
-    expect(doc.body.classList.contains('is-workplane-dragging')).toBe(true);
-    PerfTelemetry.setSnapshot('local', makeSnapshot({
-      '%1': { cpu: 88, memMB: 1024, procs: 3, orphanCount: 0, top: [] },
-    }));
-    flushRaf();
-    expect(sheet1Chip.textContent).toContain('55%');
-
-    cancelWorkplaneDrag(host);
-    expect(doc.body.classList.contains('is-workplane-dragging')).toBe(false);
-    flushRaf();
-    expect(sheet1Chip.textContent).toContain('88%');
-
-    // 3. SeamWindowSession switching from workplane -> tile and dispose() also cancel active drags
+  it('updates PerfTelemetry across SeamWindowSession tile and cockpit switches cleanly', async () => {
     const env = createPerfViewEnv({ activeServer: 'local', mobile: false });
     const session = new SeamWindowSession(env.win, {
       container: env.host,
@@ -736,19 +600,16 @@ describe('Task 7: Declarative perf telemetry mounts across all workbench & termi
         { id: '%1', index: 0, width: 60, height: 36, cwd: '/app', command: 'zsh' },
         { id: '%2', index: 1, width: 60, height: 36, cwd: '/app', command: 'zsh' },
       ]);
-      session.setStageMode('workplane');
-      const wpSheet = env.host.querySelector('.seam-wp-sheet[data-pane-id="%1"]');
-      expect(wpSheet).not.toBeNull();
-      wpSheet.dispatchEvent(new env.win.MouseEvent('mousedown', { clientX: 30, clientY: 30, button: 0, bubbles: true }));
-      expect(env.doc.body.classList.contains('is-workplane-dragging')).toBe(true);
+      env.PerfTelemetry.setSnapshot('local', makeSnapshot({
+        '%1': { cpu: 10, memMB: 128, procs: 1, orphanCount: 0, top: [] },
+        '%2': { cpu: 55, memMB: 512, procs: 2, orphanCount: 0, top: [] },
+      }));
+      session.setStageMode('cockpit');
+      const wingChip2 = env.host.querySelector('.seam-wing-card[data-pane-id="%2"] .seam-perf-chip[data-perf-pane="%2"]');
+      expect(wingChip2?.textContent).toContain('55%');
       session.setStageMode('tile');
-      expect(env.doc.body.classList.contains('is-workplane-dragging')).toBe(false);
-
-      // And dispose() during an active workplane drag clears body.is-workplane-dragging
-      session.setStageMode('workplane');
-      const wpSheet2 = env.host.querySelector('.seam-wp-sheet[data-pane-id="%1"]');
-      wpSheet2.dispatchEvent(new env.win.MouseEvent('mousedown', { clientX: 40, clientY: 40, button: 0, bubbles: true }));
-      expect(env.doc.body.classList.contains('is-workplane-dragging')).toBe(true);
+      const railChip2 = env.host.querySelector('.seam-pane[data-pane-id="%2"] .pane-rail-perf-chip');
+      expect(railChip2?.textContent).toContain('55%');
     } finally {
       session.dispose();
     }

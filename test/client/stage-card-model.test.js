@@ -549,10 +549,7 @@ describe('semantic card enhancements, chrome stripping, context & dedup', () => 
       hasQuestion: true,
       interactiveKind: 'question',
     });
-    expect(qGroup.minimapRects.map((r) => ({ id: r.paneId, status: r.status, isQuestion: r.isQuestion }))).toEqual([
-      { id: '%1', status: 'needs_you', isQuestion: true },
-      { id: '%2', status: 'monitoring', isQuestion: false },
-    ]);
+    expect(qGroup.minimapRects).toBeUndefined();
 
     // Ranking keeps monitoring > unconfirmed > unread done > unread interrupted > fresh done > idle
     const ctrl = createStableOrderController({ settleMs: 3000 });
@@ -1041,5 +1038,29 @@ describe('semantic card enhancements, chrome stripping, context & dedup', () => 
       primaryText: '已派发前后端并行改造',
       compact: false,
     });
+  });
+
+  it('sorts pane group members by urgency (needs_you > failed > working > question > done > idle) before top-4 truncation and omits #N numbers', () => {
+    const group = buildPaneGroupCardModel({
+      groupId: 'sg-urgency',
+      root: {
+        type: 'split',
+        dir: 'row',
+        children: ['%1', '%2', '%3', '%4', '%5', '%6'].map((paneId) => ({ type: 'pane', paneId })),
+      },
+      cardModelsByPaneId: new Map([
+        ['%1', { index: 0, title: 'IdlePane', status: 'idle' }],
+        ['%2', { index: 1, title: 'DonePane', status: 'done' }],
+        ['%3', { index: 2, title: 'QuestionPane', status: 'needs_you', interactiveKind: 'question' }],
+        ['%4', { index: 3, title: 'WorkingPane', status: 'working' }],
+        ['%5', { index: 4, title: 'FailedPane', status: 'failed' }],
+        ['%6', { index: 5, title: 'ApprovalPane', status: 'needs_you' }],
+      ]),
+    });
+    expect(group.memberCount).toBe(6);
+    expect(group.overflowCount).toBe(2);
+    expect(group.visibleMembers.map((m) => m.paneId)).toEqual(['%6', '%5', '%4', '%3']);
+    expect(group.visibleMembers.every((m) => !/^#\d+\s/.test(m.title))).toBe(true);
+    expect(group.minimapRects).toBeUndefined();
   });
 });

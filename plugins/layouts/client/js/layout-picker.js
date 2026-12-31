@@ -12,17 +12,11 @@ var LayoutPicker = (function () {
   var MODES = [
     ['tile', '平铺', '1'],
     ['cockpit', '驾驶舱', '2'],
-    ['deck', '纵深卡', '3'],
-    ['ribbon', '卷轴', '4'],
-    ['workplane', '画布', '5'],
   ];
 
   var MODE_ICONS = {
     tile: '<svg class="lp-mode-thumb" viewBox="0 0 56 30" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="30" height="26" rx="2.5" fill="currentColor" fill-opacity="0.18"/><rect x="35" y="2" width="19" height="11.5" rx="2"/><rect x="35" y="16.5" width="19" height="11.5" rx="2"/></svg>',
     cockpit: '<svg class="lp-mode-thumb" viewBox="0 0 56 30" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2" width="34" height="26" rx="2.5" fill="currentColor" fill-opacity="0.18"/><path d="M40 4l13 2.5v8L40 16V4zM40 17.5l13 1.5v7.5L40 28.5v-11z"/></svg>',
-    deck: '<svg class="lp-mode-thumb" viewBox="0 0 56 30" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="12" y="2" width="32" height="14" rx="2.5"/><rect x="8" y="6.5" width="40" height="15" rx="2.5" fill="var(--workspace-panel, var(--bg-card))"/><rect x="4" y="11" width="48" height="17" rx="2.5" fill="var(--workspace-panel, var(--bg-card))"/><rect x="4" y="11" width="48" height="17" rx="2.5" fill="currentColor" fill-opacity="0.18"/></svg>',
-    ribbon: '<svg class="lp-mode-thumb" viewBox="0 0 56 30" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 5l10 2.5v15L2 25V5z"/><rect x="15" y="2" width="26" height="26" rx="2.5" fill="currentColor" fill-opacity="0.18"/><path d="M54 5l-10 2.5v15L54 25V5z"/></svg>',
-    workplane: '<svg class="lp-mode-thumb" viewBox="0 0 56 30" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="18" height="11" rx="2" fill="currentColor" fill-opacity="0.18"/><rect x="35" y="4" width="18" height="11" rx="2"/><rect x="18" y="17" width="20" height="11" rx="2"/><path d="M20 9h15M27 14v3" stroke-dasharray="2.5 2"/></svg>',
   };
 
   var PARAM_ICONS = {
@@ -33,10 +27,8 @@ var LayoutPicker = (function () {
     'main-horizontal': '<svg class="lp-param-icon" viewBox="0 0 28 18" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1" y="1" width="26" height="9.5" rx="1.8" fill="currentColor" fill-opacity="0.18"/><rect x="1" y="12.5" width="12" height="4.5" rx="1.2"/><rect x="15" y="12.5" width="12" height="4.5" rx="1.2"/></svg>',
     right: '<svg class="lp-param-icon" viewBox="0 0 28 18" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1" y="1" width="17" height="16" rx="1.8" fill="currentColor" fill-opacity="0.18"/><rect x="20" y="1" width="7" height="16" rx="1.5"/></svg>',
     left: '<svg class="lp-param-icon" viewBox="0 0 28 18" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1" y="1" width="7" height="16" rx="1.5"/><rect x="10" y="1" width="17" height="16" rx="1.8" fill="currentColor" fill-opacity="0.18"/></svg>',
-    both: '<svg class="lp-param-icon" viewBox="0 0 28 18" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1" y="1" width="5" height="16" rx="1.2"/><rect x="8" y="1" width="12" height="16" rx="1.8" fill="currentColor" fill-opacity="0.18"/><rect x="22" y="1" width="5" height="16" rx="1.2"/></svg>',
     edge: '<svg class="lp-param-icon" viewBox="0 0 28 18" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="1" y="1" width="22" height="16" rx="1.8" fill="currentColor" fill-opacity="0.18"/><path d="M26 2v14" stroke-width="2"/></svg>',
     save: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></svg>',
-    reset: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>',
   };
 
   var SAVED_VIEWS_KEY = 'anymux_saved_stage_views_v1';
@@ -53,11 +45,29 @@ var LayoutPicker = (function () {
   var scaleX = 1, scaleY = 1;
   var dirty = false;
 
+  function normalizeSavedMode(rawMode) {
+    if (rawMode === 'tile' || rawMode === 'cockpit') return rawMode;
+    if (rawMode === 'deck' || rawMode === 'ribbon' || rawMode === 'workplane') return 'cockpit';
+    return 'tile';
+  }
+
+  function normalizeCockpitLayout(rawLayout) {
+    if (rawLayout === 'left' || rawLayout === 'edge' || rawLayout === 'right') return rawLayout;
+    return 'right';
+  }
+
   function loadSavedViews() {
     try {
       var raw = localStorage.getItem(SAVED_VIEWS_KEY);
       var parsed = raw ? JSON.parse(raw) : [];
-      return Array.isArray(parsed) ? parsed : [];
+      if (!Array.isArray(parsed)) return [];
+      return parsed.filter(Boolean).map(function (item) {
+        var mode = normalizeSavedMode(item.mode);
+        return Object.assign({}, item, {
+          mode: mode,
+          cockpitLayout: normalizeCockpitLayout(item.cockpitLayout),
+        });
+      });
     } catch (_) {
       return [];
     }
@@ -94,7 +104,7 @@ var LayoutPicker = (function () {
       '.lp-sec{padding:10px 12px;border-bottom:1px solid var(--workspace-line,var(--border,#3b4261));}',
       '.lp-sec:last-child{border-bottom:0;overflow-y:auto;}',
       '.lp-mode-bar{display:flex;align-items:center;gap:6px;}',
-      '.lp-mode-grid{flex:1 1 auto;min-width:0;display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:6px;}',
+      '.lp-mode-grid{flex:1 1 auto;min-width:0;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;}',
       '.lp-mode-card{border-radius:10px;border:1px solid var(--workspace-line,var(--border,#3b4261));background:color-mix(in srgb,var(--workspace-bg,#0d0e17) 58%,transparent);padding:8px 4px;display:flex;align-items:center;justify-content:center;cursor:pointer;color:var(--workspace-accent,var(--accent-blue,#7aa2f7));transition:border-color 140ms ease,background 140ms ease;}',
       '.lp-mode-card:hover:not(:disabled){border-color:var(--workspace-line-strong,var(--border));background:var(--workspace-hover,#292e42);}',
       '.lp-mode-card.is-active{border-color:var(--workspace-accent,var(--accent-blue,#7aa2f7));background:color-mix(in srgb,var(--workspace-accent,var(--accent-blue,#7aa2f7)) 18%,transparent);box-shadow:0 0 0 1px color-mix(in srgb,var(--workspace-accent,#7aa2f7) 35%,transparent);}',
@@ -132,16 +142,14 @@ var LayoutPicker = (function () {
       '.lp-pane-dot.needs_you{background:var(--accent-yellow,#e0af68);opacity:1;}',
       '.lp-pane-dot.done{background:var(--accent-green,#9ece6a);opacity:1;}',
       '.lp-pane-dot.failed{background:var(--accent-red,#f7768e);opacity:1;}',
-      '.lp-pane-idx{font-weight:700;color:var(--workspace-muted,var(--text-secondary,#a9b1d6));font-size:10px;font-variant-numeric:tabular-nums;flex:none;}',
       '.lp-pane-cmd{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}',
       '.lp-pane-content{flex:1;min-height:0;padding:4px 6px;font-family:var(--ms-mono,"Menlo","Consolas",monospace);font-size:8.5px;line-height:1.35;color:var(--workspace-muted,var(--text-secondary,#a9b1d6));overflow:hidden;white-space:pre;opacity:0.78;pointer-events:none;}',
       '.lp-mini-cockpit{display:flex;gap:6px;width:100%;height:100%;}',
       '.lp-mini-cockpit.wing-left{flex-direction:row-reverse;}',
       '.lp-mini-main{flex:1 1 auto;min-width:0;display:flex;height:100%;}',
-      '.lp-mini-wing{width:28%;flex:none;display:flex;flex-direction:column;gap:4px;min-height:0;perspective:600px;}',
-      '.lp-mini-wing.is-dual{width:22%;}',
-      '.lp-mini-wing>.lp-preview-pane{flex:1 1 0;transform:rotateY(-12deg);}',
-      '.lp-mini-cockpit.wing-left .lp-mini-wing>.lp-preview-pane,.lp-mini-wing.wing-side-left>.lp-preview-pane{transform:rotateY(12deg);}',
+      '.lp-mini-wing{width:28%;flex:none;display:flex;flex-direction:column;gap:4px;min-height:0;}',
+      '.lp-mini-wing>.lp-preview-pane{flex:1 1 0;transform:perspective(600px) rotateY(-4.8deg);}',
+      '.lp-mini-cockpit.wing-left .lp-mini-wing>.lp-preview-pane,.lp-mini-wing.wing-side-left>.lp-preview-pane{transform:perspective(600px) rotateY(4.8deg);}',
       '.lp-mini-edge-wrap{position:relative;width:100%;height:100%;display:flex;padding-right:10px;}',
       '.lp-mini-edge-strip{position:absolute;right:1px;top:4px;bottom:4px;width:5px;display:flex;flex-direction:column;gap:3px;}',
       '.lp-mini-edge-seg{flex:1 1 0;border-radius:999px;border:0;padding:0;cursor:pointer;background:color-mix(in srgb,var(--workspace-muted,#6b7280) 42%,transparent);}',
@@ -149,17 +157,6 @@ var LayoutPicker = (function () {
       '.lp-mini-edge-seg.needs_you{background:var(--accent-yellow,#e0af68);}',
       '.lp-mini-edge-seg.done{background:var(--accent-green,#9ece6a);}',
       '.lp-mini-edge-seg.failed{background:var(--accent-red,#f7768e);}',
-      '.lp-mini-deck{position:relative;width:100%;height:100%;}',
-      '.lp-mini-deck-card{position:absolute !important;}',
-      '.lp-mini-deck-card.is-front{left:0;right:0;bottom:0;z-index:20;}',
-      '.lp-mini-ribbon{display:flex;align-items:stretch;justify-content:center;gap:6px;width:100%;height:100%;overflow:hidden;perspective:700px;}',
-      '.lp-mini-ribbon-side{flex:1 1 0;min-width:44px;opacity:0.78;}',
-      '.lp-mini-ribbon-side.is-left>.lp-preview-pane{transform:rotateY(16deg) scale(0.9);}',
-      '.lp-mini-ribbon-side.is-right>.lp-preview-pane{transform:rotateY(-16deg) scale(0.9);}',
-      '.lp-mini-ribbon-center{flex:none;height:100%;}',
-      '.lp-mini-wp{position:relative;width:100%;height:100%;border-radius:6px;overflow:hidden;background:radial-gradient(circle,color-mix(in srgb,var(--workspace-text,#cbd5e1) 14%,transparent) 1px,transparent 1px);background-size:14px 14px;}',
-      '.lp-mini-wp-sheet{position:absolute !important;cursor:grab;}',
-      '.lp-mini-wp-sheet .lp-pane-content{display:none;}',
       '.lp-resize-handle{position:absolute;z-index:5;background:transparent;touch-action:none;}',
       '.lp-resize-handle:hover,.lp-resize-handle.active{background:color-mix(in srgb,var(--workspace-accent,#7aa2f7) 36%,transparent);}',
       '.lp-resize-handle.horizontal{cursor:row-resize;}',
@@ -275,8 +272,6 @@ var LayoutPicker = (function () {
     if (active.dataset && active.dataset.vmode) return { selector: '[data-vmode="' + active.dataset.vmode + '"]' };
     if (active.dataset && active.dataset.preset) return { selector: '[data-preset="' + active.dataset.preset + '"]' };
     if (active.dataset && active.dataset.cockpitLayout) return { selector: '[data-cockpit-layout="' + active.dataset.cockpitLayout + '"]' };
-    if (active.dataset && active.dataset.rw) return { selector: '[data-rw="' + active.dataset.rw + '"]' };
-    if (active.dataset && active.dataset.wz) return { selector: '[data-wz="' + active.dataset.wz + '"]' };
     if (active.dataset && active.dataset.paneId) return { selector: '.lp-preview-pane[data-pane-id="' + active.dataset.paneId + '"]' };
     if (active.id) return { selector: '#' + active.id };
     return null;
@@ -298,20 +293,22 @@ var LayoutPicker = (function () {
     }
     if (!e.ctrlKey && !e.metaKey && !e.altKey) {
       var n = parseInt(e.key, 10);
-      if (e.key.length === 1 && n >= 1 && n <= 5) {
+      var session = focusedSession();
+      if (e.key.length === 1 && session && typeof session.setStageMode === 'function' && n >= 1 && n <= MODES.length) {
         e.preventDefault();
         e.stopPropagation();
-        var session = focusedSession();
-        if (session && typeof session.setStageMode === 'function') {
-          session.setStageMode(MODES[n - 1][0]);
-          renderPopover();
-          var card = popover && popover.querySelector('[data-vmode="' + MODES[n - 1][0] + '"]:not(:disabled)');
-          if (card && typeof card.focus === 'function') card.focus({ preventScroll: true });
-        } else {
-          selectLayout(TILE_LAYOUTS[n - 1].name);
-          var preset = popover && popover.querySelector('[data-preset="' + TILE_LAYOUTS[n - 1].name + '"]');
-          if (preset && typeof preset.focus === 'function') preset.focus({ preventScroll: true });
-        }
+        session.setStageMode(MODES[n - 1][0]);
+        renderPopover();
+        var card = popover && popover.querySelector('[data-vmode="' + MODES[n - 1][0] + '"]:not(:disabled)');
+        if (card && typeof card.focus === 'function') card.focus({ preventScroll: true });
+        return;
+      }
+      if (e.key.length === 1 && (!session || typeof session.setStageMode !== 'function') && n >= 1 && n <= TILE_LAYOUTS.length) {
+        e.preventDefault();
+        e.stopPropagation();
+        selectLayout(TILE_LAYOUTS[n - 1].name);
+        var preset = popover && popover.querySelector('[data-preset="' + TILE_LAYOUTS[n - 1].name + '"]');
+        if (preset && typeof preset.focus === 'function') preset.focus({ preventScroll: true });
         return;
       }
     }
@@ -502,15 +499,20 @@ var LayoutPicker = (function () {
   function effectiveStageState() {
     var session = focusedSession();
     if (session && typeof session.getStageViewState === 'function') {
-      return { session: session, state: session.getStageViewState() };
+      var rawState = session.getStageViewState();
+      return {
+        session: session,
+        state: Object.assign({}, rawState, {
+          mode: normalizeSavedMode(rawState?.mode),
+          cockpitLayout: normalizeCockpitLayout(rawState?.cockpitLayout),
+        }),
+      };
     }
     return {
       session: null,
       state: {
         mode: 'tile',
         cockpitLayout: 'right',
-        ribbonWidthPct: 68,
-        workplaneZoom: 1,
         activePaneId: (panes.find(function (p) { return p.active; }) || panes[0] || {}).id || null,
         paneCount: panes.length,
         panes: panes.map(function (p, i) {
@@ -541,24 +543,13 @@ var LayoutPicker = (function () {
       }).join('');
     } else if (st.mode === 'cockpit') {
       paramsHtml = '<div style="display:inline-flex;align-items:center;gap:5px;" role="radiogroup" aria-label="侧翼形态">' +
-        [['right', '右翼'], ['left', '左翼'], ['both', '双翼']].map(function (item) {
+        [['right', '右翼'], ['left', '左翼']].map(function (item) {
           var s = item[0], lbl = item[1];
           return radioPill('data-cockpit-layout="' + s + '"', st.cockpitLayout === s, PARAM_ICONS[s], lbl);
         }).join('') +
         '<span class="lp-param-sep" aria-hidden="true"></span>' +
         radioPill('data-cockpit-layout="edge"', st.cockpitLayout === 'edge', PARAM_ICONS.edge, '光轨') +
         '</div>';
-    } else if (st.mode === 'deck') {
-      paramsHtml = '';
-    } else if (st.mode === 'ribbon') {
-      paramsHtml = [55, 68, 82].map(function (w) {
-        return '<button type="button" class="lp-pill' + (st.ribbonWidthPct === w ? ' is-active' : '') + '" data-rw="' + w + '" aria-pressed="' + (st.ribbonWidthPct === w) + '">' + w + '%</button>';
-      }).join('');
-    } else {
-      paramsHtml = [0.75, 1, 1.25].map(function (z) {
-        return '<button type="button" class="lp-pill' + (st.workplaneZoom === z ? ' is-active' : '') + '" data-wz="' + z + '" aria-pressed="' + (st.workplaneZoom === z) + '">' + Math.round(z * 100) + '%</button>';
-      }).join('') +
-        '<button type="button" class="lp-pill icon-only" id="lp-wp-reset" title="重置视角" aria-label="重置视角">' + PARAM_ICONS.reset + '</button>';
     }
 
     var hasSecondSec = Boolean(paramsHtml) || savedViews.length > 0;
@@ -603,31 +594,6 @@ var LayoutPicker = (function () {
         }
       });
     });
-    popover.querySelectorAll('[data-rw]').forEach(function (b) {
-      b.addEventListener('click', function () {
-        if (session && typeof session.setRibbonWidthPct === 'function') {
-          session.setRibbonWidthPct(Number(b.dataset.rw));
-          renderPopover();
-        }
-      });
-    });
-    popover.querySelectorAll('[data-wz]').forEach(function (b) {
-      b.addEventListener('click', function () {
-        if (session && typeof session.setWorkplaneZoom === 'function') {
-          session.setWorkplaneZoom(Number(b.dataset.wz));
-          renderPopover();
-        }
-      });
-    });
-    var resetBtn = popover.querySelector('#lp-wp-reset');
-    if (resetBtn) {
-      resetBtn.addEventListener('click', function () {
-        if (session && typeof session.resetWorkplaneView === 'function') {
-          session.resetWorkplaneView();
-          renderPopover();
-        }
-      });
-    }
     var saveBtn = popover.querySelector('#lp-save-view');
     if (saveBtn) {
       saveBtn.addEventListener('click', function () {
@@ -642,10 +608,12 @@ var LayoutPicker = (function () {
         var list = loadSavedViews();
         var sv = list[Number(b.dataset.applySv)];
         if (!sv) return;
-        if (sv.mode === 'tile' && sv.layout) selectLayout(sv.layout);
+        var mode = normalizeSavedMode(sv.mode);
+        var cockpitLayout = normalizeCockpitLayout(sv.cockpitLayout);
+        if (mode === 'tile' && sv.layout) selectLayout(sv.layout);
         if (session && typeof session.setStageMode === 'function') {
-          if (sv.mode === 'cockpit' && sv.cockpitLayout) session.setCockpitLayout(sv.cockpitLayout);
-          else session.setStageMode(sv.mode);
+          if (mode === 'cockpit') session.setCockpitLayout(cockpitLayout);
+          else session.setStageMode(mode);
           renderPopover();
         }
       });
@@ -682,12 +650,11 @@ var LayoutPicker = (function () {
     el.setAttribute('role', 'button');
     el.tabIndex = 0;
     var labelText = p.title || p.command || 'zsh';
-    el.setAttribute('aria-label', '#' + (idx + 1) + ' ' + labelText);
+    el.setAttribute('aria-label', labelText);
     var dot = '<span class="lp-pane-dot ' + (p.status || 'idle') + '"></span>';
-    var num = '<span class="lp-pane-idx">#' + (idx + 1) + '</span>';
     var cmd = '<span class="lp-pane-cmd">' + escapeHtml(labelText) + '</span>';
     var content = opts.hideBody ? '' : '<div class="lp-pane-content">' + escapeHtml(paneContents[p.id] || '') + '</div>';
-    el.innerHTML = '<div class="lp-pane-header">' + dot + num + cmd + '</div>' + content;
+    el.innerHTML = '<div class="lp-pane-header">' + dot + cmd + '</div>' + content;
 
     var activatePane = function () {
       var session = focusedSession();
@@ -726,25 +693,6 @@ var LayoutPicker = (function () {
     if (!active) return;
     var bg = list.filter(function (p) { return p.id !== active.id; });
 
-    if (st.mode === 'deck' && list.length > 1) {
-      var deck = document.createElement('div');
-      deck.className = 'lp-mini-deck';
-      var visibleBack = bg.slice(0, 4).reverse();
-      visibleBack.forEach(function (p, i) {
-        var depth = visibleBack.length - i;
-        var card = buildMiniPane(p, p.index, { hideBody: true });
-        card.classList.add('lp-mini-deck-card');
-        Object.assign(card.style, { top: (i * 18) + 'px', left: (depth * 10) + 'px', right: (depth * 10) + 'px', bottom: (depth * 4) + 'px', zIndex: String(i + 1) });
-        deck.appendChild(card);
-      });
-      var front = buildMiniPane(active, active.index, { hideBody: false });
-      front.classList.add('lp-mini-deck-card', 'is-front');
-      front.style.top = (visibleBack.length * 18) + 'px';
-      deck.appendChild(front);
-      stage.appendChild(deck);
-      return;
-    }
-
     if (st.mode === 'cockpit' && list.length > 1) {
       if (st.cockpitLayout === 'edge') {
         var edgeWrap = document.createElement('div');
@@ -777,72 +725,13 @@ var LayoutPicker = (function () {
       mainWrap.className = 'lp-mini-main';
       mainWrap.appendChild(buildMiniPane(active, active.index, { flex: true }));
 
-      if (st.cockpitLayout === 'both' && bg.length >= 2) {
-        var half = Math.ceil(bg.length / 2);
-        var lw = document.createElement('div'); lw.className = 'lp-mini-wing is-dual wing-side-left';
-        bg.slice(0, half).forEach(function (p) { lw.appendChild(buildMiniPane(p, p.index, { flex: true, hideBody: true })); });
-        var rw = document.createElement('div'); rw.className = 'lp-mini-wing is-dual';
-        bg.slice(half).forEach(function (p) { rw.appendChild(buildMiniPane(p, p.index, { flex: true, hideBody: true })); });
-        wrap.append(lw, mainWrap, rw);
-      } else {
-        wrap.appendChild(mainWrap);
-        if (bg.length) {
-          var w = document.createElement('div'); w.className = 'lp-mini-wing';
-          bg.forEach(function (p) { w.appendChild(buildMiniPane(p, p.index, { flex: true, hideBody: true })); });
-          wrap.appendChild(w);
-        }
+      wrap.appendChild(mainWrap);
+      if (bg.length) {
+        var w = document.createElement('div'); w.className = 'lp-mini-wing';
+        bg.forEach(function (p) { w.appendChild(buildMiniPane(p, p.index, { flex: true, hideBody: true })); });
+        wrap.appendChild(w);
       }
       stage.appendChild(wrap);
-      return;
-    }
-
-    if (st.mode === 'ribbon' && list.length > 1) {
-      var idx = Math.max(0, list.findIndex(function (p) { return p.id === active.id; }));
-      var rib = document.createElement('div');
-      rib.className = 'lp-mini-ribbon';
-      if (list[idx - 1]) {
-        var ls = document.createElement('div'); ls.className = 'lp-mini-ribbon-side is-left';
-        ls.appendChild(buildMiniPane(list[idx - 1], list[idx - 1].index, { flex: true, hideBody: true }));
-        rib.appendChild(ls);
-      }
-      var cs = document.createElement('div'); cs.className = 'lp-mini-ribbon-center';
-      cs.style.width = Math.round((st.ribbonWidthPct || 68) * 0.72) + '%';
-      cs.appendChild(buildMiniPane(active, active.index, { flex: true }));
-      rib.appendChild(cs);
-      if (list[idx + 1]) {
-        var rs = document.createElement('div'); rs.className = 'lp-mini-ribbon-side is-right';
-        rs.appendChild(buildMiniPane(list[idx + 1], list[idx + 1].index, { flex: true, hideBody: true }));
-        rib.appendChild(rs);
-      }
-      stage.appendChild(rib);
-      return;
-    }
-
-    if (st.mode === 'workplane') {
-      var wp = document.createElement('div');
-      wp.className = 'lp-mini-wp';
-      var cols = list.length <= 2 ? Math.max(1, list.length) : 3;
-      var rows = Math.max(1, Math.ceil(list.length / cols));
-      var padX = 3;
-      var padY = 5;
-      var gapX = 3;
-      var gapY = 5;
-      var cellW = (100 - padX * 2 - gapX * (cols - 1)) / cols;
-      var cellH = Math.min(44, (100 - padY * 2 - gapY * (rows - 1)) / rows);
-      list.forEach(function (p, i) {
-        var col = i % cols;
-        var row = Math.floor(i / cols);
-        var card = buildMiniPane(p, p.index, { hideBody: true });
-        card.classList.add('lp-mini-wp-sheet');
-        Object.assign(card.style, {
-          width: cellW.toFixed(2) + '%',
-          height: cellH.toFixed(2) + '%',
-          left: (padX + col * (cellW + gapX)).toFixed(2) + '%',
-          top: (padY + row * (cellH + gapY)).toFixed(2) + '%',
-        });
-        wp.appendChild(card);
-      });
-      stage.appendChild(wp);
       return;
     }
 
@@ -1056,7 +945,7 @@ var LayoutPicker = (function () {
       if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) > 5) {
         moved = true;
         paneEl.classList.add('dragging');
-        dragGhost.textContent = '#' + (idx + 1) + ' ' + ((panes[idx] && panes[idx].command) || 'zsh');
+        dragGhost.textContent = (panes[idx] && panes[idx].command) || 'zsh';
         dragGhost.style.display = 'block';
       }
       if (!moved) return;

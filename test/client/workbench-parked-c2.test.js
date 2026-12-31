@@ -306,20 +306,20 @@ describe('Option C2 frontend integration', () => {
     expect(socket.sent.some((m) => m.type === 'resize-window')).toBe(false);
     expect(socket.sent.some((m) => m.type === 'zoom-pane')).toBe(false);
 
-    // Desktop Ribbon mode also routes parked pane resizes to resize-backing-pane
+    // Desktop follower Cockpit mode viewing parked pane %3 also routes resize to resize-backing-pane
     f.setMobile(false);
-    session.soloClient = true;
-    session.sizeLease = 'owner';
-    session.setStageMode('ribbon');
-    // Mock ribbon column element box size for parked pane %3
-    const pane3El = session.panes.get('%3').el;
-    Object.defineProperty(pane3El, 'clientWidth', { configurable: true, get: () => 816 });
-    Object.defineProperty(pane3El, 'clientHeight', { configurable: true, get: () => 580 });
+    session.soloClient = false;
+    session.sizeLease = 'follow-peer';
+    session.setStageMode('cockpit');
+    session.selectPane('%3');
+    Object.defineProperty(session.treeHost, 'clientWidth', { configurable: true, get: () => 816 });
+    Object.defineProperty(session.treeHost, 'clientHeight', { configurable: true, get: () => 580 });
     socket.sent.length = 0;
     session.fit();
     await vi.advanceTimersByTimeAsync(60);
-    const ribbonResize = socket.sent.find((m) => m.type === 'resize-backing-pane' && m.paneId === '%3');
-    expect(ribbonResize).toEqual({ type: 'resize-backing-pane', paneId: '%3', cols: 100, rows: 30 });
+    const desktopParkedResize = socket.sent.find((m) => m.type === 'resize-backing-pane' && m.paneId === '%3');
+    expect(desktopParkedResize).toEqual({ type: 'resize-backing-pane', paneId: '%3', cols: 100, rows: 30 });
+    expect(socket.sent.some((m) => m.type === 'resize-window')).toBe(false);
 
     session.dispose();
     f.close();

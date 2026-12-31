@@ -155,15 +155,6 @@
   transform: translateY(0);
 }
 
-.sd-drawer.is-deck-detached {
-  border-top: 1px solid color-mix(in srgb, var(--workspace-accent, #7aa2f7) 42%, var(--workspace-line-strong, var(--border, #3b4261)));
-  border-radius: var(--radius-float, 14px);
-}
-
-.sd-drawer.is-deck-detached:not(.is-open) {
-  transform: translateY(-16px) scale(0.985);
-}
-
 .sd-drawer.is-resizing {
   transition: none;
   user-select: none;
@@ -173,16 +164,6 @@
   box-shadow:
     var(--ui-shadow-lg, 0 24px 64px rgba(0, 0, 0, 0.44)),
     0 0 0 1px color-mix(in srgb, var(--workspace-accent, #7aa2f7) 36%, transparent);
-}
-
-.sd-drawer.is-open.is-workplane:not(.is-translucent) {
-  background: color-mix(in srgb, var(--workspace-panel, var(--bg-card, #24283b)) 82%, transparent);
-  backdrop-filter: blur(14px) saturate(155%);
-  -webkit-backdrop-filter: blur(14px) saturate(155%);
-}
-
-html[data-color-scheme="light"] .sd-drawer.is-workplane:not(.is-translucent) {
-  background: color-mix(in srgb, var(--workspace-panel, #ffffff) 86%, rgba(255, 255, 255, 0.3));
 }
 
 .sd-drawer.is-open.is-translucent {
@@ -200,8 +181,7 @@ html[data-backdrop-active] .sd-drawer {
   box-shadow: var(--glass-float-shadow, var(--ui-shadow-lg));
 }
 
-html[data-backdrop-active] .sd-drawer.is-open.is-translucent,
-html[data-backdrop-active] .sd-drawer.is-open.is-workplane:not(.is-translucent) {
+html[data-backdrop-active] .sd-drawer.is-open.is-translucent {
   background:
     var(--glass-float-sheen, none),
     var(--glass-float-bg, color-mix(in srgb, var(--workspace-panel) 74%, transparent));
@@ -967,7 +947,6 @@ html[data-backdrop-active] .sd-header {
   }
   .sd-drawer,
   .sd-drawer.is-positioned,
-  .sd-drawer.is-deck-detached,
   body.terminal-active .sd-drawer,
   body.terminal-active .sd-drawer.is-positioned,
   body:has(.ms-app.mode-terminal) .sd-drawer,
@@ -994,7 +973,6 @@ html[data-backdrop-active] .sd-header {
   }
   html.mobile-keyboard-open .sd-drawer,
   html.mobile-keyboard-open .sd-drawer.is-positioned,
-  html.mobile-keyboard-open .sd-drawer.is-deck-detached,
   html.mobile-keyboard-open body.terminal-active .sd-drawer,
   html.mobile-keyboard-open body:has(.ms-app.mode-terminal) .sd-drawer {
     padding-bottom: 8px;
@@ -1045,7 +1023,6 @@ html[data-backdrop-active] .sd-header {
   }
   .sd-drawer.is-open,
   .sd-drawer.is-positioned.is-open,
-  .sd-drawer.is-deck-detached.is-open,
   body.terminal-active .sd-drawer.is-open,
   body:has(.ms-app.mode-terminal) .sd-drawer.is-open {
     transform: translateY(0);
@@ -1118,9 +1095,7 @@ html[data-backdrop-active] .sd-header {
 
 @media (prefers-reduced-transparency: reduce) {
   .sd-drawer.is-open.is-translucent,
-  .sd-drawer.is-open.is-workplane:not(.is-translucent),
-  html[data-backdrop-active] .sd-drawer.is-open.is-translucent,
-  html[data-backdrop-active] .sd-drawer.is-open.is-workplane:not(.is-translucent) {
+  html[data-backdrop-active] .sd-drawer.is-open.is-translucent {
     background: var(--workspace-panel, var(--bg-card, #24283b));
     backdrop-filter: none;
     -webkit-backdrop-filter: none;

@@ -202,7 +202,7 @@ html[data-color-scheme="light"] :where(.wb-stage.terminal-view, .wb-history) {
   box-shadow: 0 6px 18px var(--wb-shadow-soft);
   animation: seam-takeover-pill-in 140ms cubic-bezier(0.22, 1, 0.36, 1);
 }
-@container pane (max-width: 310px) {
+@container seam-pane (max-width: 310px) {
   .seam-takeover-card .seam-lease-btn.is-secondary-action { display: none; }
 }
 .seam-chip-expand {
@@ -373,7 +373,7 @@ html[data-color-scheme="light"] :where(.wb-stage.terminal-view, .wb-history) {
   background: var(--pane-inactive-bg);
   color: var(--workspace-text, var(--text-primary));
   container-type: inline-size;
-  container-name: pane;
+  container-name: seam-pane pane;
   overflow: hidden;
   transition: background 140ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
@@ -483,30 +483,6 @@ html[data-color-scheme="light"] :where(.wb-stage.terminal-view, .wb-history) {
 }
 .seam-pane.is-active .seam-rail {
   border-bottom-color: color-mix(in srgb, var(--workspace-line, var(--border-subtle)) 72%, transparent);
-}
-.pane-num {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 4px;
-  border-radius: 5px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 600;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-  flex: none;
-  border: 1px solid var(--workspace-line-strong, var(--border));
-  color: var(--workspace-muted, var(--text-secondary));
-  background: transparent;
-}
-.seam-pane.is-active .pane-num {
-  background: var(--workspace-accent, var(--accent-blue));
-  border-color: var(--workspace-accent, var(--accent-blue));
-  color: var(--ui-on-accent, var(--workspace-bg, var(--bg-primary)));
-  font-weight: 700;
 }
 .pane-ico-stack {
   display: inline-flex;
@@ -727,26 +703,26 @@ html[data-color-scheme="light"] .seam-mobile-pane-ico.has-status-badge:is(.is-st
   background: color-mix(in srgb, var(--accent-red, #f7768e) 14%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent-red, #f7768e) 36%, transparent);
 }
-@container pane (max-width: 460px) {
+@container seam-pane (max-width: 420px) {
   .pane-ctx, .pane-cmd-chip { display: none; }
   .seam-rail.has-pane-git .pane-rail-git-chip.is-primary { display: none; }
-  .seam-rail.has-pane-git .pane-rail-git-chip:not(.is-primary) { max-width: 120px; }
+  .seam-rail.has-pane-git .pane-rail-git-chip:not(.is-primary) { max-width: 110px; }
   .seam-rail.has-pane-git .pane-rail-git-chip:not(.is-primary) .prg-project,
   .seam-rail.has-pane-git .pane-rail-git-chip:not(.is-primary) .prg-sep { display: none; }
   .seam-rail.has-pane-git .pane-rail-git-more .prg-expand-label { display: none; }
   .seam-rail.has-pane-git .pane-rail-git-more .prg-compact-label { display: inline-flex; }
 }
-@container pane (max-width: 360px) {
-  .pane-ctx, .pane-cmd-chip { display: none; }
-  .pane-git-slot { max-width: 44%; }
+@container seam-pane (max-width: 320px) {
+  .pane-ctx,
+  .pane-cmd-chip,
+  .pane-git-slot,
+  .pane-rail-perf-chip,
+  .pane-status { display: none; }
+}
+@container seam-pane (max-width: 220px) {
   .pane-btn[data-pane-action="split-h"],
   .pane-btn[data-pane-action="split-v"] { display: none; }
   .pane-btn.is-pane-menu { display: inline-flex; }
-}
-@container pane (max-width: 240px) {
-  .pane-status { display: none; }
-  .seam-rail.has-pane-git .pane-rail-git-chip .prg-project,
-  .seam-rail.has-pane-git .pane-rail-git-chip .prg-sep { display: none; }
 }
 .pane-git-slot {
   display: inline-flex;
@@ -2174,22 +2150,22 @@ html.mobile-layout .seam-pane:not(.is-rich) .pane-body > .xterm {
 .wb-history-status { margin: 0; line-height: 1.45; font-variant-numeric: tabular-nums; color: var(--workspace-text, var(--text-primary)); }
 .wb-history-content { flex: 1 1 0; min-height: 0; margin: 0; padding: 14px 16px; overflow: auto; user-select: text; color: inherit; background: var(--workspace-bg, var(--bg-primary)); font: 13px/1.6 var(--font-mono); white-space: pre; tab-size: 8; scrollbar-color: var(--ui-scrollbar-thumb, var(--workspace-line-strong, var(--border))) transparent; scrollbar-width: thin; }
 .wb-history-content:focus-visible { outline: 2px solid var(--workspace-accent, var(--accent-blue)); outline-offset: -2px; }
-:is(.wb-history-content, .seam-tile-body, .seam-edge-drawer, .wb-command-menu, .seam-mobile-pane-drawer, .seam-deck-body, .seam-wp-tail) {
+:is(.wb-history-content, .seam-tile-body, .seam-edge-drawer, .wb-command-menu, .seam-mobile-pane-drawer, .seam-wing-scroll) {
   scrollbar-width: thin;
   scrollbar-color: var(--ui-scrollbar-thumb, var(--workspace-line-strong, var(--border))) transparent;
 }
-:is(.wb-history-content, .seam-tile-body, .seam-edge-drawer, .wb-command-menu, .seam-mobile-pane-drawer, .seam-deck-body, .seam-wp-tail)::-webkit-scrollbar {
+:is(.wb-history-content, .seam-tile-body, .seam-edge-drawer, .wb-command-menu, .seam-mobile-pane-drawer, .seam-wing-scroll)::-webkit-scrollbar {
   width: 6px;
   height: 6px;
 }
-:is(.wb-history-content, .seam-tile-body, .seam-edge-drawer, .wb-command-menu, .seam-mobile-pane-drawer, .seam-deck-body, .seam-wp-tail)::-webkit-scrollbar-track {
+:is(.wb-history-content, .seam-tile-body, .seam-edge-drawer, .wb-command-menu, .seam-mobile-pane-drawer, .seam-wing-scroll)::-webkit-scrollbar-track {
   background: transparent;
 }
-:is(.wb-history-content, .seam-tile-body, .seam-edge-drawer, .wb-command-menu, .seam-mobile-pane-drawer, .seam-deck-body, .seam-wp-tail)::-webkit-scrollbar-thumb {
+:is(.wb-history-content, .seam-tile-body, .seam-edge-drawer, .wb-command-menu, .seam-mobile-pane-drawer, .seam-wing-scroll)::-webkit-scrollbar-thumb {
   border-radius: 999px;
   background: var(--ui-scrollbar-thumb, color-mix(in srgb, var(--workspace-line-strong, var(--border)) 72%, transparent));
 }
-:is(.wb-history-content, .seam-tile-body, .seam-edge-drawer, .wb-command-menu, .seam-mobile-pane-drawer, .seam-deck-body, .seam-wp-tail)::-webkit-scrollbar-thumb:hover {
+:is(.wb-history-content, .seam-tile-body, .seam-edge-drawer, .wb-command-menu, .seam-mobile-pane-drawer, .seam-wing-scroll)::-webkit-scrollbar-thumb:hover {
   background: var(--ui-scrollbar-thumb-hover, var(--workspace-muted, var(--text-secondary)));
 }
 .wb-history-footer { display: flex; align-items: center; justify-content: flex-start; flex: 0 0 auto; gap: 8px; padding: 10px 14px; border-top: 1px solid var(--workspace-line, var(--border-subtle)); }
@@ -2349,7 +2325,7 @@ html[data-backdrop-active] #lp-view-popover {
   -webkit-backdrop-filter: blur(var(--glass-float-blur, 14px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
 }
 
-/* ───────── Spatial Stage Views (Cockpit / Deck / Ribbon / Workplane) ───────── */
+/* ───────── Unified Workbench Stage Views (Cockpit / Tile) ───────── */
 .wb-mode-thumb { width: 16px; height: 16px; display: block; color: currentColor; }
 .wb-stage:not(.wb-mobile) .seam-tree-host:has(> .seam-split, > .seam-pane) {
   padding: 8px;
@@ -2421,13 +2397,11 @@ html.is-window-blurred .seam-stage-dot .seam-stage-spinner,
 html.is-window-blurred .seam-takeover-dot,
 html.is-window-blurred .wb-page-dot.is-smart.has-working-dot,
 html.is-window-blurred .seam-wing-card[data-status="needs_you"]:not(.is-group-inner)::before,
-html.is-window-blurred .seam-wp-edge.is-attention,
 html.is-window-blurred .wb-stage .agent-state-ico.is-working.is-aura :is(.agent-aura-glow, .agent-aura-wave),
 .wb-stage.is-parked .seam-stage-dot .seam-stage-spinner,
 .wb-stage.is-parked .seam-takeover-dot,
 .wb-stage.is-parked .wb-page-dot.is-smart.has-working-dot,
 .wb-stage.is-parked .seam-wing-card[data-status="needs_you"]:not(.is-group-inner)::before,
-.wb-stage.is-parked .seam-wp-edge.is-attention,
 .wb-stage.is-parked .agent-state-ico.is-working.is-aura :is(.agent-aura-glow, .agent-aura-wave) {
   animation-play-state: paused !important;
 }
@@ -2449,10 +2423,10 @@ html.is-window-blurred .wb-stage .agent-state-ico.is-working.is-aura :is(.agent-
 .seam-stage-dot.interrupted.is-unread { color: color-mix(in srgb, var(--agent-failed, var(--accent-red, #f7768e)) 52%, var(--workspace-text, var(--text-primary))); opacity: 0.95; }
 .seam-stage-dot.failed { color: var(--agent-failed, var(--accent-red, #f7768e)); filter: drop-shadow(0 0 4px color-mix(in srgb, var(--agent-failed, var(--accent-red, #f7768e)) 42%, transparent)); }
 .seam-stage-dot.failed:not(.has-glyph)::after { opacity: 1; box-shadow: 0 0 8px currentColor; }
-:is(.seam-group-member-row, .seam-ribbon-mini-item) .seam-stage-dot,
-:is(.seam-group-member-row, .seam-ribbon-mini-item) .seam-stage-dot > svg,
-:is(.seam-group-member-row, .seam-ribbon-mini-item) .seam-stage-dot .seam-stage-spinner,
-:is(.seam-group-member-row, .seam-ribbon-mini-item) .seam-stage-dot .seam-stage-spinner > svg {
+.seam-group-member-row .seam-stage-dot,
+.seam-group-member-row .seam-stage-dot > svg,
+.seam-group-member-row .seam-stage-dot .seam-stage-spinner,
+.seam-group-member-row .seam-stage-dot .seam-stage-spinner > svg {
   width: 12px;
   height: 12px;
 }
@@ -2465,8 +2439,7 @@ html.is-window-blurred .wb-stage .agent-state-ico.is-working.is-aura :is(.agent-
   transform-origin: center center; will-change: transform, opacity;
 }
 .seam-stage-ghost.is-real-stage { z-index: 10; }
-.seam-cockpit-stage > :is(.seam-pane, .seam-split),
-.seam-deck-front > :is(.seam-pane, .seam-split) { position: relative; z-index: 20; }
+.seam-cockpit-stage > :is(.seam-pane, .seam-split) { position: relative; z-index: 20; }
 .seam-stage-ghost.is-real-stage > .seam-pane,
 .seam-stage-ghost.is-real-stage > .seam-split { width: 100%; height: 100%; flex: 1 1 auto; pointer-events: none; }
 .wb-stage:not(.wb-mobile) .seam-pane.is-stage-entering,
@@ -2498,44 +2471,92 @@ html[data-backdrop-active] .seam-stage-ghost.is-native-chrome .seam-stage-ghost-
   font-family: var(--font-mono); font-size: 13px; line-height: 1.35;
   color: var(--workspace-text, var(--text-primary)); opacity: 0.78; pointer-events: none;
 }
-.seam-cockpit-stage > .seam-split,
-.seam-deck-front > .seam-split { width: 100%; height: 100%; flex: 1 1 auto; }
+.seam-cockpit-stage > .seam-split { width: 100%; height: 100%; flex: 1 1 auto; }
 .seam-stage-divider { flex: 0 0 8px; border: 0; padding: 0; background: transparent; }
 .seam-stage-divider:focus-visible { outline: 1px solid var(--workspace-accent, var(--accent-blue)); }
 
-.seam-stage-drop-overlay { position: absolute; z-index: 45; pointer-events: none; }
-.seam-stage-drop-overlay::after {
-  content: "";
+/* Solid Continuous Blueprint Drop Overlay (Scheme 1, 260ms) */
+.seam-bp-layer,
+.seam-stage-drop-overlay {
   position: absolute;
-  inset: var(--seam-drop-inset, 20% var(--seam-drop-side));
-  border: 1px solid color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 72%, transparent);
-  border-radius: 8px;
-  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 24%, transparent);
+  inset: 0;
+  z-index: 45;
+  pointer-events: none;
 }
-.seam-stage-drop-overlay[data-zone="left"] { --seam-drop-inset: 0 calc(100% - var(--seam-drop-side)) 0 0; }
-.seam-stage-drop-overlay[data-zone="right"] { --seam-drop-inset: 0 0 0 calc(100% - var(--seam-drop-side)); }
-.seam-stage-drop-overlay[data-zone="top"] { --seam-drop-inset: 0 0 80%; }
-.seam-stage-drop-overlay[data-zone="bottom"] { --seam-drop-inset: 80% 0 0; }
-.seam-cockpit-wing { width: clamp(192px, 24%, 256px); flex: none; display: flex; flex-direction: column; gap: 8px; overflow-y: auto; padding: 2px 4px 10px 0; perspective: 1100px; scrollbar-width: none; contain: layout style; }
-.seam-cockpit-wing.is-compact { width: clamp(160px, 21%, 224px); }
-.seam-cockpit-layout.wing-left .seam-cockpit-wing,
-.seam-cockpit-wing.wing-side-left { padding: 2px 0 10px 4px; }
+.seam-bp-slot {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 8px 12px;
+  border-radius: 12px;
+  border: 1px solid var(--workspace-line-strong, var(--border));
+  background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 94%, var(--workspace-bg, var(--bg-primary)));
+  color: var(--workspace-text, var(--text-primary));
+  box-shadow: 0 8px 22px var(--wb-shadow-soft);
+  transition: left 260ms cubic-bezier(0.22, 1, 0.36, 1), top 260ms cubic-bezier(0.22, 1, 0.36, 1), width 260ms cubic-bezier(0.22, 1, 0.36, 1), height 260ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+}
+.seam-bp-slot.is-incoming {
+  border-color: var(--workspace-accent, var(--accent-blue));
+  border-width: 1.5px;
+  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 18%, var(--workspace-panel, var(--bg-card)));
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 32%, transparent), 0 10px 26px var(--wb-shadow-mid);
+}
+.seam-bp-slot.is-replace {
+  border-style: dashed;
+}
+.seam-bp-label {
+  max-width: 100%;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 
-.seam-wing-group { flex: none; display: flex; flex-direction: column; gap: 8px; transform-style: preserve-3d; }
-.seam-cockpit-wing > .seam-wing-group { pointer-events: none; }
-.seam-cockpit-wing > .seam-wing-group > * { pointer-events: auto; }
+/* Minimal 3D Single Wing + Inline Scroll + Batch Bar + Shared Nav Dock */
+.seam-cockpit-wing {
+  position: relative;
+  width: clamp(192px, 24%, 256px);
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+  overflow: hidden;
+  contain: layout style;
+}
+.seam-cockpit-wing.is-compact { width: clamp(160px, 21%, 224px); }
+.seam-wing-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 2px 4px 10px 0;
+  scrollbar-width: none;
+}
+.seam-wing-scroll::-webkit-scrollbar { display: none; }
+.seam-cockpit-layout.wing-left .seam-wing-scroll,
+.seam-cockpit-wing.wing-side-left .seam-wing-scroll { padding: 2px 0 10px 4px; }
+
+.seam-wing-group { flex: none; display: flex; flex-direction: column; gap: 8px; }
+.seam-wing-scroll .seam-wing-group { pointer-events: none; }
+.seam-wing-scroll .seam-wing-group > * { pointer-events: auto; }
 .seam-wing-gap-rule {
   height: 1px;
   margin: 6px 0;
   flex: none;
   transform-origin: right center;
-  transform: rotateY(-8deg);
+  transform: perspective(1250px) rotateY(-4.8deg);
   background: linear-gradient(90deg, color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 46%, transparent) 0%, color-mix(in srgb, var(--workspace-text, var(--text-primary)) 15%, transparent) 48%, transparent 100%);
 }
 .seam-cockpit-layout.wing-left .seam-wing-gap-rule,
 .seam-cockpit-wing.wing-side-left .seam-wing-gap-rule {
   transform-origin: left center;
-  transform: rotateY(8deg);
+  transform: perspective(1250px) rotateY(4.8deg);
   background: linear-gradient(270deg, color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 46%, transparent) 0%, color-mix(in srgb, var(--workspace-text, var(--text-primary)) 15%, transparent) 48%, transparent 100%);
 }
 
@@ -2543,9 +2564,12 @@ html[data-backdrop-active] .seam-stage-ghost.is-native-chrome .seam-stage-ghost-
   position: relative;
   flex: none;
   transform-origin: right center;
-  transform: rotateY(-8deg);
+  transform: perspective(1250px) rotateY(-4.8deg);
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
-  margin-bottom: 4px;
+  margin-bottom: 5px;
+}
+.seam-wing-group-wrap[data-stack="3"] {
+  margin-bottom: 9px;
 }
 .seam-wing-group-wrap::before {
   content: "";
@@ -2562,10 +2586,23 @@ html[data-backdrop-active] .seam-stage-ghost.is-native-chrome .seam-stage-ghost-
   z-index: 0;
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
 }
+.seam-wing-group-wrap[data-stack="3"]::after {
+  content: "";
+  position: absolute;
+  left: 14px;
+  right: 14px;
+  bottom: -9px;
+  height: 12px;
+  border-radius: 0 0 10px 10px;
+  border: 1px solid color-mix(in srgb, var(--workspace-line-strong, var(--border)) 72%, transparent);
+  background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 62%, transparent);
+  pointer-events: none;
+  z-index: -1;
+}
 .seam-cockpit-layout.wing-left .seam-wing-group-wrap,
 .seam-cockpit-wing.wing-side-left .seam-wing-group-wrap {
   transform-origin: left center;
-  transform: rotateY(8deg);
+  transform: perspective(1250px) rotateY(4.8deg);
 }
 .seam-wing-group-wrap.is-active { z-index: 2; }
 .seam-wing-group-wrap:is(:hover, :focus-within) {
@@ -2587,7 +2624,7 @@ html[data-backdrop-active] .seam-stage-ghost.is-native-chrome .seam-stage-ghost-
   position: relative; flex: none; text-align: left; font: inherit; color: var(--workspace-text, var(--text-primary));
   border-radius: 10px; border: 1px solid var(--workspace-line-strong, var(--border));
   padding: 9px 11px 9px 14px; cursor: pointer; transform-origin: right center;
-  transform: rotateY(-8deg);
+  transform: perspective(1250px) rotateY(-4.8deg);
   transition: opacity 160ms ease, border-color 140ms ease, box-shadow 200ms ease, background-color 160ms ease;
   display: flex; flex-direction: column; gap: 5px;
 }
@@ -2598,9 +2635,121 @@ html[data-backdrop-active] .seam-stage-ghost.is-native-chrome .seam-stage-ghost-
   box-shadow: 0 6px 18px var(--wb-shadow-soft);
 }
 .seam-cockpit-layout.wing-left .seam-wing-card,
-.seam-cockpit-wing.wing-side-left .seam-wing-card { transform-origin: left center; transform: rotateY(8deg); }
+.seam-cockpit-wing.wing-side-left .seam-wing-card { transform-origin: left center; transform: perspective(1250px) rotateY(4.8deg); }
 .seam-wing-card.is-active { z-index: 2; }
 .seam-wing-card:is(:hover, :focus-within) { z-index: 6; border-color: var(--workspace-accent, var(--accent-blue)); box-shadow: 0 12px 28px var(--wb-shadow-mid); }
+.seam-wing-card.is-selected,
+.seam-wing-group-wrap.is-selected > .seam-wing-card {
+  border-color: var(--workspace-accent, var(--accent-blue));
+  box-shadow: inset 0 0 0 1px var(--workspace-accent, var(--accent-blue)), 0 8px 20px var(--wb-shadow-mid);
+}
+.seam-card-check {
+  width: 14px;
+  height: 14px;
+  flex: none;
+  padding: 0;
+  border-radius: 4px;
+  border: 1px solid var(--workspace-line-strong, var(--border));
+  background: transparent;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  opacity: 0;
+  transition: opacity 120ms ease, background-color 120ms ease, border-color 120ms ease;
+}
+.seam-wing-card:is(:hover, :focus-within, .is-selected) .seam-card-check,
+.seam-cockpit-wing:has(.seam-wing-card.is-selected) .seam-card-check {
+  opacity: 1;
+}
+.seam-wing-card.is-selected .seam-card-check {
+  border-color: var(--workspace-accent, var(--accent-blue));
+  background: var(--workspace-accent, var(--accent-blue));
+}
+.seam-wing-card.is-selected .seam-card-check::after {
+  content: "";
+  width: 7px;
+  height: 4px;
+  border-left: 1.8px solid var(--ui-on-accent, #fff);
+  border-bottom: 1.8px solid var(--ui-on-accent, #fff);
+  transform: rotate(-45deg) translateY(-1px);
+}
+.seam-group-member-row.is-selected {
+  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 18%, transparent);
+}
+.seam-wing-drop-slot {
+  flex: none;
+  padding: 8px 10px;
+  border-radius: 10px;
+  border: 1.5px dashed var(--workspace-accent, var(--accent-blue));
+  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 14%, transparent);
+  color: var(--workspace-accent, var(--accent-blue));
+  font-size: 11.5px;
+  font-weight: 600;
+  text-align: center;
+  transform-origin: right center;
+  transform: perspective(1250px) rotateY(-4.8deg);
+}
+.seam-cockpit-layout.wing-left .seam-wing-drop-slot,
+.seam-cockpit-wing.wing-side-left .seam-wing-drop-slot {
+  transform-origin: left center;
+  transform: perspective(1250px) rotateY(4.8deg);
+}
+.seam-wing-marquee {
+  position: absolute;
+  pointer-events: none;
+  z-index: 30;
+  border-radius: 6px;
+  border: 1px solid var(--workspace-accent, var(--accent-blue));
+  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 14%, transparent);
+}
+.seam-batch-bar {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 7px 8px;
+  margin: 0 2px;
+  border-radius: 10px;
+  border: 1px solid color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 44%, var(--workspace-line-strong, var(--border)));
+  background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 94%, var(--workspace-bg, var(--bg-primary)));
+  box-shadow: 0 6px 18px var(--wb-shadow-soft);
+}
+.seam-batch-bar[hidden] { display: none; }
+.seam-batch-row,
+.seam-batch-modes,
+.seam-batch-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.seam-batch-row { justify-content: space-between; }
+.seam-batch-count { font-size: 11.5px; font-weight: 650; color: var(--workspace-text, var(--text-primary)); }
+.seam-batch-close {
+  width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px;
+  background: transparent; color: var(--workspace-muted, var(--text-secondary)); cursor: pointer;
+}
+.seam-batch-close:hover { background: var(--workspace-hover, var(--bg-hover)); color: var(--workspace-text, var(--text-primary)); }
+.seam-batch-pill {
+  flex: 1 1 0; height: 24px; padding: 0 6px; border-radius: 6px;
+  border: 1px solid var(--workspace-line, var(--border-subtle));
+  background: transparent; color: var(--workspace-muted, var(--text-secondary));
+  font: inherit; font-size: 11px; font-weight: 500; cursor: pointer; white-space: nowrap;
+}
+.seam-batch-pill.is-active {
+  border-color: var(--workspace-accent, var(--accent-blue));
+  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 16%, transparent);
+  color: var(--workspace-accent, var(--accent-blue));
+  font-weight: 650;
+}
+.seam-batch-apply {
+  flex: 1 1 0; height: 26px; padding: 0 8px; border: 0; border-radius: 6px;
+  background: var(--workspace-accent, var(--accent-blue));
+  color: var(--ui-on-accent, #ffffff);
+  font: inherit; font-size: 11.5px; font-weight: 600; cursor: pointer; white-space: nowrap;
+}
+.seam-batch-apply:disabled { opacity: 0.45; cursor: not-allowed; }
+.seam-wing-nav-slot { flex: none; transform: none !important; }
 .seam-wing-card.is-needs-you { border-color: var(--agent-permission, var(--accent-yellow, #e0af68)); }
 .seam-wing-card.is-needs-you.is-question { border-color: var(--agent-question, #a78bfa); }
 .seam-wing-card.is-split { border-color: var(--workspace-accent, var(--accent-blue)); }
@@ -2613,7 +2762,7 @@ html[data-backdrop-active] .seam-stage-ghost.is-native-chrome .seam-stage-ghost-
   0%, 100% { opacity: 0.52; }
   50% { opacity: 1; }
 }
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status]:not(.is-group-inner)::before {
+.seam-wing-card[data-status]:not(.is-group-inner)::before {
   content: "";
   position: absolute;
   left: 4px;
@@ -2626,74 +2775,73 @@ html[data-backdrop-active] .seam-stage-ghost.is-native-chrome .seam-stage-ghost-
   background: var(--stage-rail-color, color-mix(in srgb, var(--workspace-muted, var(--text-secondary)) 36%, transparent));
 }
 .seam-wing-card.is-compact[data-status]:not(.is-group-inner)::before { top: 7px; bottom: 7px; }
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="needs_you"]:not(.is-group-inner)::before { --stage-rail-color: var(--agent-permission, var(--accent-yellow, #e0af68)); }
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="needs_you"].is-question:not(.is-group-inner)::before { --stage-rail-color: var(--agent-question, #a78bfa); }
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="failed"]:not(.is-group-inner)::before { --stage-rail-color: var(--agent-failed, var(--accent-red, #f7768e)); }
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="working"]:not(.is-group-inner)::before { --stage-rail-color: var(--agent-working, var(--accent-blue, #38bdf8)); }
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="monitoring"]:not(.is-group-inner)::before { --stage-rail-color: color-mix(in srgb, var(--agent-monitoring, var(--agent-working, #38bdf8)) 74%, transparent); }
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="unconfirmed"]:not(.is-group-inner)::before { --stage-rail-color: color-mix(in srgb, var(--agent-unconfirmed, var(--accent-yellow, #f59e0b)) 78%, transparent); }
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="interrupted"].is-unread:not(.is-group-inner)::before { --stage-rail-color: color-mix(in srgb, var(--agent-failed, var(--accent-red, #f7768e)) 44%, var(--workspace-muted, var(--text-secondary))); }
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="interrupted"]:not(.is-unread):not(.is-group-inner)::before { --stage-rail-color: color-mix(in srgb, var(--workspace-muted, var(--text-secondary)) 42%, transparent); }
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="done"].is-unread:not(.is-group-inner)::before { --stage-rail-color: var(--agent-done, var(--accent-green, #9ece6a)); }
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="done"]:not(.is-unread):not(.is-group-inner)::before { --stage-rail-color: color-mix(in srgb, var(--agent-done, var(--accent-green, #9ece6a)) 45%, transparent); }
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="done"].is-stale-done:not(.is-group-inner)::before { --stage-rail-color: color-mix(in srgb, var(--workspace-muted, var(--text-secondary)) 36%, transparent); }
+.seam-wing-card[data-status="needs_you"]:not(.is-group-inner)::before { --stage-rail-color: var(--agent-permission, var(--accent-yellow, #e0af68)); }
+.seam-wing-card[data-status="needs_you"].is-question:not(.is-group-inner)::before { --stage-rail-color: var(--agent-question, #a78bfa); }
+.seam-wing-card[data-status="failed"]:not(.is-group-inner)::before { --stage-rail-color: var(--agent-failed, var(--accent-red, #f7768e)); }
+.seam-wing-card[data-status="working"]:not(.is-group-inner)::before { --stage-rail-color: var(--agent-working, var(--accent-blue, #38bdf8)); }
+.seam-wing-card[data-status="monitoring"]:not(.is-group-inner)::before { --stage-rail-color: color-mix(in srgb, var(--agent-monitoring, var(--agent-working, #38bdf8)) 74%, transparent); }
+.seam-wing-card[data-status="unconfirmed"]:not(.is-group-inner)::before { --stage-rail-color: color-mix(in srgb, var(--agent-unconfirmed, var(--accent-yellow, #f59e0b)) 78%, transparent); }
+.seam-wing-card[data-status="interrupted"].is-unread:not(.is-group-inner)::before { --stage-rail-color: color-mix(in srgb, var(--agent-failed, var(--accent-red, #f7768e)) 44%, var(--workspace-muted, var(--text-secondary))); }
+.seam-wing-card[data-status="interrupted"]:not(.is-unread):not(.is-group-inner)::before { --stage-rail-color: color-mix(in srgb, var(--workspace-muted, var(--text-secondary)) 42%, transparent); }
+.seam-wing-card[data-status="done"].is-unread:not(.is-group-inner)::before { --stage-rail-color: var(--agent-done, var(--accent-green, #9ece6a)); }
+.seam-wing-card[data-status="done"]:not(.is-unread):not(.is-group-inner)::before { --stage-rail-color: color-mix(in srgb, var(--agent-done, var(--accent-green, #9ece6a)) 45%, transparent); }
+.seam-wing-card[data-status="done"].is-stale-done:not(.is-group-inner)::before { --stage-rail-color: color-mix(in srgb, var(--workspace-muted, var(--text-secondary)) 36%, transparent); }
 .seam-wing-card[data-status="needs_you"]:not(.is-group-inner)::before { animation: seam-rail-pulse 2.2s ease-in-out infinite; }
 
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet) {
+.seam-wing-card {
   --card-tint: transparent;
   --card-tint-pct: 0%;
   --card-base-bg: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 94%, var(--workspace-bg, var(--bg-primary)));
   --card-hover-base-bg: color-mix(in srgb, var(--workspace-hover, var(--bg-hover)) 42%, var(--workspace-panel, var(--bg-card)));
   background: color-mix(in srgb, var(--card-tint) var(--card-tint-pct), var(--card-base-bg));
 }
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet).is-team,
-.seam-wp-sheet.is-team-worker {
+.seam-wing-card.is-team {
   --card-tint: var(--workspace-accent, var(--accent-blue));
   --card-tint-pct: 6%;
 }
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="needs_you"] {
+.seam-wing-card[data-status="needs_you"] {
   --card-tint: var(--agent-permission, var(--accent-yellow, #e0af68));
   --card-tint-pct: 10%;
   border-color: color-mix(in srgb, var(--agent-permission, var(--accent-yellow, #e0af68)) 58%, var(--workspace-line-strong, var(--border)));
 }
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="needs_you"].is-question {
+.seam-wing-card[data-status="needs_you"].is-question {
   --card-tint: var(--agent-question, #a78bfa);
   --card-tint-pct: 10%;
   border-color: color-mix(in srgb, var(--agent-question, #a78bfa) 58%, var(--workspace-line-strong, var(--border)));
 }
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="failed"] {
+.seam-wing-card[data-status="failed"] {
   --card-tint: var(--agent-failed, var(--accent-red, #f7768e));
   --card-tint-pct: 10%;
   border-color: color-mix(in srgb, var(--agent-failed, var(--accent-red, #f7768e)) 54%, var(--workspace-line-strong, var(--border)));
 }
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="working"] {
+.seam-wing-card[data-status="working"] {
   --card-tint: var(--agent-working, var(--accent-blue, #38bdf8));
   --card-tint-pct: 7%;
 }
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="monitoring"] {
+.seam-wing-card[data-status="monitoring"] {
   --card-tint: var(--agent-monitoring, var(--agent-working, #38bdf8));
   --card-tint-pct: 5%;
 }
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="unconfirmed"] {
+.seam-wing-card[data-status="unconfirmed"] {
   --card-tint: var(--agent-unconfirmed, var(--accent-yellow, #f59e0b));
   --card-tint-pct: 7%;
   border-color: color-mix(in srgb, var(--agent-unconfirmed, var(--accent-yellow, #f59e0b)) 44%, var(--workspace-line-strong, var(--border)));
 }
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="interrupted"].is-unread {
+.seam-wing-card[data-status="interrupted"].is-unread {
   --card-tint: var(--agent-failed, var(--accent-red, #f7768e));
   --card-tint-pct: 5%;
 }
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="done"].is-unread {
+.seam-wing-card[data-status="done"].is-unread {
   --card-tint: var(--agent-done, var(--accent-green, #9ece6a));
   --card-tint-pct: 7%;
 }
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="done"].is-read,
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="interrupted"].is-read,
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="idle"] {
+.seam-wing-card[data-status="done"].is-read,
+.seam-wing-card[data-status="interrupted"].is-read,
+.seam-wing-card[data-status="idle"] {
   --card-tint: transparent;
   --card-tint-pct: 0%;
 }
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet):is(:hover, :focus-within) {
+.seam-wing-card:is(:hover, :focus-within) {
   background: color-mix(in srgb, var(--card-tint) var(--card-tint-pct), var(--card-hover-base-bg));
 }
 .seam-cockpit-wing:has(.seam-wing-card.is-active) > .seam-wing-card:not(.is-active):not(.is-needs-you):not([data-status="failed"]):not([data-status="unconfirmed"]):not(.is-team),
@@ -2734,35 +2882,18 @@ html[data-color-scheme="light"] .seam-cockpit-wing:has(.seam-wing-card.is-active
   color: var(--workspace-text, var(--text-primary));
   font-weight: 650;
 }
-.seam-wing-card.is-active .seam-wing-num {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  height: 17px;
-  padding: 0 5px;
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 22%, rgba(255, 255, 255, 0.08));
-  color: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 90%, var(--workspace-text, #fff));
-  font-weight: 650;
-  line-height: 1;
-}
-html[data-color-scheme="light"] .seam-wing-card.is-active .seam-wing-num {
-  background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 16%, transparent);
-  color: var(--workspace-accent, var(--accent-blue));
-}
-:is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet, .seam-group-member-row):focus-visible {
+:is(.seam-wing-card, .seam-group-member-row):focus-visible {
   outline: 2px solid var(--workspace-accent, var(--accent-blue));
   outline-offset: 2px;
 }
-:is(.pane-btn, .seam-stage-action, .seam-ribbon-mini-item, .seam-wp-pill, .seam-edge-seg, .seam-lease-btn, .seam-takeover-min, .seam-chip-expand, .wb-scroll-bottom, .wb-history-pill, .seam-tile-btn, .seam-mobile-pane-step, .seam-mobile-pane-current, .seam-mobile-pane-count, .seam-mobile-pane-add, .seam-mobile-pane-tab, .seam-mobile-pane-row-menu):focus-visible {
+:is(.pane-btn, .seam-stage-action, .seam-edge-seg, .seam-lease-btn, .seam-takeover-min, .seam-chip-expand, .wb-scroll-bottom, .wb-history-pill, .seam-tile-btn, .seam-mobile-pane-step, .seam-mobile-pane-current, .seam-mobile-pane-count, .seam-mobile-pane-add, .seam-mobile-pane-tab, .seam-mobile-pane-row-menu):focus-visible {
   outline: 2px solid var(--workspace-accent, var(--accent-blue));
   outline-offset: 1px;
 }
 
 .seam-wing-head { display: flex; align-items: center; gap: 5px; min-height: 20px; min-width: 0; }
-.seam-wing-num { font-size: 10.5px; font-weight: 600; color: var(--workspace-muted, var(--text-secondary)); font-variant-numeric: tabular-nums; flex: none; }
 .seam-wing-title { min-width: 0; font-size: 12.5px; font-weight: 600; color: var(--workspace-text, var(--text-primary)); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1 1 auto; }
-.seam-wing-worktree { max-width: 32%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.seam-wing-worktree { max-width: 32%; font-size: 10.5px; font-weight: 600; color: var(--workspace-muted, var(--text-secondary)); font-variant-numeric: tabular-nums; flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .seam-wing-ico { width: 14px; height: 14px; display: inline-flex; align-items: center; justify-content: center; flex: none; color: var(--workspace-muted, var(--text-secondary)); }
 .seam-wing-ico > svg { width: 100%; height: 100%; display: block; }
 .seam-stage-ico { flex: none; }
@@ -2809,7 +2940,7 @@ html[data-color-scheme="light"] .seam-wing-card.is-active .seam-wing-num {
 .seam-wing-card:not(.is-split):is(:hover, :focus-within) .seam-wing-head:has(> .seam-wing-splits > button) > :is(.seam-group-count, .seam-group-perf, .seam-wing-compact-meta, .seam-wing-compact-telemetry, .seam-wing-worktree) {
   display: none;
 }
-:is(.seam-wing-card, .seam-deck-back):is(:hover, :focus-within, .is-split) .seam-wing-splits { opacity: 1; pointer-events: auto; }
+.seam-wing-card:is(:hover, :focus-within, .is-split) .seam-wing-splits { opacity: 1; pointer-events: auto; }
 .seam-cockpit-wing.is-compact .seam-wing-head { gap: 4px; }
 .seam-stage-action {
   display: inline-grid; place-items: center; width: 20px; height: 20px; padding: 0; border: 0; border-radius: 5px;
@@ -2823,24 +2954,6 @@ html[data-color-scheme="light"] .seam-wing-card.is-active .seam-wing-num {
   background: color-mix(in srgb, var(--accent-red, #f7768e) 16%, transparent);
 }
 .seam-wing-url-btn { color: var(--workspace-accent, var(--accent-blue)); }
-
-.seam-group-minimap { width: 24px; height: 16px; flex: none; display: block; }
-.seam-minimap-cell { stroke-width: 1.1; fill: color-mix(in srgb, var(--workspace-muted, #8b949e) 18%, transparent); stroke: color-mix(in srgb, var(--workspace-muted, #8b949e) 55%, transparent); }
-.seam-minimap-cell.is-needs_you { fill: color-mix(in srgb, var(--agent-permission, var(--accent-yellow, #e0af68)) 28%, transparent); stroke: var(--agent-permission, var(--accent-yellow, #e0af68)); }
-.seam-minimap-cell.is-question { fill: color-mix(in srgb, var(--agent-question, #a78bfa) 28%, transparent); stroke: var(--agent-question, #a78bfa); }
-.seam-minimap-cell.is-working { fill: color-mix(in srgb, var(--agent-working, var(--accent-blue, #38bdf8)) 24%, transparent); stroke: var(--agent-working, var(--accent-blue, #38bdf8)); }
-.seam-minimap-cell.is-monitoring { fill: color-mix(in srgb, var(--agent-monitoring, var(--agent-working, #38bdf8)) 18%, transparent); stroke: var(--agent-monitoring, var(--agent-working, #38bdf8)); }
-.seam-minimap-cell.is-unconfirmed { fill: color-mix(in srgb, var(--agent-unconfirmed, var(--accent-yellow, #f59e0b)) 20%, transparent); stroke: var(--agent-unconfirmed, var(--accent-yellow, #f59e0b)); stroke-dasharray: 2 1.5; }
-.seam-minimap-cell.is-interrupted { fill: color-mix(in srgb, var(--workspace-muted, #8b949e) 22%, transparent); stroke: var(--workspace-muted, #8b949e); }
-.seam-minimap-cell.is-done { fill: color-mix(in srgb, var(--agent-done, var(--accent-green, #9ece6a)) 22%, transparent); stroke: var(--agent-done, var(--accent-green, #9ece6a)); }
-.seam-minimap-cell.is-failed { fill: color-mix(in srgb, var(--agent-failed, var(--accent-red, #f7768e)) 28%, transparent); stroke: var(--agent-failed, var(--accent-red, #f7768e)); }
-.seam-minimap-team-dot { stroke: var(--workspace-bg, #0d1016); stroke-width: 0.9; fill: var(--agent-working, var(--accent-blue, #38bdf8)); }
-.seam-minimap-team-dot.is-needs_you { fill: var(--agent-permission, var(--accent-yellow, #e0af68)); }
-.seam-minimap-team-dot.is-question { fill: var(--agent-question, #a78bfa); }
-.seam-minimap-team-dot.is-monitoring { fill: var(--agent-monitoring, var(--agent-working, #38bdf8)); }
-.seam-minimap-team-dot.is-unconfirmed { fill: var(--agent-unconfirmed, var(--accent-yellow, #f59e0b)); }
-.seam-minimap-team-dot.is-done { fill: var(--agent-done, var(--accent-green, #9ece6a)); }
-.seam-minimap-team-dot.is-failed { fill: var(--agent-failed, var(--accent-red, #f7768e)); }
 
 .seam-group-count {
   flex: none; min-width: 16px; height: 16px; padding: 0 5px; border-radius: 999px;
@@ -3312,9 +3425,16 @@ html[data-color-scheme="light"] .seam-wing-actions .am-btn.is-deny:hover:not(:di
 }
 .seam-wing-card:hover .seam-wing-tail { color: var(--workspace-text, var(--text-primary)); }
 
-.seam-edge-stage { position: relative; width: 100%; height: 100%; padding: 6px 26px 6px 6px; display: flex; }
-.seam-edge-strip { position: absolute; top: 10px; right: 10px; bottom: 10px; width: 6px; display: flex; flex-direction: column; gap: 4px; z-index: 25; }
-.seam-edge-seg { flex: 1 1 0; border-radius: 999px; border: 0; padding: 0; cursor: pointer; background: color-mix(in srgb, var(--workspace-muted, #6b7280) 36%, transparent); transition: transform 120ms ease; }
+.seam-edge-stage { position: relative; width: 100%; height: 100%; padding: 6px 38px 6px 6px; display: flex; }
+.seam-edge-stage.is-left { padding: 6px 6px 6px 38px; }
+.seam-edge-strip {
+  position: absolute; top: 8px; right: 8px; bottom: 8px; width: 28px; padding: 6px 4px;
+  border-radius: 10px; border: 1px solid var(--workspace-line, var(--border-subtle));
+  background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 82%, transparent);
+  display: flex; flex-direction: column; align-items: center; gap: 5px; z-index: 25;
+}
+.seam-edge-strip.is-left { left: 8px; right: auto; }
+.seam-edge-seg { flex: 1 1 0; width: 6px; min-height: 12px; border-radius: 999px; border: 0; padding: 0; cursor: pointer; background: color-mix(in srgb, var(--workspace-muted, #6b7280) 36%, transparent); transition: transform 120ms ease; }
 .seam-edge-seg:hover { transform: scaleX(1.35); }
 .seam-edge-seg.working { background: var(--agent-working, var(--accent-blue, #38bdf8)); }
 .seam-edge-seg.monitoring { background: color-mix(in srgb, var(--agent-monitoring, var(--agent-working, #38bdf8)) 74%, transparent); }
@@ -3328,96 +3448,28 @@ html[data-color-scheme="light"] .seam-wing-actions .am-btn.is-deny:hover:not(:di
   box-shadow: 0 0 0 1.5px var(--workspace-text, #fff), 0 0 8px var(--workspace-accent, var(--accent-blue));
   transform: scaleX(1.3);
 }
-.seam-edge-hover-zone { position: absolute; top: 0; right: 0; bottom: 0; width: 26px; z-index: 24; }
+.seam-edge-hover-zone { position: absolute; top: 0; right: 0; bottom: 0; width: 38px; z-index: 24; }
+.seam-edge-hover-zone.is-left { left: 0; right: auto; }
 .seam-edge-drawer {
-  position: absolute; top: 10px; right: 24px; bottom: 10px; width: 248px; z-index: 28; padding: 10px; overflow-y: auto;
+  position: absolute; top: 8px; right: 40px; bottom: 8px; width: 248px; z-index: 28; padding: 10px; overflow-y: auto;
   display: flex; flex-direction: column; gap: 8px; border-radius: 13px; border: 1px solid var(--workspace-line-strong, var(--border));
   background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 94%, transparent);
-  box-shadow: 0 20px 50px var(--wb-shadow-strong); transform: translateX(calc(100% + 36px)); opacity: 0; pointer-events: none;
+  box-shadow: 0 20px 50px var(--wb-shadow-strong); transform: translateX(calc(100% + 48px)); opacity: 0; pointer-events: none;
   transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
 }
+.seam-edge-drawer.is-left { left: 40px; right: auto; transform: translateX(calc(-100% - 48px)); }
 .seam-edge-drawer.is-open { transform: none; opacity: 1; pointer-events: auto; }
 .seam-edge-drawer:not(.is-open) :is(.seam-wing-splits, .seam-member-close) { pointer-events: none; }
 .seam-edge-drawer .seam-wing-card { transform: none !important; }
-
-.seam-deck-stage { position: relative; width: calc(100% - 16px); height: calc(100% - 16px); margin: 8px; overflow: visible; }
-.seam-deck-back {
-  --deck-depth: 1;
-  --deck-recess-pct: calc(min(var(--deck-depth, 1), 5) * 6%);
-  --card-base-bg: color-mix(in srgb, var(--workspace-bg, var(--bg-primary)) var(--deck-recess-pct), var(--workspace-panel, var(--bg-card)));
-  position: absolute; display: flex; flex-direction: column; overflow: hidden; cursor: pointer;
-  border-radius: 12px; border: 1px solid var(--workspace-line-strong, var(--border));
-  box-shadow: 0 -4px 16px var(--wb-shadow-soft);
-  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+.seam-edge-rail-nav-slot {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding-top: 4px;
+  border-top: 1px solid color-mix(in srgb, var(--workspace-line, var(--border-subtle)) 80%, transparent);
 }
-html[data-color-scheme="light"] .seam-deck-back {
-  --deck-recess-pct: calc(min(var(--deck-depth, 1), 5) * 5%);
-  --card-base-bg: color-mix(in srgb, var(--workspace-sidebar, var(--bg-deep)) var(--deck-recess-pct), var(--workspace-panel, var(--bg-card)));
-}
-.seam-deck-back.is-needs-you { --deck-recess-pct: 0%; border-color: var(--agent-permission, var(--accent-yellow, #e0af68)); }
-.seam-deck-back.is-needs-you.is-question { --deck-recess-pct: 0%; border-color: var(--agent-question, #a78bfa); }
-.seam-deck-back[data-status="failed"] { --deck-recess-pct: 0%; border-color: var(--agent-failed, var(--accent-red, #f7768e)); }
-.seam-deck-back[data-status="unconfirmed"] { --deck-recess-pct: 0%; border-color: color-mix(in srgb, var(--agent-unconfirmed, var(--accent-yellow, #f59e0b)) 54%, var(--workspace-line-strong, var(--border))); }
-.seam-deck-back:is(:hover, :focus-within) {
-  border-color: var(--workspace-accent, var(--accent-blue));
-  transform: translateY(-2px);
-  box-shadow: 0 -8px 22px var(--wb-shadow-mid);
-}
-.seam-deck-back:has(.seam-wing-actions, .seam-wing-children):hover,
-.seam-deck-back:has(.seam-deck-body:not(:empty)):focus-within {
-  z-index: 21 !important;
-  max-height: min(300px, 58vh);
-}
-.seam-deck-spine { height: var(--seam-deck-step, 38px); flex: none; padding: 0 12px 0 14px; display: flex; align-items: center; gap: 8px; min-width: 0; border-bottom: 1px solid color-mix(in srgb, var(--workspace-line, var(--border-subtle)) 70%, transparent); }
-.seam-deck-spine strong { max-width: 65%; min-width: 0; font-size: 12.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.seam-deck-tail { flex: 1 1 auto; min-width: 0; font-size: 11px; color: var(--workspace-muted, var(--text-secondary)); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.seam-deck-body { display: flex; flex-direction: column; gap: 5px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px 14px; font-size: 11.5px; line-height: 1.45; color: var(--workspace-text, var(--text-primary)); }
-.seam-deck-summary { display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; line-height: 1.45; max-height: 2.9em; overflow: hidden; overflow-wrap: anywhere; white-space: pre-line; flex: none; }
-.seam-deck-body .seam-wing-actions { margin-top: 2px; }
-.seam-deck-front { position: absolute; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; border-radius: 12px; box-shadow: 0 -14px 34px var(--wb-shadow-strong); }
-.seam-deck-front > .seam-pane { width: 100%; height: 100%; transform: none; }
-
-.seam-ribbon-wrap { position: relative; width: 100%; height: 100%; display: flex; flex-direction: column; gap: 8px; padding: 8px; }
-.seam-ribbon-track { flex: 1 1 auto; min-height: 0; display: flex; align-items: stretch; gap: 16px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 2px 10% 4px; perspective: 1400px; scrollbar-width: none; }
-.seam-ribbon-track::-webkit-scrollbar { display: none; }
-.seam-ribbon-col { flex: none; height: 100%; scroll-snap-align: center; display: flex; transition: transform 110ms ease-out, opacity 110ms ease-out; transform-style: preserve-3d; }
-.seam-ribbon-track.is-scrolling .seam-ribbon-col { transition: none; }
-.seam-ribbon-col > .seam-pane { width: 100%; height: 100%; }
-.seam-ribbon-minimap { align-self: center; display: inline-flex; align-items: center; gap: 3px; padding: 3px; border-radius: 999px; border: 1px solid var(--workspace-line, var(--border-subtle)); background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 92%, transparent); }
-.seam-ribbon-mini-item { display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 10px; border-radius: 999px; border: 0; background: transparent; color: var(--workspace-muted, var(--text-secondary)); font-size: 11.5px; cursor: pointer; }
-.seam-ribbon-mini-item:hover { color: var(--workspace-text, var(--text-primary)); background: var(--workspace-hover, var(--bg-hover)); }
-.seam-ribbon-mini-item.is-active { background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 18%, transparent); color: var(--workspace-text, var(--text-primary)); font-weight: 600; }
-
-.seam-workplane-viewport { position: relative; width: 100%; height: 100%; overflow: hidden; cursor: grab; background: radial-gradient(circle, color-mix(in srgb, var(--workspace-text, #cbd5e1) 13%, transparent) 1px, transparent 1.2px), var(--workspace-bg, var(--bg-primary)); background-size: 24px 24px; }
-.seam-workplane-viewport:active { cursor: grabbing; }
-.seam-workplane-canvas { position: absolute; left: 0; top: 0; width: 2200px; height: 1400px; transform-origin: 0 0; }
-@keyframes seam-edge-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.42; } }
-.seam-wp-edges { position: absolute; inset: 0; width: 2200px; height: 1400px; pointer-events: none; overflow: visible; }
-.seam-wp-edge.is-lineage { stroke: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 48%, transparent); stroke-width: 1.75; fill: none; }
-.seam-wp-edge.is-attention { stroke: var(--accent-yellow, #e0af68); stroke-width: 2; stroke-dasharray: 6 4; fill: none; animation: seam-edge-pulse 1.6s ease-in-out infinite; }
-.seam-wp-sheet { position: absolute; width: 340px; height: 232px; border-radius: 12px; border: 1px solid var(--workspace-line-strong, var(--border)); box-shadow: 0 14px 36px var(--wb-shadow-mid); display: flex; flex-direction: column; overflow: hidden; cursor: grab; }
-.seam-wp-sheet:has(.seam-wing-actions, .seam-wing-children) { min-height: 232px; height: auto; max-height: 320px; }
-.seam-wp-sheet.is-team-worker { height: 164px; }
-.seam-wp-sheet.is-team-worker:has(.seam-wing-actions, .seam-wing-children) { min-height: 164px; height: auto; max-height: 288px; }
-.seam-wp-sheet.is-active { border-color: var(--workspace-accent, var(--accent-blue)); }
-.seam-wp-sheet.is-needs-you { border-color: var(--agent-permission, var(--accent-yellow, #e0af68)); }
-.seam-wp-sheet.is-needs-you.is-question { border-color: var(--agent-question, #a78bfa); }
-.seam-wp-sheet[data-status="failed"] { border-color: var(--agent-failed, var(--accent-red, #f7768e)); }
-.seam-wp-head { height: 32px; flex: none; padding: 0 10px 0 14px; display: flex; align-items: center; gap: 7px; border-bottom: 1px solid var(--workspace-line, var(--border-subtle)); background: color-mix(in srgb, var(--workspace-sidebar, #16161e) 70%, transparent); }
-.seam-wp-head strong { flex: 1 1 auto; min-width: 0; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.seam-wp-focus,
-.seam-wp-close { opacity: 0; transition: opacity 140ms ease; }
-.seam-wp-sheet:is(:hover, :focus-within) :is(.seam-wp-focus, .seam-wp-close) { opacity: 1; }
-.seam-wp-tail { flex: 1 1 auto; min-height: 0; padding: 10px 12px 10px 14px; display: flex; flex-direction: column; gap: 6px; font-size: 11.5px; line-height: 1.45; color: color-mix(in srgb, var(--workspace-text, var(--text-primary)) 78%, transparent); overflow-y: auto; overscroll-behavior: contain; }
-.seam-wp-tail .seam-wing-tail-text { display: -webkit-box; -webkit-line-clamp: 4; line-clamp: 4; -webkit-box-orient: vertical; line-height: 1.45; max-height: 5.8em; overflow: hidden; overflow-wrap: anywhere; white-space: pre-line; flex: none; }
-.seam-wp-tail:has(.seam-wing-actions, .seam-wing-children) .seam-wing-tail-text { -webkit-line-clamp: 2; line-clamp: 2; max-height: 2.9em; }
-.seam-wp-tail .seam-wing-meta { margin-top: auto; flex: none; }
-.seam-wp-zoom-controls { position: absolute; right: 12px; bottom: 12px; z-index: 20; display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 999px; border: 1px solid var(--workspace-line-strong, var(--border)); background: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 94%, transparent); }
-.seam-wp-pill { display: inline-flex; align-items: center; justify-content: center; height: 24px; padding: 0 9px; border-radius: 999px; border: 0; background: transparent; color: var(--workspace-muted, var(--text-secondary)); font-size: 11px; font-variant-numeric: tabular-nums; cursor: pointer; }
-.seam-wp-pill.icon-only { width: 24px; padding: 0; }
-.seam-wp-pill svg { width: 13px; height: 13px; }
-.seam-wp-pill:hover { color: var(--workspace-text, var(--text-primary)); background: var(--workspace-hover, var(--bg-hover)); }
-.seam-wp-pill.is-active { background: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 18%, transparent); color: var(--workspace-text, var(--text-primary)); font-weight: 600; }
+.seam-edge-rail-nav-slot .edge-rail-nav-btn { width: 24px; height: 24px; }
 
 [data-stage-action="add-pane"] {
   display: inline-flex; align-items: center; justify-content: center;
@@ -3425,27 +3477,26 @@ html[data-color-scheme="light"] .seam-deck-back {
 }
 [data-stage-action="add-pane"] svg { width: 16px; height: 16px; flex: none; }
 [data-stage-action="add-pane"]:focus-visible { outline: 2px solid var(--workspace-accent, var(--accent-blue)); outline-offset: -2px; }
-:is(.seam-wing-add-slot, .seam-wing-add-rail, .seam-deck-add-cap, .seam-ribbon-add-col) {
+:is(.seam-wing-add-slot, .seam-wing-add-rail) {
   border: 1px dashed var(--stage-add-stroke, var(--workspace-line-strong, var(--border)));
   background: var(--stage-add-bg, color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 58%, transparent));
 }
-:is(.seam-wing-add-slot, .seam-wing-add-rail, .seam-deck-add-cap, .seam-ribbon-add-col):hover {
+:is(.seam-wing-add-slot, .seam-wing-add-rail):hover {
   border-color: var(--workspace-accent, var(--accent-blue));
   background: var(--stage-add-hover-bg, var(--workspace-hover, var(--bg-hover)));
 }
 .seam-wing-add-slot {
   flex: none; height: 40px; border-radius: 10px;
-  transform-origin: right center; transform: rotateY(-8deg);
+  transform-origin: right center; transform: perspective(1250px) rotateY(-4.8deg);
   transition: border-color 120ms ease, background-color 140ms ease;
 }
 .seam-cockpit-layout.wing-left .seam-wing-add-slot,
-.seam-cockpit-wing.wing-side-left .seam-wing-add-slot { transform-origin: left center; transform: rotateY(8deg); }
+.seam-cockpit-wing.wing-side-left .seam-wing-add-slot { transform-origin: left center; transform: perspective(1250px) rotateY(4.8deg); }
 .seam-edge-drawer :is(.seam-wing-card, .seam-wing-group-wrap, .seam-wing-add-slot) { transform: none !important; }
-.seam-edge-drawer .seam-wing-group { transform-style: flat; }
 .seam-wing-add-rail { flex: 0 0 28px; width: 28px; align-self: stretch; margin-left: 4px; border-radius: 10px; }
 .seam-cockpit-layout.wing-left .seam-wing-add-rail { margin-left: 0; margin-right: 4px; }
 .seam-edge-add {
-  flex: 0 0 24px; width: 24px; height: 24px; margin-top: auto; align-self: center;
+  flex: 0 0 22px; width: 22px; height: 22px; margin-top: auto; align-self: center;
   border: 1px solid var(--workspace-line-strong, var(--border)); border-radius: 50%;
   background: var(--workspace-panel, var(--bg-card));
   box-shadow: 0 2px 8px var(--wb-shadow-soft);
@@ -3457,17 +3508,6 @@ html[data-color-scheme="light"] .seam-deck-back {
 }
 .seam-edge-strip:has(.seam-edge-add) { z-index: 29; }
 .seam-edge-add svg { width: 12px; height: 12px; }
-.seam-deck-add-cap {
-  position: absolute; z-index: 22; width: 72px; height: 24px;
-  top: 0; left: 50%; transform: translateX(-50%); border-radius: 999px;
-}
-.seam-ribbon-add-col { width: 88px; border-radius: 12px; }
-.seam-ribbon-minimap:has(.seam-ribbon-mini-panes) { max-width: 100%; }
-.seam-ribbon-mini-panes { display: flex; gap: 3px; min-width: 0; overflow-x: auto; scrollbar-width: none; border-radius: inherit; }
-.seam-ribbon-mini-panes > .seam-ribbon-mini-item { flex: none; }
-.seam-ribbon-mini-sep, .seam-wp-pill-sep { flex: none; width: 1px; height: 14px; background: var(--workspace-line, var(--border-subtle)); }
-.seam-ribbon-mini-item.seam-ribbon-mini-add, .seam-wp-pill.is-add { flex: none; width: 24px; padding: 0; }
-.seam-ribbon-mini-add svg, .seam-wp-pill.is-add svg { width: 13px; height: 13px; }
 
 .seam-ratio-bubble {
   position: fixed; z-index: 12500; pointer-events: none; padding: 4px 10px; border-radius: 999px;
@@ -3477,11 +3517,6 @@ html[data-color-scheme="light"] .seam-deck-back {
   box-shadow: 0 10px 28px var(--wb-shadow-mid);
 }
 
-html:is([data-native-transparency], [data-wallpaper-active]) .seam-workplane-viewport {
-  background-color: transparent;
-  background-image: radial-gradient(circle, color-mix(in srgb, var(--workspace-text, #cbd5e1) 14%, transparent) 1px, transparent 1.2px);
-  background-size: 24px 24px;
-}
 html[data-backdrop-active] .wb-stage:not(.wb-mobile) .seam-pane {
   border-radius: 14px;
   border: 1px solid var(--glass-outer-stroke);
@@ -3517,16 +3552,7 @@ html[data-backdrop-active] .seam-rail {
 html[data-backdrop-active] .seam-pane.is-active .seam-rail {
   border-bottom-color: var(--glass-hairline);
 }
-html[data-backdrop-active] .pane-num {
-  border-color: var(--glass-hairline);
-  background: var(--glass-pill-bg);
-}
-html[data-backdrop-active] .seam-pane.is-active .pane-num {
-  background: var(--workspace-accent, var(--accent-blue));
-  border-color: transparent;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.34);
-}
-html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet) {
+html:is([data-native-transparency], [data-wallpaper-active]) .seam-wing-card {
   --card-sheen: var(--glass-card-sheen);
   --card-base-bg: var(--glass-card-bg);
   --card-hover-base-bg: var(--glass-card-hover-bg);
@@ -3536,19 +3562,14 @@ html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-wing-card
   background: var(--card-sheen), color-mix(in srgb, var(--card-tint) var(--card-tint-pct), var(--card-base-bg));
   box-shadow: var(--glass-card-shadow);
 }
-html:is([data-native-transparency], [data-wallpaper-active]) .seam-deck-back {
-  --card-base-bg: color-mix(in srgb, var(--workspace-bg, var(--bg-primary)) var(--deck-recess-pct), var(--glass-card-bg));
-}
-html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-wing-add-slot, .seam-wing-add-rail, .seam-deck-add-cap, .seam-ribbon-add-col) {
+html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-wing-add-slot, .seam-wing-add-rail) {
   --stage-add-stroke: var(--glass-outer-stroke);
   --stage-add-bg: var(--glass-card-sheen), var(--glass-card-bg);
   --stage-add-hover-bg: var(--glass-card-sheen), var(--glass-card-hover-bg);
   box-shadow: var(--glass-card-shadow);
-}
-html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-wing-add-slot, .seam-wing-add-rail) {
   border-radius: 14px;
 }
-html[data-backdrop-active] :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)::after {
+html[data-backdrop-active] .seam-wing-card::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -3559,104 +3580,99 @@ html[data-backdrop-active] :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)
   pointer-events: none;
   z-index: 4;
 }
-html[data-backdrop-active] :is(.seam-wing-card.is-active, .seam-wing-card:hover, .seam-deck-back:hover, .seam-wp-sheet.is-active, .seam-wp-sheet:hover)::after {
+html[data-backdrop-active] .seam-wing-card:is(.is-active, :hover)::after {
   border-color: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 48%, var(--glass-outer-stroke));
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 32%, rgba(255, 255, 255, 0.34)), inset 1px 0 0 var(--glass-specular-soft, rgba(255, 255, 255, 0.12));
 }
-html[data-backdrop-active] :is(.seam-wing-card.is-needs-you, .seam-deck-back.is-needs-you, .seam-wp-sheet.is-needs-you)::after {
+html[data-backdrop-active] .seam-wing-card.is-needs-you::after {
   border-color: color-mix(in srgb, var(--agent-permission, var(--accent-yellow, #e0af68)) 64%, var(--glass-outer-stroke));
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--agent-permission, var(--accent-yellow, #e0af68)) 44%, white), inset 1px 0 0 color-mix(in srgb, var(--agent-permission, var(--accent-yellow, #e0af68)) 24%, transparent);
 }
-html[data-backdrop-active] :is(.seam-wing-card.is-needs-you.is-question, .seam-deck-back.is-needs-you.is-question, .seam-wp-sheet.is-needs-you.is-question)::after {
+html[data-backdrop-active] .seam-wing-card.is-needs-you.is-question::after {
   border-color: color-mix(in srgb, var(--agent-question, #a78bfa) 66%, var(--glass-outer-stroke));
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--agent-question, #a78bfa) 44%, white), inset 1px 0 0 color-mix(in srgb, var(--agent-question, #a78bfa) 24%, transparent);
 }
-html[data-backdrop-active] :is(.seam-wing-card[data-status="failed"], .seam-deck-back[data-status="failed"], .seam-wp-sheet[data-status="failed"])::after {
+html[data-backdrop-active] .seam-wing-card[data-status="failed"]::after {
   border-color: color-mix(in srgb, var(--agent-failed, var(--accent-red, #f7768e)) 62%, var(--glass-outer-stroke));
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--agent-failed, var(--accent-red, #f7768e)) 40%, white), inset 1px 0 0 color-mix(in srgb, var(--agent-failed, var(--accent-red, #f7768e)) 22%, transparent);
 }
-html[data-backdrop-active] :is(.seam-wing-card[data-status="unconfirmed"], .seam-deck-back[data-status="unconfirmed"], .seam-wp-sheet[data-status="unconfirmed"])::after {
+html[data-backdrop-active] .seam-wing-card[data-status="unconfirmed"]::after {
   border-color: color-mix(in srgb, var(--agent-unconfirmed, var(--accent-yellow, #f59e0b)) 46%, var(--glass-outer-stroke));
   box-shadow: inset 0 1px 0 color-mix(in srgb, var(--agent-unconfirmed, var(--accent-yellow, #f59e0b)) 30%, white), inset 1px 0 0 color-mix(in srgb, var(--agent-unconfirmed, var(--accent-yellow, #f59e0b)) 16%, transparent);
 }
 html[data-backdrop-active][data-color-scheme="light"] .wb-stage:not(.wb-mobile) .seam-pane.is-active:not(.is-locate-flash)::after,
-html[data-backdrop-active][data-color-scheme="light"] :is(.seam-wing-card.is-active, .seam-wing-card:hover, .seam-deck-back:hover, .seam-wp-sheet.is-active, .seam-wp-sheet:hover)::after {
+html[data-backdrop-active][data-color-scheme="light"] .seam-wing-card:is(.is-active, :hover)::after {
   border-color: color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 62%, rgba(15, 23, 42, 0.14));
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.92), inset 1px 0 0 color-mix(in srgb, var(--workspace-accent, var(--accent-blue)) 24%, rgba(255, 255, 255, 0.45));
 }
-html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet) {
+html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] .seam-wing-card {
   --card-sheen: var(--glass-card-sheen);
   --card-base-bg: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 80%, transparent);
   --card-hover-base-bg: color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 90%, rgba(255, 255, 255, 0.24));
 }
-html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] .seam-deck-back {
-  --card-base-bg: color-mix(in srgb, var(--workspace-sidebar, var(--bg-deep)) var(--deck-recess-pct), color-mix(in srgb, var(--workspace-panel, var(--bg-card)) 82%, transparent));
-}
-html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet).is-team,
-html:is([data-native-transparency], [data-wallpaper-active]) .seam-wp-sheet.is-team-worker {
+html:is([data-native-transparency], [data-wallpaper-active]) .seam-wing-card.is-team {
   --card-tint: var(--workspace-accent, var(--accent-blue));
   --card-tint-pct: 10%;
 }
-html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="needs_you"] {
+html:is([data-native-transparency], [data-wallpaper-active]) .seam-wing-card[data-status="needs_you"] {
   --card-tint: var(--agent-permission, var(--accent-yellow, #e0af68));
   --card-tint-pct: 12%;
   border-color: color-mix(in srgb, var(--agent-permission, var(--accent-yellow, #e0af68)) 64%, var(--glass-outer-stroke));
 }
-html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="needs_you"].is-question {
+html:is([data-native-transparency], [data-wallpaper-active]) .seam-wing-card[data-status="needs_you"].is-question {
   --card-tint: var(--agent-question, #a78bfa);
   --card-tint-pct: 12%;
   border-color: color-mix(in srgb, var(--agent-question, #a78bfa) 64%, var(--glass-outer-stroke));
 }
-html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="failed"] {
+html:is([data-native-transparency], [data-wallpaper-active]) .seam-wing-card[data-status="failed"] {
   --card-tint: var(--agent-failed, var(--accent-red, #f7768e));
   --card-tint-pct: 12%;
   border-color: color-mix(in srgb, var(--agent-failed, var(--accent-red, #f7768e)) 58%, var(--glass-outer-stroke));
 }
-html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="working"] {
+html:is([data-native-transparency], [data-wallpaper-active]) .seam-wing-card[data-status="working"] {
   --card-tint: var(--agent-working, var(--accent-blue, #38bdf8));
   --card-tint-pct: 8%;
 }
-html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="monitoring"] {
+html:is([data-native-transparency], [data-wallpaper-active]) .seam-wing-card[data-status="monitoring"] {
   --card-tint: var(--agent-monitoring, var(--agent-working, #38bdf8));
   --card-tint-pct: 6%;
 }
-html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="unconfirmed"] {
+html:is([data-native-transparency], [data-wallpaper-active]) .seam-wing-card[data-status="unconfirmed"] {
   --card-tint: var(--agent-unconfirmed, var(--accent-yellow, #f59e0b));
   --card-tint-pct: 8%;
   border-color: color-mix(in srgb, var(--agent-unconfirmed, var(--accent-yellow, #f59e0b)) 48%, var(--glass-outer-stroke));
 }
-html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="interrupted"].is-unread {
+html:is([data-native-transparency], [data-wallpaper-active]) .seam-wing-card[data-status="interrupted"].is-unread {
   --card-tint: var(--agent-failed, var(--accent-red, #f7768e));
   --card-tint-pct: 6%;
 }
-html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="done"].is-unread {
+html:is([data-native-transparency], [data-wallpaper-active]) .seam-wing-card[data-status="done"].is-unread {
   --card-tint: var(--agent-done, var(--accent-green, #9ece6a));
   --card-tint-pct: 8%;
 }
-html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="done"].is-read,
-html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="interrupted"].is-read,
-html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="idle"] {
+html:is([data-native-transparency], [data-wallpaper-active]) .seam-wing-card[data-status="done"].is-read,
+html:is([data-native-transparency], [data-wallpaper-active]) .seam-wing-card[data-status="interrupted"].is-read,
+html:is([data-native-transparency], [data-wallpaper-active]) .seam-wing-card[data-status="idle"] {
   --card-tint: transparent;
   --card-tint-pct: 0%;
 }
-html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="needs_you"],
-html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="failed"] {
+html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] .seam-wing-card[data-status="needs_you"],
+html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] .seam-wing-card[data-status="failed"] {
   --card-tint-pct: 14%;
 }
-html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="working"],
-html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="unconfirmed"],
-html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="done"].is-unread {
+html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] .seam-wing-card[data-status="working"],
+html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] .seam-wing-card[data-status="unconfirmed"],
+html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] .seam-wing-card[data-status="done"].is-unread {
   --card-tint-pct: 10%;
 }
-html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="monitoring"],
-html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet)[data-status="interrupted"].is-unread {
+html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] .seam-wing-card[data-status="monitoring"],
+html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] .seam-wing-card[data-status="interrupted"].is-unread {
   --card-tint-pct: 8%;
 }
-html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet).is-team,
-html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] .seam-wp-sheet.is-team-worker {
+html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] .seam-wing-card.is-team {
   --card-tint-pct: 12%;
 }
-html[data-backdrop-active] :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet):is(:hover, :focus-within) {
+html[data-backdrop-active] .seam-wing-card:is(:hover, :focus-within) {
   border-color: var(--glass-outer-stroke);
   background: var(--card-sheen, var(--glass-card-sheen)), color-mix(in srgb, var(--card-tint) var(--card-tint-pct), var(--card-hover-base-bg, var(--glass-card-hover-bg)));
 }
@@ -3799,28 +3815,15 @@ html[data-backdrop-active] .seam-group-count {
   border-color: var(--glass-hairline-soft);
   background: color-mix(in srgb, var(--workspace-text, var(--text-primary)) 8%, transparent);
 }
-html[data-backdrop-active] :is(.seam-deck-spine, .seam-wp-head) {
-  border-bottom-color: var(--glass-hairline-soft);
-}
-html[data-backdrop-active] .seam-deck-back:not(:hover, :focus-within) .seam-deck-body {
-  opacity: 0.62;
-}
-html[data-backdrop-active] .seam-wp-head {
-  background: var(--glass-pane-rail-bg);
-}
 html[data-backdrop-active] .seam-edge-seg {
   background: var(--glass-hairline);
 }
-html:is([data-native-transparency], [data-wallpaper-active]) .seam-deck-front > :is(.seam-pane, .seam-split) {
-  background: var(--glass-pane-sheen), color-mix(in srgb, var(--workspace-bg, var(--bg-primary)) 82%, transparent) !important;
-  box-shadow: 0 -16px 40px -6px var(--wb-shadow-strong), var(--glass-pane-active-shadow);
-}
-html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-edge-drawer, .seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-ratio-bubble) {
+html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-edge-drawer, .seam-ratio-bubble, .seam-batch-bar) {
   border-color: var(--glass-outer-stroke);
   background: var(--glass-float-sheen), var(--glass-float-bg);
   box-shadow: var(--glass-float-shadow), var(--glass-scroll-specular);
 }
-html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-edge-drawer.is-open, .seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-ratio-bubble) {
+html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-edge-drawer.is-open, .seam-ratio-bubble, .seam-batch-bar) {
   backdrop-filter: blur(var(--glass-float-blur, 14px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
   -webkit-backdrop-filter: blur(var(--glass-float-blur, 14px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
 }
@@ -3851,13 +3854,10 @@ html[data-backdrop-active] .seam-chromeless-bar:hover {
   backdrop-filter: blur(var(--glass-float-blur, 14px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
   -webkit-backdrop-filter: blur(var(--glass-float-blur, 14px)) saturate(var(--glass-float-sat, 185%)) brightness(var(--glass-float-bright, 1.08));
 }
-html[data-backdrop-active] :is(.seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-ratio-bubble, .seam-takeover-card, .seam-takeover-chip:not(.seam-mobile-header-lease), .seam-chromeless-bar, .wb-pane-search, .wb-history) {
+html[data-backdrop-active] :is(.seam-ratio-bubble, .seam-takeover-card, .seam-takeover-chip:not(.seam-mobile-header-lease), .seam-chromeless-bar, .wb-pane-search, .wb-history) {
   overflow: hidden;
 }
-html[data-backdrop-active] .seam-ribbon-minimap {
-  position: relative;
-}
-html[data-backdrop-active] :is(.seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-ratio-bubble, .seam-takeover-card, .seam-takeover-chip:not(.seam-mobile-header-lease), .seam-chromeless-bar, .wb-pane-search, .wb-history)::after {
+html[data-backdrop-active] :is(.seam-ratio-bubble, .seam-takeover-card, .seam-takeover-chip:not(.seam-mobile-header-lease), .seam-chromeless-bar, .wb-pane-search, .wb-history)::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -3898,9 +3898,6 @@ html[data-backdrop-active] .seam-mobile-pane-drawer {
   .seam-wing-group-wrap::before,
   .seam-wing-add-slot,
   .seam-wing-add-rail,
-  .seam-deck-back,
-  .seam-deck-add-cap,
-  .seam-deck-front > :is(.seam-pane, .seam-split),
   .seam-stage-ghost-pane
 ) {
   transition: none !important;
@@ -3916,15 +3913,14 @@ html[data-backdrop-active] .seam-mobile-pane-drawer {
   html[data-color-scheme="light"] .wb-command-menu,
   html[data-backdrop-active] .seam-pane.is-chromeless:is(:hover, :focus-within) > .seam-chromeless-bar,
   html[data-backdrop-active] .seam-chromeless-bar:hover,
-  html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-edge-drawer, .seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-ratio-bubble, .wb-history, .seam-wing-card, .seam-deck-back, .seam-wp-sheet, .seam-wing-group-wrap::before, .seam-wing-add-slot, .seam-wing-add-rail, .seam-deck-add-cap, .seam-ribbon-add-col),
+  html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-edge-drawer, .seam-ratio-bubble, .seam-batch-bar, .wb-history, .seam-wing-card, .seam-wing-group-wrap::before, .seam-wing-add-slot, .seam-wing-add-rail),
   .wb-command-menu,
   .seam-takeover-card,
   .seam-takeover-chip,
   .seam-chromeless-bar,
   .seam-edge-drawer,
-  .seam-ribbon-minimap,
-  .seam-wp-zoom-controls,
   .seam-ratio-bubble,
+  .seam-batch-bar,
   .wb-history::backdrop {
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
@@ -3936,15 +3932,37 @@ html[data-backdrop-active] .seam-mobile-pane-drawer {
   html[data-backdrop-active][data-color-scheme="light"] .wb-command-menu,
   html[data-backdrop-active] .seam-pane.is-chromeless:is(:hover, :focus-within) > .seam-chromeless-bar,
   html[data-backdrop-active] .seam-chromeless-bar:hover,
-  html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-edge-drawer, .seam-ribbon-minimap, .seam-wp-zoom-controls, .seam-ratio-bubble, .wb-history, .seam-wing-card, .seam-deck-back, .seam-wp-sheet),
-  html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] :is(.seam-wing-card, .seam-deck-back, .seam-wp-sheet) {
+  html:is([data-native-transparency], [data-wallpaper-active]) :is(.seam-edge-drawer, .seam-ratio-bubble, .seam-batch-bar, .wb-history, .seam-wing-card),
+  html:is([data-native-transparency], [data-wallpaper-active])[data-color-scheme="light"] .seam-wing-card {
     background: var(--workspace-panel, var(--bg-card));
   }
-  html:is([data-native-transparency], [data-wallpaper-active]) .seam-deck-front > :is(.seam-pane, .seam-split) {
-    background: var(--workspace-bg, var(--bg-primary)) !important;
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
+}
+
+@media (max-width: 767px) {
+  .seam-cockpit-layout {
+    flex-direction: column-reverse;
   }
+  .seam-cockpit-wing {
+    width: 100%;
+    max-height: 184px;
+  }
+  .seam-wing-scroll {
+    max-height: 148px;
+    -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 20px), transparent 100%);
+    mask-image: linear-gradient(180deg, #000 calc(100% - 20px), transparent 100%);
+  }
+  .seam-wing-card,
+  .seam-wing-group-wrap,
+  .seam-wing-gap-rule,
+  .seam-wing-add-slot,
+  .seam-wing-drop-slot,
+  .seam-cockpit-layout.wing-left .seam-wing-card,
+  .seam-cockpit-wing.wing-side-left .seam-wing-card,
+  .seam-cockpit-layout.wing-left .seam-wing-group-wrap,
+  .seam-cockpit-wing.wing-side-left .seam-wing-group-wrap {
+    transform: none;
+  }
+  .seam-wing-nav-slot { display: none; }
 }
 
 /* Unified Pane Picker — Scheme 1 anchored popover (desktop) + mobile bottom sheet */

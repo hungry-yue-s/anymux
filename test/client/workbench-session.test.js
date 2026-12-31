@@ -3381,14 +3381,13 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     expect(session.stageMode).toBe('cockpit');
     expect(session.zoomed).toBe(true);
 
-    // Wing card context menu & workplane last-pane close dispatches close-window
+    // Wing card context menu & cockpit last-pane close dispatches close-window
     menus.length = 0;
     const wingCard = f.host.querySelector('.seam-wing-card[data-pane-id="%2"]');
     wingCard.dispatchEvent(new f.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 30 }));
     expect(menus).toHaveLength(1);
     expect(menus[0].items.some((i) => i.id === 'close' && i.danger === true)).toBe(true);
 
-    session.setStageMode('workplane');
     sendLayout(socket, {
       windowCols: 120,
       windowRows: 36,
@@ -3399,7 +3398,7 @@ describe('SeamWindowSession multi-pane workbench session', () => {
     });
     actions.length = 0;
     confirmResult = true;
-    f.host.querySelector('.seam-wp-sheet[data-pane-id="%1"] .seam-wp-close').click();
+    f.host.querySelector('.seam-pane[data-pane-id="%1"] [data-pane-action="close"]').click();
     await Promise.resolve();
     await Promise.resolve();
     expect(actions).toEqual([{ action: 'close-window', detail: { paneId: '%1' } }]);
@@ -3883,10 +3882,10 @@ describe('SeamWindowSession multi-pane workbench session', () => {
       session.fit();
       expect(chromeSpy.mock.calls.length).toBeLessThanOrEqual(1);
 
-      // Unnamed panes use 1-based fallback titles matching the 1-based badge.
+      // Rail headers remove #1/#2 .pane-num badges and unnamed panes use clean non-numbered fallback.
       session._updatePaneMeta(p1, { id: '%1', index: 0, title: '', command: '', label: null });
-      expect(p1.num.textContent).toBe('1');
-      expect(p1.titleEl.textContent).toBe('窗格 1');
+      expect(p1.rail.querySelector('.pane-num')).toBeNull();
+      expect(p1.titleEl.textContent).toBe('终端');
 
       // _renderLeaseBar() and onEdgeOpenChange() schedule native geometry sync when nativeTerminal is active.
       const geoSpy = vi.spyOn(session, '_scheduleNativeGeometry');
@@ -5310,9 +5309,8 @@ describe('SeamWindowSession multi-pane workbench session', () => {
       });
       expect(actions[0].detail.stageGroup?.type).toBe('split');
 
-      // 4. Workplane sheet context menu includes move-to-window
-      session.setStageMode('workplane');
-      f.host.querySelector('.seam-wp-sheet[data-pane-id="%3"]')
+      // 4. Unstaged cockpit wing card context menu includes move-to-window
+      f.host.querySelector('.seam-wing-card[data-pane-id="%3"]')
         .dispatchEvent(new f.win.MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
       expect(menus.at(-1).items.find((it) => it.id === 'move-to-window')?.children?.length).toBeGreaterThan(0);
 

@@ -1,5 +1,5 @@
 import { parseTilePayload } from './tile-registry.js';
-import { collectStagePaneIds, computeStageLayoutRects, countStagePanes } from './stage-group.js';
+import { collectStagePaneIds, countStagePanes } from './stage-group.js';
 
 export const DONE_FRESH_MS = 30 * 60 * 1000;
 
@@ -781,19 +781,26 @@ function workerMemberExcerpt(worker, gate, resolvedStatus = null) {
   return [wt && (!raw || !raw.includes(wt)) ? wt : '', raw].filter(Boolean).join(' · ');
 }
 
+function memberUrgencyRank(member) {
+  if (!member) return 6;
+  const status = String(member.status || '');
+  const isQuestion = status === 'question' || Boolean(member.isQuestion) || member.interactiveKind === 'question' || member.interactiveKind === 'plan';
+  if (status === 'needs_you' && !isQuestion) return 0;
+  if (status === 'failed') return 1;
+  if (status === 'working' || status === 'monitoring' || status === 'unconfirmed') return 2;
+  if (isQuestion) return 3;
+  if (status === 'done' || status === 'interrupted') return 4;
+  return 5;
+}
+
 function selectVisibleMembers(members, limit = 4) {
-  if (members.length <= limit) return { visibleMembers: members, overflowCount: 0 };
-  const picked = new Set();
-  members.forEach((m, index) => {
-    if (picked.size < limit && (m.needsAttention || m.status === 'needs_you' || m.status === 'failed')) {
-      picked.add(index);
-    }
-  });
-  for (let i = 0; i < members.length && picked.size < limit; i += 1) {
-    picked.add(i);
-  }
-  const visibleMembers = [...picked].sort((a, b) => a - b).map((index) => members[index]);
-  return { visibleMembers, overflowCount: members.length - visibleMembers.length };
+  const ordered = members
+    .map((member, index) => ({ member, index, rank: memberUrgencyRank(member) }))
+    .sort((a, b) => (a.rank - b.rank) || (a.index - b.index))
+    .map((item) => item.member);
+  if (ordered.length <= limit) return { visibleMembers: ordered, overflowCount: 0 };
+  const visibleMembers = ordered.slice(0, limit);
+  return { visibleMembers, overflowCount: ordered.length - visibleMembers.length };
 }
 
 export function buildPaneGroupCardModel({
@@ -893,7 +900,7 @@ export function buildPaneGroupCardModel({
       kind: 'pane',
       paneId: pid,
       index,
-      title: '#' + (index + 1) + ' ' + paneTitle,
+      title: paneTitle,
       shortTitle: paneTitle,
       iconSvg: model?.iconSvg || '',
       status: memberStatus,
@@ -950,19 +957,6 @@ export function buildPaneGroupCardModel({
   const paneMembers = members.filter((m) => m.kind === 'pane');
   const title = (paneMembers.length ? paneMembers : members).slice(0, 2).map((m) => m.title).join(' · ') || groupId;
   const primaryPaneId = leafPaneIds[0] || '';
-  const memberStatusMap = new Map();
-  const memberQuestionMap = new Map();
-  for (const m of members) {
-    if (m.paneId) {
-      memberStatusMap.set(m.paneId, m.status);
-      if (m.isQuestion) memberQuestionMap.set(m.paneId, true);
-    }
-  }
-  const minimapRects = computeStageLayoutRects(root).map((r) => ({
-    ...r,
-    status: memberStatusMap.get(r.paneId) || 'idle',
-    isQuestion: Boolean(memberQuestionMap.get(r.paneId)),
-  }));
   const { visibleMembers, overflowCount } = selectVisibleMembers(members, 4);
   const highestMember = members.slice().sort((a, b) => (STATUS_RANK[a.status] ?? STATUS_RANK.idle) - (STATUS_RANK[b.status] ?? STATUS_RANK.idle))[0];
   const primaryAttentionMember = members.find((m) => m && m.matchedGate && m.worker)
@@ -1012,7 +1006,6 @@ export function buildPaneGroupCardModel({
     members,
     visibleMembers,
     overflowCount,
-    minimapRects,
     primaryAttentionMember,
     spineSnippet,
   };
