@@ -29,8 +29,10 @@ const SHELL_DOM = `<!DOCTYPE html><html><body>
         <div id="ms-mobile-tools"></div>
       </header>
       <header class="ms-topbar" id="ms-topbar">
-        <div class="crumbs"><div class="window-context" id="ms-window-context"><div class="crumb" id="ms-crumb"></div><h1 id="ms-page-title"></h1><button type="button" class="window-context-copy" id="ms-window-context-copy" hidden></button></div></div>
+        <div class="crumbs"><div class="window-context" id="ms-window-context"><div class="crumb" id="ms-crumb"></div><h1 id="ms-page-title"></h1></div></div>
+        <div class="top-working-set" id="ms-top-working-set"></div>
         <div id="ms-top-actions"></div>
+        <div class="fp-dock-restore-slot" id="ms-fp-dock-restore-slot"></div>
       </header>
       <div id="ms-view"></div>
     </main>
@@ -39,6 +41,7 @@ const SHELL_DOM = `<!DOCTYPE html><html><body>
   <button data-route="#/servers"></button>
   <button data-route="#/settings"></button>
   <div id="ms-server-popover" hidden></div>
+  <div class="ms-window-matrix-scrim" id="ms-window-matrix" hidden></div>
   <div id="ms-toast"></div>
 </body></html>`;
 
@@ -399,10 +402,11 @@ describe('AppShell window bar', () => {
     ctx.document.dispatchEvent(new ctx.win.Event('DOMContentLoaded'));
     await new Promise((resolve) => setTimeout(resolve, 50));
     expect(ctx.document.querySelector('.ms-topbar .crumbs .pane-git-chip')).toBeNull();
+    expect(ctx.document.getElementById('ms-window-context-copy')).toBeNull();
     ctx.document.getElementById('ms-page-title').click();
     expect(ctx.win._copyToClipboard).not.toHaveBeenCalled();
-    ctx.document.getElementById('ms-window-context-copy').click();
-    expect(ctx.win._copyToClipboard).toHaveBeenCalledExactlyOnceWith('本机 / DataAnt / 三绿 / codex');
+    expect(ctx.Shell.copyPaneUri('local', '%95')).toBe(true);
+    expect(ctx.win._copyToClipboard).toHaveBeenCalledExactlyOnceWith('anymux://pane/local/95');
     ctx.win.close();
   });
 
@@ -660,29 +664,18 @@ describe('AppShell window bar', () => {
     });
   });
 
-  it('copies the complete current server/session/window title only when the right copy icon is clicked', () => {
+  it('removes #ms-window-context-copy and exposes buildPaneUri / copyPaneUri on AppShell', () => {
     const ctx = loadShell();
     seedLocalTmux(ctx.Store);
     const workspace = ctx.Store.getState().entities.workspaceByServerId.local;
     ctx.win._copyToClipboard = vi.fn();
-    const copyBtn = ctx.document.getElementById('ms-window-context-copy');
+    expect(ctx.document.getElementById('ms-window-context-copy')).toBeNull();
     ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$0', windowId: '@0' });
-    ctx.document.getElementById('ms-page-title').click();
-    expect(ctx.win._copyToClipboard).not.toHaveBeenCalled();
-    copyBtn.click();
-    expect(ctx.win._copyToClipboard).toHaveBeenLastCalledWith('本机 / DataAnt / 三绿 / codex');
-    ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$0', windowId: '@2' });
-    ctx.document.getElementById('ms-crumb').click();
-    expect(ctx.win._copyToClipboard).toHaveBeenCalledTimes(1);
-    copyBtn.click();
-    expect(ctx.win._copyToClipboard).toHaveBeenLastCalledWith('本机 / DataAnt / 风控点总结 / fish');
-    expect(ctx.win._copyToClipboard).toHaveBeenCalledTimes(2);
-    ctx.document.querySelector('.crumbs').click();
-    expect(ctx.win._copyToClipboard).toHaveBeenCalledTimes(2);
-    expect(ctx.document.querySelector('.crumbs').hasAttribute('role')).toBe(false);
-    expect(copyBtn.hidden).toBe(false);
-    expect(copyBtn.title).toBe('复制：本机 / DataAnt / 风控点总结 / fish');
-    expect(copyBtn.getAttribute('aria-label')).toBe('复制完整标题：本机 / DataAnt / 风控点总结 / fish');
+    expect(ctx.Shell.buildPaneUri('local', '%114')).toBe('anymux://pane/local/114');
+    expect(ctx.Shell.copyPaneUri('local', '%114')).toBe(true);
+    expect(ctx.win._copyToClipboard).toHaveBeenLastCalledWith('anymux://pane/local/114');
+    expect(ctx.document.getElementById('ms-toast').textContent).toContain('anymux://pane/local/114');
+    expect(ctx.Shell.copyPaneUri('local', '')).toBe(false);
     ctx.win.close();
   });
 
@@ -692,45 +685,15 @@ describe('AppShell window bar', () => {
     const workspace = ctx.Store.getState().entities.workspaceByServerId.local;
     workspace.sessions[0].name = 'ssh-group-encoded-target';
     workspace.sessions[0].sshGroup = '开发环境';
-    ctx.win._copyToClipboard = vi.fn();
     const params = { sessionId: '$0', windowId: '@0', paneId: '%95' };
     ctx.Shell.setTerminalHeader('local', workspace, params);
     const trigger = ctx.document.querySelector('#ms-page-title .crumb-trigger');
     expect(trigger.dataset.session).toBe('$0');
     expect(ctx.document.getElementById('ms-crumb').textContent).toContain('开发环境');
+    expect(ctx.document.getElementById('ms-crumb').textContent).not.toContain('ssh-group-encoded-target');
     ctx.Shell.setTerminalHeader('local', workspace, { ...params, titleOnly: true, paneTitle: '新标题' });
     expect(ctx.document.querySelector('#ms-page-title .crumb-trigger')).toBe(trigger);
-    ctx.document.getElementById('ms-window-context-copy').click();
-    expect(ctx.win._copyToClipboard).toHaveBeenLastCalledWith('本机 / 开发环境 / 三绿 / 新标题');
-    expect(ctx.document.getElementById('ms-window-context-copy').title).not.toContain('ssh-group-encoded-target');
-    ctx.win.close();
-  });
-
-  it('supports keyboard copying on the copy icon and hides it when the target is missing or not a terminal', () => {
-    const ctx = loadShell();
-    seedLocalTmux(ctx.Store);
-    const workspace = ctx.Store.getState().entities.workspaceByServerId.local;
-    ctx.win._copyToClipboard = vi.fn();
-    ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$0', windowId: '@0' });
-    const context = ctx.document.getElementById('ms-window-context');
-    const copyBtn = ctx.document.getElementById('ms-window-context-copy');
-    expect(context.hasAttribute('role')).toBe(false);
-    expect(copyBtn.hidden).toBe(false);
-    for (const key of ['Enter', ' ']) {
-      const event = new ctx.win.KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
-      copyBtn.dispatchEvent(event);
-      expect(event.defaultPrevented).toBe(true);
-    }
-    expect(ctx.win._copyToClipboard).toHaveBeenCalledTimes(2);
-    ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$0', windowId: '@gone' });
-    copyBtn.click();
-    expect(copyBtn.hidden).toBe(true);
-    expect(ctx.win._copyToClipboard).toHaveBeenCalledTimes(2);
-    ctx.Shell.setHeader('全局', '设置', '');
-    copyBtn.click();
-    expect(copyBtn.hidden).toBe(true);
-    expect(context.hasAttribute('title')).toBe(false);
-    expect(ctx.win._copyToClipboard).toHaveBeenCalledTimes(2);
+    expect(trigger.querySelector('.crumb-trigger-name').textContent).toBe('新标题');
     ctx.win.close();
   });
 
@@ -834,34 +797,28 @@ describe('AppShell window bar', () => {
       ],
     });
     const workspace = ctx.Store.getState().entities.workspaceByServerId.local;
-    const copyBtn = ctx.document.getElementById('ms-window-context-copy');
     const crumb = ctx.document.getElementById('ms-crumb');
     const pageTitle = ctx.document.getElementById('ms-page-title');
 
     ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$9', windowId: '@4', paneId: '%84' });
     expect(crumb.textContent).toBe('本机 / 工作环境管理 / tmux panel');
     expect(pageTitle.textContent).toBe('工作视图优化');
-    expect(copyBtn.title).toBe('复制：本机 / 工作环境管理 / tmux panel / 工作视图优化');
 
     ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$9', windowId: '@4', paneId: '%130' });
     expect(crumb.textContent).toBe('本机 / 工作环境管理 / tmux panel');
     expect(pageTitle.textContent).toBe('窗口卡顿优化');
-    expect(copyBtn.title).toBe('复制：本机 / 工作环境管理 / tmux panel / 窗口卡顿优化');
 
     ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$9', windowId: '@4', paneId: '%999', paneTitle: '临时终端' });
     expect(crumb.textContent).toBe('本机 / 工作环境管理 / tmux panel');
     expect(pageTitle.textContent).toBe('临时终端');
-    expect(copyBtn.title).toBe('复制：本机 / 工作环境管理 / tmux panel / 临时终端');
 
     ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$9', windowId: '@8', paneId: '%158' });
     expect(crumb.textContent).toBe('本机 / 工作环境管理');
     expect(pageTitle.textContent).toBe('agy');
-    expect(copyBtn.title).toBe('复制：本机 / 工作环境管理 / agy');
 
     ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$9', windowId: '@9' });
     expect(crumb.textContent).toBe('本机 / 工作环境管理');
     expect(pageTitle.textContent).toBe('空窗格窗口');
-    expect(copyBtn.title).toBe('复制：本机 / 工作环境管理 / 空窗格窗口');
     ctx.win.close();
   });
 
@@ -880,22 +837,17 @@ describe('AppShell window bar', () => {
     ctx.win.close();
   });
 
-  it('shows temporary is-copied feedback on click and clears it when leaving terminal context', () => {
+  it('leaves crumb/title header layout clean when switching between terminal and non-terminal pages', () => {
     const ctx = loadShell();
     seedLocalTmux(ctx.Store);
     const workspace = ctx.Store.getState().entities.workspaceByServerId.local;
-    ctx.win._copyToClipboard = vi.fn();
-    const context = ctx.document.getElementById('ms-window-context');
-    const copyBtn = ctx.document.getElementById('ms-window-context-copy');
 
     ctx.Shell.setTerminalHeader('local', workspace, { sessionId: '$0', windowId: '@0' });
-    copyBtn.click();
-    expect(context.classList.contains('is-copied')).toBe(true);
-    expect(copyBtn.classList.contains('is-copied')).toBe(true);
+    expect(ctx.document.getElementById('ms-topbar').classList.contains('terminal-layout')).toBe(true);
 
     ctx.Shell.setHeader('全局', '设置', '');
-    expect(context.classList.contains('is-copied')).toBe(false);
-    expect(copyBtn.classList.contains('is-copied')).toBe(false);
+    expect(ctx.document.getElementById('ms-topbar').classList.contains('terminal-layout')).toBe(false);
+    expect(ctx.document.getElementById('ms-top-working-set').hidden).toBe(true);
     ctx.win.close();
   });
 });
@@ -1926,21 +1878,21 @@ describe('AppShell mobile workspace sheet', () => {
 
 
 describe('native titlebar drag regions', () => {
-  it('excludes only interactive header buttons like the copy icon and branch button, leaving text draggable', async () => {
+  it('excludes only interactive header buttons like the matrix trigger and branch button, leaving text draggable', async () => {
     const dom = new JSDOM('<header class="workspace-chrome"><div id="ms-topbar"><div class="crumbs">'
-      + '<div id="ms-window-context"><span>本机 / 会话 / 窗口</span><button id="ms-window-context-copy" hidden></button></div><button>feat/header-copy</button>'
+      + '<div id="ms-window-context"><span>本机 / 会话 / 窗口</span></div><button id="ms-matrix-btn">5</button><button>feat/header-copy</button>'
       + '</div></div></header>', { url: 'http://localhost/', runScripts: 'outside-only' });
     const win = dom.window;
     win.document.querySelector('header').getBoundingClientRect = () => ({ height: 44, top: 0 });
     win.document.querySelector('.crumbs').getBoundingClientRect = () => ({ left: 200, top: 8, width: 600, height: 28 });
     win.document.getElementById('ms-window-context').getBoundingClientRect = () => ({ left: 200, top: 8, width: 150, height: 28 });
-    win.document.getElementById('ms-window-context-copy').getBoundingClientRect = () => ({ left: 322, top: 10, width: 22, height: 22 });
-    win.document.querySelector('.crumbs > button').getBoundingClientRect = () => ({ left: 360, top: 8, width: 100, height: 28 });
+    win.document.getElementById('ms-matrix-btn').getBoundingClientRect = () => ({ left: 322, top: 10, width: 22, height: 22 });
+    win.document.querySelector('.crumbs > button:last-child').getBoundingClientRect = () => ({ left: 360, top: 8, width: 100, height: 28 });
     const messages = [];
     win.webkit = { messageHandlers: { anymuxAction: { postMessage: message => messages.push(message) } } };
     win.requestAnimationFrame = callback => { callback(); return 1; };
     win.eval(SHELL);
-    win.AppShell._setHeaderCopy('本机 / 会话 / 窗口');
+    win.AppShell.setHeader('全局', '设置', '');
     await Promise.resolve();
     expect(messages.at(-1).exclusions).toEqual([
       { x: 322, y: 10, width: 22, height: 22 }, { x: 360, y: 8, width: 100, height: 28 },
@@ -3257,6 +3209,274 @@ describe('native titlebar drag regions', () => {
     } finally {
       win.close();
       vi.useRealTimers();
+    }
+  });
+});
+
+describe('WP-1 Plan A shell, working set, matrix, 4-key nav dock, and responsive contracts', () => {
+  it('protects current + all pinned + all needs_you windows from LRU eviction and fills remaining slots by lastUsed', () => {
+    const ctx = loadShell();
+    const windows = [];
+    for (let i = 0; i < 8; i++) {
+      windows.push({
+        id: `@${i}`,
+        index: i + 1,
+        name: `win-${i}`,
+        active: i === 0,
+        panes: [{ id: `%${10 + i}`, command: 'zsh', cwd: `/repo/wt-${i % 2}` }],
+      });
+    }
+    ctx.Store.setServers([{ id: 'local', name: '本机', kind: 'local' }]);
+    ctx.Store.setWorkspace('local', {
+      serverId: 'local',
+      provider: 'tmux',
+      instanceId: '100:1000',
+      sessions: [{ id: '$0', name: 'Main', active: true, windows }],
+    });
+    // Pin @2, @5; mark @4, @6 as needs_you (permission); give @7 highest normal lastUsed
+    ctx.Shell.setWindowMeta('local', '@2', { pinned: true, category: '前端', tags: ['ui'] });
+    ctx.Shell.setWindowMeta('local', '@5', { pinned: true, category: '后端' });
+    ctx.win.AgentStatus = {
+      getWindowAgentPanes: (_sid, win) => {
+        if (win.id === '@4' || win.id === '@6') {
+          return [{ pane: win.panes[0], info: { status: 'permission', unread: true } }];
+        }
+        return [];
+      },
+      getAttentionPanes: () => [],
+    };
+    ctx.Shell.noteRecent({ serverId: 'local', sessionId: '$0', windowId: '@1', at: 100 });
+    ctx.Shell.noteRecent({ serverId: 'local', sessionId: '$0', windowId: '@3', at: 200 });
+    ctx.Shell.noteRecent({ serverId: 'local', sessionId: '$0', windowId: '@7', at: 900 });
+
+    // Even when capacity is tight (3 slots), current (@0) + 2 pinned (@2,@5) + 2 needs_you (@4,@6) are NEVER evicted
+    const tight = ctx.Shell.computeWorkingSet('local', 3, { windowId: '@0' });
+    expect(tight.map((item) => item.win.id)).toEqual(expect.arrayContaining(['@0', '@2', '@5', '@4', '@6']));
+    expect(tight).toHaveLength(5);
+
+    // With higher capacity (6 slots), remaining slot goes to highest-lastUsed candidate (@7)
+    const roomy = ctx.Shell.computeWorkingSet('local', 6, { windowId: '@0' });
+    expect(roomy.map((item) => item.win.id)).toEqual(['@0', '@4', '@6', '@2', '@5', '@7']);
+
+    // Topbar renders pills, matrix button with total count, overflow badge, and quick add button
+    ctx.Store.setRoute({ name: 'terminal', params: { serverId: 'local', sessionId: '$0', windowId: '@0' } });
+    ctx.Shell.renderTopWorkingSet('local', { sessionId: '$0', windowId: '@0' });
+    const matrixBtn = ctx.document.getElementById('ms-matrix-btn');
+    expect(matrixBtn).not.toBeNull();
+    expect(matrixBtn.textContent).toContain('8');
+    expect(ctx.document.querySelectorAll('#ms-top-working-set .top-win-tab.is-pinned')).toHaveLength(2);
+    expect(ctx.document.querySelectorAll('#ms-top-working-set .top-win-tab.is-needs-you')).toHaveLength(2);
+    expect(ctx.document.getElementById('ms-top-add-win')).not.toBeNull();
+    ctx.win.close();
+  });
+
+  it('reads/writes windowMeta (category/tags/pinned), degrades gracefully without stage-views API, and migrates across tmux restarts via anchor', async () => {
+    const ctx = loadShell();
+    ctx.Store.setServers([{ id: 'local', name: '本机', kind: 'local' }]);
+    ctx.Store.setWorkspace('local', {
+      serverId: 'local',
+      provider: 'tmux',
+      instanceId: '10:1',
+      sessions: [{ id: '$0', name: 'Work', windows: [{ id: '@1', index: 1, name: 'dev', panes: [{ id: '%1' }] }] }],
+    });
+    const putCalls = [];
+    ctx.win.Api = {
+      nodeUrl: (_sid, p) => p,
+      get: vi.fn(async () => ({
+        version: 1,
+        windows: {
+          '@1': { mode: 'cockpit', windowMeta: { category: '后端', tags: ['api'], pinned: false, updatedAt: 50 } },
+        },
+      })),
+      put: vi.fn(async (url, body) => {
+        putCalls.push({ url, body });
+        throw Object.assign(new Error('Not Found'), { status: 404 });
+      }),
+    };
+
+    await ctx.Shell.ensureWindowMetaLoaded('local');
+    expect(ctx.Shell.getWindowMeta('local', '@1')).toMatchObject({ category: '后端', tags: ['api'], pinned: false });
+
+    const saved = ctx.Shell.setWindowMeta('local', '@1', { category: '核心', tags: 'a, b, a', pinned: true });
+    expect(saved).toMatchObject({ category: '核心', tags: ['a', 'b'], pinned: true });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(putCalls).toHaveLength(1);
+    expect(putCalls[0].url).toBe('/api/workbench/stage-views/%401');
+    expect(putCalls[0].body.windowMeta).toMatchObject({ category: '核心', tags: ['a', 'b'], pinned: true });
+
+    // Second write after 404 falls back silently to localStorage without throwing or spamming network
+    ctx.Shell.setWindowMeta('local', '@1', { tags: ['c'] });
+    await new Promise((r) => setTimeout(r, 150));
+    expect(putCalls).toHaveLength(1);
+
+    // Tmux restart assigns new window id @88 with same (sessionName, windowIndex, windowName)
+    ctx.Store.setWorkspace('local', {
+      serverId: 'local',
+      provider: 'tmux',
+      instanceId: '20:2',
+      sessions: [{ id: '$9', name: 'Work', windows: [{ id: '@88', index: 1, name: 'dev', panes: [{ id: '%99' }] }] }],
+    });
+    expect(ctx.Shell.getWindowMeta('local', '@88')).toMatchObject({ category: '核心', tags: ['c'], pinned: true });
+    ctx.win.close();
+  });
+
+  it('opens ⌘E space matrix, filters by category/tag/worktree dir/query, renders git/document reminders & inline editor, and closes on Escape', () => {
+    const ctx = loadShell();
+    ctx.Store.setServers([{ id: 'local', name: '本机', kind: 'local' }]);
+    ctx.Store.setWorkspace('local', {
+      serverId: 'local',
+      provider: 'tmux',
+      sessions: [{
+        id: '$0',
+        name: 'RepoSession',
+        windows: [
+          { id: '@1', index: 1, name: 'alpha', active: true, panes: [{ id: '%1', cwd: '/proj/wt-alpha', active: true }] },
+          { id: '@2', index: 2, name: 'beta', active: false, panes: [{ id: '%2', cwd: '/proj/wt-beta', active: true }] },
+        ],
+      }],
+    });
+    ctx.Shell.setWindowMeta('local', '@1', { category: '后端', tags: ['go'] });
+    ctx.win.NotificationPanel = {
+      getAll: () => [
+        { id: 'git:1', type: 'git', serverId: 'local', windowId: '@2', message: '3 files staged', read: false },
+      ],
+    };
+
+    expect(ctx.Shell.openWindowMatrix()).toBe(true);
+    const matrix = ctx.document.getElementById('ms-window-matrix');
+    expect(matrix.hidden).toBe(false);
+    expect(matrix.textContent).toContain('3 files staged');
+    expect(matrix.textContent).toContain('1 未读');
+    expect(matrix.textContent).toContain('wt-alpha');
+    expect(matrix.textContent).toContain('wt-beta');
+
+    // Filter by uncategorized vs category vs tag vs dir
+    matrix.querySelector('[data-matrix-filter-cat="__uncat__"]').click();
+    expect(matrix.querySelectorAll('.matrix-win-wrap')).toHaveLength(1);
+    expect(matrix.textContent).toContain('beta');
+
+    matrix.querySelector('[data-matrix-filter-cat="all"]').click();
+    matrix.querySelector('[data-matrix-filter-tag="go"]').click();
+    expect(matrix.querySelectorAll('.matrix-win-wrap')).toHaveLength(1);
+    expect(matrix.textContent).toContain('alpha');
+    matrix.querySelector('[data-matrix-filter-tag="go"]').click();
+
+    matrix.querySelector('[data-matrix-filter-dir="wt-beta"]').click();
+    expect(matrix.querySelectorAll('.matrix-win-wrap')).toHaveLength(1);
+    expect(matrix.textContent).toContain('beta');
+    matrix.querySelector('[data-matrix-filter-dir="wt-beta"]').click();
+
+    // Inline edit category & tags
+    matrix.querySelector('[data-matrix-edit="@2"]').click();
+    const form = matrix.querySelector('[data-matrix-edit-form="@2"]');
+    form.querySelector('[data-matrix-cat-input]').value = '运维';
+    form.querySelector('[data-matrix-tags-input]').value = 'k8s, deploy';
+    form.dispatchEvent(new ctx.win.Event('submit', { bubbles: true, cancelable: true }));
+    expect(ctx.Shell.getWindowMeta('local', '@2')).toMatchObject({ category: '运维', tags: ['k8s', 'deploy'] });
+
+    // Escape closes matrix
+    ctx.document.dispatchEvent(new ctx.win.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+    expect(ctx.Shell.isWindowMatrixOpen()).toBe(false);
+    expect(matrix.hidden).toBe(true);
+    ctx.win.close();
+  });
+
+  it('exposes shared AppShell.renderNavDockSlot for wing and rail variants with stopPropagation on rail click', () => {
+    const ctx = loadShell();
+    ctx.Store.setServers([{ id: 'local', name: '本机', kind: 'local' }]);
+    ctx.Store.setRoute({ name: 'terminal', params: { serverId: 'local' } });
+    const goSpy = vi.spyOn(ctx.win.Router, 'go');
+
+    const wingSlot = ctx.document.createElement('div');
+    const wingNav = ctx.Shell.renderNavDockSlot(wingSlot, { variant: 'wing' });
+    expect(wingNav.classList.contains('wing-nav-dock')).toBe(true);
+    expect(wingNav.classList.contains('glass-rim')).toBe(true);
+    const wingBtns = [...wingNav.querySelectorAll('.wing-nav-btn')];
+    expect(wingBtns.map((b) => b.dataset.appMode)).toEqual(['terminal', 'ssh', 'status', 'settings']);
+    expect(wingBtns[0].classList.contains('is-active')).toBe(true);
+
+    const railParent = ctx.document.createElement('div');
+    const parentClick = vi.fn();
+    railParent.addEventListener('click', parentClick);
+    const railSlot = ctx.document.createElement('div');
+    railParent.appendChild(railSlot);
+    const railNav = ctx.Shell.renderNavDockSlot(railSlot, { variant: 'rail' });
+    expect(railNav.classList.contains('edge-rail-nav')).toBe(true);
+    const railBtns = [...railNav.querySelectorAll('.edge-rail-nav-btn')];
+    expect(railBtns).toHaveLength(4);
+
+    // Clicking SSH button inside rail calls stopPropagation so parent drawer trigger never opens
+    railBtns[1].click();
+    expect(parentClick).not.toHaveBeenCalled();
+    expect(goSpy).toHaveBeenCalledWith({ name: 'ssh', params: {} });
+
+    railBtns[2].click();
+    expect(goSpy).toHaveBeenLastCalledWith({ name: 'server', params: { serverId: 'local', section: 'performance' } });
+    railBtns[3].click();
+    expect(goSpy).toHaveBeenLastCalledWith({ name: 'settings', params: {} });
+    ctx.win.close();
+  });
+
+  it('collapses 204px non-terminal sidebar into top subbar when mainWidth < 720px and restores above 720px', () => {
+    const ctx = loadShell();
+    ctx.Store.setServers([{ id: 'local', name: '本机', kind: 'local' }, { id: 'edge', name: '边缘', kind: 'remote' }]);
+    ctx.Store.setRoute({ name: 'server', params: { serverId: 'local', section: 'performance' } });
+    Object.defineProperty(ctx.win, 'innerWidth', { value: 880, configurable: true }); // 880 - 204 = 676 < 720
+
+    const narrow = ctx.Shell.syncNonTerminalResponsive();
+    expect(narrow).toBe(true);
+    expect(ctx.document.querySelector('.ms-app').classList.contains('is-narrow-non-terminal')).toBe(true);
+    expect(ctx.document.querySelector('#ms-view > .ms-nonterminal-subbar')).not.toBeNull();
+    expect(ctx.document.querySelector('#ms-view > .ms-nonterminal-subbar').textContent).toContain('边缘');
+
+    Object.defineProperty(ctx.win, 'innerWidth', { value: 1200, configurable: true });
+    expect(ctx.Shell.syncNonTerminalResponsive()).toBe(false);
+    expect(ctx.document.querySelector('.ms-app').classList.contains('is-narrow-non-terminal')).toBe(false);
+    expect(ctx.document.querySelector('#ms-view > .ms-nonterminal-subbar')).toBeNull();
+    ctx.win.close();
+  });
+
+  it('verifies index.html de-clutter, #ms-fp-dock-restore-slot, CSS tokens/contrast, and Swift Metal occlusion selectors', async () => {
+    const html = readFileSync('plugins/ui/client/index.html', 'utf8');
+    const styleCss = readFileSync('plugins/ui/client/css/style.css', 'utf8');
+    const workspaceCss = readFileSync('plugins/ui/client/css/workspace.css', 'utf8');
+
+    expect(html).not.toContain('ms-window-context-copy');
+    expect(html).not.toContain('class="brand-mark"');
+    expect(html).toContain('id="ms-top-working-set"');
+    expect(html).toContain('id="ms-fp-dock-restore-slot"');
+    expect(html).toContain('id="ms-window-matrix"');
+    expect(html.indexOf('id="ms-fp-dock-restore-slot"')).toBeGreaterThan(html.indexOf('workspace-notification'));
+
+    expect(styleCss).toContain('--shadow-card:');
+    expect(styleCss).toContain('html[data-color-scheme="light"] .bell-count');
+    expect(styleCss).toContain('color: #ffffff;');
+    expect(workspaceCss).toContain('grid-template-columns:repeat(auto-fit,minmax(125px,1fr))');
+    expect(workspaceCss).toContain('.wing-nav-dock');
+    expect(workspaceCss).toContain('.edge-rail-nav');
+    expect(workspaceCss).toContain('box-shadow:var(--shadow-card)');
+    expect(workspaceCss).toContain('html[data-color-scheme="light"] .bell-count');
+
+    // Swift Metal occlusion drops titlebar drag height when #ms-window-matrix or .seam-batch-bar or .tag-pop is visible
+    for (const overlayHtml of [
+      '<div id="ms-window-matrix"></div>',
+      '<div class="seam-batch-bar"></div>',
+      '<div class="seam-rail-drawer is-open"></div>',
+      '<div class="tag-pop"></div>',
+    ]) {
+      const dom = new JSDOM(
+        `<header class="workspace-chrome"><div id="ms-topbar"></div></header>${overlayHtml}`,
+        { url: 'http://localhost/', runScripts: 'outside-only' },
+      );
+      const win = dom.window;
+      win.document.querySelector('header').getBoundingClientRect = () => ({ height: 44, top: 0 });
+      const messages = [];
+      win.webkit = { messageHandlers: { anymuxAction: { postMessage: (msg) => messages.push(msg) } } };
+      win.requestAnimationFrame = (cb) => { cb(); return 1; };
+      win.eval(SHELL);
+      await Promise.resolve();
+      expect(messages.at(-1).height).toBe(0);
+      win.close();
     }
   });
 });

@@ -324,6 +324,12 @@
     return mode === 'tile' || mode === 'workplane';
   }
 
+  function normalizeStageMode(mode) {
+    if (mode === 'tile') return 'tile';
+    if (mode === 'cockpit' || mode === 'deck' || mode === 'ribbon' || mode === 'workplane') return 'cockpit';
+    return 'cockpit';
+  }
+
   function getWindowExpandOverride(serverId, windowId) {
     if (!serverId || !windowId) return null;
     var map = windowExpandOverrides[serverId];
@@ -516,6 +522,7 @@
     isWindowExpanded: isWindowExpanded,
     setWindowExpanded: setWindowExpanded,
     toggleWindowExpanded: toggleWindowExpanded,
+    normalizeStageMode: normalizeStageMode,
     sanitizeUiPrefs: sanitizeUiPrefs,
     loadUiPrefs: loadUiPrefs,
     beginRequest: beginRequest,

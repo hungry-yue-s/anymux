@@ -5,7 +5,7 @@
 .mobile-server-operations>summary { display:none; }
 
 @media (max-width:767px), (pointer:coarse) and (max-height:560px) and (max-width:1023px) {
-  html { --mobile-nav-height:0px; --mobile-nav-occupied-height:0px; }
+  html { --mobile-nav-height:46px; --mobile-nav-occupied-height:46px; }
   .ms-app {
     position:fixed; top:var(--mobile-viewport-top,0px); left:0; right:0;
     display:block; height:var(--mobile-viewport-height,100dvh); min-height:0;
@@ -36,7 +36,52 @@
     min-height:var(--mobile-header-height,56px);
     padding-left:88px;
   }
-  .ms-app .mobile-dock,.mobile-dock { display:none!important; }
+  .ms-app .mobile-dock {
+    display:grid;
+    grid-template-columns:repeat(4,minmax(0,1fr));
+    gap:4px;
+    flex:none;
+    width:100%;
+    max-width:100%;
+    height:calc(46px + env(safe-area-inset-bottom,0px));
+    padding:4px max(8px,env(safe-area-inset-right,0px)) env(safe-area-inset-bottom,0px) max(8px,env(safe-area-inset-left,0px));
+    border-top:1px solid var(--workspace-line);
+    background:color-mix(in srgb,var(--workspace-panel) 90%,var(--workspace-bg));
+    overflow:hidden;
+    box-sizing:border-box;
+    position:relative;
+    z-index:26;
+  }
+  .ms-app .mobile-dock > button {
+    min-width:0;
+    height:100%;
+    padding:2px 4px;
+    border:0;
+    border-radius:8px;
+    background:transparent;
+    color:var(--workspace-muted);
+    font:inherit;
+    font-size:10.5px;
+    font-weight:550;
+    display:flex;
+    flex-direction:column;
+    align-items:center;
+    justify-content:center;
+    gap:2px;
+    white-space:nowrap;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    cursor:pointer;
+  }
+  .ms-app .mobile-dock > button .ms-icon { width:16px; height:16px; flex:none; }
+  .ms-app .mobile-dock > button.active {
+    background:color-mix(in srgb,var(--workspace-accent) 16%,var(--workspace-panel));
+    color:var(--workspace-accent);
+    font-weight:650;
+    box-shadow:inset 0 0 0 1px color-mix(in srgb,var(--workspace-accent) 36%,transparent);
+  }
+  html.mobile-keyboard-open .ms-app .mobile-dock,
+  html.status-standalone .ms-app .mobile-dock { display:none!important; }
   .ms-app .mobile-workspace-trigger[hidden],
   .ms-app .mobile-back-btn[hidden],
   .ms-app .mobile-push-center[hidden],

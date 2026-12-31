@@ -3774,4 +3774,96 @@ describe('MsApp Phase 1 mobile shell navigation, in-place host switching, settin
       ctx.win.close();
     }
   });
+
+  it('routes #/pane/:serverId/:paneNum deep links to the owning window, activates workbench group & selects pane, and falls back gracefully when missing', async () => {
+    const ctx = loadStatusShell();
+    try {
+      ctx.Store.setWorkspace('local', {
+        serverId: 'local',
+        provider: 'tmux',
+        instanceId: '10:1',
+        sessions: [{
+          id: '$0',
+          name: 'Main',
+          windows: [
+            { id: '@1', index: 1, name: 'dev', panes: [{ id: '%10', active: true }] },
+            { id: '@2', index: 2, name: 'bg', panes: [{ id: '%114', active: false }, { id: '%115', active: true }] },
+          ],
+        }],
+      });
+      const openTarget = vi.fn(async () => true);
+      const selectPane = vi.fn(() => true);
+      ctx.win.Workbench = { selectPane };
+      ctx.win.PanelSlots.terminalViews.register({
+        id: 'workbench',
+        routeName: 'workbench',
+        windowAction: () => 'open-workbench',
+        openTarget,
+        mount: async () => {},
+        unmount: () => {},
+      });
+
+      await ctx.MsApp._onRoute({ name: 'pane', params: { serverId: 'local', paneNum: '114', paneId: '%114' } });
+      expect(openTarget).toHaveBeenCalledWith(expect.objectContaining({
+        serverId: 'local',
+        sessionId: '$0',
+        windowId: '@2',
+        paneId: '%114',
+        replace: true,
+      }));
+      expect(selectPane).toHaveBeenCalledWith('%114');
+
+      // Missing pane shows clean empty state with back link
+      ctx.win.Api.get = vi.fn(async () => ({ serverId: 'local', provider: 'tmux', sessions: [] }));
+      await ctx.MsApp._onRoute({ name: 'pane', params: { serverId: 'local', paneNum: '999', paneId: '%999' } });
+      expect(ctx.document.getElementById('ms-view').textContent).toContain('%999');
+      expect(ctx.document.getElementById('ms-view').textContent).toContain('返回工作区');
+    } finally {
+      ctx.win.close();
+    }
+  });
+
+  it('toggles #ms-window-matrix on primaryMod+E and supports 1-step uncategorized window creation', async () => {
+    const ctx = loadStatusShell();
+    try {
+      ctx.MsApp._bindEvents();
+      ctx.Store.setWorkspace('local', {
+        serverId: 'local',
+        provider: 'tmux',
+        sessions: [{ id: '$0', name: 'Main', active: true, windows: [{ id: '@1', index: 1, name: 'dev', active: true, panes: [{ id: '%1' }] }] }],
+      });
+      const toggleSpy = vi.spyOn(ctx.win.AppShell, 'toggleWindowMatrix').mockImplementation(() => true);
+      const isMac = /(Mac|iPhone|iPad|iPod)/i.test(ctx.win.navigator.platform || ctx.win.navigator.userAgent || '');
+      ctx.document.dispatchEvent(new ctx.win.KeyboardEvent('keydown', {
+        key: 'e',
+        ...(isMac ? { metaKey: true } : { ctrlKey: true }),
+        bubbles: true,
+        cancelable: true,
+      }));
+      expect(toggleSpy).toHaveBeenCalledOnce();
+
+      const postCalls = [];
+      ctx.win.Api.post = vi.fn(async (url, body) => {
+        postCalls.push({ url, body });
+        return { id: '@2', paneId: '%2' };
+      });
+      ctx.win.Api.get = vi.fn(async () => ({
+        serverId: 'local',
+        provider: 'tmux',
+        sessions: [{
+          id: '$0',
+          name: 'Main',
+          active: true,
+          windows: [
+            { id: '@1', index: 1, name: 'dev', panes: [{ id: '%1' }] },
+            { id: '@2', index: 2, name: 'win2', panes: [{ id: '%2' }] },
+          ],
+        }],
+      }));
+      await ctx.MsApp.createQuickWindow('local');
+      expect(postCalls).toEqual([{ url: '/api/workspace/sessions/%240/windows', body: {} }]);
+    } finally {
+      ctx.win.close();
+    }
+  });
 });

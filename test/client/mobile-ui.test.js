@@ -130,7 +130,7 @@ describe('mobile workspace viewport', () => {
     const metricsCss = readFileSync('plugins/metrics/client/css/metrics.css', 'utf8');
 
     expect(mobileCss).toContain('html[data-wallpaper-active] .ms-app .mobile-header');
-    expect(mobileCss).toContain('.ms-app .mobile-dock,.mobile-dock { display:none!important; }');
+    expect(mobileCss).toContain('.ms-app .mobile-dock {\n    display:grid;\n    grid-template-columns:repeat(4,minmax(0,1fr));');
     expect(mobileCss).toContain('html[data-wallpaper-active] .ms-mobile-workspace-sheet');
     expect(mobileCss).toContain('.ms-mobile-tools-grid');
     expect(mobileCss).toContain('.mobile-host-pill');
@@ -204,5 +204,19 @@ describe('mobile workspace viewport', () => {
     expect(root.classList.contains('mobile-layout')).toBe(true);
     expect(root.style.getPropertyValue('--mobile-viewport-height')).toBe('844px');
     expect(changes.at(-1)).toMatchObject({ mobile: true, viewportHeight: 844 });
+  });
+
+  it('converges .mobile-dock in index.html to 4 global keys with overflow-safe CSS grid', () => {
+    const html = readFileSync('plugins/ui/client/index.html', 'utf8');
+    const mobileCss = readFileSync('plugins/ui/client/css/mobile.css', 'utf8');
+    const dockDom = new JSDOM(html);
+    const buttons = [...dockDom.window.document.querySelectorAll('.mobile-dock > button')];
+    expect(buttons.map((b) => b.dataset.route)).toEqual(['#/terminal/local', '#/ssh', '#/servers', '#/settings']);
+    expect(buttons.map((b) => b.textContent.trim())).toEqual(['终端', 'SSH', '状态', '设置']);
+    expect(dockDom.window.document.querySelector('.mobile-dock').hasAttribute('hidden')).toBe(false);
+    dockDom.window.close();
+
+    expect(mobileCss).toContain('grid-template-columns:repeat(4,minmax(0,1fr));');
+    expect(mobileCss).toContain('overflow:hidden;');
   });
 });

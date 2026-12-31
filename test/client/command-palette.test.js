@@ -693,4 +693,36 @@ describe('command palette destinations and focus', () => {
     expect([...doc.querySelectorAll('[role="option"]')].some((r) => r.textContent.includes('在下拉抽屉运行'))).toBe(false);
     palette.close();
   });
+
+  it('preserves all 7 search categories, PanelSlots.commands, and matches AppShell windowMeta tags/category', () => {
+    const { win, doc, palette } = setup();
+    win.eval(readFileSync('plugins/ui/client/js/slots.js', 'utf8'));
+    win.eval(router);
+    win.eval(store);
+    win.Store.setServers([{ id: 'local', name: '本机' }]);
+    win.Store.setWorkspace('local', {
+      sessions: [{ id: '$0', name: 'Work', windows: [{ id: '@7', index: 1, name: 'release-bot', panes: [{ id: '%7', command: 'zsh' }] }] }],
+    });
+    win.AppShell = {
+      getWindowMeta: (_sid, wid) => (wid === '@7' ? { category: '发布流', tags: ['canary'], pinned: true } : null),
+    };
+    win.PanelSlots.commands.register({
+      id: 'wp1-extra-cmd',
+      title: '切换矩阵布局',
+      keywords: 'matrix',
+      run: () => {},
+    });
+
+    palette.open(doc.getElementById('opener'));
+    const tabs = [...doc.querySelectorAll('.cmd-palette-tab[role="tab"]')].map((t) => t.dataset.category);
+    expect(tabs).toEqual(['all', 'commands', 'files', 'sessions', 'windows', 'panes', 'hosts']);
+
+    search(win, doc, 'canary');
+    const winHits = [...doc.querySelectorAll('[role="option"]')];
+    expect(winHits.some((r) => r.textContent.includes('release-bot'))).toBe(true);
+
+    search(win, doc, '>切换矩阵');
+    expect([...doc.querySelectorAll('[role="option"]')].some((r) => r.textContent.includes('切换矩阵布局'))).toBe(true);
+    palette.close();
+  });
 });

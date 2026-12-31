@@ -468,12 +468,132 @@
         return;
       }
 
+      if (route.name === 'pane') {
+        await this._renderPaneRoute(route, serverId, view, generation);
+        return;
+      }
+
       if (route.name !== 'terminal') {
         view.classList.remove('terminal-mode');
         view.textContent = '此页面插件未启用。请从会话列表打开终端。';
         return;
       }
       await this._renderTerminal(route, serverId, view, generation);
+    },
+
+    _findPaneInWorkspace(workspace, paneId) {
+      if (!workspace || !paneId) return null;
+      const sessions = workspace.sessions || [];
+      for (const pass of [false, true]) {
+        for (const session of sessions) {
+          if (!session) continue;
+          const isInternal = Boolean(session.internal || session.name === '_anymux-internal');
+          if (isInternal !== pass) continue;
+          for (const win of session.windows || []) {
+            const pane = (win && win.panes || []).find((p) => p && p.id === paneId);
+            if (pane) return { session, win, pane };
+          }
+        }
+      }
+      return null;
+    },
+
+    async _renderPaneRoute(route, serverId, view, generation) {
+      const rawNum = route?.params?.paneNum != null ? String(route.params.paneNum).replace(/^%/, '') : '';
+      const paneId = (route?.params?.paneId) || (rawNum ? '%' + rawNum : '');
+      if (!paneId) {
+        global.Router.go({ name: 'terminal', params: { serverId } }, { replace: true });
+        return;
+      }
+      let workspace = global.AppShell.workspace(serverId);
+      let loc = this._findPaneInWorkspace(workspace, paneId);
+      if (!workspace || !loc) {
+        const fetched = await this.refreshWorkspace(serverId, { shared: true });
+        if (generation !== this._routeGeneration) return;
+        workspace = fetched || global.AppShell.workspace(serverId);
+        loc = this._findPaneInWorkspace(workspace, paneId);
+      }
+      if (!loc) {
+        this._setDockContext(null, null);
+        view.classList.remove('terminal-mode');
+        const fallbackHash = global.Router.serialize({ name: 'terminal', params: { serverId } });
+        view.innerHTML = '<div class="ms-card empty"><h3>目标窗格不存在</h3>'
+          + '<p>未找到窗格 ' + global.AppShell.escape(paneId) + '，它可能已关闭。</p>'
+          + '<button type="button" class="ms-btn primary" data-route="' + global.AppShell.escape(fallbackHash) + '">返回工作区</button></div>';
+        global.AppShell.setHeader(
+          global.AppShell.server(serverId) ? global.AppShell.server(serverId).name : serverId,
+          '窗格未找到',
+          '',
+        );
+        return;
+      }
+      const entry = !this._isLegacyTerminalAllowed(serverId, loc.session.id, loc.win.id)
+        ? (global.PanelSlots?.terminalViews?.list() || []).find((item) => item.windowAction?.(serverId) && typeof item.openTarget === 'function')
+        : null;
+      if (entry) {
+        const opened = await entry.openTarget({
+          serverId,
+          sessionId: loc.session.id,
+          windowId: loc.win.id,
+          paneId,
+          replace: true,
+          isCurrent: () => generation === this._routeGeneration,
+        });
+        if (generation !== this._routeGeneration) return;
+        if (opened) {
+          if (global.Workbench && typeof global.Workbench.selectPane === 'function') {
+            global.Workbench.selectPane(paneId);
+          }
+          return;
+        }
+      }
+      global.Router.go({
+        name: 'terminal',
+        params: { serverId, sessionId: loc.session.id, windowId: loc.win.id, paneId },
+      }, { replace: true });
+    },
+
+    async createQuickWindow(serverId) {
+      const sid = serverId || global.AppShell.activeServerId() || 'local';
+      let workspace = global.AppShell.workspace(sid);
+      const visibleSessions = (workspace && typeof global.AppShell._visibleSessions === 'function')
+        ? global.AppShell._visibleSessions(workspace)
+        : ((workspace && workspace.sessions) || []).filter((s) => s && !s.internal && s.name !== '_anymux-internal');
+      const currentRoute = global.Router?.current?.();
+      const targetSessionId = (currentRoute?.params?.serverId === sid && currentRoute?.params?.sessionId)
+        || (global.TerminalTarget?.serverId === sid && global.TerminalTarget?.sessionId)
+        || (visibleSessions.find((s) => s.active) || visibleSessions[0])?.id
+        || null;
+      let created = null;
+      let sessionId = targetSessionId;
+      if (sessionId) {
+        const path = global.Api.workspaceUrl(sid, '/sessions/' + encodeURIComponent(sessionId) + '/windows');
+        created = await global.Api.post(path, {});
+      } else {
+        created = await global.Api.post(global.Api.workspaceUrl(sid, '/sessions'), { name: 'main' });
+        sessionId = created && created.id ? created.id : null;
+      }
+      global.AppShell.closeWindowMatrix?.({ restoreFocus: false });
+      await this.refreshWorkspace(sid);
+      const refreshedWs = global.AppShell.workspace(sid);
+      const session = sessionId ? global.AppShell._findSession(refreshedWs, sessionId) : null;
+      const winId = (created && (created.windowId || (sessionId !== created.id ? created.id : null)))
+        || (session && session.windows && session.windows[session.windows.length - 1]?.id)
+        || null;
+      const win = session && winId ? global.AppShell._findWindow(session, winId) : null;
+      const paneId = (created && created.paneId) || (win && win.panes && win.panes[0] && win.panes[0].id) || null;
+      if (sessionId && winId) {
+        global.Store.setSessionExpanded(sid, sessionId, true);
+        const wbEntry = (global.PanelSlots?.terminalViews?.list() || []).find((item) => item.windowAction?.(sid) && typeof item.openTarget === 'function');
+        if (wbEntry) {
+          await wbEntry.openTarget({ serverId: sid, sessionId, windowId: winId, ...(paneId ? { paneId } : {}) });
+          return created;
+        }
+        global.Router.go({ name: 'terminal', params: { serverId: sid, sessionId, windowId: winId, ...(paneId ? { paneId } : {}) } });
+        return created;
+      }
+      await this._onRoute(global.Router.current());
+      return created;
     },
 
     /** Starts the section a server route shows (PanelSlots), once its HTML is in the page. */
@@ -1604,6 +1724,13 @@
       }
 
       global.document.addEventListener('keydown', (event) => {
+        const isMac = typeof navigator !== 'undefined' && /(Mac|iPhone|iPad|iPod)/i.test(navigator.platform || navigator.userAgent || '');
+        const primaryMod = isMac ? (event.metaKey && !event.ctrlKey) : (event.ctrlKey || event.metaKey);
+        if (primaryMod && !event.shiftKey && !event.altKey && String(event.key || '').toLowerCase() === 'e') {
+          event.preventDefault();
+          global.AppShell?.toggleWindowMatrix?.();
+          return;
+        }
         if (event.key !== 'Escape') return;
         cancelRadarClose();
         global.AppShell?.hideRailRadarPopover?.();
@@ -1644,6 +1771,7 @@
         cancelRadarClose();
         global.AppShell?.hideRailRadarPopover?.();
         global.AppShell.hideServerPicker();
+        global.AppShell?.syncNonTerminalResponsive?.();
         if (!this._isMobileLayout()) {
           global.AppShell.closeMobileToolsSheet?.({ restoreFocus: false, closeParkedWorkspace: true, instant: true });
           global.AppShell.closeMobileWorkspaceSheet({ restoreFocus: false, instant: true });

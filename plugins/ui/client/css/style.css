@@ -70,6 +70,7 @@
   --ui-backdrop-scrim: var(--ui-scrim);
   --ui-shadow-lg: 0 24px 64px rgba(0, 0, 0, .44), 0 4px 14px rgba(0, 0, 0, .24);
   --ui-shadow-sheet: 0 -12px 36px rgba(0, 0, 0, .34);
+  --shadow-card: 0 10px 26px -6px rgba(0, 0, 0, .42), 0 2px 8px rgba(0, 0, 0, .22);
   --ui-scrollbar-thumb: color-mix(in srgb, var(--workspace-line-strong, var(--border)) 48%, transparent);
   --ui-scrollbar-thumb-hover: color-mix(in srgb, var(--workspace-line-strong, var(--border)) 74%, transparent);
   --sidebar-width: 220px;
@@ -97,6 +98,7 @@ html[data-color-scheme="light"] {
   --ui-shadow-md: 0 14px 36px rgba(15, 23, 42, .14), 0 2px 8px rgba(15, 23, 42, .08);
   --ui-shadow-lg: 0 20px 52px rgba(15, 23, 42, .16), 0 4px 12px rgba(15, 23, 42, .08);
   --ui-shadow-sheet: 0 -10px 32px rgba(15, 23, 42, .14);
+  --shadow-card: 0 8px 20px -6px rgba(15, 23, 42, .12), 0 2px 6px rgba(15, 23, 42, .05);
   --ms-shadow: 0 12px 32px rgba(15, 23, 42, .12), 0 2px 6px rgba(15, 23, 42, .06);
   --ui-scrim: rgba(15, 23, 42, 0.32);
   --ui-backdrop-scrim: var(--ui-scrim);
@@ -1155,6 +1157,13 @@ body.terminal-fullscreen .terminal-view {
   right: 0;
   min-width: 16px;
   text-align: center;
+}
+
+html[data-color-scheme="light"] .bell-count,
+html[data-color-scheme="light"] .notification-bell-count {
+  background: #9b3d1e;
+  background: color-mix(in srgb, var(--workspace-accent, #a74a34) 84%, #1f1410);
+  color: #ffffff;
 }
 
 /* Command Palette */
@@ -2356,7 +2365,8 @@ html[data-color-scheme="light"] .monitor-page-toggle-track::after {
   position: relative;
   z-index: 1;
   --ms-sidebar-width: 272px;
-  --ms-status-sidebar-width: 304px;
+  --ms-status-sidebar-width: 204px;
+  --ms-nonterminal-sidebar-width: 204px;
   --ms-sidebar-effective-width: var(--ms-sidebar-width);
   display: grid;
   /* Not transitioned on purpose: grid-template-columns resolves its value from
@@ -2378,6 +2388,31 @@ html[data-color-scheme="light"] .monitor-page-toggle-track::after {
 .ms-app.mode-status,
 .ms-app.mode-status.sidebar-collapsed {
   --ms-sidebar-effective-width: var(--ms-status-sidebar-width);
+}
+
+.ms-app.mode-settings,
+.ms-app.mode-settings.sidebar-collapsed {
+  --ms-sidebar-effective-width: var(--ms-nonterminal-sidebar-width, 204px);
+}
+
+@media (min-width: 768px) {
+  .ms-app.mode-ssh:not(.sidebar-collapsed) {
+    --ms-sidebar-effective-width: var(--ms-nonterminal-sidebar-width, 204px);
+  }
+
+  .ms-app.is-narrow-non-terminal:not(.mode-terminal),
+  .ms-app.is-narrow-non-terminal:not(.mode-terminal).sidebar-collapsed {
+    --ms-sidebar-effective-width: 0px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .ms-app.is-narrow-non-terminal:not(.mode-terminal) .ms-sidebar {
+    display: none;
+  }
+
+  .ms-app.is-narrow-non-terminal:not(.mode-terminal) .ms-main {
+    grid-column: 1 / -1;
+  }
 }
 
 .ms-app.resizing-sidebar {

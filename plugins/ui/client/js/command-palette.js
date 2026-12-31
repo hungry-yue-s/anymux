@@ -252,12 +252,18 @@ var CommandPalette = (function () {
               : (panes.find(function (item) { return item.active; }) || panes[0]);
             var winName = win.name || '窗口 ' + win.index;
             var winContext = label + ' / ' + session.name;
+            var winMeta = (typeof AppShell !== 'undefined' && typeof AppShell.getWindowMeta === 'function')
+              ? AppShell.getWindowMeta(id, win.id)
+              : null;
+            var metaExtras = winMeta
+              ? [winMeta.category || ''].concat(Array.isArray(winMeta.tags) ? winMeta.tags : []).filter(Boolean).join(' ')
+              : '';
             var command = pane && pane.command ? commandLabel(pane.command) : '';
             var activePaneExtras = pane ? [pane.label || '', pane.title || '', command].filter(Boolean).join(' ') : '';
             add({ display: winName,
               title: winName, context: winContext, section: 'windows', isWindow: true,
-              meta: winContext + ' · ' + panes.length + ' 窗格' + (command ? ' · ' + command : ''), icon: 'terminal',
-              serverId: id, windowId: win.id, keywords: '终端 窗口 ' + win.index + ' ' + activePaneExtras,
+              meta: winContext + ' · ' + panes.length + ' 窗格' + (winMeta && winMeta.category ? ' · ' + winMeta.category : '') + (command ? ' · ' + command : ''), icon: 'terminal',
+              serverId: id, windowId: win.id, keywords: '终端 窗口 ' + win.index + ' ' + activePaneExtras + (metaExtras ? ' ' + metaExtras : ''),
               route: { name: 'terminal', params: { serverId: id, sessionId: sessionId,
                 windowId: win.id, paneId: pane ? pane.id : undefined } } });
             if (panes.length > 1) {

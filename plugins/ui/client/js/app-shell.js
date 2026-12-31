@@ -180,6 +180,17 @@
     _collapsedWorktreeGroups: Object.create(null),
     WORKTREE_GROUPING_KEY: 'anymux_worktree_grouping_v1',
     WORKTREE_COLLAPSED_KEY: 'anymux_worktree_collapsed_v1',
+    WINDOW_META_KEY: 'anymux_window_meta_v1',
+    _windowMetaStore: null,
+    _windowMetaLoadPromises: Object.create(null),
+    _windowMetaSaveTimers: Object.create(null),
+    _stageViewsUnsupported: Object.create(null),
+    _windowLastUsedByServer: Object.create(null),
+    _matrixOpen: false,
+    _matrixState: { query: '', category: 'all', tag: '', dir: '', editingWinId: null },
+    _lastTerminalHeaderCtx: null,
+    _nonTerminalResizeObserver: null,
+    _nonTerminalObservedMain: null,
 
     icon: icon,
     escape: esc,
@@ -255,7 +266,7 @@
       if (name === 'servers' || name === 'server') return 'status';
       if (name === 'settings') return 'settings';
       if (name === 'ssh') return 'ssh';
-      if (name === 'terminal' || name === 'workbench' || !!terminalView(route)) return 'terminal';
+      if (name === 'terminal' || name === 'workbench' || name === 'pane' || !!terminalView(route)) return 'terminal';
       return 'terminal';
     },
 
@@ -332,6 +343,18 @@
       this._syncMobileWorkspaceSheet(route);
       this._syncMobileHostSheet(route);
       this._syncNav(route);
+      this.syncNonTerminalResponsive(route);
+      if (this.mode(route) === 'terminal') {
+        var termSid = (route && route.params && route.params.serverId) || this.activeServerId();
+        var termHealth = this.health(termSid);
+        if (termHealth && termHealth.capabilities && termHealth.capabilities.stageViews) {
+          this.ensureWindowMetaLoaded(termSid);
+        }
+        this.renderTopWorkingSet(termSid, (route && route.params) || {});
+      } else {
+        this.renderTopWorkingSet(null, null);
+      }
+      if (this._matrixOpen) this.renderWindowMatrix();
       if (typeof global.NotificationPanel !== 'undefined' && global.NotificationPanel.syncAttention) {
         global.NotificationPanel.syncAttention();
       }
@@ -3242,7 +3265,8 @@
     /** Marks the active top-level entry, matching the demo's rules. */
     _syncNav: function (route) {
       var name = route && route.name ? route.name : 'terminal';
-      var isTerminal = name === 'terminal' || !!terminalView({ name: name });
+      var isTerminal = name === 'terminal' || name === 'pane' || !!terminalView({ name: name });
+      var activeMode = this.mode(route);
       if (isTerminal && route && route.name) {
         this._lastTerminalRoute = {
           name: route.name,
@@ -3268,6 +3292,15 @@
         else isActive = target === '#/' + name;
         nodes[i].classList.toggle('active', isActive);
         nodes[i].setAttribute('aria-current', isActive ? 'page' : 'false');
+      }
+      var slotBtns = global.document.querySelectorAll('.wing-nav-dock [data-app-mode], .edge-rail-nav [data-app-mode], .ms-nonterminal-nav [data-app-mode]');
+      for (var j = 0; j < slotBtns.length; j += 1) {
+        var modeKey = slotBtns[j].getAttribute('data-app-mode');
+        var slotActive = modeKey === activeMode;
+        slotBtns[j].classList.toggle('is-active', slotActive);
+        slotBtns[j].classList.toggle('active', slotActive);
+        slotBtns[j].setAttribute('aria-current', slotActive ? 'page' : 'false');
+        if (modeKey === 'terminal') slotBtns[j].dataset.route = homeRoute;
       }
     },
 
@@ -3400,11 +3433,8 @@
           if (existingName) existingName.textContent = titleText;
           existingTrigger.title = titleText;
           existingTrigger.setAttribute('aria-label', (usePaneSwitcherFast ? '切换窗格，当前 ' : '切换窗口，当前 ') + titleText);
-          this._setHeaderCopy(
-            session && win
-              ? (paneName ? [hostMeta.text, session.sshGroup || session.name, win.name, paneName].join(' / ') : [hostMeta.text, session.sshGroup || session.name, win.name].join(' / '))
-              : null
-          );
+          this._lastTerminalHeaderCtx = { serverId: serverId, params: Object.assign({}, params) };
+          this.renderTopWorkingSet(serverId, params);
           return;
         }
       }
@@ -3462,52 +3492,8 @@
         }, 200);
       }
       this._animateTerminalWindowChange(workspace, session, win);
-      this._setHeaderCopy(
-        session && win
-          ? (paneName ? [hostMeta.text, session.sshGroup || session.name, win.name, paneName].join(' / ') : [hostMeta.text, session.sshGroup || session.name, win.name].join(' / '))
-          : null
-      );
-    },
-
-    _setHeaderCopy: function (text) {
-      var context = el('ms-window-context');
-      if (!context) return;
-      var copyBtn = el('ms-window-context-copy') || context.querySelector('.window-context-copy');
-      var self = this;
-      global.clearTimeout(this._headerCopyTimer);
-      this._headerCopyTimer = null;
-      context.classList.remove('is-copied');
-      context.classList.toggle('copyable', Boolean(text));
-      context.onclick = null;
-      context.onkeydown = null;
-      ['role', 'tabindex', 'title', 'aria-label'].forEach(function (name) { context.removeAttribute(name); });
-      if (!copyBtn) return;
-      copyBtn.classList.remove('is-copied');
-      copyBtn.hidden = !text;
-      copyBtn.onclick = text ? function (event) {
-        if (event && event.stopPropagation) event.stopPropagation();
-        global._copyToClipboard(text);
-        context.classList.add('is-copied');
-        copyBtn.classList.add('is-copied');
-        global.clearTimeout(self._headerCopyTimer);
-        self._headerCopyTimer = global.setTimeout(function () {
-          context.classList.remove('is-copied');
-          copyBtn.classList.remove('is-copied');
-        }, 1200);
-      } : null;
-      copyBtn.onkeydown = text ? function (event) {
-        if (event.key === 'Enter' || event.key === ' ') {
-          event.preventDefault();
-          copyBtn.click();
-        }
-      } : null;
-      if (text) {
-        copyBtn.title = '复制：' + text;
-        copyBtn.setAttribute('aria-label', '复制完整标题：' + text);
-      } else {
-        copyBtn.removeAttribute('title');
-        copyBtn.setAttribute('aria-label', '复制路径');
-      }
+      this._lastTerminalHeaderCtx = { serverId: serverId, params: Object.assign({}, params) };
+      this.renderTopWorkingSet(serverId, params);
     },
 
     setHeader: function (crumbText, title, actionsHtml) {
@@ -3517,7 +3503,8 @@
       var actions = el('ms-top-actions');
       if (!topbar || !crumb || !pageTitle) return;
       topbar.classList.remove('terminal-layout');
-      this._setHeaderCopy(null);
+      this._lastTerminalHeaderCtx = null;
+      this.renderTopWorkingSet(null, null);
       var parts = String(crumbText || '').split(' / ').filter(Boolean).map(function (text) {
         return { text: text, kind: 'segment' };
       });
@@ -3773,6 +3760,10 @@
       });
       if (all.length > 24) all = all.slice(0, 24);
       this._recentCache = all;
+      if (!this._windowLastUsedByServer[target.serverId]) {
+        this._windowLastUsedByServer[target.serverId] = Object.create(null);
+      }
+      this._windowLastUsedByServer[target.serverId][target.windowId] = Number(target.at) || Date.now();
       try {
         global.localStorage.setItem(this.RECENT_KEY, JSON.stringify(all));
       } catch (_e) { /* storage full or blocked */ }
@@ -4775,12 +4766,991 @@
       return null;
     },
 
+    buildPaneUri: function (serverId, paneId) {
+      var sid = serverId !== undefined && serverId !== null && String(serverId).trim() ? String(serverId).trim() : 'local';
+      var raw = String(paneId === undefined || paneId === null ? '' : paneId).trim();
+      var match = raw.replace(/^%/, '').match(/^\d+$/);
+      if (!match) return '';
+      return 'anymux://pane/' + encodeURIComponent(sid) + '/' + match[0];
+    },
+
+    copyPaneUri: function (serverId, paneId) {
+      var uri = this.buildPaneUri(serverId, paneId);
+      if (!uri) {
+        this.toast('当前无可用窗格 URI');
+        return false;
+      }
+      if (typeof global._copyToClipboard === 'function') {
+        global._copyToClipboard(uri);
+      } else if (global.navigator && global.navigator.clipboard && typeof global.navigator.clipboard.writeText === 'function') {
+        Promise.resolve(global.navigator.clipboard.writeText(uri)).catch(function () {});
+      } else if (global.document && global.document.body && typeof global.document.execCommand === 'function') {
+        try {
+          var ta = global.document.createElement('textarea');
+          ta.value = uri;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          global.document.body.appendChild(ta);
+          ta.select();
+          global.document.execCommand('copy');
+          ta.remove();
+        } catch (_e) {}
+      }
+      this.toast('已复制 ' + uri);
+      return true;
+    },
+
+    _normalizeMetaCategory: function (value) {
+      if (typeof value !== 'string') return '';
+      return value.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 64);
+    },
+
+    _normalizeMetaTags: function (value) {
+      var rawList = Array.isArray(value)
+        ? value
+        : (typeof value === 'string' ? value.split(/[,，\n]+/) : []);
+      var seen = Object.create(null);
+      var out = [];
+      for (var i = 0; i < rawList.length; i += 1) {
+        var tag = String(rawList[i] == null ? '' : rawList[i]).replace(/[\r\n\t]+/g, ' ').trim().slice(0, 32);
+        if (!tag || seen[tag]) continue;
+        seen[tag] = true;
+        out.push(tag);
+        if (out.length >= 16) break;
+      }
+      return out;
+    },
+
+    _normalizeWindowMetaRecord: function (raw) {
+      var src = raw && typeof raw === 'object' ? raw : {};
+      var anchor = src.anchor && typeof src.anchor === 'object' ? {
+        sessionName: String(src.anchor.sessionName || ''),
+        windowIndex: src.anchor.windowIndex !== undefined && src.anchor.windowIndex !== null && src.anchor.windowIndex !== ''
+          ? Number(src.anchor.windowIndex)
+          : null,
+        windowName: String(src.anchor.windowName || ''),
+      } : null;
+      return {
+        category: this._normalizeMetaCategory(src.category),
+        tags: this._normalizeMetaTags(src.tags),
+        pinned: Boolean(src.pinned),
+        updatedAt: Number(src.updatedAt) || 0,
+        anchor: anchor,
+      };
+    },
+
+    _ensureWindowMetaStore: function () {
+      if (this._windowMetaStore) return this._windowMetaStore;
+      var store = Object.create(null);
+      try {
+        var raw = global.localStorage && global.localStorage.getItem(this.WINDOW_META_KEY);
+        if (raw) {
+          var parsed = JSON.parse(raw);
+          if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+            Object.keys(parsed).forEach(function (sid) {
+              var serverEntry = parsed[sid];
+              if (!serverEntry || typeof serverEntry !== 'object') return;
+              var byWin = Object.create(null);
+              var rawByWin = serverEntry.byWindowId && typeof serverEntry.byWindowId === 'object'
+                ? serverEntry.byWindowId
+                : serverEntry;
+              Object.keys(rawByWin || {}).forEach(function (wid) {
+                if (!rawByWin[wid] || typeof rawByWin[wid] !== 'object') return;
+                byWin[wid] = AppShell._normalizeWindowMetaRecord(rawByWin[wid]);
+              });
+              store[sid] = { byWindowId: byWin };
+            });
+          }
+        }
+      } catch (_e) { /* storage disabled or corrupt */ }
+      this._windowMetaStore = store;
+      return store;
+    },
+
+    _saveWindowMetaStore: function () {
+      if (!this._windowMetaStore) return;
+      try {
+        if (!global.localStorage) return;
+        var out = {};
+        var self = this;
+        Object.keys(this._windowMetaStore).forEach(function (sid) {
+          var entry = self._windowMetaStore[sid];
+          if (!entry || !entry.byWindowId) return;
+          var byWin = {};
+          Object.keys(entry.byWindowId).forEach(function (wid) {
+            var item = entry.byWindowId[wid];
+            if (!item) return;
+            if (!item.category && (!item.tags || !item.tags.length) && !item.pinned) return;
+            byWin[wid] = item;
+          });
+          if (Object.keys(byWin).length) out[sid] = { byWindowId: byWin };
+        });
+        global.localStorage.setItem(this.WINDOW_META_KEY, JSON.stringify(out));
+      } catch (_e) { /* ignore quota errors */ }
+    },
+
+    _findWindowRecordById: function (serverId, winId) {
+      var ws = this.workspace(serverId);
+      var sessions = this._visibleSessions(ws);
+      for (var i = 0; i < sessions.length; i += 1) {
+        var wins = sessions[i].windows || [];
+        for (var j = 0; j < wins.length; j += 1) {
+          if (wins[j] && wins[j].id === winId) return { session: sessions[i], win: wins[j], workspace: ws };
+        }
+      }
+      return null;
+    },
+
+    _anchorForWindow: function (serverId, winId) {
+      var found = this._findWindowRecordById(serverId, winId);
+      if (!found) return null;
+      return {
+        sessionName: String(found.session.name || ''),
+        windowIndex: found.win.index !== undefined && found.win.index !== null ? Number(found.win.index) : null,
+        windowName: String(found.win.name || ''),
+      };
+    },
+
+    _isStageViewsUnsupportedError: function (err) {
+      var status = Number(err && err.status);
+      return status === 404 || status === 405 || status === 501;
+    },
+
+    ensureWindowMetaLoaded: function (serverId) {
+      var sid = serverId || 'local';
+      if (this._stageViewsUnsupported[sid] || !global.Api || typeof global.Api.get !== 'function' || typeof global.Api.nodeUrl !== 'function') {
+        return Promise.resolve(null);
+      }
+      if (this._windowMetaLoadPromises[sid]) return this._windowMetaLoadPromises[sid];
+      var self = this;
+      var req = Promise.resolve(global.Api.get(global.Api.nodeUrl(sid, '/api/workbench/stage-views'))).then(function (res) {
+        var data = res && res.data ? res.data : res;
+        if (!data || typeof data !== 'object' || !data.windows || typeof data.windows !== 'object') return null;
+        var store = self._ensureWindowMetaStore();
+        var serverBucket = store[sid] || (store[sid] = { byWindowId: Object.create(null) });
+        var changed = false;
+        Object.keys(data.windows).forEach(function (wid) {
+          var sv = data.windows[wid];
+          if (!sv || typeof sv !== 'object') return;
+          var remoteMeta = sv.windowMeta && typeof sv.windowMeta === 'object'
+            ? sv.windowMeta
+            : (data.windowMeta && data.windowMeta[wid] && typeof data.windowMeta[wid] === 'object' ? data.windowMeta[wid] : null);
+          if (!remoteMeta) return;
+          var normalized = self._normalizeWindowMetaRecord(Object.assign({}, remoteMeta, {
+            anchor: remoteMeta.anchor || (sv.windowName || sv.sessionName || sv.windowIndex != null ? {
+              sessionName: sv.sessionName || '',
+              windowIndex: sv.windowIndex,
+              windowName: sv.windowName || '',
+            } : null),
+          }));
+          var current = serverBucket.byWindowId[wid];
+          if (!current || Number(normalized.updatedAt || 0) >= Number(current.updatedAt || 0)) {
+            serverBucket.byWindowId[wid] = normalized;
+            changed = true;
+          }
+        });
+        if (changed) {
+          self._saveWindowMetaStore();
+          self.renderTopWorkingSet(self.activeServerId(), self._lastTerminalHeaderCtx ? self._lastTerminalHeaderCtx.params : {});
+          if (self._matrixOpen) self.renderWindowMatrix();
+        }
+        return serverBucket;
+      }).catch(function (err) {
+        if (self._isStageViewsUnsupportedError(err)) self._stageViewsUnsupported[sid] = true;
+        return null;
+      }).finally(function () {
+        delete self._windowMetaLoadPromises[sid];
+      });
+      this._windowMetaLoadPromises[sid] = req;
+      return req;
+    },
+
+    getWindowMeta: function (serverId, winId) {
+      var sid = serverId || 'local';
+      var store = this._ensureWindowMetaStore();
+      var serverBucket = store[sid];
+      if (!winId) return { category: '', tags: [], pinned: false, updatedAt: 0 };
+      var existing = serverBucket && serverBucket.byWindowId ? serverBucket.byWindowId[winId] : null;
+      if (!existing && serverBucket && serverBucket.byWindowId) {
+        var liveAnchor = this._anchorForWindow(sid, winId);
+        if (liveAnchor) {
+          var liveSet = Object.create(null);
+          var foundRec = this._findWindowRecordById(sid, winId);
+          var sessions = this._visibleSessions(foundRec && foundRec.workspace);
+          sessions.forEach(function (s) {
+            (s.windows || []).forEach(function (w) { if (w && w.id) liveSet[w.id] = true; });
+          });
+          var matchedKey = Object.keys(serverBucket.byWindowId).find(function (oldId) {
+            if (liveSet[oldId]) return false;
+            var cand = serverBucket.byWindowId[oldId];
+            var a = cand && cand.anchor;
+            if (!a) return false;
+            if (a.sessionName !== liveAnchor.sessionName) return false;
+            if (liveAnchor.windowName && a.windowName === liveAnchor.windowName) return true;
+            return a.windowIndex !== null && liveAnchor.windowIndex !== null && a.windowIndex === liveAnchor.windowIndex;
+          });
+          if (matchedKey) {
+            existing = Object.assign({}, serverBucket.byWindowId[matchedKey], { anchor: liveAnchor });
+            serverBucket.byWindowId[winId] = existing;
+            delete serverBucket.byWindowId[matchedKey];
+            this._saveWindowMetaStore();
+          }
+        }
+      }
+      if (!existing) return { category: '', tags: [], pinned: false, updatedAt: 0 };
+      return {
+        category: existing.category || '',
+        tags: Array.isArray(existing.tags) ? existing.tags.slice() : [],
+        pinned: Boolean(existing.pinned),
+        updatedAt: Number(existing.updatedAt) || 0,
+      };
+    },
+
+    setWindowMeta: function (serverId, winId, patch) {
+      var sid = serverId || 'local';
+      if (!winId) return { category: '', tags: [], pinned: false, updatedAt: 0 };
+      var current = this.getWindowMeta(sid, winId);
+      var input = patch && typeof patch === 'object' ? patch : {};
+      var next = this._normalizeWindowMetaRecord({
+        category: Object.prototype.hasOwnProperty.call(input, 'category') ? input.category : current.category,
+        tags: Object.prototype.hasOwnProperty.call(input, 'tags') ? input.tags : current.tags,
+        pinned: Object.prototype.hasOwnProperty.call(input, 'pinned') ? input.pinned : current.pinned,
+        updatedAt: Date.now(),
+        anchor: this._anchorForWindow(sid, winId) || (this._ensureWindowMetaStore()[sid]?.byWindowId?.[winId]?.anchor || null),
+      });
+      var store = this._ensureWindowMetaStore();
+      var serverBucket = store[sid] || (store[sid] = { byWindowId: Object.create(null) });
+      if (!next.category && !next.tags.length && !next.pinned) {
+        delete serverBucket.byWindowId[winId];
+      } else {
+        serverBucket.byWindowId[winId] = next;
+      }
+      this._saveWindowMetaStore();
+      this._scheduleWindowMetaSync(sid, winId, next);
+      this.renderTopWorkingSet(this.activeServerId(), this._lastTerminalHeaderCtx ? this._lastTerminalHeaderCtx.params : {});
+      if (this._matrixOpen) this.renderWindowMatrix();
+      if (typeof global.dispatchEvent === 'function' && typeof global.CustomEvent === 'function') {
+        try {
+          global.dispatchEvent(new global.CustomEvent('window-meta-changed', {
+            detail: { serverId: sid, windowId: winId, meta: { category: next.category, tags: next.tags.slice(), pinned: next.pinned, updatedAt: next.updatedAt } },
+          }));
+        } catch (_e) {}
+      }
+      return {
+        category: next.category,
+        tags: next.tags.slice(),
+        pinned: next.pinned,
+        updatedAt: next.updatedAt,
+      };
+    },
+
+    _scheduleWindowMetaSync: function (serverId, winId, metaRecord) {
+      if (this._stageViewsUnsupported[serverId]) return;
+      if (!global.Api || typeof global.Api.put !== 'function' || typeof global.Api.nodeUrl !== 'function') return;
+      var key = serverId + '\u0000' + winId;
+      if (this._windowMetaSaveTimers[key]) global.clearTimeout(this._windowMetaSaveTimers[key]);
+      var self = this;
+      this._windowMetaSaveTimers[key] = global.setTimeout(function () {
+        delete self._windowMetaSaveTimers[key];
+        var anchor = (metaRecord && metaRecord.anchor) || self._anchorForWindow(serverId, winId) || {};
+        var ws = self.workspace(serverId);
+        var cleanMeta = {
+          category: metaRecord.category || '',
+          tags: Array.isArray(metaRecord.tags) ? metaRecord.tags.slice() : [],
+          pinned: Boolean(metaRecord.pinned),
+          updatedAt: Number(metaRecord.updatedAt) || Date.now(),
+        };
+        var body = {
+          ...(ws && ws.instanceId ? { instanceId: ws.instanceId } : {}),
+          ...(anchor.sessionName ? { sessionName: anchor.sessionName } : {}),
+          ...(anchor.windowIndex != null ? { windowIndex: anchor.windowIndex } : {}),
+          ...(anchor.windowName ? { windowName: anchor.windowName } : {}),
+          windowMeta: cleanMeta,
+        };
+        var url = global.Api.nodeUrl(serverId, '/api/workbench/stage-views/' + encodeURIComponent(winId));
+        Promise.resolve(global.Api.put(url, body)).catch(function (err) {
+          if (self._isStageViewsUnsupportedError(err)) {
+            self._stageViewsUnsupported[serverId] = true;
+          }
+        });
+      }, 120);
+    },
+
+    _windowWorktreeDir: function (session, win) {
+      var panes = (win && win.panes) || [];
+      var ap = panes.find(function (p) { return p && p.active; }) || panes[0];
+      var cwd = (ap && (ap.cwd || ap.path)) || '';
+      var dirName = cwd ? (cwd.split(/[\\/]+/).filter(Boolean).pop() || cwd) : (session && (session.sshGroup || session.name) || '');
+      return { cwd: cwd, dirName: dirName };
+    },
+
+    _windowLastUsedAt: function (serverId, winId) {
+      var map = this._windowLastUsedByServer[serverId];
+      if (map && map[winId]) return Number(map[winId]) || 0;
+      var recents = this._recentAll();
+      for (var i = 0; i < recents.length; i += 1) {
+        if (recents[i] && recents[i].serverId === serverId && recents[i].windowId === winId) {
+          return Number(recents[i].at) || (recents.length - i);
+        }
+      }
+      return 0;
+    },
+
+    _windowStatusSummary: function (serverId, session, win) {
+      var status = '';
+      var unread = false;
+      var isNeedsYou = false;
+      var appKind = 'shell';
+      var panes = (win && win.panes) || [];
+      var activePane = panes.find(function (p) { return p && p.active; }) || panes[0] || null;
+      var rank = { permission: 0, needs_you: 0, question: 1, failed: 2, working: 3, monitoring: 4, done: 5, idle: 6 };
+      var bestRank = 99;
+      if (global.AgentStatus && typeof global.AgentStatus.getWindowAgentPanes === 'function') {
+        var agentEntries = global.AgentStatus.getWindowAgentPanes(serverId, win) || [];
+        agentEntries.forEach(function (entry) {
+          var info = (entry && entry.info) || {};
+          var st = info.status === 'needs_you' ? 'permission' : String(info.status || '');
+          if (info.unread) unread = true;
+          if (st === 'permission' || st === 'needs_you' || st === 'question') isNeedsYou = true;
+          var r = rank[st] != null ? rank[st] : 9;
+          if (r < bestRank) {
+            bestRank = r;
+            status = st;
+            appKind = info.appKind || info.agentType || appKind;
+          }
+        });
+      }
+      if (!isNeedsYou && global.AgentStatus && typeof global.AgentStatus.getAttentionPanes === 'function') {
+        var attn = global.AgentStatus.getAttentionPanes(serverId) || [];
+        for (var i = 0; i < attn.length; i += 1) {
+          var item = attn[i];
+          if (item && item.windowId === win.id && (item.status === 'permission' || item.status === 'needs_you' || item.status === 'question')) {
+            isNeedsYou = true;
+            if (!status) status = 'permission';
+            break;
+          }
+        }
+      }
+      if (appKind === 'shell' && activePane) {
+        if (global.AgentIcons && typeof global.AgentIcons.resolveKind === 'function') {
+          appKind = global.AgentIcons.resolveKind(activePane.command || activePane.name, activePane.agentType) || 'shell';
+        }
+      }
+      return { status: status || 'idle', unread: unread, isNeedsYou: isNeedsYou, appKind: appKind };
+    },
+
+    _windowDocReminders: function (serverId, session, win) {
+      var list = [];
+      if (global.NotificationPanel && typeof global.NotificationPanel.getAll === 'function') {
+        list = global.NotificationPanel.getAll() || [];
+      } else {
+        try {
+          var saved = JSON.parse((global.localStorage && global.localStorage.getItem('anymux_document_notifications_v1')) || '[]');
+          if (Array.isArray(saved)) list = saved;
+        } catch (_e) {}
+      }
+      var reminders = [];
+      var unreadCount = 0;
+      for (var i = 0; i < list.length; i += 1) {
+        var n = list[i];
+        if (!n) continue;
+        var nSid = n.serverId || (n.target && n.target.serverId) || 'local';
+        if (nSid !== serverId) continue;
+        var matchesWin = (n.windowId && n.windowId === win.id)
+          || (n.target && n.target.windowId === win.id)
+          || (n.session && session && n.session === session.name && n.windowIndex != null && Number(n.windowIndex) === Number(win.index));
+        if (!matchesWin) continue;
+        if (n.type === 'git' || n.type === 'document') {
+          if (!n.read) unreadCount += 1;
+          reminders.push(n);
+        }
+      }
+      return { reminders: reminders, unreadCount: unreadCount };
+    },
+
+    _activeTerminalWindowId: function (serverId, workspace, params) {
+      var p = params || (this._lastTerminalHeaderCtx && this._lastTerminalHeaderCtx.serverId === serverId ? this._lastTerminalHeaderCtx.params : null);
+      if (p && p.windowId) return p.windowId;
+      var route = global.Store && typeof global.Store.getState === 'function' ? global.Store.getState().route : null;
+      if (route && route.params && route.params.windowId && (route.params.serverId || 'local') === serverId) {
+        return route.params.windowId;
+      }
+      var target = global.TerminalTarget;
+      if (target && target.serverId === serverId && target.windowId) return target.windowId;
+      var sessions = this._visibleSessions(workspace);
+      for (var i = 0; i < sessions.length; i += 1) {
+        var wins = sessions[i].windows || [];
+        for (var j = 0; j < wins.length; j += 1) {
+          if (wins[j] && wins[j].active) return wins[j].id;
+        }
+      }
+      return (sessions[0] && sessions[0].windows && sessions[0].windows[0] && sessions[0].windows[0].id) || null;
+    },
+
+    computeWorkingSet: function (serverId, maxSlots, params) {
+      var sid = serverId || this.activeServerId();
+      var ws = this.workspace(sid);
+      if (!ws) return [];
+      var activeWinId = this._activeTerminalWindowId(sid, ws, params);
+      var sessions = this._visibleSessions(ws);
+      var protectedItems = [];
+      var candidates = [];
+      var self = this;
+      sessions.forEach(function (session) {
+        (session.windows || []).forEach(function (win) {
+          if (!win || !win.id) return;
+          var meta = self.getWindowMeta(sid, win.id);
+          var summary = self._windowStatusSummary(sid, session, win);
+          var wt = self._windowWorktreeDir(session, win);
+          var docs = self._windowDocReminders(sid, session, win);
+          var isCurrent = win.id === activeWinId;
+          var entry = {
+            serverId: sid,
+            session: session,
+            win: win,
+            meta: meta,
+            isCurrent: isCurrent,
+            isPinned: Boolean(meta.pinned),
+            isNeedsYou: Boolean(summary.isNeedsYou),
+            status: summary.status,
+            unread: summary.unread || docs.unreadCount > 0,
+            unreadCount: docs.unreadCount,
+            appKind: summary.appKind,
+            cwd: wt.cwd,
+            dirName: wt.dirName,
+            lastUsed: isCurrent ? Math.max(Date.now(), self._windowLastUsedAt(sid, win.id)) : self._windowLastUsedAt(sid, win.id),
+          };
+          if (entry.isCurrent || entry.isPinned || entry.isNeedsYou) {
+            protectedItems.push(entry);
+          } else {
+            candidates.push(entry);
+          }
+        });
+      });
+      protectedItems.sort(function (a, b) {
+        if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
+        if (a.isNeedsYou !== b.isNeedsYou) return a.isNeedsYou ? -1 : 1;
+        if (a.isPinned !== b.isPinned) return a.isPinned ? -1 : 1;
+        return (b.lastUsed - a.lastUsed) || (Number(a.win.index || 0) - Number(b.win.index || 0));
+      });
+      candidates.sort(function (a, b) {
+        return (b.lastUsed - a.lastUsed) || (Number(a.win.index || 0) - Number(b.win.index || 0));
+      });
+      var cap = Number.isFinite(Number(maxSlots)) && Number(maxSlots) >= 0 ? Math.floor(Number(maxSlots)) : 6;
+      var remainingSlots = Math.max(0, cap - protectedItems.length);
+      return protectedItems.concat(candidates.slice(0, remainingSlots));
+    },
+
+    _countVisibleWindows: function (serverId) {
+      var ws = this.workspace(serverId);
+      if (!ws) return 0;
+      var total = 0;
+      this._visibleSessions(ws).forEach(function (s) { total += (s.windows || []).length; });
+      return total;
+    },
+
+    renderTopWorkingSet: function (serverId, params) {
+      var host = el('ms-top-working-set');
+      if (!host) return;
+      if (serverId === null) {
+        host.hidden = true;
+        host.innerHTML = '';
+        return;
+      }
+      var route = global.Store && typeof global.Store.getState === 'function' ? (global.Store.getState().route || {}) : {};
+      var mode = this.mode(route);
+      var sid = serverId || this.activeServerId();
+      var ws = sid ? this.workspace(sid) : null;
+      if (mode !== 'terminal' || !ws || ws.provider === 'unavailable') {
+        host.hidden = true;
+        host.innerHTML = '';
+        return;
+      }
+      var topbar = el('ms-topbar');
+      var width = (topbar && topbar.getBoundingClientRect && topbar.getBoundingClientRect().width) || Number(global.innerWidth || 1280);
+      var maxSlots = width >= 1120 ? 6 : (width >= 900 ? 4 : (width >= 660 ? 2 : 1));
+      var items = this.computeWorkingSet(sid, maxSlots, params);
+      var total = this._countVisibleWindows(sid);
+      var overflowCount = Math.max(0, total - items.length);
+      var self = this;
+      var matrixGridSvg = '<svg class="ms-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="2" y="2" width="5" height="5" rx="1"/><rect x="9" y="2" width="5" height="5" rx="1"/><rect x="2" y="9" width="5" height="5" rx="1"/><rect x="9" y="9" width="5" height="5" rx="1"/></svg>';
+      var plusSvg = '<svg class="ms-icon" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true"><path d="M8 3.5v9M3.5 8h9"/></svg>';
+      var pillsHtml = items.map(function (item) {
+        var navAttrs = self._windowNavAttrs(sid, item.session, item.win);
+        var cls = 'top-win-tab glass-rim'
+          + (item.isCurrent ? ' is-active' : '')
+          + (item.isPinned ? ' is-pinned' : '')
+          + (item.isNeedsYou ? ' is-needs-you' : '');
+        var iconHtml = self._renderAppStatusIcon(item.appKind || 'shell', item.status, {
+          uidKey: 'topws-' + item.win.id,
+          unread: item.unread,
+          surface: 'window',
+          size: 'sm',
+        });
+        var cueHtml = item.isNeedsYou ? '<span class="top-win-cue" aria-label="需关注">◆</span>' : '';
+        var pinHtml = item.isPinned ? '<span class="pin-dot-mark" title="已固定" aria-label="已固定"></span>' : '';
+        var label = item.win.name || ('窗口 ' + item.win.index);
+        var tip = (item.session.sshGroup || item.session.name) + ' / ' + label + (item.dirName ? ' · ' + item.dirName : '');
+        return '<button type="button" class="' + cls + '"' + navAttrs
+          + ' data-win-id="' + esc(item.win.id) + '"'
+          + ' data-session-id="' + esc(item.session.id) + '"'
+          + (item.isPinned ? ' data-pinned="1"' : '')
+          + (item.isNeedsYou ? ' data-needs-you="1"' : '')
+          + (item.isCurrent ? ' aria-current="page"' : '')
+          + ' title="' + esc(tip) + '">'
+          + iconHtml
+          + '<span class="top-win-tab-name">' + esc(label) + '</span>'
+          + cueHtml
+          + pinHtml
+          + '</button>';
+      }).join('');
+
+      host.hidden = false;
+      host.innerHTML = '<button type="button" class="matrix-btn glass-rim' + (this._matrixOpen ? ' is-open' : '') + '"'
+        + ' id="ms-matrix-btn" data-action="toggle-window-matrix"'
+        + ' aria-haspopup="dialog" aria-expanded="' + (this._matrixOpen ? 'true' : 'false') + '"'
+        + ' title="全部窗口空间矩阵 (⌘E)">'
+        + matrixGridSvg
+        + '<span class="tnum">' + total + '</span>'
+        + (overflowCount > 0 ? '<span class="matrix-overflow-count" title="另有 ' + overflowCount + ' 个窗口在矩阵中">+' + overflowCount + '</span>' : '')
+        + '</button>'
+        + '<div class="top-tabs-wrap" role="tablist" aria-label="活跃工作集">'
+        + pillsHtml
+        + '<button type="button" class="plus-ghost-btn" id="ms-top-add-win" data-action="matrix-quick-new-window" title="1 步新建无类别窗口" aria-label="新建窗口">' + plusSvg + '</button>'
+        + '</div>';
+    },
+
+    isWindowMatrixOpen: function () {
+      var overlay = el('ms-window-matrix');
+      return Boolean(this._matrixOpen && overlay && !overlay.hidden);
+    },
+
+    openWindowMatrix: function () {
+      var overlay = el('ms-window-matrix');
+      if (!overlay) return false;
+      this.hideServerPicker();
+      if (global.NotificationPanel && global.NotificationPanel.close) global.NotificationPanel.close();
+      this._matrixOpen = true;
+      overlay.hidden = false;
+      this.ensureWindowMetaLoaded(this.activeServerId());
+      this.renderWindowMatrix();
+      var btn = el('ms-matrix-btn');
+      if (btn) {
+        btn.classList.add('is-open');
+        btn.setAttribute('aria-expanded', 'true');
+      }
+      var input = el('ms-matrix-search');
+      if (input && typeof input.focus === 'function') input.focus();
+      return true;
+    },
+
+    closeWindowMatrix: function (opts) {
+      var overlay = el('ms-window-matrix');
+      this._matrixOpen = false;
+      this._matrixState.editingWinId = null;
+      if (overlay) {
+        overlay.hidden = true;
+        overlay.innerHTML = '';
+      }
+      var btn = el('ms-matrix-btn');
+      if (btn) {
+        btn.classList.remove('is-open');
+        btn.setAttribute('aria-expanded', 'false');
+        if (opts && opts.restoreFocus && typeof btn.focus === 'function') btn.focus();
+      }
+    },
+
+    toggleWindowMatrix: function () {
+      if (this.isWindowMatrixOpen()) this.closeWindowMatrix({ restoreFocus: true });
+      else this.openWindowMatrix();
+    },
+
+    _matrixCollectWindows: function (serverId) {
+      var ws = this.workspace(serverId);
+      if (!ws) return [];
+      var activeWinId = this._activeTerminalWindowId(serverId, ws);
+      var out = [];
+      var self = this;
+      this._visibleSessions(ws).forEach(function (session) {
+        (session.windows || []).forEach(function (win) {
+          if (!win || !win.id) return;
+          var meta = self.getWindowMeta(serverId, win.id);
+          var summary = self._windowStatusSummary(serverId, session, win);
+          var wt = self._windowWorktreeDir(session, win);
+          var docs = self._windowDocReminders(serverId, session, win);
+          out.push({
+            serverId: serverId,
+            session: session,
+            win: win,
+            meta: meta,
+            isCurrent: win.id === activeWinId,
+            status: summary.status,
+            isNeedsYou: summary.isNeedsYou,
+            unread: summary.unread || docs.unreadCount > 0,
+            unreadCount: docs.unreadCount,
+            reminders: docs.reminders,
+            appKind: summary.appKind,
+            cwd: wt.cwd,
+            dirName: wt.dirName,
+            lastUsed: self._windowLastUsedAt(serverId, win.id),
+          });
+        });
+      });
+      return out;
+    },
+
+    renderWindowMatrix: function () {
+      var overlay = el('ms-window-matrix');
+      if (!overlay || !this._matrixOpen) return;
+      var sid = this.activeServerId();
+      var allItems = this._matrixCollectWindows(sid);
+      var state = this._matrixState;
+      var categoriesSet = Object.create(null);
+      var tagsSet = Object.create(null);
+      var dirsSet = Object.create(null);
+      var hasUncat = false;
+      allItems.forEach(function (item) {
+        if (item.meta.category) categoriesSet[item.meta.category] = true;
+        else hasUncat = true;
+        (item.meta.tags || []).forEach(function (t) { tagsSet[t] = true; });
+        if (item.dirName) dirsSet[item.dirName] = true;
+      });
+      var query = String(state.query || '').trim().toLowerCase();
+      var filtered = allItems.filter(function (item) {
+        if (state.category === '__uncat__' && item.meta.category) return false;
+        if (state.category !== 'all' && state.category !== '__uncat__' && item.meta.category !== state.category) return false;
+        if (state.tag && (item.meta.tags || []).indexOf(state.tag) < 0) return false;
+        if (state.dir && item.dirName !== state.dir) return false;
+        if (query) {
+          var haystack = [
+            item.win.name,
+            item.meta.category,
+            (item.meta.tags || []).join(' '),
+            item.session.sshGroup || item.session.name,
+            item.dirName,
+            item.cwd,
+          ].join(' ').toLowerCase();
+          if (haystack.indexOf(query) < 0) return false;
+        }
+        return true;
+      });
+      var groups = Object.create(null);
+      var groupOrder = [];
+      filtered.forEach(function (item) {
+        var catKey = item.meta.category || '未分类';
+        if (!groups[catKey]) {
+          groups[catKey] = [];
+          groupOrder.push(catKey);
+        }
+        groups[catKey].push(item);
+      });
+      groupOrder.sort(function (a, b) {
+        if (a === '未分类') return -1;
+        if (b === '未分类') return 1;
+        return a.localeCompare(b);
+      });
+
+      var self = this;
+      var renderCard = function (item) {
+        var navAttrs = self._windowNavAttrs(sid, item.session, item.win);
+        var isEditing = state.editingWinId === item.win.id;
+        var gitReminder = item.reminders.find(function (r) { return r.type === 'git' || !r.read; });
+        var reminderHtml = gitReminder
+          ? '<div class="matrix-reminder-strip">'
+            + '<span>' + esc(gitReminder.type === 'git' ? (gitReminder.message || '待提交/Git 变更') : (gitReminder.title || gitReminder.path || '文档变更')) + '</span>'
+            + (item.unreadCount > 0 ? '<span class="matrix-unread-badge">' + item.unreadCount + ' 未读</span>' : '')
+            + '</div>'
+          : (item.unreadCount > 0 ? '<div class="matrix-reminder-strip"><span class="matrix-unread-badge">' + item.unreadCount + ' 未读</span></div>' : '');
+        var tagsHtml = (item.meta.tags || []).map(function (t) {
+          return '<span class="matrix-tag-chip">#' + esc(t) + '</span>';
+        }).join('');
+        var editHtml = isEditing
+          ? '<form class="matrix-inline-edit" data-matrix-edit-form="' + esc(item.win.id) + '">'
+            + '<input type="text" class="matrix-edit-input" data-matrix-cat-input placeholder="类别 (留空为未分类)" value="' + esc(item.meta.category) + '">'
+            + '<input type="text" class="matrix-edit-input" data-matrix-tags-input placeholder="标签 (逗号分隔)" value="' + esc((item.meta.tags || []).join(', ')) + '">'
+            + '<div class="matrix-edit-actions">'
+            + '<button type="submit" class="ms-btn primary compact">保存</button>'
+            + '<button type="button" class="ms-btn compact" data-matrix-action="cancel-edit">取消</button>'
+            + '</div></form>'
+          : '';
+        return '<div class="matrix-win-wrap" data-matrix-win="' + esc(item.win.id) + '">'
+          + '<div class="matrix-win-item' + (item.isCurrent ? ' is-active' : '') + (item.isNeedsYou ? ' is-needs-you' : '') + '">'
+          + '<button type="button" class="matrix-win-main" data-matrix-jump="' + esc(item.win.id) + '"' + navAttrs + '>'
+          + self._renderAppStatusIcon(item.appKind || 'shell', item.status, { uidKey: 'mat-' + item.win.id, unread: item.unread, surface: 'window', size: 'sm' })
+          + '<span class="matrix-win-copy">'
+          + '<strong class="matrix-win-name">' + esc(item.win.name || ('窗口 ' + item.win.index)) + '</strong>'
+          + '<small class="matrix-win-meta">' + esc(item.session.sshGroup || item.session.name) + (item.dirName ? ' · ' + esc(item.dirName) : '') + '</small>'
+          + '</span>'
+          + (item.isNeedsYou ? '<span class="matrix-cue-pill">待处理</span>' : '')
+          + '</button>'
+          + '<span class="matrix-item-actions">'
+          + '<button type="button" class="matrix-ico-btn' + (item.meta.pinned ? ' is-pinned' : '') + '" data-matrix-pin="' + esc(item.win.id) + '" title="' + (item.meta.pinned ? '取消固定' : '固定到顶栏') + '" aria-label="固定">'
+          + (item.meta.pinned ? '★' : '☆') + '</button>'
+          + '<button type="button" class="matrix-ico-btn" data-matrix-edit="' + esc(item.win.id) + '" title="编辑类别与标签" aria-label="编辑类别与标签">✎</button>'
+          + '</span>'
+          + '</div>'
+          + (tagsHtml ? '<div class="matrix-tags-row">' + tagsHtml + '</div>' : '')
+          + reminderHtml
+          + editHtml
+          + '</div>';
+      };
+
+      var colsHtml = groupOrder.length
+        ? '<div class="matrix-cols">' + groupOrder.map(function (cat) {
+          return '<section class="matrix-cat-col" data-matrix-category="' + esc(cat) + '">'
+            + '<div class="matrix-cat-title"><span>' + esc(cat) + '</span><span>' + groups[cat].length + '</span></div>'
+            + groups[cat].map(renderCard).join('')
+            + '</section>';
+        }).join('') + '</div>'
+        : '<div class="matrix-empty">没有匹配的窗口</div>';
+
+      var catFilters = '<button type="button" class="matrix-filter-chip' + (state.category === 'all' ? ' is-active' : '') + '" data-matrix-filter-cat="all">全部 (' + allItems.length + ')</button>'
+        + (hasUncat ? '<button type="button" class="matrix-filter-chip' + (state.category === '__uncat__' ? ' is-active' : '') + '" data-matrix-filter-cat="__uncat__">未分类</button>' : '')
+        + Object.keys(categoriesSet).sort().map(function (cat) {
+          return '<button type="button" class="matrix-filter-chip' + (state.category === cat ? ' is-active' : '') + '" data-matrix-filter-cat="' + esc(cat) + '">' + esc(cat) + '</button>';
+        }).join('');
+      var tagKeys = Object.keys(tagsSet).sort();
+      var tagFilters = tagKeys.length
+        ? '<div class="matrix-filter-group"><span class="matrix-filter-label">标签</span>'
+          + tagKeys.map(function (tag) {
+            return '<button type="button" class="matrix-filter-chip' + (state.tag === tag ? ' is-active' : '') + '" data-matrix-filter-tag="' + esc(tag) + '">#' + esc(tag) + '</button>';
+          }).join('') + '</div>'
+        : '';
+      var dirKeys = Object.keys(dirsSet).sort();
+      var dirFilters = dirKeys.length > 1
+        ? '<div class="matrix-filter-group"><span class="matrix-filter-label">目录</span>'
+          + dirKeys.map(function (dir) {
+            return '<button type="button" class="matrix-filter-chip' + (state.dir === dir ? ' is-active' : '') + '" data-matrix-filter-dir="' + esc(dir) + '">' + esc(dir) + '</button>';
+          }).join('') + '</div>'
+        : '';
+
+      var prevSearch = el('ms-matrix-search');
+      var selStart = prevSearch && typeof prevSearch.selectionStart === 'number' ? prevSearch.selectionStart : null;
+      var hadSearchFocus = prevSearch && global.document.activeElement === prevSearch;
+      overlay.innerHTML = '<div class="ms-window-matrix-dialog glass-rim">'
+        + '<div class="matrix-head">'
+        + '<div class="matrix-search-wrap">' + icon('search')
+        + '<input type="search" class="matrix-search" id="ms-matrix-search" value="' + esc(state.query) + '" placeholder="搜索窗口、类别、标签或目录…" autocomplete="off">'
+        + '</div>'
+        + '<button type="button" class="ms-btn primary compact" data-matrix-action="create-window">+ 新建窗口</button>'
+        + '<button type="button" class="matrix-close-btn" data-matrix-action="close" aria-label="关闭矩阵">' + icon('x') + '</button>'
+        + '</div>'
+        + '<div class="matrix-filters">'
+        + '<div class="matrix-filter-group">' + catFilters + '</div>'
+        + tagFilters
+        + dirFilters
+        + '</div>'
+        + '<div class="matrix-body">' + colsHtml + '</div>'
+        + '</div>';
+      if (hadSearchFocus) {
+        var nextSearch = el('ms-matrix-search');
+        if (nextSearch) {
+          nextSearch.focus();
+          if (selStart !== null && typeof nextSearch.setSelectionRange === 'function') {
+            try { nextSearch.setSelectionRange(selStart, selStart); } catch (_e) {}
+          }
+        }
+      }
+    },
+
+    _quickCreateUncatWindow: function (serverId) {
+      var sid = serverId || this.activeServerId() || 'local';
+      var self = this;
+      if (global.MsApp && typeof global.MsApp.createQuickWindow === 'function') {
+        return global.MsApp.createQuickWindow(sid);
+      }
+      if (!global.Api || typeof global.Api.post !== 'function' || typeof global.Api.workspaceUrl !== 'function') {
+        return Promise.resolve(null);
+      }
+      return Promise.resolve(global.Api.post(global.Api.workspaceUrl(sid, '/windows'), {})).then(function (res) {
+        var data = res && res.data ? res.data : res;
+        self.closeWindowMatrix({ restoreFocus: false });
+        if (global.MsApp && typeof global.MsApp.refreshWorkspace === 'function') {
+          return Promise.resolve(global.MsApp.refreshWorkspace(sid)).then(function () {
+            if (data && data.sessionId && data.id && global.Router && typeof global.Router.go === 'function') {
+              global.Router.go({ name: 'terminal', params: { serverId: sid, sessionId: data.sessionId, windowId: data.id } });
+            }
+            return data;
+          });
+        }
+        return data;
+      });
+    },
+
+    setAppMode: function (modeName) {
+      var mode = modeName === 'servers' ? 'status' : String(modeName || 'terminal');
+      var route = (global.Store && typeof global.Store.getState === 'function' ? global.Store.getState().route : null) || {};
+      var target;
+      if (mode === 'terminal') {
+        target = this.lastTerminalRoute(route);
+      } else if (mode === 'ssh') {
+        target = { name: 'ssh', params: {} };
+      } else if (mode === 'status') {
+        var sid = this.statusServerId(route);
+        target = { name: 'server', params: { serverId: sid, section: this.defaultStatusSection(sid) } };
+      } else if (mode === 'settings') {
+        var sec = global.ServersPage && global.ServersPage.settingsSection;
+        target = (global.Router && typeof global.Router.settings === 'function')
+          ? global.Router.settings(sec)
+          : { name: 'settings', params: sec ? { section: sec } : {} };
+      } else {
+        return false;
+      }
+      if (global.Router && typeof global.Router.go === 'function') {
+        global.Router.go(target);
+      }
+      return true;
+    },
+
+    renderNavDockSlot: function (containerEl, options) {
+      if (!containerEl || !containerEl.ownerDocument) return null;
+      var doc = containerEl.ownerDocument;
+      var opts = options && typeof options === 'object' ? options : {};
+      var variant = opts.variant === 'rail' ? 'rail' : 'wing';
+      var route = (global.Store && typeof global.Store.getState === 'function' ? global.Store.getState().route : null)
+        || (global.Router && typeof global.Router.current === 'function' ? global.Router.current() : {});
+      var activeMode = this.mode(route);
+      var homeRoute = global.Router && typeof global.Router.serialize === 'function'
+        ? global.Router.serialize({ name: 'terminal', params: { serverId: this.terminalHomeServerId(route) } })
+        : '#/terminal/local';
+      var items = [
+        { key: 'terminal', label: '终端', icon: 'terminal', route: homeRoute },
+        { key: 'ssh', label: 'SSH 管理', icon: 'server', route: '#/ssh' },
+        { key: 'status', label: '状态', icon: 'gauge', route: '#/servers' },
+        { key: 'settings', label: '设置', icon: 'settings', route: '#/settings' },
+      ];
+      var nav = doc.createElement('nav');
+      nav.className = variant === 'rail' ? 'edge-rail-nav' : 'wing-nav-dock glass-rim';
+      nav.setAttribute('aria-label', '全局工作台导航');
+      var self = this;
+      items.forEach(function (item) {
+        var btn = doc.createElement('button');
+        btn.type = 'button';
+        var isActive = item.key === activeMode;
+        btn.className = (variant === 'rail' ? 'edge-rail-nav-btn' : 'wing-nav-btn') + (isActive ? ' is-active active' : '');
+        btn.setAttribute('data-app-mode', item.key);
+        btn.setAttribute('data-route', item.route);
+        if (item.key === 'terminal') btn.setAttribute('data-terminal-home', '');
+        btn.setAttribute('aria-label', item.label);
+        btn.setAttribute('aria-current', isActive ? 'page' : 'false');
+        btn.title = item.label;
+        btn.innerHTML = self.icon(item.icon);
+        btn.addEventListener('click', function (event) {
+          if (event && typeof event.stopPropagation === 'function') event.stopPropagation();
+          if (event && typeof event.preventDefault === 'function') event.preventDefault();
+          self.setAppMode(item.key);
+        });
+        nav.appendChild(btn);
+      });
+      if (typeof containerEl.replaceChildren === 'function') {
+        containerEl.replaceChildren(nav);
+      } else {
+        containerEl.innerHTML = '';
+        containerEl.appendChild(nav);
+      }
+      return nav;
+    },
+
+    syncNonTerminalResponsive: function (routeArg) {
+      var appEl = global.document && global.document.querySelector('.ms-app');
+      if (!appEl) return false;
+      var route = routeArg || (global.Store && typeof global.Store.getState === 'function' ? (global.Store.getState().route || {}) : {});
+      var mode = this.mode(route);
+      if (mobileLayout() || mode === 'terminal') {
+        appEl.classList.remove('is-narrow-non-terminal');
+        return false;
+      }
+      var mainEl = global.document.querySelector('.ms-main');
+      var dockEl = global.document.querySelector('.fp-dock:not([hidden])');
+      var dockW = dockEl && dockEl.getBoundingClientRect ? Math.max(0, Number(dockEl.getBoundingClientRect().width) || 0) : 0;
+      var measuredMain = mainEl && mainEl.getBoundingClientRect ? Math.max(0, Number(mainEl.getBoundingClientRect().width) || 0) : 0;
+      var currentlyNarrow = appEl.classList.contains('is-narrow-non-terminal');
+      var effectiveMain;
+      if (measuredMain > 0) {
+        effectiveMain = currentlyNarrow ? (measuredMain - 204 - dockW) : (measuredMain - dockW);
+      } else {
+        var vw = Number(global.innerWidth || 0);
+        effectiveMain = vw > 0 ? (vw - 204 - dockW) : 1024;
+      }
+      var isNarrow = effectiveMain < 720;
+      appEl.classList.toggle('is-narrow-non-terminal', isNarrow);
+      this._renderNonTerminalSubbar(route, mode, isNarrow);
+      return isNarrow;
+    },
+
+    _renderNonTerminalSubbar: function (route, mode, isNarrow) {
+      var view = el('ms-view');
+      if (!view) return;
+      var existing = view.querySelector(':scope > .ms-nonterminal-subbar');
+      if (!isNarrow || mode === 'terminal') {
+        if (existing) existing.remove();
+        return;
+      }
+      var subHtml = '';
+      if (mode === 'status') {
+        var selectedId = this.statusServerId(route);
+        var section = (route && route.params && route.params.section) || this.defaultStatusSection(selectedId);
+        var self = this;
+        var hostChips = this.servers().map(function (srv) {
+          var st = tone(self.health(srv.id).state);
+          var r = { name: 'server', params: { serverId: srv.id, section: self.resolveStatusSection(srv.id, section) } };
+          return '<button type="button" class="ms-subbar-chip' + (srv.id === selectedId ? ' is-active' : '') + '"'
+            + ' data-route="' + esc(global.Router.serialize(r)) + '">'
+            + '<span class="dot ' + st.dot + '"></span>'
+            + '<span>' + esc(srv.name || srv.id) + '</span></button>';
+        }).join('');
+        subHtml = '<div class="ms-nonterminal-hosts">' + hostChips + '</div>';
+      }
+      if (!existing) {
+        existing = global.document.createElement('div');
+        existing.className = 'ms-nonterminal-subbar';
+        view.insertBefore(existing, view.firstChild);
+      }
+      var homeRoute = global.Router && typeof global.Router.serialize === 'function'
+        ? global.Router.serialize({ name: 'terminal', params: { serverId: this.terminalHomeServerId(route) } })
+        : '#/terminal/local';
+      var navItems = [
+        ['terminal', '终端', 'terminal', homeRoute],
+        ['ssh', 'SSH', 'server', '#/ssh'],
+        ['status', '状态', 'gauge', '#/servers'],
+        ['settings', '设置', 'settings', '#/settings'],
+      ];
+      var navHtml = '<nav class="ms-nonterminal-nav" aria-label="快捷导航">' + navItems.map(function (item) {
+        var active = item[0] === mode;
+        return '<button type="button" class="ms-subbar-mode-btn' + (active ? ' is-active' : '') + '"'
+          + ' data-app-mode="' + item[0] + '" data-route="' + esc(item[3]) + '"'
+          + (item[0] === 'terminal' ? ' data-terminal-home' : '')
+          + ' aria-current="' + (active ? 'page' : 'false') + '">'
+          + AppShell.icon(item[2]) + '<span>' + esc(item[1]) + '</span></button>';
+      }).join('') + '</nav>';
+      var nextHtml = navHtml + subHtml;
+      if (existing._lastHtml !== nextHtml) {
+        existing._lastHtml = nextHtml;
+        existing.innerHTML = nextHtml;
+      }
+    },
+
+    _ensureNonTerminalObserver: function () {
+      var mainEl = global.document && global.document.querySelector('.ms-main');
+      if (!mainEl || typeof global.ResizeObserver !== 'function') return;
+      if (this._nonTerminalObservedMain === mainEl && this._nonTerminalResizeObserver) return;
+      if (this._nonTerminalResizeObserver) this._nonTerminalResizeObserver.disconnect();
+      var self = this;
+      this._nonTerminalObservedMain = mainEl;
+      this._nonTerminalResizeObserver = new global.ResizeObserver(function () {
+        self.syncNonTerminalResponsive();
+      });
+      this._nonTerminalResizeObserver.observe(mainEl);
+    },
+
     applyUiPrefs: function () {
       var ui = global.Store.getState().ui;
       this._loadWorktreePrefs();
       this.setSidebarWidth(ui.sidebarWidth);
       this.setSidebarCollapsed(ui.sidebarCollapsed);
       this.syncResponsiveSidebar();
+      this.syncNonTerminalResponsive();
+      this._ensureNonTerminalObserver();
       this._syncShortcutHints();
       this._ensureMobileOverlayRegistration();
     },
@@ -4812,7 +5782,7 @@
         var controls = Array.from(chrome.querySelectorAll('button,a,input,select,textarea,summary,[role="button"],[contenteditable="true"]'));
         var dockControls = Array.from(global.document.querySelectorAll('.fp-dock:not(.fp-side-maximized) .fp-dock-tabs button, .fp-dock:not(.fp-side-maximized) .fp-dock-tabs [role="tab"], .fp-dock:not(.fp-side-maximized) .fp-side-resizer'));
         if (dockControls.length) controls = controls.concat(dockControls);
-        var covered = global.document.querySelector('.fp-overlay:not(.fp-side):not(.fp-restoring),.fp-side-maximized,.fp-mermaid-dialog,.fp-svg-dialog,.fp-colfilter-pop,.fp-menu,.pane-git-popover,.perf-popover:not([hidden]),.quota-popover:not([hidden]),.fp-share-overlay,.cmd-palette-overlay,.modal-overlay,.ms-modal-backdrop:not([hidden]),.notification-panel,#ms-server-popover:not([hidden]),#ms-rail-radar-popover:not([hidden]),#ms-agent-hover-card:not([hidden]),#ms-sidebar-context-menu:not([hidden]),.seam-context-menu:not([hidden]),#lp-view-popover:not([hidden]),.am-roster-popover:not([hidden]),.blk-picker-overlay:not([hidden]),.blk-dialog-overlay:not([hidden]),.git-tool-menu,.git-branch-menu,.git-wt-menu,.git-ref-menu:not([hidden]),dialog[open]');
+        var covered = global.document.querySelector('.fp-overlay:not(.fp-side):not(.fp-restoring),.fp-side-maximized,.fp-mermaid-dialog,.fp-svg-dialog,.fp-colfilter-pop,.fp-menu,.pane-git-popover,.perf-popover:not([hidden]),.quota-popover:not([hidden]),.fp-share-overlay,.cmd-palette-overlay,.modal-overlay,.ms-modal-backdrop:not([hidden]),.notification-panel,#ms-server-popover:not([hidden]),#ms-rail-radar-popover:not([hidden]),#ms-agent-hover-card:not([hidden]),#ms-sidebar-context-menu:not([hidden]),.seam-context-menu:not([hidden]),#ms-window-matrix:not([hidden]),.seam-batch-bar:not([hidden]),.seam-rail-drawer.is-open,.rail-drawer.is-open,.tag-pop:not([hidden]),#lp-view-popover:not([hidden]),.am-roster-popover:not([hidden]),.blk-picker-overlay:not([hidden]),.blk-dialog-overlay:not([hidden]),.git-tool-menu,.git-branch-menu,.git-wt-menu,.git-ref-menu:not([hidden]),dialog[open]');
         var height = covered ? 0 : rect.height;
         var exclusions = [];
         if (height > 0) {
@@ -4851,7 +5821,7 @@
       });
     };
     requestTitlebarSync = syncTitlebar;
-    var OVERLAY_MUTATION_SELECTOR = '.fp-overlay,.fp-side-maximized,.fp-mermaid-dialog,.fp-svg-dialog,.fp-colfilter-pop,.fp-menu,.pane-git-popover,.perf-popover,.quota-popover,.fp-share-overlay,.cmd-palette-overlay,.modal-overlay,.ms-modal-backdrop,.notification-panel,#ms-server-popover,#ms-rail-radar-popover,#ms-agent-hover-card,#ms-sidebar-context-menu,.seam-context-menu,#lp-view-popover,.am-roster-popover,.blk-picker-overlay,.blk-dialog-overlay,.git-tool-menu,.git-branch-menu,.git-wt-menu,.git-ref-menu,dialog';
+    var OVERLAY_MUTATION_SELECTOR = '.fp-overlay,.fp-side-maximized,.fp-mermaid-dialog,.fp-svg-dialog,.fp-colfilter-pop,.fp-menu,.pane-git-popover,.perf-popover,.quota-popover,.fp-share-overlay,.cmd-palette-overlay,.modal-overlay,.ms-modal-backdrop,.notification-panel,#ms-server-popover,#ms-rail-radar-popover,#ms-agent-hover-card,#ms-sidebar-context-menu,.seam-context-menu,#ms-window-matrix,.seam-batch-bar,.seam-rail-drawer,.rail-drawer,.tag-pop,#lp-view-popover,.am-roster-popover,.blk-picker-overlay,.blk-dialog-overlay,.git-tool-menu,.git-branch-menu,.git-wt-menu,.git-ref-menu,dialog';
     var observedOverlays = typeof global.WeakSet === 'function' ? new global.WeakSet() : null;
     var overlayAttrObserver = new global.MutationObserver(syncTitlebar);
     var watchOverlayNode = function (node) {
@@ -4930,6 +5900,10 @@
     var isMobile = mobileLayout();
     AppShell._wasMobileLayout = isMobile;
     AppShell.syncResponsiveSidebar();
+    AppShell.syncNonTerminalResponsive();
+    if (AppShell._lastTerminalHeaderCtx) {
+      AppShell.renderTopWorkingSet(AppShell._lastTerminalHeaderCtx.serverId, AppShell._lastTerminalHeaderCtx.params);
+    }
     if (isMobile && wasMobile === false && global.Store && typeof global.Store.getState === 'function') {
       AppShell._renderMobile(global.Store.getState().route || {});
     }
@@ -4939,11 +5913,101 @@
     if (!event || !event.key || event.key === AppShell.RECENT_KEY) {
       AppShell._recentCache = null;
     }
+    if (!event || !event.key || event.key === AppShell.WINDOW_META_KEY) {
+      AppShell._windowMetaStore = null;
+      if (AppShell._lastTerminalHeaderCtx) {
+        AppShell.renderTopWorkingSet(AppShell._lastTerminalHeaderCtx.serverId, AppShell._lastTerminalHeaderCtx.params);
+      }
+      if (AppShell._matrixOpen) AppShell.renderWindowMatrix();
+    }
   });
 
   global.document.addEventListener('click', function (event) {
     var target = event.target && event.target.closest;
     if (!target) return;
+    var matrixToggleBtn = event.target.closest('[data-action="toggle-window-matrix"]');
+    if (matrixToggleBtn) {
+      event.preventDefault();
+      AppShell.toggleWindowMatrix();
+      return;
+    }
+    var quickNewBtn = event.target.closest('[data-action="matrix-quick-new-window"]');
+    if (quickNewBtn) {
+      event.preventDefault();
+      AppShell._quickCreateUncatWindow(AppShell.activeServerId());
+      return;
+    }
+    var matrixOverlay = el('ms-window-matrix');
+    if (matrixOverlay && !matrixOverlay.hidden && matrixOverlay.contains(event.target)) {
+      if (event.target === matrixOverlay) {
+        AppShell.closeWindowMatrix({ restoreFocus: true });
+        return;
+      }
+      var closeAct = event.target.closest('[data-matrix-action="close"]');
+      if (closeAct) {
+        event.preventDefault();
+        AppShell.closeWindowMatrix({ restoreFocus: true });
+        return;
+      }
+      var createAct = event.target.closest('[data-matrix-action="create-window"]');
+      if (createAct) {
+        event.preventDefault();
+        AppShell._quickCreateUncatWindow(AppShell.activeServerId());
+        return;
+      }
+      var cancelEdit = event.target.closest('[data-matrix-action="cancel-edit"]');
+      if (cancelEdit) {
+        event.preventDefault();
+        AppShell._matrixState.editingWinId = null;
+        AppShell.renderWindowMatrix();
+        return;
+      }
+      var catFilter = event.target.closest('[data-matrix-filter-cat]');
+      if (catFilter) {
+        event.preventDefault();
+        AppShell._matrixState.category = catFilter.getAttribute('data-matrix-filter-cat') || 'all';
+        AppShell.renderWindowMatrix();
+        return;
+      }
+      var tagFilter = event.target.closest('[data-matrix-filter-tag]');
+      if (tagFilter) {
+        event.preventDefault();
+        var tv = tagFilter.getAttribute('data-matrix-filter-tag') || '';
+        AppShell._matrixState.tag = AppShell._matrixState.tag === tv ? '' : tv;
+        AppShell.renderWindowMatrix();
+        return;
+      }
+      var dirFilter = event.target.closest('[data-matrix-filter-dir]');
+      if (dirFilter) {
+        event.preventDefault();
+        var dv = dirFilter.getAttribute('data-matrix-filter-dir') || '';
+        AppShell._matrixState.dir = AppShell._matrixState.dir === dv ? '' : dv;
+        AppShell.renderWindowMatrix();
+        return;
+      }
+      var pinBtn = event.target.closest('[data-matrix-pin]');
+      if (pinBtn) {
+        event.preventDefault();
+        var pWid = pinBtn.getAttribute('data-matrix-pin');
+        var pSid = AppShell.activeServerId();
+        var curMeta = AppShell.getWindowMeta(pSid, pWid);
+        AppShell.setWindowMeta(pSid, pWid, { pinned: !curMeta.pinned });
+        return;
+      }
+      var editBtn = event.target.closest('[data-matrix-edit]');
+      if (editBtn) {
+        event.preventDefault();
+        var eWid = editBtn.getAttribute('data-matrix-edit');
+        AppShell._matrixState.editingWinId = AppShell._matrixState.editingWinId === eWid ? null : eWid;
+        AppShell.renderWindowMatrix();
+        return;
+      }
+      var jumpBtn = event.target.closest('[data-matrix-jump]');
+      if (jumpBtn) {
+        AppShell.closeWindowMatrix({ restoreFocus: false });
+        return;
+      }
+    }
     var wtBtn = event.target.closest('[data-action="toggle-worktree-grouping"]');
     if (wtBtn) {
       event.preventDefault();
@@ -5051,8 +6115,34 @@
     AppShell.hideAgentHoverCard();
   }, true);
 
+  global.document.addEventListener('input', function (event) {
+    var search = event.target && event.target.id === 'ms-matrix-search' ? event.target : null;
+    if (!search || !AppShell._matrixOpen) return;
+    AppShell._matrixState.query = search.value || '';
+    AppShell.renderWindowMatrix();
+  });
+
+  global.document.addEventListener('submit', function (event) {
+    var form = event.target && event.target.closest ? event.target.closest('[data-matrix-edit-form]') : null;
+    if (!form) return;
+    event.preventDefault();
+    var wid = form.getAttribute('data-matrix-edit-form');
+    var catInput = form.querySelector('[data-matrix-cat-input]');
+    var tagsInput = form.querySelector('[data-matrix-tags-input]');
+    AppShell._matrixState.editingWinId = null;
+    AppShell.setWindowMeta(AppShell.activeServerId(), wid, {
+      category: catInput ? catInput.value : '',
+      tags: tagsInput ? tagsInput.value : '',
+    });
+  });
+
   global.document.addEventListener('keydown', function (event) {
     if (event.key !== 'Escape') return;
+    if (AppShell.isWindowMatrixOpen()) {
+      event.preventDefault();
+      AppShell.closeWindowMatrix({ restoreFocus: true });
+      return;
+    }
     var card = el('ms-agent-hover-card');
     if (!card || card.hidden) return;
     AppShell.hideAgentHoverCard();
@@ -5060,9 +6150,21 @@
 
   global.addEventListener('hashchange', function () {
     AppShell.hideAgentHoverCard();
+    AppShell.closeWindowMatrix({ restoreFocus: false });
+  });
+
+  global.addEventListener('notifications-changed', function () {
+    if (AppShell._lastTerminalHeaderCtx) {
+      AppShell.renderTopWorkingSet(AppShell._lastTerminalHeaderCtx.serverId, AppShell._lastTerminalHeaderCtx.params);
+    }
+    if (AppShell._matrixOpen) AppShell.renderWindowMatrix();
   });
 
   global.addEventListener('agent-status-changed', function () {
+    if (AppShell._lastTerminalHeaderCtx) {
+      AppShell.renderTopWorkingSet(AppShell._lastTerminalHeaderCtx.serverId, AppShell._lastTerminalHeaderCtx.params);
+    }
+    if (AppShell._matrixOpen) AppShell.renderWindowMatrix();
     var radarPop = el('ms-rail-radar-popover');
     if (radarPop && !radarPop.hidden && AppShell._radarPopoverTarget) {
       var rt = AppShell._radarPopoverTarget;

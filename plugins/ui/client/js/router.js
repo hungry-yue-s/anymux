@@ -62,7 +62,37 @@
     return defaultRoute();
   }
 
+  function parsePaneSegment(segment) {
+    var raw = String(segment || '');
+    if (!raw) return null;
+    // Accept unencoded tmux pane ids such as %12 or %114 without passing them
+    // through decodeURIComponent (where %12 would decode into a control char).
+    // Encoded %25<digits> still decodes normally via decodeURIComponent.
+    if (/^%\d+$/.test(raw) && !/^%25\d*$/.test(raw)) return raw.slice(1);
+    var decoded = decodeURIComponent(raw);
+    if (CONTROL_CHARS.test(decoded)) throw new URIError('control character in route segment');
+    var stripped = decoded.charAt(0) === '%' ? decoded.slice(1) : decoded;
+    return /^\d+$/.test(stripped) ? stripped : null;
+  }
+
   function parse(hash) {
+    var raw = typeof hash === 'string' ? hash : '';
+    if (raw.charAt(0) === '#') raw = raw.slice(1);
+    var cut = raw.indexOf('?');
+    if (cut >= 0) raw = raw.slice(0, cut);
+    var rawParts = raw.split('/').filter(Boolean);
+    if (rawParts.length > 0 && rawParts[0] === 'pane') {
+      if (rawParts.length !== 3) return defaultRoute();
+      try {
+        var paneServerId = decodeURIComponent(rawParts[1]);
+        if (!paneServerId || CONTROL_CHARS.test(paneServerId)) return defaultRoute();
+        var paneNum = parsePaneSegment(rawParts[2]);
+        if (!paneNum) return defaultRoute();
+        return { name: 'pane', params: { serverId: paneServerId, paneNum: paneNum, paneId: '%' + paneNum } };
+      } catch (_e) {
+        return defaultRoute();
+      }
+    }
     var parts;
     try {
       parts = toSegments(hash);
@@ -90,6 +120,13 @@
     var r = route && route.name ? route : defaultRoute();
     var p = r.params || {};
     if (r.name === 'workbench' && p.viewId) return '#/workbench/' + enc(p.serverId || DEFAULT_SERVER_ID) + '/' + enc(p.viewId);
+    if (r.name === 'pane') {
+      var rawPane = p.paneNum !== undefined && p.paneNum !== null ? String(p.paneNum)
+        : (p.paneId !== undefined && p.paneId !== null ? String(p.paneId) : '');
+      var match = rawPane.trim().replace(/^%/, '').match(/^\d+$/);
+      var paneServer = p.serverId || DEFAULT_SERVER_ID;
+      return match ? '#/pane/' + enc(paneServer) + '/' + enc(match[0]) : '#/terminal/' + enc(paneServer);
+    }
     if (r.name === 'terminal') {
       var out = '#/terminal/' + enc(p.serverId || DEFAULT_SERVER_ID);
       for (var i = 1; i < TERMINAL_KEYS.length; i++) {
@@ -239,11 +276,19 @@
     return { name: 'settings', params: s ? { section: s } : {} };
   }
 
+  function pane(serverId, paneId) {
+    var sid = serverId !== undefined && serverId !== null && String(serverId) ? String(serverId) : DEFAULT_SERVER_ID;
+    var match = String(paneId === undefined || paneId === null ? '' : paneId).trim().replace(/^%/, '').match(/^\d+$/);
+    if (!match) return { name: 'terminal', params: { serverId: sid } };
+    return { name: 'pane', params: { serverId: sid, paneNum: match[0], paneId: '%' + match[0] } };
+  }
+
   global.Router = {
     DEFAULT_SERVER_ID: DEFAULT_SERVER_ID,
     SERVER_SECTIONS: SERVER_SECTIONS,
     defaultRoute: defaultRoute,
     settings: settings,
+    pane: pane,
     parse: parse,
     serialize: serialize,
     isSame: isSame,

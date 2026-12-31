@@ -566,15 +566,22 @@ describe('Store subscribers', () => {
     expect(metas).toEqual([{ kind: 'state' }]);
     expect(Store.getState().entities.healthByServerId.prod).toEqual({ state: 'degraded' });
 
-    // Nested batch and exception recovery still flush dirty state once.
     metas.length = 0;
-    expect(() => {
-      Store.batch(() => {
-        Store.setHealth('local', { state: 'offline' });
-        throw new Error('abort');
-      });
-    }).toThrow('abort');
+    expect(() => Store.batch(() => {
+      Store.setHealth('local', { state: 'offline' });
+      throw new Error('abort');
+    })).toThrow('abort');
     expect(metas).toEqual([{ kind: 'state' }]);
     expect(Store.getState().entities.healthByServerId.local).toEqual({ state: 'offline' });
+  });
+
+  it('normalizes retired stage modes (deck/ribbon/workplane) to cockpit while keeping tile intact', () => {
+    const { Store } = loadStore();
+    expect(Store.normalizeStageMode('deck')).toBe('cockpit');
+    expect(Store.normalizeStageMode('ribbon')).toBe('cockpit');
+    expect(Store.normalizeStageMode('workplane')).toBe('cockpit');
+    expect(Store.normalizeStageMode('cockpit')).toBe('cockpit');
+    expect(Store.normalizeStageMode('tile')).toBe('tile');
+    expect(Store.normalizeStageMode('')).toBe('cockpit');
   });
 });

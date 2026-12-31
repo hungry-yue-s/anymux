@@ -354,3 +354,47 @@ describe('Router.start with no hash', () => {
     Router.stop();
   });
 });
+
+describe('Router #/pane/:serverId/:paneNum deep links', () => {
+  it('parses numeric pane routes and avoids misinterpreting unencoded %12 as a control char', () => {
+    expect(Router.parse('#/pane/local/114')).toEqual({
+      name: 'pane',
+      params: { serverId: 'local', paneNum: '114', paneId: '%114' },
+    });
+    expect(Router.parse('#/pane/local/%12')).toEqual({
+      name: 'pane',
+      params: { serverId: 'local', paneNum: '12', paneId: '%12' },
+    });
+    expect(Router.parse('#/pane/prod/%25114')).toEqual({
+      name: 'pane',
+      params: { serverId: 'prod', paneNum: '114', paneId: '%114' },
+    });
+    expect(Router.parse('/pane/node-1/0')).toEqual({
+      name: 'pane',
+      params: { serverId: 'node-1', paneNum: '0', paneId: '%0' },
+    });
+  });
+
+  it('rejects malformed or non-numeric pane deep links', () => {
+    expect(Router.parse('#/pane')).toEqual(DEFAULT);
+    expect(Router.parse('#/pane/local')).toEqual(DEFAULT);
+    expect(Router.parse('#/pane/local/abc')).toEqual(DEFAULT);
+    expect(Router.parse('#/pane/local/%zz')).toEqual(DEFAULT);
+    expect(Router.parse('#/pane/local/12/extra')).toEqual(DEFAULT);
+    expect(Router.parse('#/terminal/prod/%243/%405/%12')).toEqual(DEFAULT);
+  });
+
+  it('builds and serializes #/pane/:serverId/:paneNum cleanly', () => {
+    expect(Router.pane('prod', '%114')).toEqual({
+      name: 'pane',
+      params: { serverId: 'prod', paneNum: '114', paneId: '%114' },
+    });
+    expect(Router.pane('local', '42')).toEqual({
+      name: 'pane',
+      params: { serverId: 'local', paneNum: '42', paneId: '%42' },
+    });
+    expect(Router.serialize({ name: 'pane', params: { serverId: 'prod', paneNum: '114' } })).toBe('#/pane/prod/114');
+    expect(Router.serialize({ name: 'pane', params: { serverId: 'prod', paneId: '%12' } })).toBe('#/pane/prod/12');
+    expect(Router.serialize(Router.pane('local', 'bad'))).toBe('#/terminal/local');
+  });
+});
