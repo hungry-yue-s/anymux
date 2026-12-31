@@ -8,7 +8,7 @@ struct AnymuxApp: App {
 
     var body: some Scene {
         Window("Anymux", id: "panel") {
-            PanelRootView()
+            PanelRootView(appDelegate: appDelegate)
                 .environmentObject(model)
         }
         .defaultSize(width: 1280, height: 820)
@@ -30,11 +30,20 @@ struct AnymuxApp: App {
 struct PanelRootView: View {
     @Environment(\.openWindow) private var openWindow
     @EnvironmentObject private var model: AppModel
+    @ObservedObject var appDelegate: AppDelegate
 
     var body: some View {
         PanelContentView(model: model, setup: model.desktop, permissions: model.permissions)
             .onAppear {
                 model.openPanelWindow = { openWindow(id: "panel") }
+                appDelegate.attachURLHandler { urls in
+                    for url in urls {
+                        model.handleIncomingURL(url)
+                    }
+                }
+            }
+            .onOpenURL { url in
+                model.handleIncomingURL(url)
             }
     }
 }
@@ -182,10 +191,30 @@ struct PanelCommands: Commands {
     }
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate {
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate, ObservableObject {
+    private var urlHandler: (([URL]) -> Void)?
+    private var pendingURLs: [URL] = []
+
+    func attachURLHandler(_ handler: @escaping ([URL]) -> Void) {
+        urlHandler = handler
+        guard !pendingURLs.isEmpty else { return }
+        let queued = pendingURLs
+        pendingURLs.removeAll()
+        handler(queued)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         NativeNotificationCenter.shared.installDelegate()
         FullscreenEscapeGuard.install()
+    }
+
+    func application(_ application: NSApplication, open urls: [URL]) {
+        if let urlHandler {
+            urlHandler(urls)
+        } else {
+            pendingURLs.append(contentsOf: urls)
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {

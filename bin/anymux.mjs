@@ -6,6 +6,7 @@ import { basename, dirname, extname, relative, resolve } from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { assertLocalOnly, createPanelClient, resolveServerId } from '../lib/cli/client.js';
 import { CliError, formatCliError, formatCliSuccess } from '../lib/cli/errors.js';
+import { isAnymuxUri, resolveCommandTargets, resolveUriTarget } from '../lib/cli/pane-uri.js';
 import {
   getBundledSkill,
   installBundledSkills,
@@ -250,8 +251,8 @@ export function parseWorktreeArgs(argv, cwdDefault = process.cwd()) {
 export function parsePaneArgs(argv, envPane = currentPane()) {
   const args = [...argv];
   const sub = args.shift();
-  const pane = takeOption(args, ['--pane', '-t']) || envPane;
-  const windowId = takeOption(args, ['--window', '-w']);
+  const rawPane = takeOption(args, ['--pane', '-t']);
+  const rawWindow = takeOption(args, ['--window', '-w']);
   const dir = takeOption(args, ['--dir', '--direction', '-d']) || 'horizontal';
   const payloadRaw = takeOption(args, ['--payload']);
   const url = takeOption(args, ['--url']);
@@ -259,6 +260,10 @@ export function parsePaneArgs(argv, envPane = currentPane()) {
   const optLabel = takeOption(args, ['--label']);
   rejectUnknownOptions(args, sub ? ['pane', sub] : ['pane']);
   const positionals = rest(args);
+  const resolvedPane = rawPane ? resolveUriTarget({ raw: rawPane, expectedKind: 'pane', label: '--pane' }).id : null;
+  const resolvedWindow = rawWindow ? resolveUriTarget({ raw: rawWindow, expectedKind: 'window', label: '--window' }).id : null;
+  const pane = resolvedPane || envPane;
+  const windowId = resolvedWindow;
   let payload = payloadRaw ?? '';
   if (url || path) {
     let base = {};
@@ -379,13 +384,39 @@ function extractGlobalOptions(argv, env) {
     }
   }
 
+  const resolvedServerId = resolveServerId({ flagValue: serverFlag, env });
   return {
     args: clean,
     json,
     help,
     version,
-    serverId: resolveServerId({ flagValue: serverFlag, env }),
+    serverId: resolvedServerId,
+    explicitServerId: serverFlag !== null ? resolvedServerId : null,
   };
+}
+
+function splitPositionalUri(positionals) {
+  const uris = [];
+  const others = [];
+  for (const item of positionals) {
+    if (isAnymuxUri(item)) uris.push(item);
+    else others.push(item);
+  }
+  if (uris.length > 1) {
+    throw new CliError('invalid_argument', 'Only one anymux:// URI target may be provided', {
+      data: { uris },
+      exitCode: 2,
+    });
+  }
+  return { posUri: uris[0] || null, others };
+}
+
+function scopedSourceContext({ explicitPane = null, serverId = 'local', env = process.env, pid = process.pid } = {}) {
+  return collectSourceContext({
+    explicitPane,
+    env: serverId === 'local' ? env : {},
+    pid,
+  });
 }
 
 function helpPathFromTokens(tokens) {
@@ -541,7 +572,7 @@ async function cmdSkills({ args, client, json, writeOut, writeErr = () => {}, pr
   usageError(['skills']);
 }
 
-async function cmdOpen({ args, client, json, writeOut, env, pid, cwd, scriptPath }) {
+async function cmdOpen({ args, serverId, explicitServerId = null, getClient, json, writeOut, env, pid, cwd, scriptPath }) {
   takeOption(args, ['--preview', '-p'], { flag: true });
   const dock = takeOption(args, ['--dock', '-d'], { flag: true });
   const split = takeOption(args, ['--split', '--in-pane'], { flag: true });
@@ -557,7 +588,16 @@ async function cmdOpen({ args, client, json, writeOut, env, pid, cwd, scriptPath
   const owner = takeOption(args, ['--owner']);
   const explicitPane = takeOption(args, ['--pane', '-t']);
   rejectUnknownOptions(args, ['open']);
-  const sourceCtx = collectSourceContext({ explicitPane, env, pid });
+  const { posUri, others } = splitPositionalUri(rest(args));
+  const resolved = resolveCommandTargets({
+    explicitServerId,
+    defaultServerId: serverId,
+    optPane: explicitPane,
+    posTarget: posUri,
+    expectedPosKind: 'pane',
+  });
+  const activeClient = getClient(resolved.serverId);
+  const sourceCtx = scopedSourceContext({ explicitPane: resolved.paneId, serverId: resolved.serverId, env, pid });
 
   let direction = null;
   if (directionOpt !== null) {
@@ -567,11 +607,12 @@ async function cmdOpen({ args, client, json, writeOut, env, pid, cwd, scriptPath
   }
 
   if (changed) {
+    if (others.length > 0) usageError(['open']);
     const absRepo = absolutePath(repo || '.', cwd);
     const retryArgs = [
       'open', '--changed', '--mode', mode, '--repo', absRepo, '--pane', '<PANE_ID>',
     ];
-    const result = await client.postJson('/api/open/changed', {
+    const result = await activeClient.postJson('/api/open/changed', {
       repo: absRepo,
       cwd,
       mode,
@@ -584,8 +625,11 @@ async function cmdOpen({ args, client, json, writeOut, env, pid, cwd, scriptPath
     return;
   }
 
-  const raw = rest(args)[0];
-  if (!raw) usageError(['open']);
+  if (others.length > 1) usageError(['open']);
+  const raw = others[0] || null;
+  if (!raw) {
+    usageError(['open'], posUri ? 'anymux open requires a <file | url> or --changed alongside the pane URI' : '');
+  }
   let body;
   let retryArgs = null;
   if (/^https?:\/\//i.test(raw)) {
@@ -648,7 +692,7 @@ async function cmdOpen({ args, client, json, writeOut, env, pid, cwd, scriptPath
     if (kind) body.kind = kind;
     if (owner) body.owner = owner;
   }
-  const result = await client.postJson('/api/open', body).catch((error) => {
+  const result = await activeClient.postJson('/api/open', body).catch((error) => {
     if (retryArgs) appendRetryHint(error, formatRetryCommand(retryArgs, { scriptPath }));
     throw error;
   });
@@ -666,14 +710,22 @@ async function cmdOpen({ args, client, json, writeOut, env, pid, cwd, scriptPath
   }));
 }
 
-async function cmdGit({ args, client, json, writeOut, env, pid, cwd, scriptPath }) {
+async function cmdGit({ args, serverId, explicitServerId = null, getClient, json, writeOut, env, pid, cwd, scriptPath }) {
   if (args.shift() !== 'show') usageError(['git', 'show']);
   const background = takeOption(args, ['--background', '-b'], { flag: true });
   const repo = takeOption(args, ['--repo', '-C']) || '.';
   const explicitPane = takeOption(args, ['--pane', '-t']);
   rejectUnknownOptions(args, ['git', 'show']);
-  const sourceCtx = collectSourceContext({ explicitPane, env, pid });
-  const remaining = rest(args);
+  const { posUri, others: remaining } = splitPositionalUri(rest(args));
+  const resolved = resolveCommandTargets({
+    explicitServerId,
+    defaultServerId: serverId,
+    optPane: explicitPane,
+    posTarget: posUri,
+    expectedPosKind: 'pane',
+  });
+  const activeClient = getClient(resolved.serverId);
+  const sourceCtx = scopedSourceContext({ explicitPane: resolved.paneId, serverId: resolved.serverId, env, pid });
   const commit = remaining[0] || 'HEAD';
   if (remaining.length > 1 || !/^(HEAD|[0-9a-f]{4,64})$/i.test(commit)) {
     throw new CliError('invalid_argument', 'expected a commit hash or HEAD', { exitCode: 2 });
@@ -685,7 +737,7 @@ async function cmdGit({ args, client, json, writeOut, env, pid, cwd, scriptPath 
     '--repo', absRepo,
     '--pane', '<PANE_ID>',
   ];
-  const data = await client.postJson('/api/git/open', {
+  const data = await activeClient.postJson('/api/git/open', {
     path: absRepo,
     commit,
     cwd,
@@ -699,19 +751,27 @@ async function cmdGit({ args, client, json, writeOut, env, pid, cwd, scriptPath 
   }));
 }
 
-async function cmdAnnotations({ args, client, json, writeOut, env, pid }) {
+async function cmdAnnotations({ args, serverId, explicitServerId = null, getClient, json, writeOut, env, pid }) {
   const sub = (!args[0] || args[0].startsWith('-')) ? 'list' : args.shift();
   if (sub === 'list') {
     const scopeKey = takeOption(args, ['--scope']) || '';
     const pathFilter = takeOption(args, ['--path']) || '';
-    const windowId = takeOption(args, ['--window']) || '';
+    const explicitWindow = takeOption(args, ['--window']) || null;
+    const explicitPane = takeOption(args, ['--pane', '-t']);
     rejectUnknownOptions(args, ['annotations']);
+    const resolved = resolveCommandTargets({
+      explicitServerId,
+      defaultServerId: serverId,
+      optPane: explicitPane,
+      optWindow: explicitWindow,
+    });
+    const windowId = resolved.windowId || '';
     const query = new URLSearchParams();
     if (scopeKey) query.set('scopeKey', scopeKey);
     if (pathFilter) query.set('path', pathFilter);
     if (windowId) query.set('windowId', windowId);
     const qs = query.toString();
-    const data = await client.requestJson('GET', `/api/dock/annotations${qs ? `?${qs}` : ''}`);
+    const data = await getClient(resolved.serverId).requestJson('GET', `/api/dock/annotations${qs ? `?${qs}` : ''}`);
     writeOut(formatCliSuccess(data, {
       json,
       formatText: (d) => {
@@ -728,13 +788,20 @@ async function cmdAnnotations({ args, client, json, writeOut, env, pid }) {
     const startLine = Number(takeOption(args, ['--line']) || '1') || 1;
     const endLine = Number(takeOption(args, ['--end-line']) || String(startLine)) || startLine;
     const explicitPane = takeOption(args, ['--pane', '-t']);
-    const windowId = takeOption(args, ['--window']) || null;
+    const explicitWindow = takeOption(args, ['--window']) || null;
     const commentOpt = takeOption(args, ['--comment']);
     rejectUnknownOptions(args, ['annotations']);
     const comment = commentOpt ?? rest(args).join(' ');
     if (!comment) usageError(['annotations']);
-    const sourceCtx = collectSourceContext({ explicitPane, env, pid });
-    const data = await client.postJson('/api/dock/annotations', {
+    const resolved = resolveCommandTargets({
+      explicitServerId,
+      defaultServerId: serverId,
+      optPane: explicitPane,
+      optWindow: explicitWindow,
+    });
+    const sourceCtx = scopedSourceContext({ explicitPane: resolved.paneId, serverId: resolved.serverId, env, pid });
+    const windowId = resolved.windowId;
+    const data = await getClient(resolved.serverId).postJson('/api/dock/annotations', {
       scopeKey,
       path,
       startLine,
@@ -754,7 +821,7 @@ async function cmdAnnotations({ args, client, json, writeOut, env, pid }) {
     rejectUnknownOptions(args, ['annotations']);
     const id = idOpt || rest(args)[0];
     if (!id) usageError(['annotations']);
-    const data = await client.requestJson('DELETE', `/api/dock/annotations/${encodeURIComponent(id)}`);
+    const data = await getClient(serverId).requestJson('DELETE', `/api/dock/annotations/${encodeURIComponent(id)}`);
     writeOut(formatCliSuccess(data, {
       json,
       formatText: (d) => (d.removed ? `deleted annotation ${id}` : `annotation ${id} not found`),
@@ -1111,10 +1178,12 @@ async function loadVizModule(loadVizFn) {
   }
 }
 
-async function cmdViz({ args, client, serverId, json, writeOut, env, pid, cwd, platform, scriptPath, loadViz }) {
+async function cmdViz({ args, client, serverId, explicitServerId = null, json, writeOut, env, pid, cwd, platform, scriptPath, loadViz }) {
   const sub = args.shift();
   if (!sub) usageError(['viz']);
-  assertLocalOnly(`viz ${sub}`, serverId, ['Visualization commands run locally; drop --server or pass `--server local`.']);
+  if (sub !== 'build') {
+    assertLocalOnly(`viz ${sub}`, serverId, ['Visualization commands run locally; drop --server or pass `--server local`.']);
+  }
 
   if (sub === 'guide') {
     rejectUnknownOptions(args, ['viz', 'guide']);
@@ -1232,6 +1301,12 @@ async function cmdViz({ args, client, serverId, json, writeOut, env, pid, cwd, p
     const explicitPane = takeOption(args, ['--pane', '-t']);
     const replaces = takeOption(args, ['--replaces']);
     rejectUnknownOptions(args, ['viz', 'build']);
+    const resolvedPane = resolveCommandTargets({
+      explicitServerId,
+      defaultServerId: serverId,
+      optPane: explicitPane,
+    });
+    assertLocalOnly('viz build', resolvedPane.serverId, ['Visualization commands run locally; drop --server or pass `--server local`.']);
     const pos = rest(args);
     if (pos.length !== 1) usageError(['viz', 'build']);
     const spec = readVizJsonInput(pos[0], cwd);
@@ -1258,7 +1333,7 @@ async function cmdViz({ args, client, serverId, json, writeOut, env, pid, cwd, p
         targetPath: resolvedOut.openPath || finalOutputPath,
         background,
         replaces,
-        explicitPane,
+        explicitPane: resolvedPane.paneId,
         client,
         env,
         pid,
@@ -1351,8 +1426,7 @@ async function cmdViz({ args, client, serverId, json, writeOut, env, pid, cwd, p
   usageError(['viz']);
 }
 
-async function cmdSplit({ args, client, serverId, json, writeOut, env, cwd, execTmux }) {
-  assertLocalOnly('split', serverId, ['Use `anymux pane new --server <id>` for remote windows.']);
+async function cmdSplit({ args, client, serverId, explicitServerId = null, json, writeOut, env, cwd, execTmux }) {
   let horizontal = false;
   let vertical = false;
   let standalone = false;
@@ -1420,9 +1494,15 @@ async function cmdSplit({ args, client, serverId, json, writeOut, env, cwd, exec
       rejectUnknownOptions([token], ['split']);
     }
   }
+  const resolved = resolveCommandTargets({
+    explicitServerId,
+    defaultServerId: serverId,
+    optPane: target,
+  });
+  assertLocalOnly('split', resolved.serverId, ['Use `anymux pane new --server <id>` for remote windows.']);
   const effectiveJson = Boolean(json || localJson);
   const effectiveCwd = targetCwd || cwd;
-  const effectiveTarget = target || currentPane(env);
+  const effectiveTarget = resolved.paneId || currentPane(env);
   const direction = vertical && !horizontal ? 'vertical' : 'horizontal';
   const command = remaining.length > 1 ? remaining : (remaining.length === 1 ? remaining[0] : null);
 
@@ -1464,8 +1544,7 @@ async function cmdSplit({ args, client, serverId, json, writeOut, env, cwd, exec
   writeOut(formatCliSuccess({ paneId }, { json: effectiveJson, formatText: () => out.trimEnd() }));
 }
 
-function cmdRun({ args, serverId, json, writeOut, env, execTmux }) {
-  assertLocalOnly('run', serverId, ['`run` targets local tmux directly.']);
+function cmdRun({ args, serverId, explicitServerId = null, json, writeOut, env, execTmux }) {
   let target = null;
   const remaining = [...args];
   while (remaining.length) {
@@ -1491,7 +1570,15 @@ function cmdRun({ args, serverId, json, writeOut, env, execTmux }) {
       rejectUnknownOptions([token], ['run']);
     }
   }
-  const effectiveTarget = target || currentPane(env);
+  const resolved = resolveCommandTargets({
+    explicitServerId,
+    defaultServerId: serverId,
+    optPane: target,
+  });
+  assertLocalOnly('run', resolved.serverId, [
+    '`run` targets local tmux directly. For remote panes, use `anymux pane` or `anymux mail send`.',
+  ]);
+  const effectiveTarget = resolved.paneId || currentPane(env);
   const command = remaining.join(' ');
   if (!command) usageError(['run']);
   const base = effectiveTarget ? ['-t', effectiveTarget] : [];
@@ -1500,12 +1587,46 @@ function cmdRun({ args, serverId, json, writeOut, env, execTmux }) {
   if (json) writeOut(formatCliSuccess({ paneId: effectiveTarget, sent: true }, { json: true }));
 }
 
-function cmdCapture({ args, serverId, json, writeOut, env, execTmux }) {
-  assertLocalOnly('capture', serverId, ['`capture` targets local tmux directly.']);
-  const target = takeOption(args, ['-t', '--pane']) || currentPane(env);
+async function cmdCapture({ args, serverId, explicitServerId = null, getClient, json, writeOut, env, execTmux }) {
+  const optPane = takeOption(args, ['-t', '--pane']);
   const screen = takeOption(args, ['--screen'], { flag: true });
   const lines = Number.parseInt(takeOption(args, ['-n', '--lines']) || '0', 10);
   rejectUnknownOptions(args, ['capture']);
+  const positionals = rest(args);
+  if (positionals.length > 1 || (positionals.length === 1 && !isAnymuxUri(positionals[0]))) {
+    usageError(['capture']);
+  }
+  const resolved = resolveCommandTargets({
+    explicitServerId,
+    defaultServerId: serverId,
+    optPane,
+    posTarget: positionals[0] || null,
+    expectedPosKind: 'pane',
+  });
+  const effectiveServerId = resolved.serverId;
+  const target = resolved.paneId || (effectiveServerId === 'local' ? currentPane(env) : null);
+
+  if (effectiveServerId !== 'local') {
+    if (!target) {
+      throw new CliError('invalid_argument', 'pane id required (--pane %N or anymux://pane/<serverId>/<paneNum>) for remote capture', {
+        nextSteps: ['Pass `--pane %N` with `--server <id>` or pass `anymux://pane/<serverId>/<paneNum>`.'],
+        exitCode: 2,
+      });
+    }
+    const data = await getClient(effectiveServerId).requestJson(
+      'GET',
+      `/api/workspace/panes/${encodeURIComponent(target)}/capture`,
+    );
+    let content = typeof data?.content === 'string' ? data.content : '';
+    if (screen) content = content.replace(/\n+$/, '\n');
+    if (json) {
+      writeOut(formatCliSuccess({ server: effectiveServerId, paneId: target, screen, content }, { json: true }));
+    } else {
+      writeOut(content);
+    }
+    return;
+  }
+
   const tmuxArgs = ['capture-pane', '-p', '-J'];
   if (target) tmuxArgs.push('-t', target);
   if (!screen && lines > 0) tmuxArgs.push('-S', String(-lines));
@@ -1572,7 +1693,7 @@ async function cmdEvents({ args, serverId, writeOut, execTmux = tmux, spawnTmux 
   });
 }
 
-async function cmdWorkspace({ args, client, json, writeOut, cwd, env, pid }) {
+async function cmdWorkspace({ args, client, serverId, explicitServerId = null, getClient, json, writeOut, cwd, env, pid }) {
   if (args[0] === 'checkpoint') {
     args.shift();
     const explicitPane = takeOption(args, ['--pane', '-t']);
@@ -1582,8 +1703,13 @@ async function cmdWorkspace({ args, client, json, writeOut, cwd, env, pid }) {
     const unread = takeOption(args, ['--unread'], { flag: true });
     rejectUnknownOptions(args, ['workspace', 'checkpoint']);
     const comment = commentOpt ?? rest(args).join(' ');
-    const sourceContext = collectSourceContext({ explicitPane, env, pid });
-    const data = await client.postJson('/api/orchestration/checkpoint', {
+    const resolved = resolveCommandTargets({
+      explicitServerId,
+      defaultServerId: serverId,
+      optPane: explicitPane,
+    });
+    const sourceContext = scopedSourceContext({ explicitPane: resolved.paneId, serverId: resolved.serverId, env, pid });
+    const data = await getClient(resolved.serverId).postJson('/api/orchestration/checkpoint', {
       paneId: sourceContext.paneId || '',
       dispatchId,
       status,
@@ -1686,11 +1812,32 @@ async function cmdAutomation({ args, client, json, writeOut }) {
   usageError(['automation']);
 }
 
-async function cmdMail({ args, client, json, writeOut, env, pid }) {
+function resolveMailRecipient({ rawTo, baseResolved, explicitServerId }) {
+  if (!rawTo || !isAnymuxUri(rawTo)) return { to: rawTo, serverId: baseResolved.serverId };
+  const toRes = resolveUriTarget({
+    raw: rawTo,
+    expectedKind: 'pane',
+    explicitServerId,
+    label: '--to',
+  });
+  if (toRes.serverId === baseResolved.serverId) {
+    return { to: toRes.id, serverId: baseResolved.serverId };
+  }
+  if (baseResolved.serverId === 'local' && explicitServerId === null && !baseResolved.hasUriServer) {
+    return { to: `server:${toRes.serverId}/pane:${toRes.id}`, serverId: 'local' };
+  }
+  throw new CliError(
+    'invalid_argument',
+    `Conflicting server IDs between sender (${baseResolved.serverId}) and --to (${toRes.uri})`,
+    { data: { senderServerId: baseResolved.serverId, toUri: toRes.uri }, exitCode: 2 },
+  );
+}
+
+async function cmdMail({ args, serverId, explicitServerId = null, getClient, json, writeOut, env, pid }) {
   const sub = args.shift();
   if (sub === 'send') {
-    const to = takeOption(args, ['--to']);
-    const from = takeOption(args, ['--from']);
+    const rawTo = takeOption(args, ['--to']);
+    const rawFrom = takeOption(args, ['--from']);
     const explicitPane = takeOption(args, ['--pane', '-t']);
     const type = takeOption(args, ['--type']) || 'status';
     const priority = takeOption(args, ['--priority']) || 'normal';
@@ -1701,9 +1848,17 @@ async function cmdMail({ args, client, json, writeOut, env, pid }) {
     const replyTo = takeOption(args, ['--reply-to']) || '';
     rejectUnknownOptions(args, ['mail', 'send']);
     const body = bodyOpt ?? rest(args).join(' ');
-    if (!to) usageError(['mail', 'send']);
-    const sourceContext = collectSourceContext({ explicitPane, env, pid });
-    const data = await client.postJson('/api/orchestration/mail/send', {
+    if (!rawTo) usageError(['mail', 'send']);
+    const base = resolveCommandTargets({
+      explicitServerId,
+      defaultServerId: serverId,
+      optPane: explicitPane,
+      optFrom: rawFrom,
+    });
+    const { to, serverId: effectiveServerId } = resolveMailRecipient({ rawTo, baseResolved: base, explicitServerId });
+    const from = base.from;
+    const sourceContext = scopedSourceContext({ explicitPane: base.paneId, serverId: effectiveServerId, env, pid });
+    const data = await getClient(effectiveServerId).postJson('/api/orchestration/mail/send', {
       to,
       ...(from ? { from } : {}),
       type,
@@ -1724,15 +1879,22 @@ async function cmdMail({ args, client, json, writeOut, env, pid }) {
 
   if (sub === 'reply') {
     const id = takeOption(args, ['--id']);
-    const from = takeOption(args, ['--from']);
+    const rawFrom = takeOption(args, ['--from']);
     const explicitPane = takeOption(args, ['--pane', '-t']);
     const subject = takeOption(args, ['--subject']) || '';
     const bodyOpt = takeOption(args, ['--body']);
     rejectUnknownOptions(args, ['mail', 'reply']);
     const body = bodyOpt ?? rest(args).join(' ');
     if (!id || !body) usageError(['mail', 'reply']);
-    const sourceContext = collectSourceContext({ explicitPane, env, pid });
-    const data = await client.postJson('/api/orchestration/mail/reply', {
+    const resolved = resolveCommandTargets({
+      explicitServerId,
+      defaultServerId: serverId,
+      optPane: explicitPane,
+      optFrom: rawFrom,
+    });
+    const from = resolved.from;
+    const sourceContext = scopedSourceContext({ explicitPane: resolved.paneId, serverId: resolved.serverId, env, pid });
+    const data = await getClient(resolved.serverId).postJson('/api/orchestration/mail/reply', {
       id,
       ...(from ? { from } : {}),
       subject,
@@ -1747,8 +1909,8 @@ async function cmdMail({ args, client, json, writeOut, env, pid }) {
   }
 
   if (sub === 'ask') {
-    const to = takeOption(args, ['--to']);
-    const from = takeOption(args, ['--from']);
+    const rawTo = takeOption(args, ['--to']);
+    const rawFrom = takeOption(args, ['--from']);
     const explicitPane = takeOption(args, ['--pane', '-t']);
     const questionOpt = takeOption(args, ['--question']);
     const rawOptions = takeOption(args, ['--options']) || '';
@@ -1760,10 +1922,18 @@ async function cmdMail({ args, client, json, writeOut, env, pid }) {
     const priority = takeOption(args, ['--priority']) || 'high';
     rejectUnknownOptions(args, ['mail', 'ask']);
     const question = questionOpt ?? rest(args).join(' ');
-    if (!to || !question) usageError(['mail', 'ask']);
+    if (!rawTo || !question) usageError(['mail', 'ask']);
     const options = rawOptions ? rawOptions.split(',').map((o) => o.trim()).filter(Boolean) : [];
-    const sourceContext = collectSourceContext({ explicitPane, env, pid });
-    const data = await client.postJson('/api/orchestration/mail/ask', {
+    const base = resolveCommandTargets({
+      explicitServerId,
+      defaultServerId: serverId,
+      optPane: explicitPane,
+      optFrom: rawFrom,
+    });
+    const { to, serverId: effectiveServerId } = resolveMailRecipient({ rawTo, baseResolved: base, explicitServerId });
+    const from = base.from;
+    const sourceContext = scopedSourceContext({ explicitPane: base.paneId, serverId: effectiveServerId, env, pid });
+    const data = await getClient(effectiveServerId).postJson('/api/orchestration/mail/ask', {
       to,
       ...(from ? { from } : {}),
       question,
@@ -1797,10 +1967,22 @@ async function cmdMail({ args, client, json, writeOut, env, pid }) {
     const noMarkRead = takeOption(args, ['--no-mark-read'], { flag: true });
     const limit = Number(takeOption(args, ['--limit']) || '20') || 20;
     rejectUnknownOptions(args, ['mail', 'check']);
-    const sourceContext = collectSourceContext({ explicitPane, env, pid });
-    const targetAddr = addr || explicitPane || sourceContext.paneId;
+    const positionals = rest(args);
+    if (positionals.length > 1 || (positionals.length === 1 && !isAnymuxUri(positionals[0]))) {
+      usageError(['mail', 'check']);
+    }
+    const resolved = resolveCommandTargets({
+      explicitServerId,
+      defaultServerId: serverId,
+      optPane: explicitPane,
+      optAddr: addr,
+      posTarget: positionals[0] || null,
+      expectedPosKind: 'pane',
+    });
+    const sourceContext = scopedSourceContext({ explicitPane: resolved.paneId, serverId: resolved.serverId, env, pid });
+    const targetAddr = resolved.addr || resolved.paneId || sourceContext.paneId;
     if (!targetAddr) usageError(['mail', 'check']);
-    const data = await client.postJson('/api/orchestration/mail/check', {
+    const data = await getClient(resolved.serverId).postJson('/api/orchestration/mail/check', {
       addr: targetAddr,
       ...(typeFilter ? { types: typeFilter.split(',').map((t) => t.trim()).filter(Boolean) } : {}),
       wait,
@@ -1824,13 +2006,25 @@ async function cmdMail({ args, client, json, writeOut, env, pid }) {
     const unreadOnly = takeOption(args, ['--unread'], { flag: true });
     const limit = Number(takeOption(args, ['--limit']) || '50') || 50;
     rejectUnknownOptions(args, ['mail', 'inbox']);
-    const target = addr || explicitPane || currentPane(env);
+    const positionals = rest(args);
+    if (positionals.length > 1 || (positionals.length === 1 && !isAnymuxUri(positionals[0]))) {
+      usageError(['mail', 'inbox']);
+    }
+    const resolved = resolveCommandTargets({
+      explicitServerId,
+      defaultServerId: serverId,
+      optPane: explicitPane,
+      optAddr: addr,
+      posTarget: positionals[0] || null,
+      expectedPosKind: 'pane',
+    });
+    const target = resolved.addr || resolved.paneId || (resolved.serverId === 'local' ? currentPane(env) : null);
     if (!target) usageError(['mail', 'inbox']);
     const query = new URLSearchParams();
     query.set('addr', target);
     if (unreadOnly) query.set('includeRead', 'false');
     if (limit) query.set('limit', String(limit));
-    const data = await client.requestJson('GET', `/api/orchestration/mail/inbox?${query}`);
+    const data = await getClient(resolved.serverId).requestJson('GET', `/api/orchestration/mail/inbox?${query}`);
     writeOut(formatCliSuccess(data, {
       json,
       formatText: (d) => {
@@ -1845,7 +2039,7 @@ async function cmdMail({ args, client, json, writeOut, env, pid }) {
   usageError(['mail']);
 }
 
-async function cmdGate({ args, client, json, writeOut, env, pid }) {
+async function cmdGate({ args, serverId, explicitServerId = null, getClient, json, writeOut, env, pid }) {
   const sub = (!args[0] || args[0].startsWith('-')) ? 'list' : args.shift();
   if (sub === 'list') {
     const status = takeOption(args, ['--status']) || '';
@@ -1855,7 +2049,7 @@ async function cmdGate({ args, client, json, writeOut, env, pid }) {
     if (status) query.set('status', status);
     if (runId) query.set('runId', runId);
     const qs = query.toString();
-    const data = await client.requestJson('GET', `/api/orchestration/gates${qs ? `?${qs}` : ''}`);
+    const data = await getClient(serverId).requestJson('GET', `/api/orchestration/gates${qs ? `?${qs}` : ''}`);
     writeOut(formatCliSuccess(data, {
       json,
       formatText: (d) => {
@@ -1879,8 +2073,13 @@ async function cmdGate({ args, client, json, writeOut, env, pid }) {
     const question = questionOpt ?? rest(args).join(' ');
     if (!question) usageError(['gate', 'create']);
     const options = rawOptions ? rawOptions.split(',').map((o) => o.trim()).filter(Boolean) : [];
-    const sourceContext = collectSourceContext({ explicitPane, env, pid });
-    const data = await client.postJson('/api/orchestration/gates', {
+    const resolved = resolveCommandTargets({
+      explicitServerId,
+      defaultServerId: serverId,
+      optPane: explicitPane,
+    });
+    const sourceContext = scopedSourceContext({ explicitPane: resolved.paneId, serverId: resolved.serverId, env, pid });
+    const data = await getClient(resolved.serverId).postJson('/api/orchestration/gates', {
       title,
       question,
       options,
@@ -1903,7 +2102,7 @@ async function cmdGate({ args, client, json, writeOut, env, pid }) {
     const rationale = takeOption(args, ['--rationale']) || '';
     rejectUnknownOptions(args, ['gate', 'resolve']);
     if (!id || !choice) usageError(['gate', 'resolve']);
-    const data = await client.postJson(`/api/orchestration/gates/${encodeURIComponent(id)}/resolve`, {
+    const data = await getClient(serverId).postJson(`/api/orchestration/gates/${encodeURIComponent(id)}/resolve`, {
       chosenOption: choice,
       rationale,
     });
@@ -1917,12 +2116,23 @@ async function cmdGate({ args, client, json, writeOut, env, pid }) {
   usageError(['gate']);
 }
 
-async function cmdWhereAmI({ args, client, json, writeOut, env }) {
+async function cmdWhereAmI({ args, serverId, explicitServerId = null, getClient, json, writeOut, env }) {
   const explicitPane = takeOption(args, ['--pane', '-t']);
   rejectUnknownOptions(args, ['whereami']);
-  const pane = explicitPane || currentPane(env);
+  const positionals = rest(args);
+  if (positionals.length > 1 || (positionals.length === 1 && !isAnymuxUri(positionals[0]))) {
+    usageError(['whereami']);
+  }
+  const resolved = resolveCommandTargets({
+    explicitServerId,
+    defaultServerId: serverId,
+    optPane: explicitPane,
+    posTarget: positionals[0] || null,
+    expectedPosKind: 'pane',
+  });
+  const pane = resolved.paneId || (resolved.serverId === 'local' ? currentPane(env) : null);
   const qs = pane ? `?pane=${encodeURIComponent(pane)}` : '';
-  const data = await client.requestJson('GET', `/api/context/whereami${qs}`);
+  const data = await getClient(resolved.serverId).requestJson('GET', `/api/context/whereami${qs}`);
   writeOut(formatCliSuccess(data, {
     json,
     formatText: (d) => {
@@ -1935,16 +2145,27 @@ async function cmdWhereAmI({ args, client, json, writeOut, env }) {
   }));
 }
 
-async function cmdContext({ args, client, json, writeOut, env }) {
+async function cmdContext({ args, serverId, explicitServerId = null, getClient, json, writeOut, env }) {
   const explicitPane = takeOption(args, ['--pane', '-t']);
   const includePorts = takeOption(args, ['--ports'], { flag: true });
   rejectUnknownOptions(args, ['context']);
-  const pane = explicitPane || currentPane(env);
+  const positionals = rest(args);
+  if (positionals.length > 1 || (positionals.length === 1 && !isAnymuxUri(positionals[0]))) {
+    usageError(['context']);
+  }
+  const resolved = resolveCommandTargets({
+    explicitServerId,
+    defaultServerId: serverId,
+    optPane: explicitPane,
+    posTarget: positionals[0] || null,
+    expectedPosKind: 'pane',
+  });
+  const pane = resolved.paneId || (resolved.serverId === 'local' ? currentPane(env) : null);
   const query = new URLSearchParams();
   if (pane) query.set('pane', pane);
   if (includePorts) query.set('includePorts', '1');
   const qs = query.toString();
-  const data = await client.requestJson('GET', `/api/context${qs ? `?${qs}` : ''}`);
+  const data = await getClient(resolved.serverId).requestJson('GET', `/api/context${qs ? `?${qs}` : ''}`);
   writeOut(formatCliSuccess(data, {
     json,
     formatText: (d) => {
@@ -1967,7 +2188,7 @@ async function cmdContext({ args, client, json, writeOut, env }) {
   }));
 }
 
-async function cmdWorker({ args, client, json, writeOut, env, pid, cwd }) {
+async function cmdWorker({ args, serverId, explicitServerId = null, getClient, json, writeOut, env, pid, cwd }) {
   const sub = (!args[0] || args[0].startsWith('-')) ? 'list' : args.shift();
   if (sub === 'start') {
     const agentType = takeOption(args, ['--agent']) || 'codex';
@@ -1987,8 +2208,13 @@ async function cmdWorker({ args, client, json, writeOut, env, pid, cwd }) {
     const keepOpen = takeOption(args, ['--keep-open'], { flag: true });
     rejectUnknownOptions(args, ['worker', 'start']);
     const prompt = promptOpt ?? rest(args).join(' ');
-    const sourceContext = collectSourceContext({ explicitPane, env, pid });
-    const data = await client.postJson('/api/orchestration/workers/start', {
+    const resolved = resolveCommandTargets({
+      explicitServerId,
+      defaultServerId: serverId,
+      optPane: explicitPane,
+    });
+    const sourceContext = scopedSourceContext({ explicitPane: resolved.paneId, serverId: resolved.serverId, env, pid });
+    const data = await getClient(resolved.serverId).postJson('/api/orchestration/workers/start', {
       parentPaneId: sourceContext.paneId || '',
       agentType,
       name,
@@ -2015,15 +2241,27 @@ async function cmdWorker({ args, client, json, writeOut, env, pid, cwd }) {
 
   if (sub === 'list') {
     const runId = takeOption(args, ['--run']) || '';
-    const pane = takeOption(args, ['--pane', '-t']) || '';
+    const explicitPane = takeOption(args, ['--pane', '-t']);
     const all = takeOption(args, ['--all'], { flag: true });
     rejectUnknownOptions(args, ['worker', 'list']);
+    const positionals = rest(args);
+    if (positionals.length > 1 || (positionals.length === 1 && !isAnymuxUri(positionals[0]))) {
+      usageError(['worker', 'list']);
+    }
+    const resolved = resolveCommandTargets({
+      explicitServerId,
+      defaultServerId: serverId,
+      optPane: explicitPane,
+      posTarget: positionals[0] || null,
+      expectedPosKind: 'pane',
+    });
+    const pane = resolved.paneId || '';
     const query = new URLSearchParams();
     if (runId) query.set('runId', runId);
     if (pane) query.set('parentPaneId', pane);
     if (all) query.set('includeSettled', '1');
     const qs = query.toString();
-    const data = await client.requestJson('GET', `/api/orchestration/workers${qs ? `?${qs}` : ''}`);
+    const data = await getClient(resolved.serverId).requestJson('GET', `/api/orchestration/workers${qs ? `?${qs}` : ''}`);
     writeOut(formatCliSuccess(data, {
       json,
       formatText: (d) => {
@@ -2039,7 +2277,7 @@ async function cmdWorker({ args, client, json, writeOut, env, pid, cwd }) {
     rejectUnknownOptions(args, ['worker', 'show']);
     const id = rest(args)[0];
     if (!id) usageError(['worker', 'show']);
-    const data = await client.requestJson('GET', `/api/orchestration/workers/${encodeURIComponent(id)}`);
+    const data = await getClient(serverId).requestJson('GET', `/api/orchestration/workers/${encodeURIComponent(id)}`);
     writeOut(formatCliSuccess(data, {
       json,
       formatText: (d) => `${d.worker?.id}  ${d.worker?.name}  ${d.worker?.pane_id}  [${d.worker?.state}]`,
@@ -2052,7 +2290,7 @@ async function cmdWorker({ args, client, json, writeOut, env, pid, cwd }) {
     rejectUnknownOptions(args, ['worker', 'read']);
     const id = rest(args)[0];
     if (!id) usageError(['worker', 'read']);
-    const data = await client.requestJson('GET', `/api/orchestration/workers/${encodeURIComponent(id)}/read?lines=${lines}`);
+    const data = await getClient(serverId).requestJson('GET', `/api/orchestration/workers/${encodeURIComponent(id)}/read?lines=${lines}`);
     writeOut(formatCliSuccess(data, {
       json,
       formatText: (d) => d.content || '',
@@ -2067,8 +2305,13 @@ async function cmdWorker({ args, client, json, writeOut, env, pid, cwd }) {
     rejectUnknownOptions(args, ['worker', 'join']);
     const id = rest(args)[0];
     if (!id) usageError(['worker', 'join']);
-    const sourceContext = collectSourceContext({ explicitPane, env, pid });
-    const data = await client.postJson(`/api/orchestration/workers/${encodeURIComponent(id)}/join`, {
+    const resolved = resolveCommandTargets({
+      explicitServerId,
+      defaultServerId: serverId,
+      optPane: explicitPane,
+    });
+    const sourceContext = scopedSourceContext({ explicitPane: resolved.paneId, serverId: resolved.serverId, env, pid });
+    const data = await getClient(resolved.serverId).postJson(`/api/orchestration/workers/${encodeURIComponent(id)}/join`, {
       direction: dir,
       ...(sourceContext.paneId ? { targetPaneId: sourceContext.paneId } : {}),
       ...(size ? { size } : {}),
@@ -2085,7 +2328,7 @@ async function cmdWorker({ args, client, json, writeOut, env, pid, cwd }) {
     rejectUnknownOptions(args, ['worker', 'break']);
     const id = rest(args)[0];
     if (!id) usageError(['worker', 'break']);
-    const data = await client.postJson(`/api/orchestration/workers/${encodeURIComponent(id)}/break`, {});
+    const data = await getClient(serverId).postJson(`/api/orchestration/workers/${encodeURIComponent(id)}/break`, {});
     writeOut(formatCliSuccess(data, {
       json,
       formatText: (d) => `collapsed ${d.dispatch?.id} to background`,
@@ -2099,7 +2342,7 @@ async function cmdWorker({ args, client, json, writeOut, env, pid, cwd }) {
     rejectUnknownOptions(args, ['worker', 'approve']);
     const id = rest(args)[0];
     if (!id) usageError(['worker', 'approve']);
-    const data = await client.postJson(`/api/orchestration/workers/${encodeURIComponent(id)}/approve`, {
+    const data = await getClient(serverId).postJson(`/api/orchestration/workers/${encodeURIComponent(id)}/approve`, {
       allow: !deny,
       ...(key ? { key } : {}),
     });
@@ -2115,7 +2358,7 @@ async function cmdWorker({ args, client, json, writeOut, env, pid, cwd }) {
     rejectUnknownOptions(args, ['worker', 'stop']);
     const id = rest(args)[0];
     if (!id) usageError(['worker', 'stop']);
-    const data = await client.postJson(`/api/orchestration/workers/${encodeURIComponent(id)}/stop`, {
+    const data = await getClient(serverId).postJson(`/api/orchestration/workers/${encodeURIComponent(id)}/stop`, {
       killPane: !keepPane,
     });
     writeOut(formatCliSuccess(data, {
@@ -2130,7 +2373,7 @@ async function cmdWorker({ args, client, json, writeOut, env, pid, cwd }) {
     rejectUnknownOptions(args, ['worker', 'keep-open']);
     const id = rest(args)[0];
     if (!id) usageError(['worker', 'keep-open']);
-    const data = await client.requestJson('PATCH', `/api/orchestration/workers/${encodeURIComponent(id)}`, {
+    const data = await getClient(serverId).requestJson('PATCH', `/api/orchestration/workers/${encodeURIComponent(id)}`, {
       keepOpen: !off,
     });
     writeOut(formatCliSuccess(data, {
@@ -2144,7 +2387,7 @@ async function cmdWorker({ args, client, json, writeOut, env, pid, cwd }) {
     rejectUnknownOptions(args, ['worker', 'sleep']);
     const id = rest(args)[0];
     if (!id) usageError(['worker', 'sleep']);
-    const data = await client.postJson(`/api/orchestration/workers/${encodeURIComponent(id)}/sleep`, {});
+    const data = await getClient(serverId).postJson(`/api/orchestration/workers/${encodeURIComponent(id)}/sleep`, {});
     writeOut(formatCliSuccess(data, {
       json,
       formatText: (d) => `sleeping ${d.dispatch?.id}${d.sessionId ? ` (session ${d.sessionId})` : ''}`,
@@ -2157,7 +2400,7 @@ async function cmdWorker({ args, client, json, writeOut, env, pid, cwd }) {
     rejectUnknownOptions(args, ['worker', 'resume']);
     const id = rest(args)[0];
     if (!id) usageError(['worker', 'resume']);
-    const data = await client.postJson(`/api/orchestration/workers/${encodeURIComponent(id)}/resume`, {
+    const data = await getClient(serverId).postJson(`/api/orchestration/workers/${encodeURIComponent(id)}/resume`, {
       ...(sessionId ? { sessionId } : {}),
     });
     writeOut(formatCliSuccess(data, {
@@ -2245,28 +2488,41 @@ async function cmdTeam({ args, client, json, writeOut, cwd }) {
 
 const PANE_TARGET_SUBS = new Set(['set-kind', 'zoom', 'break', 'clear', 'rename']);
 
-async function cmdPane({ args, client, json, writeOut, env }) {
+async function cmdPane({ args, serverId, explicitServerId = null, getClient, json, writeOut, env }) {
   if (args[0] === 'list') {
     args.shift();
     const explicitWindow = takeOption(args, ['--window', '-w']);
     const explicitPane = takeOption(args, ['--pane', '-t']);
     rejectUnknownOptions(args, ['pane', 'list']);
-    let targetPane = explicitPane || null;
-    if (!targetPane && explicitWindow) {
-      const ws = await client.requestJson('GET', '/api/workspace');
+    const positionals = rest(args);
+    if (positionals.length > 1 || (positionals.length === 1 && !isAnymuxUri(positionals[0]))) {
+      usageError(['pane', 'list']);
+    }
+    const resolved = resolveCommandTargets({
+      explicitServerId,
+      defaultServerId: serverId,
+      optPane: explicitPane,
+      optWindow: explicitWindow,
+      posTarget: positionals[0] || null,
+    });
+    const activeClient = getClient(resolved.serverId);
+    const resolvedWindow = resolved.windowId;
+    let targetPane = resolved.paneId || null;
+    if (!targetPane && resolvedWindow) {
+      const ws = await activeClient.requestJson('GET', '/api/workspace');
       for (const session of ws?.sessions || []) {
-        const win = (session.windows || []).find((w) => w.id === explicitWindow);
+        const win = (session.windows || []).find((w) => w.id === resolvedWindow);
         if (win) {
           const picked = (win.panes || []).find((p) => p.active) || win.panes?.[0];
           if (picked?.id) targetPane = picked.id;
           break;
         }
       }
-      if (!targetPane) throw new CliError('not_found', `Window ${explicitWindow} not found`, { exitCode: 1 });
+      if (!targetPane) throw new CliError('not_found', `Window ${resolvedWindow} not found`, { exitCode: 1 });
     }
-    if (!targetPane) targetPane = currentPane(env);
+    if (!targetPane && resolved.serverId === 'local') targetPane = currentPane(env);
     const qs = targetPane ? `?pane=${encodeURIComponent(targetPane)}` : '';
-    const ctx = await client.requestJson('GET', `/api/context${qs}`);
+    const ctx = await activeClient.requestJson('GET', `/api/context${qs}`);
     const payload = {
       windowId: ctx.window?.id || '',
       windowName: ctx.window?.name || '',
@@ -2310,9 +2566,20 @@ async function cmdPane({ args, client, json, writeOut, env }) {
     const targetState = takeOption(args, ['--for']) || 'idle';
     const timeoutMs = Number(takeOption(args, ['--timeout']) || '30000') || 30000;
     rejectUnknownOptions(args, ['pane', 'wait']);
-    const targetPane = explicitPane || currentPane(env);
-    if (!targetPane) throw new CliError('invalid_argument', 'pane id required (--pane %N)', { exitCode: 2 });
-    const data = await client.postJson(`/api/orchestration/panes/${encodeURIComponent(targetPane)}/wait`, {
+    const positionals = rest(args);
+    if (positionals.length > 1 || (positionals.length === 1 && !isAnymuxUri(positionals[0]))) {
+      usageError(['pane', 'wait']);
+    }
+    const resolved = resolveCommandTargets({
+      explicitServerId,
+      defaultServerId: serverId,
+      optPane: explicitPane,
+      posTarget: positionals[0] || null,
+      expectedPosKind: 'pane',
+    });
+    const targetPane = resolved.paneId || (resolved.serverId === 'local' ? currentPane(env) : null);
+    if (!targetPane) throw new CliError('invalid_argument', 'pane id required (--pane %N or anymux://pane/<serverId>/<paneNum>)', { exitCode: 2 });
+    const data = await getClient(resolved.serverId).postJson(`/api/orchestration/panes/${encodeURIComponent(targetPane)}/wait`, {
       target: targetState,
       timeoutMs,
     }, { timeoutMs: Math.max(15_000, timeoutMs + 5_000) });
@@ -2322,15 +2589,43 @@ async function cmdPane({ args, client, json, writeOut, env }) {
     }));
     return;
   }
-  const parsed = parsePaneArgs(args, currentPane(env));
+  const probeArgs = [...args];
+  const probeSub = probeArgs.shift();
+  const rawPane = takeOption(probeArgs, ['--pane', '-t']);
+  const rawWindow = takeOption(probeArgs, ['--window', '-w']);
+  takeOption(probeArgs, ['--dir', '--direction', '-d']);
+  takeOption(probeArgs, ['--payload']);
+  takeOption(probeArgs, ['--url']);
+  takeOption(probeArgs, ['--path']);
+  takeOption(probeArgs, ['--label']);
+  rejectUnknownOptions(probeArgs, probeSub ? ['pane', probeSub] : ['pane']);
+  const probePos = rest(probeArgs);
+  const posTarget = (probeSub === 'new' || probeSub === 'zoom' || probeSub === 'break' || probeSub === 'clear')
+    ? (probePos.length === 1 && isAnymuxUri(probePos[0]) ? probePos[0] : null)
+    : null;
+  if ((probeSub === 'new' || probeSub === 'zoom' || probeSub === 'break' || probeSub === 'clear')
+    && (probePos.length > 1 || (probePos.length === 1 && !posTarget))) {
+    usageError(['pane', probeSub]);
+  }
+  const resolvedTarget = resolveCommandTargets({
+    explicitServerId,
+    defaultServerId: serverId,
+    optPane: rawPane,
+    optWindow: rawWindow,
+    posTarget,
+  });
+  const activeClient = getClient(resolvedTarget.serverId);
+  const parsed = parsePaneArgs(args, resolvedTarget.serverId === 'local' ? currentPane(env) : null);
+  if (resolvedTarget.paneId) parsed.pane = resolvedTarget.paneId;
+  if (resolvedTarget.windowId) parsed.windowId = resolvedTarget.windowId;
   if (parsed.sub === 'new' || parsed.sub === 'open') {
-    const winId = parsed.windowId || (await client.requestJson('GET', '/api/workspace'))?.sessions?.[0]?.windows?.[0]?.id;
+    const winId = parsed.windowId || (await activeClient.requestJson('GET', '/api/workspace'))?.sessions?.[0]?.windows?.[0]?.id;
     if (!winId) throw new CliError('invalid_argument', 'window id required (--window @id)', { exitCode: 2 });
     const direction = parsed.dir === 'v' || parsed.dir === 'vertical' ? 'vertical' : 'horizontal';
     if (parsed.sub === 'open' && !parsed.kind) {
       throw new CliError('invalid_argument', 'pane kind required (e.g. browser|diff|doc)', { exitCode: 2 });
     }
-    const data = await client.requestJson('POST', `/api/workspace/windows/${encodeURIComponent(winId)}/panes`, {
+    const data = await activeClient.requestJson('POST', `/api/workspace/windows/${encodeURIComponent(winId)}/panes`, {
       ...(parsed.pane ? { paneId: parsed.pane } : {}),
       direction,
       ...(parsed.sub === 'open' ? { kind: parsed.kind, ...(parsed.payload ? { payload: parsed.payload } : {}), ...(parsed.label ? { label: parsed.label } : {}) } : {}),
@@ -2341,25 +2636,25 @@ async function cmdPane({ args, client, json, writeOut, env }) {
   if (!PANE_TARGET_SUBS.has(parsed.sub)) {
     usageError(['pane']);
   }
-  if (!parsed.pane) throw new CliError('invalid_argument', 'pane id required (--pane %N)', { exitCode: 2 });
+  if (!parsed.pane) throw new CliError('invalid_argument', 'pane id required (--pane %N or anymux://pane/<serverId>/<paneNum>)', { exitCode: 2 });
   const encodedPane = encodeURIComponent(parsed.pane);
   if (parsed.sub === 'set-kind') {
     if (!parsed.kind) throw new CliError('invalid_argument', 'pane kind required (e.g. terminal|browser|diff|doc)', { exitCode: 2 });
     const body = { kind: parsed.kind, ...(parsed.payload !== '' ? { payload: parsed.payload } : {}) };
-    const data = await client.requestJson('PATCH', `/api/workspace/panes/${encodedPane}`, body);
+    const data = await activeClient.requestJson('PATCH', `/api/workspace/panes/${encodedPane}`, body);
     writeOut(formatCliSuccess(data, { json, formatText: (d) => JSON.stringify(d) }));
   } else if (parsed.sub === 'zoom') {
-    const data = await client.requestJson('POST', `/api/workspace/panes/${encodedPane}/zoom`, {});
+    const data = await activeClient.requestJson('POST', `/api/workspace/panes/${encodedPane}/zoom`, {});
     writeOut(formatCliSuccess(data, { json, formatText: (d) => JSON.stringify(d) }));
   } else if (parsed.sub === 'break') {
-    const data = await client.requestJson('POST', `/api/workspace/panes/${encodedPane}/break`, {});
+    const data = await activeClient.requestJson('POST', `/api/workspace/panes/${encodedPane}/break`, {});
     writeOut(formatCliSuccess(data, { json, formatText: (d) => JSON.stringify(d) }));
   } else if (parsed.sub === 'clear') {
-    const data = await client.requestJson('POST', `/api/workspace/panes/${encodedPane}/clear`, {});
+    const data = await activeClient.requestJson('POST', `/api/workspace/panes/${encodedPane}/clear`, {});
     writeOut(formatCliSuccess(data, { json, formatText: (d) => JSON.stringify(d) }));
   } else if (parsed.sub === 'rename') {
     if (!parsed.label) usageError(['pane', 'rename']);
-    const data = await client.requestJson('PATCH', `/api/workspace/panes/${encodedPane}`, { label: parsed.label });
+    const data = await activeClient.requestJson('PATCH', `/api/workspace/panes/${encodedPane}`, { label: parsed.label });
     writeOut(formatCliSuccess(data, { json, formatText: (d) => JSON.stringify(d) }));
   }
 }
@@ -2405,6 +2700,7 @@ export async function runCli(argv, deps = {}) {
     jsonFlag = parsed.json;
     const args = parsed.args;
     const serverId = parsed.serverId;
+    const explicitServerId = parsed.explicitServerId;
 
     if (parsed.version && args.length === 0) {
       writeOut(formatCliSuccess({ version: CLI_VERSION }, {
@@ -2450,12 +2746,26 @@ export async function runCli(argv, deps = {}) {
       return 0;
     }
 
-    const client = deps.client || createPanelClient({
-      serverId,
-      env,
-      ...(deps.readPairingFn ? { readPairingFn: deps.readPairingFn } : {}),
-      ...(deps.transport ? { transport: deps.transport } : {}),
-    });
+    const clients = new Map();
+    const getClient = (targetServerId = serverId) => {
+      const sid = targetServerId || 'local';
+      if (deps.client) {
+        if (sid !== (deps.client.serverId || 'local')) {
+          throw new CliError('invalid_argument', `Injected client targets ${deps.client.serverId || 'local'}, cannot target ${sid}`, { exitCode: 2 });
+        }
+        return deps.client;
+      }
+      if (!clients.has(sid)) {
+        clients.set(sid, createPanelClient({
+          serverId: sid,
+          env,
+          ...(deps.readPairingFn ? { readPairingFn: deps.readPairingFn } : {}),
+          ...(deps.transport ? { transport: deps.transport } : {}),
+        }));
+      }
+      return clients.get(sid);
+    };
+    const client = getClient(serverId);
 
     const [command, ...restArgs] = args;
     switch (command) {
@@ -2482,10 +2792,10 @@ export async function runCli(argv, deps = {}) {
         });
         return 0;
       case 'open':
-        await cmdOpen({ args: restArgs, client, json: jsonFlag, writeOut, env, pid, cwd, scriptPath });
+        await cmdOpen({ args: restArgs, serverId, explicitServerId, getClient, json: jsonFlag, writeOut, env, pid, cwd, scriptPath });
         return 0;
       case 'annotations':
-        await cmdAnnotations({ args: restArgs, client, json: jsonFlag, writeOut, env, pid });
+        await cmdAnnotations({ args: restArgs, serverId, explicitServerId, getClient, json: jsonFlag, writeOut, env, pid });
         return 0;
       case 'doc':
         await cmdDoc({ args: restArgs, client, json: jsonFlag, writeOut, cwd, platform });
@@ -2495,6 +2805,7 @@ export async function runCli(argv, deps = {}) {
           args: restArgs,
           client,
           serverId,
+          explicitServerId,
           json: jsonFlag,
           writeOut,
           env,
@@ -2506,16 +2817,16 @@ export async function runCli(argv, deps = {}) {
         });
         return 0;
       case 'git':
-        await cmdGit({ args: restArgs, client, json: jsonFlag, writeOut, env, pid, cwd, scriptPath });
+        await cmdGit({ args: restArgs, serverId, explicitServerId, getClient, json: jsonFlag, writeOut, env, pid, cwd, scriptPath });
         return 0;
       case 'workspace':
-        await cmdWorkspace({ args: restArgs, client, json: jsonFlag, writeOut, cwd, env, pid });
+        await cmdWorkspace({ args: restArgs, client, serverId, explicitServerId, getClient, json: jsonFlag, writeOut, cwd, env, pid });
         return 0;
       case 'whereami':
-        await cmdWhereAmI({ args: restArgs, client, json: jsonFlag, writeOut, env });
+        await cmdWhereAmI({ args: restArgs, serverId, explicitServerId, getClient, json: jsonFlag, writeOut, env });
         return 0;
       case 'context':
-        await cmdContext({ args: restArgs, client, json: jsonFlag, writeOut, env });
+        await cmdContext({ args: restArgs, serverId, explicitServerId, getClient, json: jsonFlag, writeOut, env });
         return 0;
       case 'worktree':
         await cmdWorktree({ args: restArgs, client, json: jsonFlag, writeOut, cwd });
@@ -2527,31 +2838,31 @@ export async function runCli(argv, deps = {}) {
         await cmdAutomation({ args: restArgs, client, json: jsonFlag, writeOut });
         return 0;
       case 'mail':
-        await cmdMail({ args: restArgs, client, json: jsonFlag, writeOut, env, pid });
+        await cmdMail({ args: restArgs, serverId, explicitServerId, getClient, json: jsonFlag, writeOut, env, pid });
         return 0;
       case 'gate':
-        await cmdGate({ args: restArgs, client, json: jsonFlag, writeOut, env, pid });
+        await cmdGate({ args: restArgs, serverId, explicitServerId, getClient, json: jsonFlag, writeOut, env, pid });
         return 0;
       case 'worker':
-        await cmdWorker({ args: restArgs, client, json: jsonFlag, writeOut, env, pid, cwd });
+        await cmdWorker({ args: restArgs, serverId, explicitServerId, getClient, json: jsonFlag, writeOut, env, pid, cwd });
         return 0;
       case 'team':
         await cmdTeam({ args: restArgs, client, json: jsonFlag, writeOut, cwd });
         return 0;
       case 'pane':
-        await cmdPane({ args: restArgs, client, json: jsonFlag, writeOut, env });
+        await cmdPane({ args: restArgs, serverId, explicitServerId, getClient, json: jsonFlag, writeOut, env });
         return 0;
       case 'browser':
         await cmdBrowser({ args: restArgs, client, json: jsonFlag, writeOut, env });
         return 0;
       case 'split':
-        await cmdSplit({ args: restArgs, client, serverId, json: jsonFlag, writeOut, env, cwd, execTmux });
+        await cmdSplit({ args: restArgs, client, serverId, explicitServerId, json: jsonFlag, writeOut, env, cwd, execTmux });
         return 0;
       case 'run':
-        cmdRun({ args: restArgs, serverId, json: jsonFlag, writeOut, env, execTmux });
+        cmdRun({ args: restArgs, serverId, explicitServerId, json: jsonFlag, writeOut, env, execTmux });
         return 0;
       case 'capture':
-        cmdCapture({ args: restArgs, serverId, json: jsonFlag, writeOut, env, execTmux });
+        await cmdCapture({ args: restArgs, serverId, explicitServerId, getClient, json: jsonFlag, writeOut, env, execTmux });
         return 0;
       case 'events':
         return await cmdEvents({ args: restArgs, serverId, writeOut, execTmux, spawnTmux: deps.spawnTmux });

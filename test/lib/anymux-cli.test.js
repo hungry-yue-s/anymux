@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { createServer as createNetServer } from 'node:net';
 import { spawnSync } from 'node:child_process';
-import { cpSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
@@ -18,6 +18,7 @@ import {
   runCli,
 } from '../../bin/anymux.mjs';
 import { buildRequestPlan, createPanelClient, resolveServerId } from '../../lib/cli/client.js';
+import { formatPaneUri, formatWindowUri, isAnymuxUri, parseAnymuxUri } from '../../lib/cli/pane-uri.js';
 import {
   buildAgentContext,
   CLI_VERSION,
@@ -903,5 +904,343 @@ describe('declarative specs, multi-server auth isolation, and CLI execution', ()
     } finally {
       rmSync(tmp, { recursive: true, force: true });
     }
+  });
+});
+
+describe('anymux://pane URI module, CLI subcommand integration, remote capture, and skill parity', () => {
+  it('parses and formats anymux://pane and anymux://window URIs while isolating non-pane URIs and rejecting malformed input', () => {
+    expect(isAnymuxUri('anymux://pane/local/114')).toBe(true);
+    expect(isAnymuxUri('ANYMUX://connect?ip=1.2.3.4')).toBe(true);
+    expect(isAnymuxUri('%114')).toBe(false);
+
+    expect(parseAnymuxUri('anymux://pane/local/114')).toEqual({
+      kind: 'pane',
+      serverId: 'local',
+      paneNum: 114,
+      paneId: '%114',
+      uri: 'anymux://pane/local/114',
+    });
+    expect(parseAnymuxUri('anymux://pane/prod-1.eu/0')).toEqual({
+      kind: 'pane',
+      serverId: 'prod-1.eu',
+      paneNum: 0,
+      paneId: '%0',
+      uri: 'anymux://pane/prod-1.eu/0',
+    });
+    expect(parseAnymuxUri('anymux://window/prod/5')).toEqual({
+      kind: 'window',
+      serverId: 'prod',
+      windowNum: 5,
+      windowId: '@5',
+      uri: 'anymux://window/prod/5',
+    });
+
+    // Non-pane/window URIs such as roaming connect URIs are ignored cleanly, not misparsed as pane targets.
+    expect(parseAnymuxUri('anymux://connect?ip=192.168.1.20&port=7681&fp=AABB')).toBeNull();
+    expect(parseAnymuxUri('%42')).toBeNull();
+    expect(parseAnymuxUri('')).toBeNull();
+
+    expect(formatPaneUri('local', '%114')).toBe('anymux://pane/local/114');
+    expect(formatPaneUri('prod', 0)).toBe('anymux://pane/prod/0');
+    expect(formatWindowUri('prod', '@5')).toBe('anymux://window/prod/5');
+    expect(() => formatPaneUri('bad/id', '%1')).toThrowError(/Invalid serverId/);
+    expect(() => formatPaneUri('local', '@5')).toThrowError(/Invalid paneId/);
+    expect(() => formatPaneUri('local', '-1')).toThrowError(/Invalid paneId/);
+
+    for (const badUri of [
+      'anymux://pane',
+      'anymux://pane/',
+      'anymux://pane/local',
+      'anymux://pane/local/',
+      'anymux://pane//12',
+      'anymux://pane/local/abc',
+      'anymux://pane/local/-1',
+      'anymux://pane/local/1.5',
+      'anymux://pane/local/01',
+      'anymux://pane/local/12/extra',
+      'anymux://pane/local/12?foo=1',
+      'anymux://pane/local/12#frag',
+      'anymux://pane/BAD_SERVER/12',
+      'anymux://user@pane/local/12',
+      'anymux://pane:8080/local/12',
+      'anymux://window/local/nope',
+    ]) {
+      expect(() => parseAnymuxUri(badUri), badUri).toThrowError(expect.objectContaining({
+        code: 'invalid_argument',
+        exitCode: 2,
+      }));
+    }
+  });
+
+  it('supports remote read-only capture, rejects remote run with guidance, and validates --server / --pane conflicts', async () => {
+    const calls = [];
+    const tmuxCalls = [];
+    const runner = createRunner({
+      env: { TMUX: '/tmp/sock,2222,0', TMUX_PANE: '%94', ANYMUX_SERVER: 'staging' },
+      transport: async (req) => {
+        calls.push(req);
+        if (req.path === '/n/prod/api/workspace/panes/%2542/capture') {
+          return { status: 200, data: { success: true, data: { id: '%42', content: 'remote line 1\nremote line 2\n\n' } } };
+        }
+        return { status: 200, data: { success: true, data: { ok: true } } };
+      },
+    });
+    const execTmux = (args) => {
+      tmuxCalls.push(args);
+      return 'local line\n\n';
+    };
+
+    // Remote capture via --pane URI (URI overrides implicit ANYMUX_SERVER=staging)
+    const remoteJson = await runner.run(['capture', '--pane', 'anymux://pane/prod/42', '--json'], { execTmux });
+    expect(remoteJson.code).toBe(0);
+    expect(JSON.parse(remoteJson.stdout)).toEqual({
+      ok: true,
+      data: {
+        server: 'prod',
+        paneId: '%42',
+        screen: false,
+        content: 'remote line 1\nremote line 2\n\n',
+      },
+    });
+    expect(calls.at(-1).path).toBe('/n/prod/api/workspace/panes/%2542/capture');
+    expect(tmuxCalls).toHaveLength(0);
+
+    // Remote capture via positional URI + --screen
+    const remotePos = await runner.run(['capture', 'anymux://pane/prod/42', '--screen'], { execTmux });
+    expect(remotePos.code).toBe(0);
+    expect(remotePos.stdout).toBe('remote line 1\nremote line 2\n');
+
+    // Remote capture via explicit --server + matching URI
+    const remoteMatch = await runner.run(['capture', '--server', 'prod', '--pane', 'anymux://pane/prod/42'], { execTmux });
+    expect(remoteMatch.code).toBe(0);
+    expect(remoteMatch.stdout).toBe('remote line 1\nremote line 2\n\n');
+
+    // Local capture via URI still targets local tmux directly
+    const localUri = await runner.run(['capture', '--pane', 'anymux://pane/local/114', '--screen'], { execTmux });
+    expect(localUri.code).toBe(0);
+    expect(localUri.stdout).toBe('local line\n');
+    expect(tmuxCalls.at(-1)).toEqual(['capture-pane', '-p', '-J', '-t', '%114']);
+
+    // Remote capture without explicit pane refuses to reuse local TMUX_PANE
+    const remoteMissingPane = await runner.run(['capture', '--server', 'prod', '--json'], { execTmux });
+    expect(remoteMissingPane.code).toBe(2);
+    expect(JSON.parse(remoteMissingPane.stdout).error.code).toBe('invalid_argument');
+
+    // Conflict checks return exitCode 2 invalid_argument
+    const serverConflict = await runner.run(['capture', '--server', 'local', '--pane', 'anymux://pane/prod/42', '--json'], { execTmux });
+    expect(serverConflict.code).toBe(2);
+    expect(JSON.parse(serverConflict.stdout).error.code).toBe('invalid_argument');
+
+    const paneConflict = await runner.run(['capture', '--pane', '%99', 'anymux://pane/local/42', '--json'], { execTmux });
+    expect(paneConflict.code).toBe(2);
+    expect(JSON.parse(paneConflict.stdout).error.code).toBe('invalid_argument');
+
+    const connectUriRejected = await runner.run(['capture', '--pane', 'anymux://connect?ip=1.2.3.4', '--json'], { execTmux });
+    expect(connectUriRejected.code).toBe(2);
+    expect(JSON.parse(connectUriRejected.stdout).error.code).toBe('invalid_argument');
+
+    // `run` accepts local URI, rejects remote URI with pane/mail send guidance, and rejects conflicts
+    const localRun = await runner.run(['run', '-t', 'anymux://pane/local/15', 'echo', 'hi'], { execTmux });
+    expect(localRun.code).toBe(0);
+    expect(tmuxCalls.slice(-2)).toEqual([
+      ['send-keys', '-t', '%15', '-l', 'echo hi'],
+      ['send-keys', '-t', '%15', 'Enter'],
+    ]);
+
+    const remoteRun = await runner.run(['run', '--json', '-t', 'anymux://pane/prod/15', 'echo', 'hi'], { execTmux });
+    expect(remoteRun.code).toBe(2);
+    const remoteRunErr = JSON.parse(remoteRun.stdout);
+    expect(remoteRunErr.error.code).toBe('unsupported_remote');
+    expect(remoteRunErr.error.nextSteps.join(' ')).toContain('anymux pane');
+    expect(remoteRunErr.error.nextSteps.join(' ')).toContain('anymux mail send');
+
+    const runConflict = await runner.run(['run', '--json', '--server', 'prod', '-t', 'anymux://pane/local/15', 'ls'], { execTmux });
+    expect(runConflict.code).toBe(2);
+    expect(JSON.parse(runConflict.stdout).error.code).toBe('invalid_argument');
+  });
+
+  it('resolves anymux://pane URIs across open, git show, pane, context, whereami, mail, gate, worker, viz build, and annotations', async () => {
+    const calls = [];
+    const runner = createRunner({
+      env: { TMUX: '/tmp/sock,2222,0', TMUX_PANE: '%94' },
+      transport: async (req) => {
+        calls.push(req);
+        if (req.path === '/n/prod/api/open' || req.path === '/n/prod/api/open/changed') {
+          return { status: 200, data: { success: true, data: { path: '/repo/plan.md', repoRoot: '/repo', count: 1, windowId: '@5', paneId: '%42' } } };
+        }
+        if (req.path === '/n/prod/api/git/open') {
+          return { status: 200, data: { success: true, data: { path: '/repo', commit: req.body.commit, windowId: '@5', paneId: '%42' } } };
+        }
+        if (req.path.startsWith('/n/prod/api/context/whereami')) {
+          return { status: 200, data: { success: true, data: { paneId: '%42', sessionName: 'main', windowIndex: 1, windowName: 'dev', cwd: '/repo', command: 'bash', teamCount: 0 } } };
+        }
+        if (req.path.startsWith('/n/prod/api/context')) {
+          return {
+            status: 200,
+            data: {
+              success: true,
+              data: {
+                self: { paneId: '%42', sessionName: 'main', cwd: '/repo' },
+                window: { id: '@5', index: 1, name: 'dev', panes: [{ id: '%42', index: 0, active: true }] },
+                view: { mode: 'cockpit' },
+              },
+            },
+          };
+        }
+        if (req.path === '/n/prod/api/workspace') {
+          return { status: 200, data: { success: true, data: { sessions: [{ id: '$0', windows: [{ id: '@5', panes: [{ id: '%42', active: true }] }] }] } } };
+        }
+        if (req.path === '/n/prod/api/orchestration/panes/%2542/wait') {
+          return { status: 200, data: { success: true, data: { paneId: '%42', target: 'idle', matched: true } } };
+        }
+        if (req.path.endsWith('/api/orchestration/mail/send')) {
+          return { status: 201, data: { success: true, data: { count: 1, messages: [{ id: 'msg_1' }] } } };
+        }
+        if (req.path.endsWith('/api/orchestration/mail/check')) {
+          return { status: 200, data: { success: true, data: { messages: [], formatted: '' } } };
+        }
+        if (req.path === '/n/prod/api/orchestration/gates') {
+          return { status: 201, data: { success: true, data: { gate: { id: 'gate_9', status: 'pending' } } } };
+        }
+        if (req.path === '/n/prod/api/orchestration/workers/start') {
+          return { status: 201, data: { success: true, data: { dispatch: { id: 'disp_8', name: 'r', pane_id: '%43', place_mode: 'background' } } } };
+        }
+        if (req.path === '/n/prod/api/dock/annotations') {
+          return { status: 201, data: { success: true, data: { annotation: { id: 'ann_9', path: 'a.js', startLine: 3 } } } };
+        }
+        return { status: 200, data: { success: true, data: { ok: true } } };
+      },
+    });
+
+    // open --dock and open --changed
+    expect((await runner.run(['open', '--dock', './plan.md', '--pane', 'anymux://pane/prod/42'])).code).toBe(0);
+    expect(calls.at(-1).path).toBe('/n/prod/api/open');
+    expect(calls.at(-1).body.paneId).toBe('%42');
+    expect(calls.at(-1).body.paneSource).toBe('arg');
+
+    expect((await runner.run(['open', '--changed', 'anymux://pane/prod/42'])).code).toBe(0);
+    expect(calls.at(-1).path).toBe('/n/prod/api/open/changed');
+    expect(calls.at(-1).body.paneId).toBe('%42');
+
+    expect((await runner.run(['open', 'anymux://connect?ip=1.2.3.4', '--json'])).code).toBe(2);
+
+    // git show
+    expect((await runner.run(['git', 'show', 'anymux://pane/prod/42'])).code).toBe(0);
+    expect(calls.at(-1).path).toBe('/n/prod/api/git/open');
+    expect(calls.at(-1).body.commit).toBe('HEAD');
+    expect(calls.at(-1).body.paneId).toBe('%42');
+
+    // pane wait, list, zoom
+    expect((await runner.run(['pane', 'wait', 'anymux://pane/prod/42', '--for', 'idle'])).code).toBe(0);
+    expect(calls.at(-1).path).toBe('/n/prod/api/orchestration/panes/%2542/wait');
+
+    expect((await runner.run(['pane', 'list', 'anymux://window/prod/5'])).code).toBe(0);
+    expect(calls.some((c) => c.path === '/n/prod/api/workspace')).toBe(true);
+    expect(calls.at(-1).path).toBe('/n/prod/api/context?pane=%2542');
+
+    expect((await runner.run(['pane', 'zoom', 'anymux://pane/prod/42'])).code).toBe(0);
+    expect(calls.at(-1).path).toBe('/n/prod/api/workspace/panes/%2542/zoom');
+
+    // context & whereami
+    expect((await runner.run(['context', 'anymux://pane/prod/42', '--ports'])).code).toBe(0);
+    expect(calls.at(-1).path).toBe('/n/prod/api/context?pane=%2542&includePorts=1');
+
+    expect((await runner.run(['whereami', 'anymux://pane/prod/42'])).code).toBe(0);
+    expect(calls.at(-1).path).toBe('/n/prod/api/context/whereami?pane=%2542');
+
+    // mail send (local, cross-node relay from local Hub, remote node direct) & check
+    expect((await runner.run(['mail', 'send', '--to', 'anymux://pane/local/12', '--body', 'hi'])).code).toBe(0);
+    expect(calls.at(-1).path).toBe('/api/orchestration/mail/send');
+    expect(calls.at(-1).body.to).toBe('%12');
+
+    expect((await runner.run(['mail', 'send', '--to', 'anymux://pane/prod/22', '--body', 'hi'])).code).toBe(0);
+    expect(calls.at(-1).path).toBe('/api/orchestration/mail/send');
+    expect(calls.at(-1).body.to).toBe('server:prod/pane:%22');
+
+    expect((await runner.run(['mail', 'send', '--pane', 'anymux://pane/prod/5', '--to', 'anymux://pane/prod/22', '--body', 'hi'])).code).toBe(0);
+    expect(calls.at(-1).path).toBe('/n/prod/api/orchestration/mail/send');
+    expect(calls.at(-1).body.to).toBe('%22');
+    expect(calls.at(-1).body.sourceContext.paneId).toBe('%5');
+
+    expect((await runner.run(['mail', 'check', 'anymux://pane/prod/42'])).code).toBe(0);
+    expect(calls.at(-1).path).toBe('/n/prod/api/orchestration/mail/check');
+    expect(calls.at(-1).body.addr).toBe('%42');
+
+    // gate create, worker start, annotations add
+    expect((await runner.run(['gate', 'create', '--pane', 'anymux://pane/prod/42', '--question', 'Go?', '--options', 'yes,no'])).code).toBe(0);
+    expect(calls.at(-1).path).toBe('/n/prod/api/orchestration/gates');
+    expect(calls.at(-1).body.paneId).toBe('%42');
+
+    expect((await runner.run(['worker', 'start', '--pane', 'anymux://pane/prod/42', '--name', 'r', '--prompt', 'go'])).code).toBe(0);
+    expect(calls.at(-1).path).toBe('/n/prod/api/orchestration/workers/start');
+    expect(calls.at(-1).body.parentPaneId).toBe('%42');
+
+    expect((await runner.run([
+      'annotations', 'add',
+      '--pane', 'anymux://pane/prod/42',
+      '--window', 'anymux://window/prod/5',
+      '--path', 'a.js',
+      '--line', '3',
+      '--comment', 'ok',
+    ])).code).toBe(0);
+    expect(calls.at(-1).path).toBe('/n/prod/api/dock/annotations');
+    expect(calls.at(-1).body).toMatchObject({ paneId: '%42', windowId: '@5' });
+
+    const annConflict = await runner.run([
+      'annotations', 'add',
+      '--pane', 'anymux://pane/prod/42',
+      '--window', 'anymux://window/local/5',
+      '--comment', 'bad',
+      '--json',
+    ]);
+    expect(annConflict.code).toBe(2);
+    expect(JSON.parse(annConflict.stdout).error.code).toBe('invalid_argument');
+
+    // viz build rejects remote URI with unsupported_remote while accepting local URI
+    const tmp = mkdtempSync(join(tmpdir(), 'anymux-viz-uri-'));
+    try {
+      const irPath = join(tmp, 'arch.json');
+      const outPath = join(tmp, 'arch.html');
+      writeFileSync(irPath, JSON.stringify({ type: 'architecture', title: 'Test', nodes: [] }));
+      const remoteViz = await runner.run(['viz', 'build', irPath, '-o', outPath, '--open', '--pane', 'anymux://pane/prod/42', '--json']);
+      expect(remoteViz.code).toBe(2);
+      expect(JSON.parse(remoteViz.stdout).error.code).toBe('unsupported_remote');
+
+      const fakeViz = {
+        async buildViz(_spec, opts) {
+          return { ok: true, kind: 'architecture', outputPath: opts.outputPath, html: '<html></html>', check: { stats: {}, warnings: [] } };
+        },
+      };
+      const localViz = await runner.run(
+        ['viz', 'build', irPath, '-o', outPath, '--open', '--pane', 'anymux://pane/local/114', '--json'],
+        {
+          loadViz: async () => fakeViz,
+          transport: async (req) => {
+            calls.push(req);
+            return { status: 200, data: { success: true, data: { path: outPath, windowId: '@1', paneId: '%114' } } };
+          },
+        },
+      );
+      expect(localViz.code).toBe(0);
+      expect(calls.at(-1).path).toBe('/api/open');
+      expect(calls.at(-1).body.paneId).toBe('%114');
+    } finally {
+      rmSync(tmp, { recursive: true, force: true });
+    }
+
+    // Specs & skills alignment
+    const captureSpec = findCommandSpec(['capture']);
+    expect(captureSpec.remoteScope).toBe('node');
+    expect(captureSpec.flags).toContain('server');
+
+    const skillMd = readFileSync(join(APP_ROOT, 'skills', 'anymux', 'SKILL.md'), 'utf8');
+    const guideMd = readFileSync(join(APP_ROOT, 'skills', 'anymux', 'guide.md'), 'utf8');
+    expect(skillMd).toContain('anymux://pane/<serverId>/<paneNum>');
+    expect(skillMd).toContain('pane wait');
+    expect(skillMd).toContain('mail send');
+    expect(guideMd).toContain('anymux://pane/<serverId>/<paneNum>');
+    expect(guideMd).toContain('capture');
+    expect(guideMd).toContain('pane wait');
+    expect(guideMd).toContain('mail send');
   });
 });
