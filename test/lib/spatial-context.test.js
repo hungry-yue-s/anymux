@@ -323,24 +323,28 @@ describe('Spatial Layout & Context Aggregator', () => {
     });
     expect(ctxDetached.self.visibility).toBe('detached');
 
-    // 5. Ribbon & Workplane views + createContextRouter integration.
-    const ctxRibbon = buildPaneContext({
-      workspace: parkedWorkspace,
-      paneId: '%42',
-      stageView: { mode: 'ribbon' },
-    });
-    expect(ctxRibbon.view.mode).toBe('ribbon');
-    expect(ctxRibbon.neighbors.left.map((p) => p.id)).toEqual(['%15']);
-    expect(ctxRibbon.neighbors.right.map((p) => p.id)).toEqual(['%63']);
-    expect(ctxRibbon.window.asciiLayout).toContain('ribbon:');
-
-    const ctxWorkplane = buildPaneContext({
-      workspace: parkedWorkspace,
-      paneId: '%15',
-      stageView: { mode: 'workplane' },
-    });
-    expect(ctxWorkplane.neighbors).toEqual({ left: [], right: [], above: [], below: [] });
-    expect(ctxWorkplane.window.asciiLayout).toContain('workplane:');
+    // 5. Legacy deck/ribbon/workplane views silently normalize to cockpit (preserving stageGroup/cockpitLayout) + createContextRouter integration.
+    for (const legacyMode of ['deck', 'ribbon', 'workplane']) {
+      const ctxLegacy = buildPaneContext({
+        workspace: parkedWorkspace,
+        paneId: '%15',
+        stageView: {
+          mode: legacyMode,
+          cockpitLayout: 'left',
+          stageGroup: stageView.stageGroup,
+          stageGroups: stageView.stageGroups,
+          activeStageGroupId: 'grp-main',
+        },
+      });
+      expect(ctxLegacy.view.mode).toBe('cockpit');
+      expect(ctxLegacy.view.cockpitLayout).toBe('left');
+      expect(ctxLegacy.view.activeGroupId).toBe('grp-main');
+      expect(ctxLegacy.view.stageGroups).toHaveLength(2);
+      expect(ctxLegacy.neighbors.right.map((p) => p.id)).toEqual(['%42']);
+      expect(ctxLegacy.window.asciiLayout).toContain('*%15');
+      expect(ctxLegacy.window.asciiLayout).not.toContain('ribbon:');
+      expect(ctxLegacy.window.asciiLayout).not.toContain('workplane:');
+    }
 
     const app = express();
     app.use('/api/context', createContextRouter({
@@ -447,5 +451,20 @@ describe('Spatial Layout & Context Aggregator', () => {
     // 4. SessionStart in a new conversation always emits even if pane state unchanged.
     const newConv = tracker.evaluate({ paneId: '%1', event: 'session_start', conversationId: 'c2', context: ctx2 });
     expect(newConv.changed).toBe(true);
+
+    // 5. hook-summary normalizes legacy deck/ribbon/workplane context view modes to cockpit while preserving mobile.
+    for (const legacyMode of ['deck', 'ribbon', 'workplane']) {
+      const legacyHint = formatWindowContextHint({
+        ...ctx2,
+        view: { ...ctx2.view, mode: legacyMode },
+      });
+      expect(legacyHint.text).toContain('view=cockpit(desktop)');
+      expect(legacyHint.text).toContain('stage=[%1:coord|%2:review-1]');
+    }
+    const mobileHint = formatWindowContextHint({
+      ...ctx1,
+      view: { ...ctx1.view, mode: 'mobile', ownerDevice: 'mobile' },
+    });
+    expect(mobileHint.text).toContain('view=mobile(mobile)');
   });
 });

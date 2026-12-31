@@ -7,7 +7,7 @@ import { ControlGateway } from '../../lib/terminal/control-gateway.js';
 import { WindowStreamGateway } from '../../lib/terminal/window-gateway.js';
 import { canUseLocalWindowStream, LocalWindowStream } from '../../lib/terminal/local-window-stream.js';
 import { WorkbenchService } from '../../lib/terminal/control-service.js';
-import { StageViewStore, applySplitToStageView } from '../../lib/terminal/stage-view-store.js';
+import { StageViewStore, applySplitToStageView, resolveEffectiveStageMode } from '../../lib/terminal/stage-view-store.js';
 import { AppError, ErrorCode, handle } from '../../lib/servers/errors.js';
 import { requireSameOrigin } from '../../lib/api/same-origin.js';
 
@@ -99,17 +99,86 @@ export function apply(ctx, config = {}) {
     const windowId = typeof req.query?.windowId === 'string' ? req.query.windowId : null;
     return stageViewStore.getSnapshot({ windowId });
   }));
-  router.put('/stage-views/:windowId', handle(async (req) => {
-    const body = req.body && typeof req.body === 'object' ? req.body : {};
-    const payload = body.stageView && typeof body.stageView === 'object' ? body.stageView : body;
-    return stageViewStore.setWindowStageView(req.params.windowId, payload, {
-      instanceId: typeof body.instanceId === 'string' ? body.instanceId : undefined,
-      sessionName: typeof body.sessionName === 'string' ? body.sessionName : undefined,
-      windowIndex: body.windowIndex,
-      windowName: typeof body.windowName === 'string' ? body.windowName : undefined,
-    });
+  const handleStageViewWrite = handle(async (req) => {
+    const windowId = req.params.windowId;
+    if (!/^@\d+$/.test(String(windowId || ''))) {
+      throw new AppError(ErrorCode.VALIDATION_ERROR, 'invalid_window_id');
+    }
+    const body = req.body && typeof req.body === 'object' && !Array.isArray(req.body) ? req.body : {};
+    if (body.windowMeta !== undefined && (!body.windowMeta || typeof body.windowMeta !== 'object' || Array.isArray(body.windowMeta))) {
+      throw new AppError(ErrorCode.VALIDATION_ERROR, 'invalid_window_meta');
+    }
+    const bodyAnchor = body.anchor && typeof body.anchor === 'object' && !Array.isArray(body.anchor) ? body.anchor : {};
+    const nestedMeta = body.windowMeta && typeof body.windowMeta === 'object' ? body.windowMeta : null;
+    const nestedAnchor = nestedMeta?.anchor && typeof nestedMeta.anchor === 'object' && !Array.isArray(nestedMeta.anchor)
+      ? nestedMeta.anchor
+      : {};
+
+    let sessionName = typeof body.sessionName === 'string'
+      ? body.sessionName
+      : (typeof bodyAnchor.sessionName === 'string'
+        ? bodyAnchor.sessionName
+        : (typeof nestedAnchor.sessionName === 'string' ? nestedAnchor.sessionName : undefined));
+    let windowIndex = body.windowIndex !== undefined
+      ? body.windowIndex
+      : (bodyAnchor.windowIndex !== undefined ? bodyAnchor.windowIndex : nestedAnchor.windowIndex);
+    let windowName = typeof body.windowName === 'string'
+      ? body.windowName
+      : (typeof bodyAnchor.windowName === 'string'
+        ? bodyAnchor.windowName
+        : (typeof nestedAnchor.windowName === 'string' ? nestedAnchor.windowName : undefined));
+    let instanceId = typeof body.instanceId === 'string' ? body.instanceId : undefined;
+
+    if ((sessionName === undefined || instanceId === undefined) && typeof ctx.workspace?.getWorkspace === 'function') {
+      const ws = await ctx.workspace.getWorkspace().catch(() => null);
+      if (instanceId === undefined && typeof ws?.instanceId === 'string' && ws.instanceId) {
+        instanceId = ws.instanceId;
+      }
+      if (sessionName === undefined && Array.isArray(ws?.sessions)) {
+        for (const session of ws.sessions) {
+          const win = (session.windows || []).find((w) => w.id === windowId);
+          if (win) {
+            sessionName = session.name || '';
+            if (windowIndex === undefined) windowIndex = win.index ?? null;
+            if (windowName === undefined) windowName = win.name || '';
+            break;
+          }
+        }
+      }
+    }
+
+    const commonMeta = { instanceId, sessionName, windowIndex, windowName };
+    const hasTopLevelMeta = body.category !== undefined || body.tags !== undefined || body.pinned !== undefined;
+    const metaPatch = nestedMeta || (hasTopLevelMeta ? {
+      ...(body.category !== undefined ? { category: body.category } : {}),
+      ...(body.tags !== undefined ? { tags: body.tags } : {}),
+      ...(body.pinned !== undefined ? { pinned: body.pinned } : {}),
+      ...(body.anchor !== undefined ? { anchor: body.anchor } : {}),
+    } : null);
+
+    const hasStageObj = Boolean(body.stageView && typeof body.stageView === 'object' && !Array.isArray(body.stageView));
+    if (body.stageView !== undefined && body.stageView !== null && !hasStageObj) {
+      throw new AppError(ErrorCode.VALIDATION_ERROR, 'invalid_stage_view');
+    }
+    if (hasStageObj || body.mode !== undefined) {
+      const payload = hasStageObj ? body.stageView : body;
+      return stageViewStore.setWindowStageView(windowId, payload, {
+        ...commonMeta,
+        ...(metaPatch ? { windowMeta: metaPatch } : {}),
+      });
+    }
+    if (metaPatch) {
+      return stageViewStore.setWindowMeta(windowId, metaPatch, commonMeta);
+    }
+    return stageViewStore.setWindowStageView(windowId, body, commonMeta);
+  });
+  router.put('/stage-views/:windowId', handleStageViewWrite);
+  router.patch('/stage-views/:windowId', handleStageViewWrite);
+  router.delete('/stage-views/:windowId', handle(async (req) => {
+    const rawScope = req.query?.scope;
+    const scope = rawScope === 'view' || rawScope === 'meta' ? rawScope : 'all';
+    return stageViewStore.deleteWindowStageView(req.params.windowId, { scope });
   }));
-  router.delete('/stage-views/:windowId', handle(async (req) => stageViewStore.deleteWindowStageView(req.params.windowId)));
   router.post('/split', handle(async (req, res) => {
     const body = req.body && typeof req.body === 'object' ? req.body : {};
     const direction = body.direction === 'vertical' || body.direction === 'v' ? 'vertical' : 'horizontal';
@@ -171,14 +240,8 @@ export function apply(ctx, config = {}) {
     const persistedView = stageViewStore.getSnapshot({ windowId: targetWindow.id })?.windows?.[targetWindow.id] || null;
     const liveView = typeof pool.getWindowViewSnapshot === 'function' ? pool.getWindowViewSnapshot(targetWindow.id) : null;
     const owner = liveView?.owner || null;
-    const effectiveMode = (owner?.stageMode && ['tile', 'cockpit', 'deck', 'ribbon', 'workplane', 'mobile'].includes(owner.stageMode))
-      ? owner.stageMode
-      : (owner?.viewportMode === 'tile'
-        ? 'tile'
-        : (owner?.viewportMode === 'mobile' || owner?.device === 'mobile'
-          ? 'mobile'
-          : (persistedView?.mode || 'tile')));
-    const isSpatialFocus = effectiveMode === 'cockpit' || effectiveMode === 'deck';
+    const effectiveMode = resolveEffectiveStageMode(owner, persistedView);
+    const isSpatialFocus = effectiveMode === 'cockpit';
 
     const splitOpts = {
       paneId: targetPane.id,

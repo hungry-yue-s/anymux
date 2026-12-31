@@ -3,7 +3,7 @@
 
 import { createOpenRouter } from '../../lib/api/open.js';
 import { resolvePreviewSource } from '../../lib/preview-source.js';
-import { applySplitToStageView } from '../../lib/terminal/stage-view-store.js';
+import { applySplitToStageView, resolveEffectiveStageMode } from '../../lib/terminal/stage-view-store.js';
 
 export const name = 'open';
 
@@ -99,12 +99,8 @@ export function apply(ctx) {
       const persistedView = stageViewStore.getSnapshot({ windowId: targetWindow.id })?.windows?.[targetWindow.id] || null;
       const liveView = typeof pool?.getWindowViewSnapshot === 'function' ? pool.getWindowViewSnapshot(targetWindow.id) : null;
       const owner = liveView?.owner || null;
-      const effectiveMode = (owner?.stageMode && ['tile', 'cockpit', 'deck', 'ribbon', 'workplane', 'mobile'].includes(owner.stageMode))
-        ? owner.stageMode
-        : (owner?.viewportMode === 'tile'
-          ? 'tile'
-          : (owner?.viewportMode === 'mobile' || owner?.device === 'mobile' ? 'mobile' : (persistedView?.mode || 'tile')));
-      if ((effectiveMode === 'cockpit' || effectiveMode === 'deck') && !standalone) {
+      const effectiveMode = resolveEffectiveStageMode(owner, persistedView);
+      if (effectiveMode === 'cockpit' && !standalone) {
         const targetOnStage = !targetPane.parked
           && (!owner?.visiblePaneIds?.length || owner.visiblePaneIds.includes(targetPane.id));
         const applied = applySplitToStageView(persistedView, {
